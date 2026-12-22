@@ -161,3 +161,23 @@ pub async fn ensure_library_admin(
         Err(AppError::Forbidden)
     }
 }
+
+/// Vérifie l'accès en lecture de l'utilisateur à une bibliothèque et renvoie
+/// son rôle et son droit de téléchargement. Un administrateur global a tout accès.
+pub async fn library_access(
+    pool: &sqlx::PgPool,
+    user: &AuthUser,
+    library_id: uuid::Uuid,
+) -> Result<(String, bool), AppError> {
+    if user.is_global_admin {
+        return Ok(("admin".to_string(), true));
+    }
+    let row: Option<(String, bool)> = sqlx::query_as(
+        "SELECT role::text, can_download FROM library_members WHERE user_id = $1 AND library_id = $2",
+    )
+    .bind(user.id)
+    .bind(library_id)
+    .fetch_optional(pool)
+    .await?;
+    row.ok_or(AppError::Forbidden)
+}

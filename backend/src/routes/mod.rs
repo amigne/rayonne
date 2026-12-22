@@ -1,5 +1,6 @@
 mod admin;
 mod auth;
+mod books;
 mod health;
 mod libraries;
 
@@ -32,6 +33,7 @@ pub fn router(pool: PgPool, store: Arc<EncryptedStore>) -> Router {
         .merge(auth::routes())
         .merge(admin::routes())
         .merge(libraries::routes())
+        .merge(books::routes())
         .with_state(state);
 
     Router::new()
