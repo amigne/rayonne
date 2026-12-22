@@ -32,8 +32,11 @@ async fn enrich_book(
 
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
 
-    let cfg = AiConfig::from_env().ok_or_else(|| {
-        AppError::BadRequest("IA non configurée (RAYONNE_ANTHROPIC_API_KEY)".to_string())
+    let cfg = AiConfig::resolve(&state.settings).await.ok_or_else(|| {
+        AppError::BadRequest(
+            "IA non configurée (clé Anthropic : réglage admin ou RAYONNE_ANTHROPIC_API_KEY)"
+                .to_string(),
+        )
     })?;
 
     let authors: Vec<String> = sqlx::query_scalar(

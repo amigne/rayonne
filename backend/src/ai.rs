@@ -7,6 +7,8 @@
 use anyhow::{anyhow, Result};
 use serde_json::json;
 
+use crate::settings::{self, Settings};
+
 const MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 
@@ -25,6 +27,28 @@ impl AiConfig {
             }),
             _ => None,
         }
+    }
+
+    /// Construit la configuration depuis les réglages applicatifs (clé/modèle
+    /// Anthropic), avec repli sur les variables d'environnement. Renvoie `None`
+    /// si aucune clé n'est configurée. Résolu à chaque appel (changement pris
+    /// en compte sans redémarrage).
+    pub async fn resolve(s: &Settings) -> Option<Self> {
+        let key = s
+            .secret_or_env(settings::ANTHROPIC_API_KEY, "RAYONNE_ANTHROPIC_API_KEY")
+            .await
+            .ok()
+            .flatten()?;
+        if key.trim().is_empty() {
+            return None;
+        }
+        let model = s
+            .text_or_env(settings::ANTHROPIC_MODEL, "RAYONNE_ANTHROPIC_MODEL")
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "claude-haiku-5-5".to_string());
+        Some(AiConfig { key, model })
     }
 }
 

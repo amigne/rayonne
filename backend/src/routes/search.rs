@@ -68,7 +68,8 @@ async fn index_library(
     .fetch_all(&state.pool)
     .await?;
 
-    let model = state.embedder.model_name();
+    let embedder = embed::Embedder::resolve(&state.settings).await;
+    let model = embedder.model_name();
     let mut indexed = 0usize;
 
     for chunk in rows.chunks(64) {
@@ -79,7 +80,7 @@ async fn index_library(
                 book_text(title, authors, tags, comments.as_deref())
             })
             .collect();
-        let vectors = state.embedder.embed(&texts).await.map_err(AppError::from)?;
+        let vectors = embedder.embed(&texts).await.map_err(AppError::from)?;
         for (id, vector) in ids.iter().zip(vectors.iter()) {
             sqlx::query(
                 "INSERT INTO book_embeddings (book_id, model, dim, embedding) \
@@ -130,8 +131,8 @@ async fn search(
     auth::library_access(&state.pool, &user, library_id).await?;
     let limit = sq.limit.unwrap_or(20).clamp(1, 100);
 
-    let vectors = state
-        .embedder
+    let embedder = embed::Embedder::resolve(&state.settings).await;
+    let vectors = embedder
         .embed(std::slice::from_ref(&sq.q))
         .await
         .map_err(AppError::from)?;
@@ -155,7 +156,7 @@ async fn search(
     .await?;
 
     Ok(Json(
-        json!({ "results": to_results(rows), "model": state.embedder.model_name() }),
+        json!({ "results": to_results(rows), "model": embedder.model_name() }),
     ))
 }
 

@@ -7,6 +7,8 @@
 
 use anyhow::{anyhow, Result};
 
+use crate::settings::{self, Settings};
+
 /// Dimension des vecteurs (doit correspondre à la colonne halfvec(512)).
 pub const EMBED_DIM: usize = 512;
 const DEV_MODEL: &str = "dev-hash-512";
@@ -40,6 +42,34 @@ impl Embedder {
                 );
                 Embedder::Dev
             }
+        }
+    }
+
+    /// Construit l'embedder depuis les réglages applicatifs (clé/modèle
+    /// Voyage), avec repli sur les variables d'environnement, puis sur
+    /// l'embedder de développement. Résolu à chaque appel → prise en compte
+    /// immédiate d'un changement de clé par l'admin, sans redémarrage.
+    pub async fn resolve(s: &Settings) -> Self {
+        let key = s
+            .secret_or_env(settings::VOYAGE_API_KEY, "RAYONNE_VOYAGE_API_KEY")
+            .await
+            .ok()
+            .flatten();
+        match key {
+            Some(k) if !k.trim().is_empty() => {
+                let model = s
+                    .text_or_env(settings::VOYAGE_MODEL, "RAYONNE_VOYAGE_MODEL")
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| "voyage-4-nano".to_string());
+                Embedder::Voyage {
+                    key: k,
+                    model,
+                    client: reqwest::Client::new(),
+                }
+            }
+            _ => Embedder::Dev,
         }
     }
 

@@ -42,11 +42,9 @@ async fn main() -> anyhow::Result<()> {
         config.master_key,
     ));
 
-    let embedder = std::sync::Arc::new(embed::Embedder::from_env());
-
     let settings = std::sync::Arc::new(settings::Settings::new(pool.clone(), config.master_key));
 
-    let app = routes::router(pool, store, embedder, settings);
+    let app = routes::router(pool, store, settings);
 
     let addr: SocketAddr = config.bind_addr.parse().context("RAYONNE_BIND invalide")?;
     let listener = tokio::net::TcpListener::bind(addr).await?;

@@ -217,6 +217,24 @@ fn spec() -> Value {
                     "responses": { "200": obj("Réglage mis à jour"), "403": obj("Réservé à l'admin global") }
                 }
             },
+            "/admin/settings/ai": {
+                "get": { "summary": "État des crédentials IA (admin global ; clés jamais renvoyées)", "security": secured(),
+                    "responses": { "200": obj("{ voyage_key_set, voyage_model, anthropic_key_set, anthropic_model }"), "403": obj("Réservé à l'admin global") } },
+                "put": {
+                    "summary": "Définir/faire tourner les crédentials IA (admin global)",
+                    "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "properties": {
+                            "voyage_api_key": { "type": "string", "description": "Vide pour effacer ; absent pour laisser inchangé" },
+                            "voyage_model": { "type": "string" },
+                            "anthropic_api_key": { "type": "string", "description": "Vide pour effacer ; absent pour laisser inchangé" },
+                            "anthropic_model": { "type": "string" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("État mis à jour (clés jamais renvoyées en clair)"), "403": obj("Réservé à l'admin global") }
+                }
+            },
             "/libraries/{id}/members": {
                 "get": { "summary": "Membres d'une bibliothèque (admin de la bibliothèque)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],

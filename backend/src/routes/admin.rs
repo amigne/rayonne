@@ -14,6 +14,78 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/users", post(create_user).get(list_users))
         .route("/admin/settings", get(get_settings))
         .route("/admin/settings/registration", put(set_registration))
+        .route(
+            "/admin/settings/ai",
+            get(get_ai_settings).put(set_ai_settings),
+        )
+}
+
+/// Normalise une entrée : vide/espaces → `None` (efface le réglage).
+fn opt(v: &str) -> Option<&str> {
+    let t = v.trim();
+    if t.is_empty() {
+        None
+    } else {
+        Some(t)
+    }
+}
+
+/// État des crédentials IA : indique seulement si chaque clé est définie
+/// (jamais la valeur), et renvoie les noms de modèles (non secrets).
+async fn get_ai_settings(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    let s = &state.settings;
+    Ok(Json(json!({
+        "voyage_key_set": s.is_secret_set(settings::VOYAGE_API_KEY).await?,
+        "voyage_model": s.get_text(settings::VOYAGE_MODEL).await?,
+        "anthropic_key_set": s.is_secret_set(settings::ANTHROPIC_API_KEY).await?,
+        "anthropic_model": s.get_text(settings::ANTHROPIC_MODEL).await?,
+    })))
+}
+
+#[derive(Deserialize)]
+struct AiSettings {
+    #[serde(default)]
+    voyage_api_key: Option<String>,
+    #[serde(default)]
+    voyage_model: Option<String>,
+    #[serde(default)]
+    anthropic_api_key: Option<String>,
+    #[serde(default)]
+    anthropic_model: Option<String>,
+}
+
+/// Définit ou fait tourner les crédentials IA (admin global). Un champ absent
+/// est laissé inchangé ; un champ fourni vide efface le réglage. Les clés sont
+/// chiffrées au repos et ne sont jamais renvoyées en clair.
+async fn set_ai_settings(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<AiSettings>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    let s = &state.settings;
+    if let Some(v) = req.voyage_api_key.as_deref() {
+        s.set_secret(settings::VOYAGE_API_KEY, opt(v)).await?;
+    }
+    if let Some(v) = req.voyage_model.as_deref() {
+        s.set_text(settings::VOYAGE_MODEL, opt(v)).await?;
+    }
+    if let Some(v) = req.anthropic_api_key.as_deref() {
+        s.set_secret(settings::ANTHROPIC_API_KEY, opt(v)).await?;
+    }
+    if let Some(v) = req.anthropic_model.as_deref() {
+        s.set_text(settings::ANTHROPIC_MODEL, opt(v)).await?;
+    }
+    Ok(Json(json!({
+        "voyage_key_set": s.is_secret_set(settings::VOYAGE_API_KEY).await?,
+        "voyage_model": s.get_text(settings::VOYAGE_MODEL).await?,
+        "anthropic_key_set": s.is_secret_set(settings::ANTHROPIC_API_KEY).await?,
+        "anthropic_model": s.get_text(settings::ANTHROPIC_MODEL).await?,
+    })))
 }
 
 /// Renvoie les réglages applicatifs (administrateur global requis).
