@@ -14,7 +14,7 @@ use crate::error::AppError;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/admin/libraries/:id/index", post(index_library))
+        .route("/libraries/:id/index", post(index_library))
         .route("/libraries/:id/search", get(search))
         .route("/libraries/:id/recommendations", get(recommendations))
         .route("/books/:id/similar", get(similar))

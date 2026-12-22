@@ -89,7 +89,9 @@ fn spec() -> Value {
             },
             "/libraries": {
                 "get": { "summary": "Bibliothèques accessibles", "security": secured(),
-                    "responses": { "200": obj("Liste des bibliothèques") } }
+                    "responses": { "200": obj("Liste des bibliothèques") } },
+                "post": { "summary": "Créer une bibliothèque (le créateur en devient l'admin)", "security": secured(),
+                    "responses": { "200": obj("Bibliothèque créée") } }
             },
             "/libraries/{id}/books": {
                 "get": {
@@ -105,7 +107,7 @@ fn spec() -> Value {
                     "responses": { "200": obj("Liste paginée"), "403": obj("Accès refusé") }
                 },
                 "post": {
-                    "summary": "Téléverser un fichier comme nouveau livre (admin)",
+                    "summary": "Téléverser un fichier comme nouveau livre (admin de la bibliothèque)",
                     "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "multipart/form-data": { "schema": {
@@ -180,22 +182,35 @@ fn spec() -> Value {
                 "post": { "summary": "Créer un utilisateur (admin global)", "security": secured(),
                     "responses": { "200": obj("Utilisateur créé"), "403": obj("Réservé à l'admin global") } }
             },
-            "/admin/libraries": {
-                "post": { "summary": "Créer une bibliothèque (admin global)", "security": secured(),
-                    "responses": { "200": obj("Bibliothèque créée") } }
+            "/libraries/{id}/members": {
+                "get": { "summary": "Membres d'une bibliothèque (admin de la bibliothèque)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ members }"), "403": obj("Réservé à l'admin de la bibliothèque") } },
+                "post": { "summary": "Partager / mettre à jour l'accès d'un membre (read|read_write|admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "required": ["user_id", "role"],
+                        "properties": {
+                            "user_id": { "type": "string", "format": "uuid" },
+                            "role": { "type": "string", "enum": ["read", "read_write", "admin"] },
+                            "can_download": { "type": "boolean" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("Membre enregistré"), "403": obj("Réservé à l'admin de la bibliothèque") } }
             },
-            "/admin/libraries/{id}/import": {
-                "post": { "summary": "Importer une bibliothèque Calibre (chemin serveur)", "security": secured(),
+            "/libraries/{id}/import": {
+                "post": { "summary": "Importer une bibliothèque Calibre (chemin serveur, admin de la bibliothèque)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Rapport (dry-run) ou bilan d'import") } }
             },
-            "/admin/libraries/{id}/export": {
-                "post": { "summary": "Exporter vers une bibliothèque Calibre (chemin serveur)", "security": secured(),
+            "/libraries/{id}/export": {
+                "post": { "summary": "Exporter vers une bibliothèque Calibre (chemin serveur, admin de la bibliothèque)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Bilan d'export") } }
             },
-            "/admin/libraries/{id}/index": {
-                "post": { "summary": "Indexe les embeddings des livres non indexés (admin)", "security": secured(),
+            "/libraries/{id}/index": {
+                "post": { "summary": "Indexe les embeddings des livres non indexés (admin de la bibliothèque)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("{ indexed, model }") } }
             },
@@ -218,8 +233,8 @@ fn spec() -> Value {
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("{ results }") } }
             },
-            "/admin/books/{id}/enrich": {
-                "post": { "summary": "Enrichissement IA : résumé + étiquettes (admin)", "security": secured(),
+            "/books/{id}/enrich": {
+                "post": { "summary": "Enrichissement IA : résumé + étiquettes (admin de la bibliothèque)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("{ summary, tags, applied }"), "400": obj("IA non configurée") } }
             },

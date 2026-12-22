@@ -74,6 +74,29 @@ export const api = {
   libraries(): Promise<any> {
     return request('/libraries');
   },
+  createLibrary(name: string): Promise<any> {
+    return request('/libraries', { method: 'POST', body: JSON.stringify({ name }) });
+  },
+  members(libraryId: string): Promise<any> {
+    return request(`/libraries/${libraryId}/members`);
+  },
+  shareLibrary(
+    libraryId: string,
+    userId: string,
+    role: 'read' | 'read_write' | 'admin',
+    canDownload = false,
+  ): Promise<any> {
+    return request(`/libraries/${libraryId}/members`, {
+      method: 'POST',
+      body: JSON.stringify({ user_id: userId, role, can_download: canDownload }),
+    });
+  },
+  importCalibre(libraryId: string, path: string, commit = false): Promise<any> {
+    return request(`/libraries/${libraryId}/import`, {
+      method: 'POST',
+      body: JSON.stringify({ path, commit }),
+    });
+  },
   books(libraryId: string, query: Record<string, string>): Promise<any> {
     const qs = new URLSearchParams(query).toString();
     return request(`/libraries/${libraryId}/books?${qs}`);
@@ -125,9 +148,9 @@ export const api = {
     return request(`/libraries/${libraryId}/recommendations?limit=${limit}`);
   },
   indexLibrary(libraryId: string): Promise<any> {
-    return request(`/admin/libraries/${libraryId}/index`, { method: 'POST' });
+    return request(`/libraries/${libraryId}/index`, { method: 'POST' });
   },
   enrich(id: string): Promise<any> {
-    return request(`/admin/books/${id}/enrich`, { method: 'POST' });
+    return request(`/books/${id}/enrich`, { method: 'POST' });
   },
 };

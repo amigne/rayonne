@@ -12,7 +12,7 @@ use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/admin/books/:id/enrich", post(enrich_book))
+    Router::new().route("/books/:id/enrich", post(enrich_book))
 }
 
 /// Propose (et applique) un résumé et des étiquettes générés par IA.
