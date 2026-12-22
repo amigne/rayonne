@@ -8,6 +8,7 @@ use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
+use totp_rs::{Algorithm, Secret, TOTP};
 
 use crate::error::AppError;
 use crate::routes::AppState;
@@ -41,6 +42,40 @@ pub fn generate_token() -> String {
 /// Empreinte stockée en base pour un jeton (le jeton brut n'est jamais stocké).
 pub fn token_hash(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
+}
+
+/// Génère un nouveau secret TOTP encodé en base32.
+pub fn new_totp_secret() -> String {
+    Secret::generate_secret().to_encoded().to_string()
+}
+
+fn build_totp(secret_b32: &str, account: &str) -> Result<TOTP, AppError> {
+    let bytes = Secret::Encoded(secret_b32.to_string())
+        .to_bytes()
+        .map_err(|e| AppError::Internal(format!("secret TOTP invalide : {e:?}")))?;
+    TOTP::new(
+        Algorithm::SHA1,
+        6,
+        1,
+        30,
+        bytes,
+        Some("Rayonne".to_string()),
+        account.to_string(),
+    )
+    .map_err(|e| AppError::Internal(format!("initialisation TOTP : {e}")))
+}
+
+/// Vérifie un code TOTP (tolérance de ±1 pas de 30 s).
+pub fn verify_totp(secret_b32: &str, account: &str, code: &str) -> bool {
+    match build_totp(secret_b32, account) {
+        Ok(totp) => totp.check_current(code).unwrap_or(false),
+        Err(_) => false,
+    }
+}
+
+/// URL `otpauth://` pour l'enrôlement (présentée en QR code côté interface).
+pub fn totp_url(secret_b32: &str, account: &str) -> Result<String, AppError> {
+    Ok(build_totp(secret_b32, account)?.get_url())
 }
 
 /// Utilisateur authentifié, extrait de l'en-tête `Authorization: Bearer <jeton>`.

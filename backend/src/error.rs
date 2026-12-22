@@ -5,7 +5,6 @@ use serde_json::json;
 
 /// Erreur applicative convertie en réponse HTTP JSON.
 #[derive(Debug)]
-#[allow(dead_code)] // `BadRequest` sera utilisé par les prochaines routes (validation, TOTP).
 pub enum AppError {
     Unauthorized,
     BadRequest(String),

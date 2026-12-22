@@ -13,6 +13,8 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
+        .route("/auth/totp/setup", post(totp_setup))
+        .route("/auth/totp/verify", post(totp_verify))
         .route("/me", get(me))
 }
 
@@ -20,30 +22,47 @@ pub fn routes() -> Router<AppState> {
 struct LoginRequest {
     email: String,
     password: String,
+    #[serde(default)]
+    totp_code: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
 struct LoginUser {
     id: uuid::Uuid,
+    email: String,
     password_hash: String,
     is_global_admin: bool,
+    totp_secret: Option<String>,
 }
 
-/// Authentifie par e-mail + mot de passe, émet un jeton de session.
+/// Authentifie par e-mail + mot de passe (et TOTP si activé), émet un jeton.
 async fn login(
     State(state): State<AppState>,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<Value>, AppError> {
-    let user: Option<LoginUser> =
-        sqlx::query_as("SELECT id, password_hash, is_global_admin FROM users WHERE email = $1")
-            .bind(&req.email)
-            .fetch_optional(&state.pool)
-            .await?;
+    let user: Option<LoginUser> = sqlx::query_as(
+        "SELECT id, email::text AS email, password_hash, is_global_admin, totp_secret \
+         FROM users WHERE email = $1",
+    )
+    .bind(&req.email)
+    .fetch_optional(&state.pool)
+    .await?;
 
-    let user = user.filter(|u| auth::verify_password(&req.password, &u.password_hash));
-    let Some(user) = user else {
+    let Some(user) = user.filter(|u| auth::verify_password(&req.password, &u.password_hash)) else {
         return Err(AppError::Unauthorized);
     };
+
+    // Second facteur : si le TOTP est activé, un code valide est exigé.
+    if let Some(secret) = &user.totp_secret {
+        match req.totp_code.as_deref() {
+            None => return Ok(Json(json!({ "totp_required": true }))),
+            Some(code) => {
+                if !auth::verify_totp(secret, &user.email, code) {
+                    return Err(AppError::Unauthorized);
+                }
+            }
+        }
+    }
 
     let token = auth::generate_token();
     sqlx::query(
@@ -84,4 +103,56 @@ async fn me(user: AuthUser) -> Json<Value> {
         "email": user.email,
         "is_global_admin": user.is_global_admin,
     }))
+}
+
+/// Démarre l'enrôlement TOTP : génère un secret en attente et renvoie l'URL otpauth.
+async fn totp_setup(State(state): State<AppState>, user: AuthUser) -> Result<Json<Value>, AppError> {
+    let secret = auth::new_totp_secret();
+    sqlx::query("UPDATE users SET totp_pending_secret = $1 WHERE id = $2")
+        .bind(&secret)
+        .bind(user.id)
+        .execute(&state.pool)
+        .await?;
+
+    let url = auth::totp_url(&secret, &user.email)?;
+    Ok(Json(json!({ "secret": secret, "otpauth_url": url })))
+}
+
+#[derive(Deserialize)]
+struct TotpVerifyRequest {
+    code: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct PendingSecret {
+    totp_pending_secret: Option<String>,
+}
+
+/// Confirme l'enrôlement : valide un premier code, puis active le second facteur.
+async fn totp_verify(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<TotpVerifyRequest>,
+) -> Result<Json<Value>, AppError> {
+    let row: Option<PendingSecret> =
+        sqlx::query_as("SELECT totp_pending_secret FROM users WHERE id = $1")
+            .bind(user.id)
+            .fetch_optional(&state.pool)
+            .await?;
+
+    let secret = row
+        .and_then(|r| r.totp_pending_secret)
+        .ok_or_else(|| AppError::BadRequest("aucun enrôlement TOTP en cours".to_string()))?;
+
+    if !auth::verify_totp(&secret, &user.email, &req.code) {
+        return Err(AppError::BadRequest("code TOTP invalide".to_string()));
+    }
+
+    sqlx::query("UPDATE users SET totp_secret = $1, totp_pending_secret = NULL WHERE id = $2")
+        .bind(&secret)
+        .bind(user.id)
+        .execute(&state.pool)
+        .await?;
+
+    Ok(Json(json!({ "status": "TOTP activé" })))
 }
