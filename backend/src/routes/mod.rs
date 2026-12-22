@@ -1,5 +1,7 @@
+mod admin;
 mod auth;
 mod health;
+mod libraries;
 
 use axum::Router;
 use sqlx::PgPool;
@@ -19,6 +21,8 @@ pub fn router(pool: PgPool) -> Router {
     let api = Router::new()
         .merge(health::routes())
         .merge(auth::routes())
+        .merge(admin::routes())
+        .merge(libraries::routes())
         .with_state(state);
 
     Router::new()

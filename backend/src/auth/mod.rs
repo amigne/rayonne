@@ -128,3 +128,36 @@ impl FromRequestParts<AppState> for AuthUser {
         })
     }
 }
+
+/// Vérifie que l'utilisateur est administrateur global.
+pub fn ensure_global_admin(user: &AuthUser) -> Result<(), AppError> {
+    if user.is_global_admin {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+/// Vérifie que l'utilisateur administre la bibliothèque donnée (ou est admin global).
+pub async fn ensure_library_admin(
+    pool: &sqlx::PgPool,
+    user: &AuthUser,
+    library_id: uuid::Uuid,
+) -> Result<(), AppError> {
+    if user.is_global_admin {
+        return Ok(());
+    }
+    let role: Option<String> = sqlx::query_scalar(
+        "SELECT role::text FROM library_members WHERE user_id = $1 AND library_id = $2",
+    )
+    .bind(user.id)
+    .bind(library_id)
+    .fetch_optional(pool)
+    .await?;
+
+    if role.as_deref() == Some("admin") {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
