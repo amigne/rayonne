@@ -3,6 +3,7 @@ mod calibre;
 mod config;
 mod db;
 mod error;
+mod import;
 mod ratelimit;
 mod routes;
 mod storage;
@@ -28,7 +29,12 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("création de l'administrateur initial")?;
 
-    let app = routes::router(pool);
+    let store = std::sync::Arc::new(storage::EncryptedStore::new(
+        Box::new(storage::LocalStore::new(&config.storage_dir).context("stockage objet")?),
+        config.master_key,
+    ));
+
+    let app = routes::router(pool, store);
 
     let addr: SocketAddr = config.bind_addr.parse().context("RAYONNE_BIND invalide")?;
     let listener = tokio::net::TcpListener::bind(addr).await?;

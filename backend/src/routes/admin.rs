@@ -16,6 +16,41 @@ pub fn routes() -> Router<AppState> {
             "/admin/libraries/:id/members",
             post(upsert_member).get(list_members),
         )
+        .route("/admin/libraries/:id/import", post(import_library))
+}
+
+#[derive(Deserialize)]
+struct ImportRequest {
+    /// Chemin, côté serveur, du dossier de la bibliothèque Calibre (contenant metadata.db).
+    path: String,
+    /// Si false (défaut), renvoie seulement le rapport ; si true, importe.
+    #[serde(default)]
+    commit: bool,
+}
+
+/// Importe une bibliothèque Calibre (rapport avant écriture, puis import).
+async fn import_library(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(library_id): Path<uuid::Uuid>,
+    Json(req): Json<ImportRequest>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+
+    let lib = crate::calibre::CalibreLibrary::open(&req.path)
+        .map_err(|e| AppError::BadRequest(format!("lecture Calibre : {e}")))?;
+
+    if !req.commit {
+        let report = crate::import::report(&state.pool, library_id, &lib).await?;
+        return Ok(Json(
+            json!({ "dry_run": true, "report": serde_json::to_value(report).unwrap() }),
+        ));
+    }
+
+    let outcome = crate::import::import(&state.pool, &state.store, library_id, &lib).await?;
+    Ok(Json(
+        json!({ "dry_run": false, "outcome": serde_json::to_value(outcome).unwrap() }),
+    ))
 }
 
 #[derive(Deserialize)]

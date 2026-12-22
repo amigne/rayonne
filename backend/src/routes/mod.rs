@@ -8,6 +8,7 @@ use sqlx::PgPool;
 use std::sync::Arc;
 
 use crate::ratelimit::RateLimiter;
+use crate::storage::EncryptedStore;
 use crate::web;
 
 /// État partagé par les handlers.
@@ -15,13 +16,15 @@ use crate::web;
 pub struct AppState {
     pub pool: PgPool,
     pub limiter: Arc<RateLimiter>,
+    pub store: Arc<EncryptedStore>,
 }
 
 /// Construit le routeur complet : API sous `/api`, interface web en secours.
-pub fn router(pool: PgPool) -> Router {
+pub fn router(pool: PgPool, store: Arc<EncryptedStore>) -> Router {
     let state = AppState {
         pool,
         limiter: Arc::new(RateLimiter::new()),
+        store,
     };
 
     let api = Router::new()

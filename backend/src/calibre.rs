@@ -82,7 +82,7 @@ pub struct CalibreLibrary {
     pub custom_columns: Vec<CalibreCustomColumn>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ImportReport {
     pub books: usize,
     pub new_books: usize,

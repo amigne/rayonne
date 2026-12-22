@@ -1,0 +1,254 @@
+//! Import d'une bibliothèque Calibre vers Rayonne (base de données + stockage chiffré).
+//!
+//! Les doublons (même uuid Calibre déjà présent dans la bibliothèque cible) sont
+//! ignorés. Chaque fichier est chiffré puis stocké sous un nom d'objet neutre.
+
+use std::collections::{HashMap, HashSet};
+
+use anyhow::{Context, Result};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
+use crate::storage::EncryptedStore;
+
+#[derive(Debug, Default, serde::Serialize)]
+pub struct ImportOutcome {
+    pub imported: usize,
+    pub skipped_duplicates: usize,
+    pub formats_stored: usize,
+    pub covers_stored: usize,
+}
+
+async fn existing_uuids(pool: &PgPool, library_id: Uuid) -> Result<HashSet<String>> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT calibre_uuid FROM books WHERE library_id = $1 AND calibre_uuid IS NOT NULL",
+    )
+    .bind(library_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(u,)| u).collect())
+}
+
+/// Rapport avant écriture : ne modifie rien.
+pub async fn report(pool: &PgPool, library_id: Uuid, lib: &CalibreLibrary) -> Result<ImportReport> {
+    let existing = existing_uuids(pool, library_id).await?;
+    Ok(lib.report(&existing))
+}
+
+/// Importe effectivement la bibliothèque dans la bibliothèque Rayonne cible.
+pub async fn import(
+    pool: &PgPool,
+    store: &EncryptedStore,
+    library_id: Uuid,
+    lib: &CalibreLibrary,
+) -> Result<ImportOutcome> {
+    let existing = existing_uuids(pool, library_id).await?;
+    let columns = upsert_custom_columns(pool, library_id, lib).await?;
+
+    let mut out = ImportOutcome::default();
+    for book in &lib.books {
+        if !book.uuid.is_empty() && existing.contains(&book.uuid) {
+            out.skipped_duplicates += 1;
+            continue;
+        }
+        import_book(pool, store, library_id, lib, book, &columns, &mut out).await?;
+        out.imported += 1;
+    }
+    Ok(out)
+}
+
+async fn upsert_named(pool: &PgPool, table: &str, library_id: Uuid, name: &str) -> Result<Uuid> {
+    // `table` provient d'une liste fixe interne, jamais d'une entrée utilisateur.
+    let sql = format!(
+        "INSERT INTO {table} (library_id, name) VALUES ($1, $2) \
+         ON CONFLICT (library_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id"
+    );
+    Ok(sqlx::query_scalar(&sql)
+        .bind(library_id)
+        .bind(name)
+        .fetch_one(pool)
+        .await?)
+}
+
+async fn upsert_language(pool: &PgPool, library_id: Uuid, code: &str) -> Result<Uuid> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO languages (library_id, code) VALUES ($1, $2) \
+         ON CONFLICT (library_id, code) DO UPDATE SET code = EXCLUDED.code RETURNING id",
+    )
+    .bind(library_id)
+    .bind(code)
+    .fetch_one(pool)
+    .await?)
+}
+
+async fn upsert_custom_columns(
+    pool: &PgPool,
+    library_id: Uuid,
+    lib: &CalibreLibrary,
+) -> Result<HashMap<String, Uuid>> {
+    let mut map = HashMap::new();
+    for col in &lib.custom_columns {
+        let id: Uuid = sqlx::query_scalar(
+            "INSERT INTO custom_columns (library_id, label, name, datatype, is_multiple, display) \
+             VALUES ($1, $2, $3, $4, $5, $6::jsonb) \
+             ON CONFLICT (library_id, label) DO UPDATE SET name = EXCLUDED.name, \
+             datatype = EXCLUDED.datatype, is_multiple = EXCLUDED.is_multiple, \
+             display = EXCLUDED.display RETURNING id",
+        )
+        .bind(library_id)
+        .bind(&col.label)
+        .bind(&col.name)
+        .bind(&col.datatype)
+        .bind(col.is_multiple)
+        .bind(&col.display)
+        .fetch_one(pool)
+        .await?;
+        map.insert(col.label.clone(), id);
+    }
+    Ok(map)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn import_book(
+    pool: &PgPool,
+    store: &EncryptedStore,
+    library_id: Uuid,
+    lib: &CalibreLibrary,
+    book: &CalibreBook,
+    columns: &HashMap<String, Uuid>,
+    out: &mut ImportOutcome,
+) -> Result<()> {
+    let series_id = match &book.series {
+        Some(s) => Some(upsert_named(pool, "series", library_id, s).await?),
+        None => None,
+    };
+    let publisher_id = match &book.publisher {
+        Some(p) => Some(upsert_named(pool, "publishers", library_id, p).await?),
+        None => None,
+    };
+    let calibre_uuid = (!book.uuid.is_empty()).then_some(book.uuid.as_str());
+
+    let book_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO books (library_id, calibre_id, calibre_uuid, title, title_sort, author_sort, \
+         series_id, series_index, publisher_id, pubdate, added_at, last_modified, isbn, comments, \
+         has_cover) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, \
+         COALESCE($11::timestamptz, now()), COALESCE($12::timestamptz, now()), $13, $14, false) \
+         RETURNING id",
+    )
+    .bind(library_id)
+    .bind(book.id)
+    .bind(calibre_uuid)
+    .bind(&book.title)
+    .bind(book.sort.as_deref())
+    .bind(book.author_sort.as_deref())
+    .bind(series_id)
+    .bind(book.series_index)
+    .bind(publisher_id)
+    .bind(book.pubdate.as_deref())
+    .bind(book.timestamp.as_deref())
+    .bind(book.last_modified.as_deref())
+    .bind(book.isbn.as_deref())
+    .bind(book.comments.as_deref())
+    .fetch_one(pool)
+    .await?;
+
+    for (pos, name) in book.authors.iter().enumerate() {
+        let author_id = upsert_named(pool, "authors", library_id, name).await?;
+        sqlx::query(
+            "INSERT INTO book_authors (book_id, author_id, position) VALUES ($1, $2, $3) \
+             ON CONFLICT (book_id, author_id) DO NOTHING",
+        )
+        .bind(book_id)
+        .bind(author_id)
+        .bind(pos as i32)
+        .execute(pool)
+        .await?;
+    }
+
+    for name in &book.tags {
+        let tag_id = upsert_named(pool, "tags", library_id, name).await?;
+        sqlx::query(
+            "INSERT INTO book_tags (book_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        )
+        .bind(book_id)
+        .bind(tag_id)
+        .execute(pool)
+        .await?;
+    }
+
+    for (pos, code) in book.languages.iter().enumerate() {
+        let lang_id = upsert_language(pool, library_id, code).await?;
+        sqlx::query(
+            "INSERT INTO book_languages (book_id, language_id, position) VALUES ($1, $2, $3) \
+             ON CONFLICT (book_id, language_id) DO NOTHING",
+        )
+        .bind(book_id)
+        .bind(lang_id)
+        .bind(pos as i32)
+        .execute(pool)
+        .await?;
+    }
+
+    for (typ, val) in &book.identifiers {
+        sqlx::query(
+            "INSERT INTO book_identifiers (book_id, type, val) VALUES ($1, $2, $3) \
+             ON CONFLICT (book_id, type) DO UPDATE SET val = EXCLUDED.val",
+        )
+        .bind(book_id)
+        .bind(typ)
+        .bind(val)
+        .execute(pool)
+        .await?;
+    }
+
+    for cv in &book.custom {
+        if let Some(column_id) = columns.get(&cv.label) {
+            sqlx::query(
+                "INSERT INTO custom_column_values (column_id, book_id, value) VALUES ($1, $2, $3)",
+            )
+            .bind(column_id)
+            .bind(book_id)
+            .bind(&cv.value)
+            .execute(pool)
+            .await?;
+        }
+    }
+
+    for fmt in &book.formats {
+        let path = book.format_path(&lib.root, fmt);
+        let bytes = std::fs::read(&path)
+            .with_context(|| format!("lecture du fichier {}", path.display()))?;
+        let sha = hex::encode(Sha256::digest(&bytes));
+        let object_key = store.store(&bytes)?;
+        sqlx::query(
+            "INSERT INTO book_formats (book_id, format, original_name, file_size, object_key, \
+             sha256) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (book_id, format) DO NOTHING",
+        )
+        .bind(book_id)
+        .bind(&fmt.format)
+        .bind(&fmt.name)
+        .bind(fmt.size)
+        .bind(&object_key)
+        .bind(&sha)
+        .execute(pool)
+        .await?;
+        out.formats_stored += 1;
+    }
+
+    if let Some(cover) = book.cover_path(&lib.root) {
+        if let Ok(bytes) = std::fs::read(&cover) {
+            let object_key = store.store(&bytes)?;
+            sqlx::query("UPDATE books SET cover_object_key = $1, has_cover = true WHERE id = $2")
+                .bind(&object_key)
+                .bind(book_id)
+                .execute(pool)
+                .await?;
+            out.covers_stored += 1;
+        }
+    }
+
+    Ok(())
+}

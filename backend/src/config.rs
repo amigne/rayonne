@@ -1,16 +1,38 @@
+use std::path::PathBuf;
+
 /// Configuration de l'application, lue depuis l'environnement.
 #[derive(Clone, Debug)]
 pub struct Config {
     pub database_url: String,
     pub bind_addr: String,
+    pub storage_dir: PathBuf,
+    pub master_key: [u8; 32],
 }
 
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
+        let master_key = match std::env::var("RAYONNE_MASTER_KEY") {
+            Ok(hex) => crate::storage::parse_master_key(&hex)?,
+            Err(_) => {
+                tracing::warn!(
+                    "RAYONNE_MASTER_KEY absente : clé maîtresse éphémère générée \
+                     (les fichiers chiffrés ne survivront pas à un redémarrage) ; \
+                     définissez RAYONNE_MASTER_KEY en production."
+                );
+                let mut k = [0u8; 32];
+                rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut k);
+                k
+            }
+        };
+
         Ok(Self {
             database_url: std::env::var("DATABASE_URL")
                 .map_err(|_| anyhow::anyhow!("variable DATABASE_URL manquante"))?,
             bind_addr: std::env::var("RAYONNE_BIND").unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
+            storage_dir: std::env::var("RAYONNE_STORAGE_DIR")
+                .unwrap_or_else(|_| "./data/objects".to_string())
+                .into(),
+            master_key,
         })
     }
 }
