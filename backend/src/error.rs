@@ -1,0 +1,41 @@
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde_json::json;
+
+/// Erreur applicative convertie en réponse HTTP JSON.
+#[derive(Debug)]
+#[allow(dead_code)] // `BadRequest` sera utilisé par les prochaines routes (validation, TOTP).
+pub enum AppError {
+    Unauthorized,
+    BadRequest(String),
+    Database(sqlx::Error),
+    Internal(String),
+}
+
+impl From<sqlx::Error> for AppError {
+    fn from(e: sqlx::Error) -> Self {
+        AppError::Database(e)
+    }
+}
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        let (status, message) = match self {
+            AppError::Unauthorized => (StatusCode::UNAUTHORIZED, "non autorisé".to_string()),
+            AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
+            AppError::Database(e) => {
+                tracing::error!(error = %e, "erreur base de données");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "erreur base de données".to_string(),
+                )
+            }
+            AppError::Internal(m) => {
+                tracing::error!(error = %m, "erreur interne");
+                (StatusCode::INTERNAL_SERVER_ERROR, "erreur interne".to_string())
+            }
+        };
+        (status, Json(json!({ "error": message }))).into_response()
+    }
+}

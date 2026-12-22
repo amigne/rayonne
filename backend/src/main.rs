@@ -1,0 +1,44 @@
+mod auth;
+mod config;
+mod db;
+mod error;
+mod routes;
+mod web;
+
+use anyhow::Context;
+use std::net::SocketAddr;
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    dotenvy::dotenv().ok();
+    init_tracing();
+
+    let config = config::Config::from_env().context("configuration invalide")?;
+    let pool = db::connect(&config)
+        .await
+        .context("connexion à la base de données")?;
+    db::run_migrations(&pool)
+        .await
+        .context("exécution des migrations")?;
+    auth::bootstrap::ensure_admin(&pool)
+        .await
+        .context("création de l'administrateur initial")?;
+
+    let app = routes::router(pool);
+
+    let addr: SocketAddr = config.bind_addr.parse().context("RAYONNE_BIND invalide")?;
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    tracing::info!("Rayonne écoute sur http://{addr}");
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+fn init_tracing() {
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info,rayonne=debug"));
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer())
+        .init();
+}
