@@ -1,0 +1,443 @@
+//! Lecture d'une bibliothèque Calibre (`metadata.db`) et rapport d'import.
+//!
+//! On lit la base SQLite de Calibre en lecture seule, on reconstruit une
+//! représentation en mémoire (livres, auteurs, séries, formats, identifiants,
+//! colonnes personnalisées), puis on produit un **rapport avant écriture**
+//! (volumes + doublons) sans rien modifier.
+#![allow(dead_code)] // câblé par l'importeur (étape suivante du Lot 1)
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
+
+#[derive(Debug, Clone)]
+pub struct CalibreFormat {
+    pub format: String, // en majuscules : EPUB, PDF, CBZ…
+    pub name: String,   // nom de fichier sans extension (data.name)
+    pub size: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct CalibreCustomColumn {
+    pub id: i64,
+    pub label: String,
+    pub name: String,
+    pub datatype: String,
+    pub is_multiple: bool,
+    pub display: String, // JSON brut
+    pub normalized: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct CalibreCustomValue {
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct CalibreBook {
+    pub id: i64,
+    pub uuid: String,
+    pub title: String,
+    pub sort: Option<String>,
+    pub author_sort: Option<String>,
+    pub authors: Vec<String>,
+    pub series: Option<String>,
+    pub series_index: f64,
+    pub publisher: Option<String>,
+    pub pubdate: Option<String>,
+    pub timestamp: Option<String>,
+    pub last_modified: Option<String>,
+    pub isbn: Option<String>,
+    pub tags: Vec<String>,
+    pub languages: Vec<String>,
+    pub identifiers: Vec<(String, String)>,
+    pub comments: Option<String>,
+    pub path: String,
+    pub has_cover: bool,
+    pub formats: Vec<CalibreFormat>,
+    pub custom: Vec<CalibreCustomValue>,
+}
+
+impl CalibreBook {
+    /// Chemin absolu d'un format sur le disque de la bibliothèque.
+    pub fn format_path(&self, library_root: &Path, fmt: &CalibreFormat) -> PathBuf {
+        library_root
+            .join(&self.path)
+            .join(format!("{}.{}", fmt.name, fmt.format.to_lowercase()))
+    }
+
+    /// Chemin absolu de la couverture, si présente.
+    pub fn cover_path(&self, library_root: &Path) -> Option<PathBuf> {
+        self.has_cover
+            .then(|| library_root.join(&self.path).join("cover.jpg"))
+    }
+}
+
+pub struct CalibreLibrary {
+    pub root: PathBuf,
+    pub books: Vec<CalibreBook>,
+    pub custom_columns: Vec<CalibreCustomColumn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportReport {
+    pub books: usize,
+    pub new_books: usize,
+    pub duplicate_books: usize,
+    pub distinct_authors: usize,
+    pub distinct_series: usize,
+    pub formats: usize,
+    pub custom_columns: usize,
+    pub duplicates: Vec<String>, // « titre (uuid) » déjà présents dans la bibliothèque cible
+}
+
+fn collect_strings(conn: &Connection, sql: &str, book_id: i64) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map([book_id], |r| r.get::<_, String>(0))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+impl CalibreLibrary {
+    /// Ouvre et lit une bibliothèque Calibre à partir du dossier contenant `metadata.db`.
+    pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
+        let root = root.into();
+        let db = root.join("metadata.db");
+        let conn = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .with_context(|| format!("ouverture de {}", db.display()))?;
+
+        let custom_columns = Self::read_custom_columns(&conn)?;
+        let books = Self::read_books(&conn, &custom_columns)?;
+
+        Ok(Self {
+            root,
+            books,
+            custom_columns,
+        })
+    }
+
+    fn read_custom_columns(conn: &Connection) -> Result<Vec<CalibreCustomColumn>> {
+        let mut stmt = conn.prepare(
+            "SELECT id, label, name, datatype, is_multiple, display, normalized \
+             FROM custom_columns ORDER BY id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(CalibreCustomColumn {
+                id: r.get(0)?,
+                label: r.get(1)?,
+                name: r.get(2)?,
+                datatype: r.get(3)?,
+                is_multiple: r.get::<_, i64>(4)? != 0,
+                display: r.get(5)?,
+                normalized: r.get::<_, i64>(6)? != 0,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn read_books(conn: &Connection, columns: &[CalibreCustomColumn]) -> Result<Vec<CalibreBook>> {
+        let mut stmt = conn.prepare(
+            "SELECT id, uuid, title, sort, author_sort, series_index, isbn, path, has_cover, \
+             pubdate, timestamp, last_modified FROM books ORDER BY id",
+        )?;
+        let cores = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,             // id
+                    r.get::<_, Option<String>>(1)?,  // uuid
+                    r.get::<_, String>(2)?,          // title
+                    r.get::<_, Option<String>>(3)?,  // sort
+                    r.get::<_, Option<String>>(4)?,  // author_sort
+                    r.get::<_, Option<f64>>(5)?,     // series_index
+                    r.get::<_, Option<String>>(6)?,  // isbn
+                    r.get::<_, String>(7)?,          // path
+                    r.get::<_, i64>(8)?,             // has_cover
+                    r.get::<_, Option<String>>(9)?,  // pubdate
+                    r.get::<_, Option<String>>(10)?, // timestamp
+                    r.get::<_, Option<String>>(11)?, // last_modified
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        let mut books = Vec::with_capacity(cores.len());
+        for c in cores {
+            let (
+                id,
+                uuid,
+                title,
+                sort,
+                author_sort,
+                series_index,
+                isbn,
+                path,
+                has_cover,
+                pubdate,
+                timestamp,
+                last_modified,
+            ) = c;
+
+            let authors = collect_strings(
+                conn,
+                "SELECT a.name FROM books_authors_link l JOIN authors a ON a.id = l.author \
+                 WHERE l.book = ?1 ORDER BY l.id",
+                id,
+            )?;
+            let tags = collect_strings(
+                conn,
+                "SELECT t.name FROM books_tags_link l JOIN tags t ON t.id = l.tag \
+                 WHERE l.book = ?1 ORDER BY t.name",
+                id,
+            )?;
+            let languages = collect_strings(
+                conn,
+                "SELECT lg.lang_code FROM books_languages_link l \
+                 JOIN languages lg ON lg.id = l.lang_code WHERE l.book = ?1 ORDER BY l.item_order",
+                id,
+            )?;
+            let series = conn
+                .query_row(
+                    "SELECT s.name FROM books_series_link l JOIN series s ON s.id = l.series \
+                     WHERE l.book = ?1",
+                    [id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?;
+            let publisher = conn
+                .query_row(
+                    "SELECT p.name FROM books_publishers_link l \
+                     JOIN publishers p ON p.id = l.publisher WHERE l.book = ?1",
+                    [id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?;
+            let comments = conn
+                .query_row("SELECT text FROM comments WHERE book = ?1", [id], |r| {
+                    r.get::<_, String>(0)
+                })
+                .optional()?;
+
+            let mut ident_stmt =
+                conn.prepare("SELECT type, val FROM identifiers WHERE book = ?1 ORDER BY type")?;
+            let identifiers = ident_stmt
+                .query_map([id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+
+            let mut data_stmt = conn.prepare(
+                "SELECT format, name, uncompressed_size FROM data WHERE book = ?1 ORDER BY format",
+            )?;
+            let formats = data_stmt
+                .query_map([id], |r| {
+                    Ok(CalibreFormat {
+                        format: r.get::<_, String>(0)?.to_uppercase(),
+                        name: r.get::<_, String>(1)?,
+                        size: r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+
+            let mut custom = Vec::new();
+            for col in columns {
+                for value in Self::read_custom_values(conn, col, id)? {
+                    custom.push(CalibreCustomValue {
+                        label: col.label.clone(),
+                        value,
+                    });
+                }
+            }
+
+            books.push(CalibreBook {
+                id,
+                uuid: uuid.unwrap_or_default(),
+                title,
+                sort,
+                author_sort,
+                authors,
+                series,
+                series_index: series_index.unwrap_or(1.0),
+                publisher,
+                pubdate,
+                timestamp,
+                last_modified,
+                isbn,
+                tags,
+                languages,
+                identifiers,
+                comments,
+                path,
+                has_cover: has_cover != 0,
+                formats,
+                custom,
+            });
+        }
+        Ok(books)
+    }
+
+    fn read_custom_values(
+        conn: &Connection,
+        col: &CalibreCustomColumn,
+        book_id: i64,
+    ) -> Result<Vec<String>> {
+        let table = format!("custom_column_{}", col.id);
+        let sql = if col.normalized {
+            let link = format!("books_custom_column_{}_link", col.id);
+            format!(
+                "SELECT CAST(c.value AS TEXT) FROM {link} l JOIN {table} c ON c.id = l.value \
+                 WHERE l.book = ?1"
+            )
+        } else {
+            format!("SELECT CAST(value AS TEXT) FROM {table} WHERE book = ?1")
+        };
+        collect_strings(conn, &sql, book_id)
+    }
+
+    /// Produit le rapport avant écriture : volumes et doublons par rapport aux
+    /// `existing_uuids` déjà présents dans la bibliothèque cible.
+    pub fn report(&self, existing_uuids: &HashSet<String>) -> ImportReport {
+        let mut authors = HashSet::new();
+        let mut series = HashSet::new();
+        let mut formats = 0usize;
+        let mut duplicates = Vec::new();
+
+        for b in &self.books {
+            for a in &b.authors {
+                authors.insert(a.clone());
+            }
+            if let Some(s) = &b.series {
+                series.insert(s.clone());
+            }
+            formats += b.formats.len();
+            if !b.uuid.is_empty() && existing_uuids.contains(&b.uuid) {
+                duplicates.push(format!("{} ({})", b.title, b.uuid));
+            }
+        }
+
+        ImportReport {
+            books: self.books.len(),
+            new_books: self.books.len() - duplicates.len(),
+            duplicate_books: duplicates.len(),
+            distinct_authors: authors.len(),
+            distinct_series: series.len(),
+            formats,
+            custom_columns: self.custom_columns.len(),
+            duplicates,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Construit une petite bibliothèque Calibre factice (metadata.db + schéma minimal).
+    fn build_fixture() -> PathBuf {
+        let root = std::env::temp_dir().join(format!("rayonne-calibre-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let conn = Connection::open(root.join("metadata.db")).unwrap();
+        conn.execute_batch(
+            r#"
+            CREATE TABLE books (
+                id INTEGER PRIMARY KEY, title TEXT, sort TEXT, author_sort TEXT,
+                series_index REAL, isbn TEXT, path TEXT, uuid TEXT, has_cover INTEGER,
+                pubdate TEXT, timestamp TEXT, last_modified TEXT);
+            CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT, sort TEXT);
+            CREATE TABLE books_authors_link (id INTEGER PRIMARY KEY, book INTEGER, author INTEGER);
+            CREATE TABLE series (id INTEGER PRIMARY KEY, name TEXT);
+            CREATE TABLE books_series_link (id INTEGER PRIMARY KEY, book INTEGER, series INTEGER);
+            CREATE TABLE publishers (id INTEGER PRIMARY KEY, name TEXT);
+            CREATE TABLE books_publishers_link (id INTEGER PRIMARY KEY, book INTEGER, publisher INTEGER);
+            CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT);
+            CREATE TABLE books_tags_link (id INTEGER PRIMARY KEY, book INTEGER, tag INTEGER);
+            CREATE TABLE languages (id INTEGER PRIMARY KEY, lang_code TEXT);
+            CREATE TABLE books_languages_link (id INTEGER PRIMARY KEY, book INTEGER, lang_code INTEGER, item_order INTEGER);
+            CREATE TABLE identifiers (id INTEGER PRIMARY KEY, book INTEGER, type TEXT, val TEXT);
+            CREATE TABLE comments (id INTEGER PRIMARY KEY, book INTEGER, text TEXT);
+            CREATE TABLE data (id INTEGER PRIMARY KEY, book INTEGER, format TEXT, uncompressed_size INTEGER, name TEXT);
+            CREATE TABLE custom_columns (id INTEGER PRIMARY KEY, label TEXT, name TEXT, datatype TEXT,
+                is_multiple BOOL, display TEXT, normalized BOOL);
+            CREATE TABLE custom_column_1 (id INTEGER PRIMARY KEY, value TEXT);
+            CREATE TABLE books_custom_column_1_link (id INTEGER PRIMARY KEY, book INTEGER, value INTEGER);
+
+            INSERT INTO books VALUES
+                (1,'Le Comte de Monte-Cristo','Comte de Monte-Cristo, Le','Dumas, Alexandre',1.0,'9780000000001','Alexandre Dumas/Le Comte (1)','uuid-1',1,'1844-01-01','2026-01-01','2026-01-02'),
+                (2,'Les Trois Mousquetaires','Trois Mousquetaires, Les','Dumas, Alexandre',1.0,NULL,'Alexandre Dumas/Les Trois (2)','uuid-2',0,'1844-01-01','2026-01-01','2026-01-02');
+            INSERT INTO authors VALUES (1,'Alexandre Dumas','Dumas, Alexandre');
+            INSERT INTO books_authors_link VALUES (1,1,1),(2,2,1);
+            INSERT INTO series VALUES (1,'Les d''Artagnan');
+            INSERT INTO books_series_link VALUES (1,2,1);
+            INSERT INTO publishers VALUES (1,'Éditeur Test');
+            INSERT INTO books_publishers_link VALUES (1,1,1);
+            INSERT INTO tags VALUES (1,'Aventure'),(2,'Classique');
+            INSERT INTO books_tags_link VALUES (1,1,1),(2,1,2),(3,2,1);
+            INSERT INTO languages VALUES (1,'fra');
+            INSERT INTO books_languages_link VALUES (1,1,1,0),(2,2,1,0);
+            INSERT INTO identifiers VALUES (1,1,'isbn','9780000000001'),(2,1,'amazon','B000000001');
+            INSERT INTO comments VALUES (1,1,'Un chef-d''œuvre.');
+            INSERT INTO data VALUES (1,1,'EPUB',12345,'Le Comte de Monte-Cristo - Alexandre Dumas'),
+                (2,1,'PDF',54321,'Le Comte de Monte-Cristo - Alexandre Dumas'),
+                (3,2,'EPUB',22222,'Les Trois Mousquetaires - Alexandre Dumas');
+            INSERT INTO custom_columns VALUES (1,'genre','Genre','enumeration',0,'{}',1);
+            INSERT INTO custom_column_1 VALUES (1,'Roman historique');
+            INSERT INTO books_custom_column_1_link VALUES (1,1,1);
+            "#,
+        )
+        .unwrap();
+        root
+    }
+
+    #[test]
+    fn reads_books_and_metadata() {
+        let root = build_fixture();
+        let lib = CalibreLibrary::open(&root).unwrap();
+        assert_eq!(lib.books.len(), 2);
+        assert_eq!(lib.custom_columns.len(), 1);
+
+        let monte = lib.books.iter().find(|b| b.id == 1).unwrap();
+        assert_eq!(monte.title, "Le Comte de Monte-Cristo");
+        assert_eq!(monte.authors, vec!["Alexandre Dumas"]);
+        assert_eq!(monte.publisher.as_deref(), Some("Éditeur Test"));
+        assert_eq!(monte.languages, vec!["fra"]);
+        assert_eq!(monte.tags, vec!["Aventure", "Classique"]);
+        assert_eq!(monte.identifiers.len(), 2);
+        assert_eq!(monte.comments.as_deref(), Some("Un chef-d'œuvre."));
+        assert!(monte.has_cover);
+        assert_eq!(monte.formats.len(), 2);
+        assert_eq!(monte.custom.len(), 1);
+        assert_eq!(monte.custom[0].label, "genre");
+        assert_eq!(monte.custom[0].value, "Roman historique");
+
+        let trois = lib.books.iter().find(|b| b.id == 2).unwrap();
+        assert_eq!(trois.series.as_deref(), Some("Les d'Artagnan"));
+        assert!(!trois.has_cover);
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn report_counts_and_duplicates() {
+        let root = build_fixture();
+        let lib = CalibreLibrary::open(&root).unwrap();
+
+        let none = HashSet::new();
+        let r = lib.report(&none);
+        assert_eq!(r.books, 2);
+        assert_eq!(r.new_books, 2);
+        assert_eq!(r.duplicate_books, 0);
+        assert_eq!(r.distinct_authors, 1);
+        assert_eq!(r.distinct_series, 1);
+        assert_eq!(r.formats, 3);
+        assert_eq!(r.custom_columns, 1);
+
+        let existing: HashSet<String> = ["uuid-1".to_string()].into_iter().collect();
+        let r2 = lib.report(&existing);
+        assert_eq!(r2.duplicate_books, 1);
+        assert_eq!(r2.new_books, 1);
+        assert_eq!(r2.duplicates.len(), 1);
+        assert!(r2.duplicates[0].contains("uuid-1"));
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+}

@@ -1,4 +1,5 @@
 mod auth;
+mod calibre;
 mod config;
 mod db;
 mod error;
