@@ -10,8 +10,7 @@ impl Config {
         Ok(Self {
             database_url: std::env::var("DATABASE_URL")
                 .map_err(|_| anyhow::anyhow!("variable DATABASE_URL manquante"))?,
-            bind_addr: std::env::var("RAYONNE_BIND")
-                .unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
+            bind_addr: std::env::var("RAYONNE_BIND").unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
         })
     }
 }

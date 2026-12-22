@@ -56,12 +56,16 @@ struct UserListRow {
 }
 
 /// Liste tous les comptes (administrateur global requis).
-async fn list_users(State(state): State<AppState>, user: AuthUser) -> Result<Json<Value>, AppError> {
+async fn list_users(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Value>, AppError> {
     auth::ensure_global_admin(&user)?;
-    let rows: Vec<UserListRow> =
-        sqlx::query_as("SELECT id, email::text AS email, is_global_admin FROM users ORDER BY created_at")
-            .fetch_all(&state.pool)
-            .await?;
+    let rows: Vec<UserListRow> = sqlx::query_as(
+        "SELECT id, email::text AS email, is_global_admin FROM users ORDER BY created_at",
+    )
+    .fetch_all(&state.pool)
+    .await?;
     let users: Vec<Value> = rows
         .into_iter()
         .map(|r| json!({ "id": r.id, "email": r.email, "is_global_admin": r.is_global_admin }))
@@ -81,10 +85,11 @@ async fn create_library(
     Json(req): Json<CreateLibrary>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_global_admin(&user)?;
-    let id: uuid::Uuid = sqlx::query_scalar("INSERT INTO libraries (name) VALUES ($1) RETURNING id")
-        .bind(&req.name)
-        .fetch_one(&state.pool)
-        .await?;
+    let id: uuid::Uuid =
+        sqlx::query_scalar("INSERT INTO libraries (name) VALUES ($1) RETURNING id")
+            .bind(&req.name)
+            .fetch_one(&state.pool)
+            .await?;
     Ok(Json(json!({ "id": id, "name": req.name })))
 }
 

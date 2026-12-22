@@ -89,7 +89,10 @@ async fn login(
 }
 
 /// Révoque la session courante.
-async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, AppError> {
+async fn logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, AppError> {
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -114,7 +117,10 @@ async fn me(user: AuthUser) -> Json<Value> {
 }
 
 /// Démarre l'enrôlement TOTP : génère un secret en attente et renvoie l'URL otpauth.
-async fn totp_setup(State(state): State<AppState>, user: AuthUser) -> Result<Json<Value>, AppError> {
+async fn totp_setup(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Value>, AppError> {
     let secret = auth::new_totp_secret();
     sqlx::query("UPDATE users SET totp_pending_secret = $1 WHERE id = $2")
         .bind(&secret)

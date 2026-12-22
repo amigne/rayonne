@@ -39,7 +39,10 @@ impl IntoResponse for AppError {
             }
             AppError::Internal(m) => {
                 tracing::error!(error = %m, "erreur interne");
-                (StatusCode::INTERNAL_SERVER_ERROR, "erreur interne".to_string())
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "erreur interne".to_string(),
+                )
             }
         };
         (status, Json(json!({ "error": message }))).into_response()
