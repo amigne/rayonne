@@ -50,6 +50,12 @@ const messages: Record<Locale, Dict> = {
     community: 'Avis des lecteurs',
     no_reviews: 'Aucun avis pour l’instant.',
     average: 'Moyenne',
+    annotations: 'Annotations',
+    no_annotations: 'Aucune annotation.',
+    bookmark_page: 'Marquer cette planche',
+    select_to_highlight: 'Sélectionnez du texte pour le surligner.',
+    note_ph: 'Note…',
+    delete: 'Supprimer',
   },
   en: {
     tagline: 'Your multi-user, encrypted ebook library.',
@@ -96,6 +102,12 @@ const messages: Record<Locale, Dict> = {
     community: 'Readers’ reviews',
     no_reviews: 'No reviews yet.',
     average: 'Average',
+    annotations: 'Annotations',
+    no_annotations: 'No annotations.',
+    bookmark_page: 'Bookmark this page',
+    select_to_highlight: 'Select text to highlight it.',
+    note_ph: 'Note…',
+    delete: 'Delete',
   },
 };
 
