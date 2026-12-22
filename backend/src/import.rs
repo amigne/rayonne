@@ -91,11 +91,11 @@ async fn upsert_custom_columns(
     let mut map = HashMap::new();
     for col in &lib.custom_columns {
         let id: Uuid = sqlx::query_scalar(
-            "INSERT INTO custom_columns (library_id, label, name, datatype, is_multiple, display) \
-             VALUES ($1, $2, $3, $4, $5, $6::jsonb) \
+            "INSERT INTO custom_columns (library_id, label, name, datatype, is_multiple, display, \
+             normalized) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7) \
              ON CONFLICT (library_id, label) DO UPDATE SET name = EXCLUDED.name, \
              datatype = EXCLUDED.datatype, is_multiple = EXCLUDED.is_multiple, \
-             display = EXCLUDED.display RETURNING id",
+             display = EXCLUDED.display, normalized = EXCLUDED.normalized RETURNING id",
         )
         .bind(library_id)
         .bind(&col.label)
@@ -103,6 +103,7 @@ async fn upsert_custom_columns(
         .bind(&col.datatype)
         .bind(col.is_multiple)
         .bind(&col.display)
+        .bind(col.normalized)
         .fetch_one(pool)
         .await?;
         map.insert(col.label.clone(), id);

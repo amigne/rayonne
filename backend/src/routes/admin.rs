@@ -17,6 +17,7 @@ pub fn routes() -> Router<AppState> {
             post(upsert_member).get(list_members),
         )
         .route("/admin/libraries/:id/import", post(import_library))
+        .route("/admin/libraries/:id/export", post(export_library))
 }
 
 #[derive(Deserialize)]
@@ -50,6 +51,32 @@ async fn import_library(
     let outcome = crate::import::import(&state.pool, &state.store, library_id, &lib).await?;
     Ok(Json(
         json!({ "dry_run": false, "outcome": serde_json::to_value(outcome).unwrap() }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct ExportRequest {
+    /// Dossier de destination, côté serveur, où écrire l'arborescence Calibre.
+    path: String,
+}
+
+/// Exporte une bibliothèque Rayonne vers une arborescence Calibre.
+async fn export_library(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(library_id): Path<uuid::Uuid>,
+    Json(req): Json<ExportRequest>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    let outcome = crate::export::export(
+        &state.pool,
+        &state.store,
+        library_id,
+        std::path::Path::new(&req.path),
+    )
+    .await?;
+    Ok(Json(
+        json!({ "outcome": serde_json::to_value(outcome).unwrap() }),
     ))
 }
 

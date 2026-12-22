@@ -3,6 +3,7 @@ mod calibre;
 mod config;
 mod db;
 mod error;
+mod export;
 mod import;
 mod ratelimit;
 mod routes;
