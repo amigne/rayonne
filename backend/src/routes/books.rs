@@ -19,6 +19,72 @@ pub fn routes() -> Router<AppState> {
         .route("/books/:id", get(book_detail))
         .route("/books/:id/cover", get(book_cover))
         .route("/books/:id/formats/:format", get(download_format))
+        .route("/books/:id/position", get(get_position).put(put_position))
+}
+
+async fn book_library(pool: &sqlx::PgPool, book_id: Uuid) -> Result<Uuid, AppError> {
+    sqlx::query_scalar("SELECT library_id FROM books WHERE id = $1")
+        .bind(book_id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| AppError::BadRequest("livre introuvable".to_string()))
+}
+
+#[derive(Deserialize)]
+struct PositionQuery {
+    format: String,
+}
+
+/// Dernière position de lecture de l'utilisateur pour ce livre et ce format.
+async fn get_position(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(book_id): Path<Uuid>,
+    Query(q): Query<PositionQuery>,
+) -> Result<Json<Value>, AppError> {
+    let library_id = book_library(&state.pool, book_id).await?;
+    auth::library_access(&state.pool, &user, library_id).await?;
+    let pos: Option<String> = sqlx::query_scalar(
+        "SELECT position::text FROM reading_positions \
+         WHERE user_id = $1 AND book_id = $2 AND format = $3",
+    )
+    .bind(user.id)
+    .bind(book_id)
+    .bind(q.format.to_uppercase())
+    .fetch_optional(&state.pool)
+    .await?;
+    let position = pos.and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    Ok(Json(json!({ "position": position })))
+}
+
+#[derive(Deserialize)]
+struct PositionBody {
+    format: String,
+    position: Value,
+}
+
+/// Enregistre (ou met à jour) la position de lecture.
+async fn put_position(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(book_id): Path<Uuid>,
+    Json(body): Json<PositionBody>,
+) -> Result<Json<Value>, AppError> {
+    let library_id = book_library(&state.pool, book_id).await?;
+    auth::library_access(&state.pool, &user, library_id).await?;
+    sqlx::query(
+        "INSERT INTO reading_positions (user_id, book_id, format, position) \
+         VALUES ($1, $2, $3, $4::jsonb) \
+         ON CONFLICT (user_id, book_id, format) \
+         DO UPDATE SET position = EXCLUDED.position, updated_at = now()",
+    )
+    .bind(user.id)
+    .bind(book_id)
+    .bind(body.format.to_uppercase())
+    .bind(body.position.to_string())
+    .execute(&state.pool)
+    .await?;
+    Ok(Json(json!({ "status": "enregistré" })))
 }
 
 #[derive(Deserialize)]
