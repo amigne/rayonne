@@ -40,6 +40,11 @@ async fn login(
     State(state): State<AppState>,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<Value>, AppError> {
+    let key = req.email.to_lowercase();
+    if !state.limiter.check(&key) {
+        return Err(AppError::TooManyRequests);
+    }
+
     let user: Option<LoginUser> = sqlx::query_as(
         "SELECT id, email::text AS email, password_hash, is_global_admin, totp_secret \
          FROM users WHERE email = $1",
@@ -49,6 +54,7 @@ async fn login(
     .await?;
 
     let Some(user) = user.filter(|u| auth::verify_password(&req.password, &u.password_hash)) else {
+        state.limiter.record_failure(&key);
         return Err(AppError::Unauthorized);
     };
 
@@ -58,12 +64,14 @@ async fn login(
             None => return Ok(Json(json!({ "totp_required": true }))),
             Some(code) => {
                 if !auth::verify_totp(secret, &user.email, code) {
+                    state.limiter.record_failure(&key);
                     return Err(AppError::Unauthorized);
                 }
             }
         }
     }
 
+    state.limiter.reset(&key);
     let token = auth::generate_token();
     sqlx::query(
         "INSERT INTO sessions (token_hash, user_id, expires_at) \

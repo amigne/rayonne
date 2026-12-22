@@ -8,6 +8,7 @@ use serde_json::json;
 pub enum AppError {
     Unauthorized,
     Forbidden,
+    TooManyRequests,
     BadRequest(String),
     Database(sqlx::Error),
     Internal(String),
@@ -24,6 +25,10 @@ impl IntoResponse for AppError {
         let (status, message) = match self {
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, "non autorisé".to_string()),
             AppError::Forbidden => (StatusCode::FORBIDDEN, "accès refusé".to_string()),
+            AppError::TooManyRequests => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "trop de tentatives, réessayez plus tard".to_string(),
+            ),
             AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
             AppError::Database(e) => {
                 tracing::error!(error = %e, "erreur base de données");
