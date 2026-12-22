@@ -1,32 +1,82 @@
 <script lang="ts">
+  import { api, getToken, setToken, type User } from './lib/api';
   import { t, locale, setLocale } from './lib/i18n';
+  import Login from './components/Login.svelte';
+  import Browse from './components/Browse.svelte';
+  import Detail from './components/Detail.svelte';
+  import Reader from './components/Reader.svelte';
 
-  let health = $state<string>('…');
+  let user = $state<User | null>(null);
+  let ready = $state(false);
 
-  async function checkHealth(): Promise<void> {
-    try {
-      const res = await fetch('/api/health');
-      const data = await res.json();
-      health = `${data.status} (db: ${data.database})`;
-    } catch {
-      health = 'injoignable';
-    }
-  }
+  type View =
+    | { name: 'browse' }
+    | { name: 'detail'; bookId: string }
+    | { name: 'reader'; bookId: string; format: string };
+
+  let view = $state<View>({ name: 'browse' });
 
   $effect(() => {
-    checkHealth();
+    if (getToken()) {
+      api
+        .me()
+        .then((u) => (user = u))
+        .catch(() => setToken(null))
+        .finally(() => (ready = true));
+    } else {
+      ready = true;
+    }
   });
+
+  function onLogin(u: User): void {
+    user = u;
+    view = { name: 'browse' };
+  }
+
+  async function logout(): Promise<void> {
+    try {
+      await api.logout();
+    } catch {
+      /* session déjà invalide */
+    }
+    setToken(null);
+    user = null;
+  }
 </script>
 
-<main>
-  <header>
-    <h1>Rayonne</h1>
-    <nav>
+<div class="app">
+  <header class="appbar">
+    <button class="brand" onclick={() => (view = { name: 'browse' })}>Rayonne</button>
+    <div class="spacer"></div>
+    <nav class="lang">
       <button class={$locale === 'fr' ? 'active' : ''} onclick={() => setLocale('fr')}>FR</button>
       <button class={$locale === 'en' ? 'active' : ''} onclick={() => setLocale('en')}>EN</button>
     </nav>
+    {#if user}
+      <span class="who">{user.email}</span>
+      <button onclick={logout}>{$t('sign_out')}</button>
+    {/if}
   </header>
 
-  <p class="tagline">{$t('tagline')}</p>
-  <p class="status">{$t('backend')} : <strong>{health}</strong></p>
-</main>
+  <main class="content">
+    {#if !ready}
+      <p class="muted">{$t('loading')}</p>
+    {:else if !user}
+      <Login {onLogin} />
+    {:else if view.name === 'browse'}
+      <Browse onOpen={(id) => (view = { name: 'detail', bookId: id })} />
+    {:else if view.name === 'detail'}
+      <Detail
+        bookId={view.bookId}
+        onRead={(id, format) => (view = { name: 'reader', bookId: id, format })}
+        onBack={() => (view = { name: 'browse' })}
+      />
+    {:else if view.name === 'reader'}
+      <Reader
+        bookId={view.bookId}
+        format={view.format}
+        onBack={() => (view = { name: 'detail', bookId: (view as { bookId: string }).bookId })}
+      />
+    {/if}
+  </main>
+</div>

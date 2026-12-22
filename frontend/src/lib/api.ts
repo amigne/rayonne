@@ -1,0 +1,93 @@
+// Client de l'API Rayonne : jeton en localStorage, en-tête Bearer, aides au
+// téléchargement authentifié (couvertures et fichiers) sous forme de Blob.
+
+const TOKEN_KEY = 'rayonne_token';
+
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string | null): void {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request(path: string, opts: RequestInit = {}): Promise<any> {
+  const headers: Record<string, string> = { ...((opts.headers as Record<string, string>) ?? {}) };
+  const token = getToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+
+  const res = await fetch(`/api${path}`, { ...opts, headers });
+  if (!res.ok) {
+    let message = res.statusText;
+    try {
+      const data = await res.json();
+      if (data && typeof data.error === 'string') message = data.error;
+    } catch {
+      /* corps non JSON */
+    }
+    if (res.status === 401) setToken(null);
+    throw new ApiError(res.status, message);
+  }
+  const ct = res.headers.get('content-type') ?? '';
+  return ct.includes('application/json') ? res.json() : res;
+}
+
+/** Télécharge un contenu authentifié (couverture, fichier) sous forme de Blob. */
+export async function authBlob(path: string): Promise<Blob> {
+  const token = getToken();
+  const headers: Record<string, string> = {};
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(`/api${path}`, { headers });
+  if (!res.ok) throw new ApiError(res.status, 'téléchargement échoué');
+  return res.blob();
+}
+
+export interface User {
+  id: string;
+  email: string;
+  is_global_admin: boolean;
+}
+
+export const api = {
+  login(email: string, password: string, totpCode?: string): Promise<any> {
+    return request('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password, totp_code: totpCode }),
+    });
+  },
+  me(): Promise<User> {
+    return request('/me');
+  },
+  logout(): Promise<any> {
+    return request('/auth/logout', { method: 'POST' });
+  },
+  libraries(): Promise<any> {
+    return request('/libraries');
+  },
+  books(libraryId: string, query: Record<string, string>): Promise<any> {
+    const qs = new URLSearchParams(query).toString();
+    return request(`/libraries/${libraryId}/books?${qs}`);
+  },
+  book(id: string): Promise<any> {
+    return request(`/books/${id}`);
+  },
+  getPosition(id: string, format: string): Promise<any> {
+    return request(`/books/${id}/position?format=${encodeURIComponent(format)}`);
+  },
+  putPosition(id: string, format: string, position: unknown): Promise<any> {
+    return request(`/books/${id}/position`, {
+      method: 'PUT',
+      body: JSON.stringify({ format, position }),
+    });
+  },
+};
