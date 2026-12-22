@@ -1,0 +1,202 @@
+//! Squelette OpenAPI 3.1 : spécification servie à `/api/openapi.json`
+//! et documentation interactive (Redoc) à `/api/docs`.
+
+use axum::response::Html;
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::{json, Value};
+
+use super::AppState;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/openapi.json", get(openapi_json))
+        .route("/docs", get(openapi_docs))
+}
+
+async fn openapi_docs() -> Html<&'static str> {
+    Html(
+        r#"<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>API Rayonne — documentation</title>
+  </head>
+  <body>
+    <redoc spec-url="/api/openapi.json"></redoc>
+    <script src="https://cdn.redoc.ly/redoc/latest/bundles/redoc.standalone.js"></script>
+  </body>
+</html>"#,
+    )
+}
+
+async fn openapi_json() -> Json<Value> {
+    Json(spec())
+}
+
+fn obj(description: &str) -> Value {
+    json!({ "description": description })
+}
+
+/// Référence un schéma de sécurité Bearer sur une opération.
+fn secured() -> Value {
+    json!([{ "bearerAuth": [] }])
+}
+
+fn spec() -> Value {
+    json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": "API Rayonne",
+            "version": "0.1.0",
+            "description": "Gestionnaire de bibliothèques d'ebooks multi-utilisateur, chiffré. \
+                            Authentification par jeton Bearer (session ou jeton personnel)."
+        },
+        "servers": [{ "url": "/api" }],
+        "components": {
+            "securitySchemes": {
+                "bearerAuth": { "type": "http", "scheme": "bearer" }
+            }
+        },
+        "paths": {
+            "/auth/login": {
+                "post": {
+                    "summary": "Connexion (mot de passe, puis TOTP si activé)",
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "required": ["email", "password"],
+                        "properties": {
+                            "email": { "type": "string", "format": "email" },
+                            "password": { "type": "string" },
+                            "totp_code": { "type": "string", "description": "Requis au 2e appel si TOTP activé" }
+                        }
+                    }}}},
+                    "responses": {
+                        "200": obj("Jeton de session, ou { totp_required: true }"),
+                        "401": obj("Identifiants invalides"),
+                        "429": obj("Trop de tentatives")
+                    }
+                }
+            },
+            "/auth/logout": {
+                "post": { "summary": "Révoque la session courante", "security": secured(),
+                    "responses": { "200": obj("Session révoquée") } }
+            },
+            "/me": {
+                "get": { "summary": "Utilisateur courant", "security": secured(),
+                    "responses": { "200": obj("Profil"), "401": obj("Non authentifié") } }
+            },
+            "/libraries": {
+                "get": { "summary": "Bibliothèques accessibles", "security": secured(),
+                    "responses": { "200": obj("Liste des bibliothèques") } }
+            },
+            "/libraries/{id}/books": {
+                "get": {
+                    "summary": "Livres d'une bibliothèque",
+                    "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "q", "in": "query", "schema": { "type": "string" }, "description": "Recherche plein-titre" },
+                        { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["title", "recent", "series"] } },
+                        { "name": "limit", "in": "query", "schema": { "type": "integer" } },
+                        { "name": "offset", "in": "query", "schema": { "type": "integer" } }
+                    ],
+                    "responses": { "200": obj("Liste paginée"), "403": obj("Accès refusé") }
+                },
+                "post": {
+                    "summary": "Téléverser un fichier comme nouveau livre (admin)",
+                    "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "multipart/form-data": { "schema": {
+                        "type": "object",
+                        "required": ["file"],
+                        "properties": {
+                            "file": { "type": "string", "format": "binary" },
+                            "format": { "type": "string", "description": "Indice de format ; sinon déduit de l'extension" }
+                        }
+                    }}}},
+                    "responses": {
+                        "200": obj("{ status: importé|doublon, book_id, format, title }"),
+                        "403": obj("Réservé aux administrateurs de la bibliothèque")
+                    }
+                }
+            },
+            "/books/{id}": {
+                "get": { "summary": "Détail d'un livre", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Métadonnées complètes"), "403": obj("Accès refusé") } }
+            },
+            "/books/{id}/cover": {
+                "get": { "summary": "Couverture (image déchiffrée)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("image/jpeg"), "404": obj("Pas de couverture") } }
+            },
+            "/books/{id}/formats/{format}": {
+                "get": { "summary": "Télécharger un format (déchiffré)", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "format", "in": "path", "required": true, "schema": { "type": "string" } }
+                    ],
+                    "responses": { "200": obj("Flux du fichier"), "403": obj("Téléchargement non autorisé") } }
+            },
+            "/books/{id}/position": {
+                "get": { "summary": "Position de lecture", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "format", "in": "query", "required": true, "schema": { "type": "string" } }
+                    ],
+                    "responses": { "200": obj("{ position }") } },
+                "put": { "summary": "Enregistrer la position de lecture", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "required": ["format", "position"],
+                        "properties": { "format": { "type": "string" }, "position": {} }
+                    }}}},
+                    "responses": { "200": obj("Enregistré") } }
+            },
+            "/tokens": {
+                "get": { "summary": "Jetons personnels", "security": secured(),
+                    "responses": { "200": obj("Liste (sans la valeur en clair)") } },
+                "post": { "summary": "Créer un jeton personnel", "security": secured(),
+                    "responses": { "200": obj("Jeton en clair, renvoyé une seule fois") } }
+            },
+            "/tokens/{id}": {
+                "delete": { "summary": "Révoquer un jeton", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Révoqué") } }
+            },
+            "/opds": {
+                "get": { "summary": "Catalogue OPDS 1.2 (navigation)", "security": secured(),
+                    "responses": { "200": obj("Flux Atom OPDS"), "401": obj("WWW-Authenticate: Basic") } }
+            },
+            "/opds/libraries/{id}": {
+                "get": { "summary": "Flux OPDS d'acquisition d'une bibliothèque", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Flux Atom OPDS") } }
+            },
+            "/admin/users": {
+                "post": { "summary": "Créer un utilisateur (admin global)", "security": secured(),
+                    "responses": { "200": obj("Utilisateur créé"), "403": obj("Réservé à l'admin global") } }
+            },
+            "/admin/libraries": {
+                "post": { "summary": "Créer une bibliothèque (admin global)", "security": secured(),
+                    "responses": { "200": obj("Bibliothèque créée") } }
+            },
+            "/admin/libraries/{id}/import": {
+                "post": { "summary": "Importer une bibliothèque Calibre (chemin serveur)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Rapport (dry-run) ou bilan d'import") } }
+            },
+            "/admin/libraries/{id}/export": {
+                "post": { "summary": "Exporter vers une bibliothèque Calibre (chemin serveur)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Bilan d'export") } }
+            },
+            "/health": {
+                "get": { "summary": "État du service et de la base", "responses": { "200": obj("ok") } }
+            }
+        }
+    })
+}
