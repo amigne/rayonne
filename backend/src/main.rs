@@ -4,6 +4,7 @@ mod db;
 mod error;
 mod ratelimit;
 mod routes;
+mod storage;
 mod web;
 
 use anyhow::Context;
