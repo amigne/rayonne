@@ -194,6 +194,56 @@ fn spec() -> Value {
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Bilan d'export") } }
             },
+            "/admin/libraries/{id}/index": {
+                "post": { "summary": "Indexe les embeddings des livres non indexés (admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ indexed, model }") } }
+            },
+            "/libraries/{id}/search": {
+                "get": { "summary": "Recherche sémantique (plus proches voisins)", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } },
+                        { "name": "limit", "in": "query", "schema": { "type": "integer" } }
+                    ],
+                    "responses": { "200": obj("{ results: [{id,title,authors,has_cover,score}], model }") } }
+            },
+            "/libraries/{id}/recommendations": {
+                "get": { "summary": "Recommandations (centroïde des livres notés ≥ 4)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ results }") } }
+            },
+            "/books/{id}/similar": {
+                "get": { "summary": "Livres similaires (plus proches voisins)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ results }") } }
+            },
+            "/admin/books/{id}/enrich": {
+                "post": { "summary": "Enrichissement IA : résumé + étiquettes (admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ summary, tags, applied }"), "400": obj("IA non configurée") } }
+            },
+            "/books/{id}/annotations": {
+                "get": { "summary": "Annotations de l'utilisateur pour ce livre", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ annotations }") } },
+                "post": { "summary": "Créer une annotation (surlignage/signet)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ id }") } }
+            },
+            "/books/{id}/appreciation": {
+                "get": { "summary": "Appréciation personnelle", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ appreciation }") } },
+                "put": { "summary": "Noter (1–5) et commenter", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Enregistrée") } }
+            },
+            "/books/{id}/appreciations": {
+                "get": { "summary": "Appréciations agrégées du livre", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ count, average, reviews }") } }
+            },
             "/health": {
                 "get": { "summary": "État du service et de la base", "responses": { "200": obj("ok") } }
             }

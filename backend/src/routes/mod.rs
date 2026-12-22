@@ -2,6 +2,7 @@ mod admin;
 mod annotations;
 mod auth;
 mod books;
+mod enrich;
 mod health;
 mod libraries;
 mod opds;
@@ -47,6 +48,7 @@ pub fn router(pool: PgPool, store: Arc<EncryptedStore>, embedder: Arc<Embedder>)
         .merge(opds::routes())
         .merge(openapi::routes())
         .merge(search::routes())
+        .merge(enrich::routes())
         .with_state(state);
 
     Router::new()
