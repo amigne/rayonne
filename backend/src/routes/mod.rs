@@ -3,6 +3,7 @@ mod auth;
 mod books;
 mod health;
 mod libraries;
+mod opds;
 mod tokens;
 
 use axum::Router;
@@ -36,6 +37,7 @@ pub fn router(pool: PgPool, store: Arc<EncryptedStore>) -> Router {
         .merge(libraries::routes())
         .merge(books::routes())
         .merge(tokens::routes())
+        .merge(opds::routes())
         .with_state(state);
 
     Router::new()

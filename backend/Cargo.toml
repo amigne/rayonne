@@ -24,3 +24,4 @@ uuid = { version = "1", features = ["v4", "serde"] }
 totp-rs = { version = "5", features = ["otpauth", "gen_secret"] }
 aes-gcm = "0.10"
 rusqlite = { version = "0.32", features = ["bundled"] }
+base64 = "0.22"
