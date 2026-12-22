@@ -8,14 +8,62 @@ use serde_json::{json, Value};
 use super::AppState;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
+use crate::settings;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/auth/login", post(login))
+        .route("/auth/register", post(register))
         .route("/auth/logout", post(logout))
         .route("/auth/totp/setup", post(totp_setup))
         .route("/auth/totp/verify", post(totp_verify))
         .route("/me", get(me))
+}
+
+#[derive(Deserialize)]
+struct RegisterRequest {
+    email: String,
+    password: String,
+}
+
+/// Inscription libre. Honorée uniquement si l'administrateur global a activé
+/// le réglage `allow_self_registration` (désactivé par défaut) ; sinon rejetée.
+/// Les comptes ainsi créés sont non-administrateurs et sans bibliothèque.
+async fn register(
+    State(state): State<AppState>,
+    Json(req): Json<RegisterRequest>,
+) -> Result<Json<Value>, AppError> {
+    if !state
+        .settings
+        .get_bool(settings::ALLOW_SELF_REGISTRATION, false)
+        .await?
+    {
+        return Err(AppError::Forbidden);
+    }
+
+    // Anti-abus : limite le nombre de tentatives par e-mail.
+    let key = format!("register:{}", req.email.to_lowercase());
+    if !state.limiter.check(&key) {
+        return Err(AppError::TooManyRequests);
+    }
+    state.limiter.record_failure(&key);
+
+    settings::validate_email(&req.email)?;
+    settings::validate_password(&req.password)?;
+
+    let hash = auth::hash_password(&req.password)?;
+    let id: Option<uuid::Uuid> = sqlx::query_scalar(
+        "INSERT INTO users (email, password_hash, is_global_admin) VALUES ($1, $2, false) \
+         ON CONFLICT (email) DO NOTHING RETURNING id",
+    )
+    .bind(&req.email)
+    .bind(&hash)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    let id = id.ok_or_else(|| AppError::BadRequest("e-mail déjà utilisé".to_string()))?;
+    state.limiter.reset(&key);
+    Ok(Json(json!({ "id": id, "email": req.email })))
 }
 
 #[derive(Deserialize)]

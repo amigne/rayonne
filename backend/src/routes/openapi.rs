@@ -79,6 +79,25 @@ fn spec() -> Value {
                     }
                 }
             },
+            "/auth/register": {
+                "post": {
+                    "summary": "Inscription libre (si activée par l'admin ; désactivée par défaut)",
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "required": ["email", "password"],
+                        "properties": {
+                            "email": { "type": "string", "format": "email" },
+                            "password": { "type": "string", "description": "8 caractères minimum" }
+                        }
+                    }}}},
+                    "responses": {
+                        "200": obj("Compte créé (non-admin, sans bibliothèque)"),
+                        "400": obj("E-mail invalide/déjà utilisé, ou mot de passe trop court"),
+                        "403": obj("Inscription libre désactivée"),
+                        "429": obj("Trop de tentatives")
+                    }
+                }
+            },
             "/auth/logout": {
                 "post": { "summary": "Révoque la session courante", "security": secured(),
                     "responses": { "200": obj("Session révoquée") } }
@@ -181,6 +200,22 @@ fn spec() -> Value {
             "/admin/users": {
                 "post": { "summary": "Créer un utilisateur (admin global)", "security": secured(),
                     "responses": { "200": obj("Utilisateur créé"), "403": obj("Réservé à l'admin global") } }
+            },
+            "/admin/settings": {
+                "get": { "summary": "Réglages applicatifs (admin global)", "security": secured(),
+                    "responses": { "200": obj("Réglages (secrets jamais renvoyés en clair)"), "403": obj("Réservé à l'admin global") } }
+            },
+            "/admin/settings/registration": {
+                "put": {
+                    "summary": "Activer/désactiver l'inscription libre (admin global)",
+                    "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "required": ["allow_self_registration"],
+                        "properties": { "allow_self_registration": { "type": "boolean" } }
+                    }}}},
+                    "responses": { "200": obj("Réglage mis à jour"), "403": obj("Réservé à l'admin global") }
+                }
             },
             "/libraries/{id}/members": {
                 "get": { "summary": "Membres d'une bibliothèque (admin de la bibliothèque)", "security": secured(),

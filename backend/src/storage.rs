@@ -77,6 +77,17 @@ fn open(master: &[u8; 32], blob: &[u8]) -> Result<Vec<u8>> {
     gcm_decrypt(&dek, &file_nonce, ciphertext)
 }
 
+/// Chiffre une valeur arbitraire (secret de réglage) avec la clé maîtresse,
+/// au même format scellé que les objets. Renvoie le blob chiffré.
+pub fn encrypt_value(master: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>> {
+    seal(master, plaintext)
+}
+
+/// Déchiffre une valeur produite par [`encrypt_value`].
+pub fn decrypt_value(master: &[u8; 32], blob: &[u8]) -> Result<Vec<u8>> {
+    open(master, blob)
+}
+
 /// Analyse une clé maîtresse en hexadécimal (64 caractères → 32 octets).
 pub fn parse_master_key(hex_key: &str) -> Result<[u8; 32]> {
     let bytes = hex::decode(hex_key.trim()).context("clé maîtresse : hexadécimal invalide")?;

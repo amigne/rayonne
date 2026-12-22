@@ -13,6 +13,7 @@ mod import;
 mod metadata;
 mod ratelimit;
 mod routes;
+mod settings;
 mod storage;
 mod web;
 
@@ -43,7 +44,9 @@ async fn main() -> anyhow::Result<()> {
 
     let embedder = std::sync::Arc::new(embed::Embedder::from_env());
 
-    let app = routes::router(pool, store, embedder);
+    let settings = std::sync::Arc::new(settings::Settings::new(pool.clone(), config.master_key));
+
+    let app = routes::router(pool, store, embedder, settings);
 
     let addr: SocketAddr = config.bind_addr.parse().context("RAYONNE_BIND invalide")?;
     let listener = tokio::net::TcpListener::bind(addr).await?;

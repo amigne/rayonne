@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use crate::embed::Embedder;
 use crate::ratelimit::RateLimiter;
+use crate::settings::Settings;
 use crate::storage::EncryptedStore;
 use crate::web;
 
@@ -26,15 +27,22 @@ pub struct AppState {
     pub limiter: Arc<RateLimiter>,
     pub store: Arc<EncryptedStore>,
     pub embedder: Arc<Embedder>,
+    pub settings: Arc<Settings>,
 }
 
 /// Construit le routeur complet : API sous `/api`, interface web en secours.
-pub fn router(pool: PgPool, store: Arc<EncryptedStore>, embedder: Arc<Embedder>) -> Router {
+pub fn router(
+    pool: PgPool,
+    store: Arc<EncryptedStore>,
+    embedder: Arc<Embedder>,
+    settings: Arc<Settings>,
+) -> Router {
     let state = AppState {
         pool,
         limiter: Arc::new(RateLimiter::new()),
         store,
         embedder,
+        settings,
     };
 
     let api = Router::new()

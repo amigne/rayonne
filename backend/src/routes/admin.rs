@@ -1,5 +1,5 @@
 use axum::extract::State;
-use axum::routing::post;
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -7,9 +7,50 @@ use serde_json::{json, Value};
 use super::AppState;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
+use crate::settings;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/admin/users", post(create_user).get(list_users))
+    Router::new()
+        .route("/admin/users", post(create_user).get(list_users))
+        .route("/admin/settings", get(get_settings))
+        .route("/admin/settings/registration", put(set_registration))
+}
+
+/// Renvoie les réglages applicatifs (administrateur global requis).
+async fn get_settings(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    let allow = state
+        .settings
+        .get_bool(settings::ALLOW_SELF_REGISTRATION, false)
+        .await?;
+    Ok(Json(json!({ "allow_self_registration": allow })))
+}
+
+#[derive(Deserialize)]
+struct RegistrationToggle {
+    allow_self_registration: bool,
+}
+
+/// Active ou désactive l'inscription libre (administrateur global requis).
+async fn set_registration(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<RegistrationToggle>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    state
+        .settings
+        .set_bool(
+            settings::ALLOW_SELF_REGISTRATION,
+            req.allow_self_registration,
+        )
+        .await?;
+    Ok(Json(
+        json!({ "allow_self_registration": req.allow_self_registration }),
+    ))
 }
 
 #[derive(Deserialize)]
