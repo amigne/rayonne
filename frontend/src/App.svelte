@@ -70,6 +70,7 @@
         bookId={view.bookId}
         onRead={(id, format) => (view = { name: 'reader', bookId: id, format })}
         onBack={() => (view = { name: 'browse' })}
+        onOpen={(id) => (view = { name: 'detail', bookId: id })}
       />
     {:else if view.name === 'reader'}
       <Reader

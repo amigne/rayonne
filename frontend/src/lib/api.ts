@@ -115,4 +115,19 @@ export const api = {
   appreciations(id: string): Promise<any> {
     return request(`/books/${id}/appreciations`);
   },
+  search(libraryId: string, q: string, limit = 24): Promise<any> {
+    return request(`/libraries/${libraryId}/search?q=${encodeURIComponent(q)}&limit=${limit}`);
+  },
+  similar(id: string, limit = 8): Promise<any> {
+    return request(`/books/${id}/similar?limit=${limit}`);
+  },
+  recommendations(libraryId: string, limit = 12): Promise<any> {
+    return request(`/libraries/${libraryId}/recommendations?limit=${limit}`);
+  },
+  indexLibrary(libraryId: string): Promise<any> {
+    return request(`/admin/libraries/${libraryId}/index`, { method: 'POST' });
+  },
+  enrich(id: string): Promise<any> {
+    return request(`/admin/books/${id}/enrich`, { method: 'POST' });
+  },
 };

@@ -56,6 +56,10 @@ const messages: Record<Locale, Dict> = {
     select_to_highlight: 'Sélectionnez du texte pour le surligner.',
     note_ph: 'Note…',
     delete: 'Supprimer',
+    semantic: 'Sémantique',
+    similar: 'Livres similaires',
+    for_you: 'Pour vous',
+    no_results: 'Aucun résultat.',
   },
   en: {
     tagline: 'Your multi-user, encrypted ebook library.',
@@ -108,6 +112,10 @@ const messages: Record<Locale, Dict> = {
     select_to_highlight: 'Select text to highlight it.',
     note_ph: 'Note…',
     delete: 'Delete',
+    semantic: 'Semantic',
+    similar: 'Similar books',
+    for_you: 'For you',
+    no_results: 'No results.',
   },
 };
 

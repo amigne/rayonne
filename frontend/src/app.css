@@ -413,6 +413,16 @@ select {
   }
 }
 
+.section {
+  margin: 0.5rem 0;
+}
+.similar {
+  margin-top: 1.5rem;
+}
+.similar h3 {
+  margin-bottom: 0.5rem;
+}
+
 /* Appréciations */
 .appreciation {
   margin-top: 1.5rem;

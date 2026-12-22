@@ -3,15 +3,18 @@
   import { t } from '../lib/i18n';
   import Cover from './Cover.svelte';
   import Appreciation from './Appreciation.svelte';
+  import SimilarBooks from './SimilarBooks.svelte';
 
   let {
     bookId,
     onRead,
     onBack,
+    onOpen,
   }: {
     bookId: string;
     onRead: (id: string, format: string) => void;
     onBack: () => void;
+    onOpen: (id: string) => void;
   } = $props();
 
   let book = $state<any>(null);
@@ -91,5 +94,7 @@
         <Appreciation bookId={book.id} />
       </div>
     </div>
+
+    <SimilarBooks bookId={book.id} {onOpen} />
   {/if}
 </section>

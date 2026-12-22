@@ -10,14 +10,17 @@
   let libraries = $state<any[]>([]);
   let currentLib = $state('');
   let books = $state<any[]>([]);
-  let total = $state(0);
+  let results = $state<any[]>([]);
+  let recommended = $state<any[]>([]);
   let q = $state('');
   let sort = $state('title');
   let mode = $state<ViewMode>('grid');
+  let semantic = $state(false);
   let loading = $state(false);
   let error = $state('');
 
   const spineColors = ['#6d4c41', '#455a64', '#5d4037', '#37474f', '#4e342e', '#263238', '#795548'];
+  const modes: ViewMode[] = ['list', 'grid', 'shelves', 'carousel'];
 
   async function loadLibraries(): Promise<void> {
     try {
@@ -36,17 +39,53 @@
     try {
       const r = await api.books(lib, { q, sort: s, limit: '200' });
       books = r.books ?? [];
-      total = r.total ?? books.length;
     } catch (e) {
       error = e instanceof Error ? e.message : 'erreur';
     }
     loading = false;
   }
 
+  async function runSearch(): Promise<void> {
+    if (!currentLib || !q.trim()) {
+      results = [];
+      return;
+    }
+    loading = true;
+    error = '';
+    try {
+      const r = await api.search(currentLib, q);
+      results = r.results ?? [];
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'erreur';
+    }
+    loading = false;
+  }
+
+  async function loadRecommendations(lib: string): Promise<void> {
+    recommended = [];
+    if (!lib) return;
+    try {
+      const r = await api.recommendations(lib);
+      recommended = r.results ?? [];
+    } catch {
+      recommended = [];
+    }
+  }
+
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   function onSearch(): void {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => loadBooks(currentLib, sort), 250);
+    searchTimer = setTimeout(() => {
+      if (semantic) runSearch();
+      else loadBooks(currentLib, sort);
+    }, 250);
+  }
+
+  function toggleSemantic(): void {
+    semantic = !semantic;
+    results = [];
+    if (semantic) runSearch();
+    else loadBooks(currentLib, sort);
   }
 
   $effect(() => {
@@ -56,12 +95,14 @@
     const lib = currentLib;
     const s = sort;
     loadBooks(lib, s);
+    loadRecommendations(lib);
   });
 
-  const modes: ViewMode[] = ['list', 'grid', 'shelves', 'carousel'];
   function authorLine(b: any): string {
     return (b.authors ?? []).join(', ');
   }
+
+  const showResults = $derived(semantic && q.trim().length > 0);
 </script>
 
 <section class="browse">
@@ -73,12 +114,15 @@
     </select>
 
     <input class="search" type="search" placeholder={$t('search')} bind:value={q} oninput={onSearch} />
+    <button class={semantic ? 'active' : ''} onclick={toggleSemantic} title={$t('semantic')}>⌕ {$t('semantic')}</button>
 
-    <select bind:value={sort} aria-label={$t('sort')}>
-      <option value="title">{$t('sort_title')}</option>
-      <option value="recent">{$t('sort_recent')}</option>
-      <option value="series">{$t('sort_series')}</option>
-    </select>
+    {#if !semantic}
+      <select bind:value={sort} aria-label={$t('sort')}>
+        <option value="title">{$t('sort_title')}</option>
+        <option value="recent">{$t('sort_recent')}</option>
+        <option value="series">{$t('sort_series')}</option>
+      </select>
+    {/if}
 
     <div class="modes">
       {#each modes as m (m)}
@@ -88,10 +132,42 @@
   </div>
 
   {#if error}<p class="error">{error}</p>{/if}
+
+  {#if !showResults && recommended.length > 0}
+    <h3 class="section">{$t('for_you')}</h3>
+    <div class="books books--carousel">
+      {#each recommended as b (b.id)}
+        <button class="card" onclick={() => onOpen(b.id)}>
+          <Cover bookId={b.id} hasCover={b.has_cover} alt={b.title} />
+          <div class="card__meta">
+            <span class="card__title">{b.title}</span>
+            <span class="card__authors">{authorLine(b)}</span>
+          </div>
+        </button>
+      {/each}
+    </div>
+  {/if}
+
   {#if loading}
     <p class="muted">{$t('loading')}</p>
   {:else if libraries.length === 0}
     <p class="muted">{$t('no_libraries')}</p>
+  {:else if showResults}
+    {#if results.length === 0}
+      <p class="muted">{$t('no_results')}</p>
+    {:else}
+      <div class="books books--grid">
+        {#each results as b (b.id)}
+          <button class="card" onclick={() => onOpen(b.id)}>
+            <Cover bookId={b.id} hasCover={b.has_cover} alt={b.title} />
+            <div class="card__meta">
+              <span class="card__title">{b.title}</span>
+              <span class="card__authors">{authorLine(b)}</span>
+            </div>
+          </button>
+        {/each}
+      </div>
+    {/if}
   {:else if books.length === 0}
     <p class="muted">{$t('no_books')}</p>
   {:else if mode === 'shelves'}
