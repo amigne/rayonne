@@ -3,7 +3,8 @@
 //! Chaque fichier est chiffré avec une clé par fichier (DEK) en AES-256-GCM ;
 //! la DEK est elle-même enveloppée (AES-256-GCM) par la clé maîtresse (KEK).
 //! Les objets portent des noms neutres, sans lien avec leur contenu.
-//! Un dorsal local sur disque sert au développement ; un dorsal S3 suivra.
+//! Deux dorsaux implémentent [`ObjectStore`] : local sur disque ([`LocalStore`])
+//! et S3-compatible ([`crate::s3::S3Store`]).
 #![allow(dead_code)] // câblé par l'import Calibre (étape suivante du Lot 1)
 
 use std::fs;

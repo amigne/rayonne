@@ -45,6 +45,30 @@ docker compose up --build
 L'application est alors disponible sur `http://localhost:8080` (interface web
 et API servies par le même binaire).
 
+## Stockage objet
+
+Les fichiers (livres, couvertures) sont chiffrés **côté client** (AES-256-GCM,
+clé par objet enveloppée par la clé maîtresse) puis confiés à un dorsal de
+stockage. Deux dorsaux sont disponibles :
+
+- **Disque local** (par défaut) : `RAYONNE_STORAGE_DIR`.
+- **S3-compatible** (AWS S3, MinIO, …) : activé dès que `RAYONNE_S3_BUCKET`
+  est défini (voir `.env.example` pour les variables). Le bucket ne contient
+  jamais que du chiffré, sous des noms d'objets neutres.
+
+### Migration du local vers S3
+
+Les objets portent les mêmes noms (neutres) quel que soit le dorsal et le
+chiffrement est identique (il dépend de la clé maîtresse, pas du dorsal). Pour
+migrer un stockage local existant vers S3 :
+
+1. Conserver la même `RAYONNE_MASTER_KEY`.
+2. Copier le contenu de `RAYONNE_STORAGE_DIR` à la racine du bucket, en
+   préservant les noms de fichiers (p. ex. `aws s3 sync ./data/objects
+   s3://<bucket>/` ou `mc mirror` pour MinIO).
+3. Définir les variables `RAYONNE_S3_*` puis redémarrer : les objets sont
+   relus et déchiffrés à l'identique.
+
 ## Internationalisation
 
 Interface en français et en anglais.
