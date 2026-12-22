@@ -11,7 +11,100 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
+use crate::metadata::ExtractedMeta;
 use crate::storage::EncryptedStore;
+
+/// Crée un livre à partir d'un fichier téléversé et de ses métadonnées extraites.
+/// Le fichier (et l'éventuelle couverture) est chiffré puis stocké. Renvoie l'id du livre.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_book_from_upload(
+    pool: &PgPool,
+    store: &EncryptedStore,
+    library_id: Uuid,
+    meta: &ExtractedMeta,
+    format: &str,
+    original_name: &str,
+    bytes: &[u8],
+    sha: &str,
+) -> Result<Uuid> {
+    let publisher_id = match &meta.publisher {
+        Some(p) => Some(upsert_named(pool, "publishers", library_id, p).await?),
+        None => None,
+    };
+
+    let book_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO books (library_id, title, publisher_id, added_at, last_modified, comments, \
+         has_cover) VALUES ($1, $2, $3, now(), now(), $4, false) RETURNING id",
+    )
+    .bind(library_id)
+    .bind(&meta.title)
+    .bind(publisher_id)
+    .bind(meta.description.as_deref())
+    .fetch_one(pool)
+    .await?;
+
+    for (pos, name) in meta.authors.iter().enumerate() {
+        let author_id = upsert_named(pool, "authors", library_id, name).await?;
+        sqlx::query(
+            "INSERT INTO book_authors (book_id, author_id, position) VALUES ($1, $2, $3) \
+             ON CONFLICT (book_id, author_id) DO NOTHING",
+        )
+        .bind(book_id)
+        .bind(author_id)
+        .bind(pos as i32)
+        .execute(pool)
+        .await?;
+    }
+
+    if let Some(code) = &meta.language {
+        let lang_id = upsert_language(pool, library_id, code).await?;
+        sqlx::query(
+            "INSERT INTO book_languages (book_id, language_id, position) VALUES ($1, $2, 0) \
+             ON CONFLICT (book_id, language_id) DO NOTHING",
+        )
+        .bind(book_id)
+        .bind(lang_id)
+        .execute(pool)
+        .await?;
+    }
+
+    for (typ, val) in &meta.identifiers {
+        sqlx::query(
+            "INSERT INTO book_identifiers (book_id, type, val) VALUES ($1, $2, $3) \
+             ON CONFLICT (book_id, type) DO UPDATE SET val = EXCLUDED.val",
+        )
+        .bind(book_id)
+        .bind(typ)
+        .bind(val)
+        .execute(pool)
+        .await?;
+    }
+
+    let object_key = store.store(bytes)?;
+    sqlx::query(
+        "INSERT INTO book_formats (book_id, format, original_name, file_size, object_key, sha256) \
+         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (book_id, format) DO NOTHING",
+    )
+    .bind(book_id)
+    .bind(format)
+    .bind(original_name)
+    .bind(bytes.len() as i64)
+    .bind(&object_key)
+    .bind(sha)
+    .execute(pool)
+    .await?;
+
+    if let Some(cover) = &meta.cover {
+        let cover_key = store.store(&cover.data)?;
+        sqlx::query("UPDATE books SET cover_object_key = $1, has_cover = true WHERE id = $2")
+            .bind(&cover_key)
+            .bind(book_id)
+            .execute(pool)
+            .await?;
+    }
+
+    Ok(book_id)
+}
 
 #[derive(Debug, Default, serde::Serialize)]
 pub struct ImportOutcome {

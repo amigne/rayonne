@@ -1,25 +1,123 @@
 //! Consultation : liste et détail des livres, couverture, téléchargement de fichier.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Multipart, Path, Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::AppState;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
+use crate::{import, metadata};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/libraries/:id/books", get(list_books))
+        .route("/libraries/:id/books", get(list_books).post(upload_book))
         .route("/books/:id", get(book_detail))
         .route("/books/:id/cover", get(book_cover))
         .route("/books/:id/formats/:format", get(download_format))
         .route("/books/:id/position", get(get_position).put(put_position))
+}
+
+fn ext_format(filename: &str) -> Option<String> {
+    filename.rsplit_once('.').map(|(_, e)| e.to_uppercase())
+}
+
+/// Téléversement d'un fichier (EPUB, PDF, CBZ…) comme nouveau livre.
+/// Réservé aux administrateurs de la bibliothèque. Déduplication par SHA-256.
+async fn upload_book(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(library_id): Path<Uuid>,
+    mut multipart: Multipart,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+
+    let mut data: Option<Vec<u8>> = None;
+    let mut filename = String::new();
+    let mut fmt_hint: Option<String> = None;
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| AppError::BadRequest(e.to_string()))?
+    {
+        match field.name() {
+            Some("file") => {
+                if let Some(fname) = field.file_name() {
+                    filename = fname.to_string();
+                }
+                data = Some(
+                    field
+                        .bytes()
+                        .await
+                        .map_err(|e| AppError::BadRequest(e.to_string()))?
+                        .to_vec(),
+                );
+            }
+            Some("format") => {
+                fmt_hint = Some(
+                    field
+                        .text()
+                        .await
+                        .map_err(|e| AppError::BadRequest(e.to_string()))?,
+                );
+            }
+            _ => {
+                let _ = field.bytes().await;
+            }
+        }
+    }
+
+    let data = data.ok_or_else(|| AppError::BadRequest("champ « file » manquant".to_string()))?;
+    let format = fmt_hint
+        .map(|s| s.to_uppercase())
+        .or_else(|| ext_format(&filename))
+        .ok_or_else(|| AppError::BadRequest("format indéterminé".to_string()))?;
+
+    let sha = hex::encode(Sha256::digest(&data));
+
+    // Déduplication : même empreinte de contenu déjà présente dans la bibliothèque.
+    let existing: Option<Uuid> = sqlx::query_scalar(
+        "SELECT b.id FROM book_formats f JOIN books b ON b.id = f.book_id \
+         WHERE b.library_id = $1 AND f.sha256 = $2 LIMIT 1",
+    )
+    .bind(library_id)
+    .bind(&sha)
+    .fetch_optional(&state.pool)
+    .await?;
+    if let Some(book_id) = existing {
+        return Ok(Json(
+            json!({ "status": "doublon", "book_id": book_id, "format": format }),
+        ));
+    }
+
+    let stem = filename
+        .rsplit_once('.')
+        .map(|(s, _)| s.to_string())
+        .unwrap_or_else(|| filename.clone());
+    let meta = metadata::extract(&format, &filename, &data);
+    let title = meta.title.clone();
+    let book_id = import::create_book_from_upload(
+        &state.pool,
+        &state.store,
+        library_id,
+        &meta,
+        &format,
+        &stem,
+        &data,
+        &sha,
+    )
+    .await?;
+
+    Ok(Json(
+        json!({ "status": "importé", "book_id": book_id, "format": format, "title": title }),
+    ))
 }
 
 async fn book_library(pool: &sqlx::PgPool, book_id: Uuid) -> Result<Uuid, AppError> {

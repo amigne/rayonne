@@ -5,6 +5,7 @@ mod db;
 mod error;
 mod export;
 mod import;
+mod metadata;
 mod ratelimit;
 mod routes;
 mod storage;

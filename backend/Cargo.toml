@@ -6,7 +6,7 @@ license = "AGPL-3.0-or-later"
 description = "Rayonne — gestionnaire de bibliothèques d'ebooks multi-utilisateur"
 
 [dependencies]
-axum = "0.7"
+axum = { version = "0.7", features = ["multipart"] }
 tokio = { version = "1", features = ["full"] }
 tower-http = { version = "0.6", features = ["fs"] }
 sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "postgres", "migrate", "uuid"] }
@@ -25,3 +25,5 @@ totp-rs = { version = "5", features = ["otpauth", "gen_secret"] }
 aes-gcm = "0.10"
 rusqlite = { version = "0.32", features = ["bundled"] }
 base64 = "0.22"
+zip = "2"
+roxmltree = "0.20"
