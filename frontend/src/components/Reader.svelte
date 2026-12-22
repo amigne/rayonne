@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, authBlob } from '../lib/api';
   import { t } from '../lib/i18n';
+  import { theme } from '../lib/theme';
   import ePub from 'epubjs';
   import JSZip from 'jszip';
 
@@ -21,8 +22,31 @@
   let epubBook: any = null;
   let objectUrls: string[] = [];
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let unsubTheme: (() => void) | undefined;
 
   const HIGHLIGHT_FILL = '#ffd54a';
+
+  /**
+   * Applique le thème actif au contenu EPUB (rendu dans une iframe isolée qui
+   * ne voit pas nos variables CSS). Les couleurs sont lues sur les design
+   * tokens via getComputedStyle, pour garder app.css comme source de vérité.
+   */
+  function applyEpubTheme(): void {
+    if (!rendition?.themes) return;
+    const cs = getComputedStyle(document.documentElement);
+    const ink = cs.getPropertyValue('--ink').trim() || '#26201a';
+    const bg = cs.getPropertyValue('--surface').trim() || '#ffffff';
+    const accent = cs.getPropertyValue('--accent').trim() || '#8d5a3b';
+    try {
+      rendition.themes.register('rayonne', {
+        body: { color: `${ink} !important`, background: `${bg} !important` },
+        a: { color: `${accent} !important` },
+      });
+      rendition.themes.select('rayonne');
+    } catch {
+      /* rendu non prêt */
+    }
+  }
 
   function savePos(pos: unknown): void {
     clearTimeout(saveTimer);
@@ -67,6 +91,9 @@
     epubBook = ePub(buf);
     const el = await waitContainer();
     rendition = epubBook.renderTo(el, { width: '100%', height: '100%', spread: 'auto' });
+    applyEpubTheme();
+    // Réappliquer le thème EPUB quand l'utilisateur change de thème.
+    unsubTheme = theme.subscribe(() => applyEpubTheme());
     await rendition.display(saved?.cfi ?? undefined);
     rendition.on('relocated', (loc: any) => {
       const cfi = loc?.start?.cfi;
@@ -84,6 +111,7 @@
     });
     // Réafficher les surlignages existants à chaque rendu de section.
     rendition.on('rendered', () => {
+      applyEpubTheme();
       for (const a of annotations) {
         if (a.location?.cfi) applyHighlight(a.location.cfi);
       }
@@ -205,6 +233,8 @@
 
     return () => {
       cancelled = true;
+      unsubTheme?.();
+      unsubTheme = undefined;
       try {
         rendition?.destroy?.();
         epubBook?.destroy?.();
