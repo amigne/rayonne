@@ -49,7 +49,7 @@ fn spec() -> Value {
         "openapi": "3.1.0",
         "info": {
             "title": "API Rayonne",
-            "version": "0.1.0",
+            "version": "0.0.0",
             "description": "Gestionnaire de bibliothèques d'ebooks multi-utilisateur, chiffré. \
                             Authentification par jeton Bearer (session ou jeton personnel)."
         },
