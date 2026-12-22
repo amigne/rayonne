@@ -5,6 +5,14 @@ on:
     branches: [master]
   pull_request:
 
+# Ce dépôt utilise le format d'objets Git SHA-256. Le git des runners
+# s'initialise par défaut en SHA-1, ce qui fait échouer le checkout avec
+# « mismatched algorithms: client sha1; server sha256 ». On force donc
+# l'initialisation en SHA-256 pour que `git init` (fait par actions/checkout)
+# corresponde au serveur.
+env:
+  GIT_DEFAULT_HASH: sha256
+
 jobs:
   backend:
     name: Backend (Rust)
