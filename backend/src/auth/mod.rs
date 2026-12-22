@@ -120,7 +120,31 @@ impl FromRequestParts<AppState> for AuthUser {
         .fetch_optional(&state.pool)
         .await?;
 
-        let row = row.ok_or(AppError::Unauthorized)?;
+        let row = match row {
+            Some(r) => r,
+            None => {
+                // Repli sur un jeton d'API personnel (révocable).
+                let hash = token_hash(token);
+                let api: Option<AuthRow> = sqlx::query_as(
+                    r#"
+                    SELECT u.id, u.email::text AS email, u.is_global_admin
+                    FROM api_tokens t
+                    JOIN users u ON u.id = t.user_id
+                    WHERE t.token_hash = $1 AND NOT t.revoked
+                    "#,
+                )
+                .bind(&hash)
+                .fetch_optional(&state.pool)
+                .await?;
+                let r = api.ok_or(AppError::Unauthorized)?;
+                let _ =
+                    sqlx::query("UPDATE api_tokens SET last_used_at = now() WHERE token_hash = $1")
+                        .bind(&hash)
+                        .execute(&state.pool)
+                        .await;
+                r
+            }
+        };
         Ok(AuthUser {
             id: row.id,
             email: row.email,
