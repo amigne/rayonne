@@ -5,6 +5,7 @@
   import Browse from './components/Browse.svelte';
   import Detail from './components/Detail.svelte';
   import Reader from './components/Reader.svelte';
+  import Footer from './components/Footer.svelte';
 
   let user = $state<User | null>(null);
   let ready = $state(false);
@@ -80,4 +81,6 @@
       />
     {/if}
   </main>
+
+  <Footer />
 </div>

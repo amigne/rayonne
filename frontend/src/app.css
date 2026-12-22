@@ -119,6 +119,25 @@ select {
   width: 100%;
   margin: 0 auto;
 }
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem 0.6rem;
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.footer__brand {
+  font-weight: 700;
+  color: var(--accent);
+}
+.footer__sep {
+  color: var(--line);
+}
 .muted {
   color: var(--muted);
 }
@@ -489,5 +508,12 @@ select {
   }
   .content {
     padding: 0.75rem;
+  }
+  .footer {
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .footer__sep {
+    display: none;
   }
 }

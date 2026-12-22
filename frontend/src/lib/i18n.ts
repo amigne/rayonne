@@ -60,6 +60,9 @@ const messages: Record<Locale, Dict> = {
     similar: 'Livres similaires',
     for_you: 'Pour vous',
     no_results: 'Aucun résultat.',
+    footer_label: 'Pied de page',
+    version: 'Version',
+    all_rights_reserved: 'Tous droits réservés.',
   },
   en: {
     tagline: 'Your multi-user, encrypted ebook library.',
@@ -116,6 +119,9 @@ const messages: Record<Locale, Dict> = {
     similar: 'Similar books',
     for_you: 'For you',
     no_results: 'No results.',
+    footer_label: 'Footer',
+    version: 'Version',
+    all_rights_reserved: 'All rights reserved.',
   },
 };
 
