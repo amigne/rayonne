@@ -61,26 +61,29 @@
   line-height: var(--leading-normal);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #1b1713;
-    --surface: #251f1a;
-    --surface-2: #2d261f;
-    --ink: #ece4da;
-    --muted: #b1a390; /* AA sur --bg sombre */
-    --line: #3a322a;
-    --accent: #c4824f;
-    --accent-weak: #342a20;
-    --accent-ink: #1b1713;
+/*
+ * Thème sombre, piloté par l'attribut data-theme sur <html> (défini par
+ * src/lib/theme.ts et le script anti-FOUC d'index.html). Le thème « system »
+ * est résolu en JS vers data-theme="light" ou "dark", donc pas de @media ici.
+ */
+:root[data-theme='dark'] {
+  --bg: #1b1713;
+  --surface: #251f1a;
+  --surface-2: #2d261f;
+  --ink: #ece4da;
+  --muted: #b1a390; /* AA sur --bg sombre */
+  --line: #3a322a;
+  --accent: #c4824f;
+  --accent-weak: #342a20;
+  --accent-ink: #1b1713;
 
-    --danger: #e67c6f;
-    --star: #e3b341;
-    --highlight: #d8a53a;
+  --danger: #e67c6f;
+  --star: #e3b341;
+  --highlight: #d8a53a;
 
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-    --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-    --shadow-lg: 0 6px 20px rgba(0, 0, 0, 0.55);
-  }
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 6px 20px rgba(0, 0, 0, 0.55);
 }
 
 * {
@@ -130,10 +133,21 @@ body {
   color: var(--muted);
   font-size: var(--text-sm);
 }
-.lang button.active {
+.lang,
+.theme {
+  display: flex;
+  gap: var(--space-1);
+}
+.lang button.active,
+.theme button.active {
   background: var(--accent);
   color: var(--accent-ink);
   border-color: var(--accent);
+}
+.theme button {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-base);
+  line-height: 1;
 }
 
 button {
