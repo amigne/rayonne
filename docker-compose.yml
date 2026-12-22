@@ -1,7 +1,7 @@
 services:
   db:
     # Image Postgres incluant l'extension pgvector (recherche sémantique, Lot 4).
-    image: pgvector/pgvector:pg17
+    image: pgvector/pgvector:pg19
     environment:
       POSTGRES_USER: rayonne
       POSTGRES_PASSWORD: rayonne
