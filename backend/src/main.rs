@@ -2,6 +2,7 @@ mod auth;
 mod calibre;
 mod config;
 mod db;
+mod embed;
 mod error;
 mod export;
 mod import;
@@ -36,7 +37,9 @@ async fn main() -> anyhow::Result<()> {
         config.master_key,
     ));
 
-    let app = routes::router(pool, store);
+    let embedder = std::sync::Arc::new(embed::Embedder::from_env());
+
+    let app = routes::router(pool, store, embedder);
 
     let addr: SocketAddr = config.bind_addr.parse().context("RAYONNE_BIND invalide")?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
