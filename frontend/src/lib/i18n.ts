@@ -43,6 +43,13 @@ const messages: Record<Locale, Dict> = {
     saving: 'Position enregistrée',
     cannot_read: 'Ce format n’est pas lisible en ligne ; téléchargez-le.',
     page: 'Page',
+    your_rating: 'Votre note',
+    review_ph: 'Votre critique (facultatif)',
+    save: 'Enregistrer',
+    saved: 'Enregistré',
+    community: 'Avis des lecteurs',
+    no_reviews: 'Aucun avis pour l’instant.',
+    average: 'Moyenne',
   },
   en: {
     tagline: 'Your multi-user, encrypted ebook library.',
@@ -82,6 +89,13 @@ const messages: Record<Locale, Dict> = {
     saving: 'Position saved',
     cannot_read: 'This format cannot be read online; download it.',
     page: 'Page',
+    your_rating: 'Your rating',
+    review_ph: 'Your review (optional)',
+    save: 'Save',
+    saved: 'Saved',
+    community: 'Readers’ reviews',
+    no_reviews: 'No reviews yet.',
+    average: 'Average',
   },
 };
 

@@ -2,6 +2,7 @@
   import { api, authBlob } from '../lib/api';
   import { t } from '../lib/i18n';
   import Cover from './Cover.svelte';
+  import Appreciation from './Appreciation.svelte';
 
   let {
     bookId,
@@ -86,6 +87,8 @@
             <p>{book.comments}</p>
           </div>
         {/if}
+
+        <Appreciation bookId={book.id} />
       </div>
     </div>
   {/if}

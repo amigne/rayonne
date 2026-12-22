@@ -90,4 +90,29 @@ export const api = {
       body: JSON.stringify({ format, position }),
     });
   },
+  annotations(id: string, format?: string): Promise<any> {
+    const qs = format ? `?format=${encodeURIComponent(format)}` : '';
+    return request(`/books/${id}/annotations${qs}`);
+  },
+  createAnnotation(id: string, body: unknown): Promise<any> {
+    return request(`/books/${id}/annotations`, { method: 'POST', body: JSON.stringify(body) });
+  },
+  updateAnnotation(id: string, body: unknown): Promise<any> {
+    return request(`/annotations/${id}`, { method: 'PUT', body: JSON.stringify(body) });
+  },
+  deleteAnnotation(id: string): Promise<any> {
+    return request(`/annotations/${id}`, { method: 'DELETE' });
+  },
+  myAppreciation(id: string): Promise<any> {
+    return request(`/books/${id}/appreciation`);
+  },
+  setAppreciation(id: string, rating: number, review?: string): Promise<any> {
+    return request(`/books/${id}/appreciation`, {
+      method: 'PUT',
+      body: JSON.stringify({ rating, review }),
+    });
+  },
+  appreciations(id: string): Promise<any> {
+    return request(`/books/${id}/appreciations`);
+  },
 };
