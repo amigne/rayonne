@@ -148,6 +148,16 @@ export const api = {
       body: JSON.stringify({ path, commit }),
     });
   },
+  importCalibreWebdav(
+    libraryId: string,
+    webdav: { url: string; username: string; password: string; remote_path: string },
+    commit = false,
+  ): Promise<any> {
+    return request(`/libraries/${libraryId}/import`, {
+      method: 'POST',
+      body: JSON.stringify({ webdav, commit }),
+    });
+  },
   books(libraryId: string, query: Record<string, string>): Promise<any> {
     const qs = new URLSearchParams(query).toString();
     return request(`/libraries/${libraryId}/books?${qs}`);

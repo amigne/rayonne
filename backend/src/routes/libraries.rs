@@ -163,13 +163,19 @@ async fn list_members(
 #[derive(Deserialize)]
 struct ImportRequest {
     /// Chemin, côté serveur, du dossier de la bibliothèque Calibre (contenant metadata.db).
-    path: String,
+    /// Réservé à une source locale ; mutuellement exclusif avec `webdav`.
+    #[serde(default)]
+    path: Option<String>,
+    /// Source WebDAV (p. ex. Nextcloud) : le contenu est téléchargé puis importé.
+    #[serde(default)]
+    webdav: Option<crate::webdav::WebDavSource>,
     /// Si false (défaut), renvoie seulement le rapport ; si true, importe.
     #[serde(default)]
     commit: bool,
 }
 
 /// Importe une bibliothèque Calibre (rapport avant écriture, puis import).
+/// Deux sources possibles : un chemin serveur local, ou un serveur WebDAV.
 async fn import_library(
     State(state): State<AppState>,
     user: AuthUser,
@@ -178,20 +184,51 @@ async fn import_library(
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
 
-    let lib = crate::calibre::CalibreLibrary::open(&req.path)
-        .map_err(|e| AppError::BadRequest(format!("lecture Calibre : {e}")))?;
+    match (req.path.as_deref(), req.webdav.as_ref()) {
+        // Source WebDAV : téléchargement dans un dossier temporaire, puis pipeline habituel.
+        (_, Some(source)) => {
+            let (tmp, lib) = crate::webdav::fetch_metadata(source)
+                .await
+                .map_err(|e| AppError::BadRequest(format!("import WebDAV : {e}")))?;
 
-    if !req.commit {
-        let report = crate::import::report(&state.pool, library_id, &lib).await?;
-        return Ok(Json(
-            json!({ "dry_run": true, "report": serde_json::to_value(report).unwrap() }),
-        ));
+            if !req.commit {
+                let report = crate::import::report(&state.pool, library_id, &lib).await?;
+                return Ok(Json(
+                    json!({ "dry_run": true, "report": serde_json::to_value(report).unwrap() }),
+                ));
+            }
+
+            crate::webdav::fetch_referenced(source, &tmp, &lib)
+                .await
+                .map_err(|e| AppError::BadRequest(format!("import WebDAV : {e}")))?;
+            let outcome =
+                crate::import::import(&state.pool, &state.store, library_id, &lib).await?;
+            Ok(Json(
+                json!({ "dry_run": false, "outcome": serde_json::to_value(outcome).unwrap() }),
+            ))
+        }
+        // Source locale : chemin serveur.
+        (Some(path), None) => {
+            let lib = crate::calibre::CalibreLibrary::open(path)
+                .map_err(|e| AppError::BadRequest(format!("lecture Calibre : {e}")))?;
+
+            if !req.commit {
+                let report = crate::import::report(&state.pool, library_id, &lib).await?;
+                return Ok(Json(
+                    json!({ "dry_run": true, "report": serde_json::to_value(report).unwrap() }),
+                ));
+            }
+
+            let outcome =
+                crate::import::import(&state.pool, &state.store, library_id, &lib).await?;
+            Ok(Json(
+                json!({ "dry_run": false, "outcome": serde_json::to_value(outcome).unwrap() }),
+            ))
+        }
+        (None, None) => Err(AppError::BadRequest(
+            "source d'import manquante : « path » ou « webdav »".to_string(),
+        )),
     }
-
-    let outcome = crate::import::import(&state.pool, &state.store, library_id, &lib).await?;
-    Ok(Json(
-        json!({ "dry_run": false, "outcome": serde_json::to_value(outcome).unwrap() }),
-    ))
 }
 
 #[derive(Deserialize)]
