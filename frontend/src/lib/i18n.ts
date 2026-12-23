@@ -67,6 +67,10 @@ const messages: Record<Locale, Dict> = {
     theme_light: 'Clair',
     theme_dark: 'Sombre',
     theme_system: 'Système',
+    account: 'Compte',
+    preferences: 'Préférences',
+    language: 'Langue',
+    close: 'Fermer',
   },
   en: {
     tagline: 'Your multi-user, encrypted ebook library.',
@@ -130,6 +134,10 @@ const messages: Record<Locale, Dict> = {
     theme_light: 'Light',
     theme_dark: 'Dark',
     theme_system: 'System',
+    account: 'Account',
+    preferences: 'Preferences',
+    language: 'Language',
+    close: 'Close',
   },
 };
 
