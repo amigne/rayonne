@@ -24,7 +24,9 @@ async function request(path: string, opts: RequestInit = {}): Promise<any> {
   const headers: Record<string, string> = { ...((opts.headers as Record<string, string>) ?? {}) };
   const token = getToken();
   if (token) headers['Authorization'] = `Bearer ${token}`;
-  if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+  // FormData : laisser le navigateur poser le Content-Type (avec la frontière multipart).
+  if (opts.body && !headers['Content-Type'] && !(opts.body instanceof FormData))
+    headers['Content-Type'] = 'application/json';
 
   const res = await fetch(`/api${path}`, { ...opts, headers });
   if (!res.ok) {
@@ -134,6 +136,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ user_id: userId, role, can_download: canDownload }),
     });
+  },
+  uploadBook(libraryId: string, file: File): Promise<any> {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    return request(`/libraries/${libraryId}/books`, { method: 'POST', body: form });
   },
   importCalibre(libraryId: string, path: string, commit = false): Promise<any> {
     return request(`/libraries/${libraryId}/import`, {
