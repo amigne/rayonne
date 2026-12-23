@@ -18,6 +18,7 @@ mod s3;
 mod settings;
 mod storage;
 mod web;
+mod webdav;
 
 use anyhow::Context;
 use std::net::SocketAddr;

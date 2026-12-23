@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -313,8 +313,15 @@ async fn import_book(
 
     for fmt in &book.formats {
         let path = book.format_path(&lib.root, fmt);
-        let bytes = std::fs::read(&path)
-            .with_context(|| format!("lecture du fichier {}", path.display()))?;
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                // Fichier de format absent (p. ex. non récupéré d'une source WebDAV) :
+                // on l'ignore et on poursuit plutôt que d'interrompre l'import.
+                tracing::warn!(path = %path.display(), error = %e, "fichier de format introuvable, ignoré");
+                continue;
+            }
+        };
         let sha = hex::encode(Sha256::digest(&bytes));
         let object_key = store.store(&bytes)?;
         sqlx::query(

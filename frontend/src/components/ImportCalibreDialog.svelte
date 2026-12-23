@@ -9,22 +9,61 @@
     onImported,
   }: { libraryId: string; onClose: () => void; onImported: () => void } = $props();
 
+  type Source = 'path' | 'webdav';
+  let source = $state<Source>('path');
+
   let path = $state('');
+  let wdUrl = $state('');
+  let wdUser = $state('');
+  let wdPassword = $state('');
+  let wdRemotePath = $state('');
+
   let busy = $state(false);
   let error = $state('');
   let report = $state<any>(null);
   let outcome = $state<any>(null);
 
+  const canSubmit = $derived(
+    source === 'path'
+      ? path.trim().length > 0
+      : wdUrl.trim().length > 0 &&
+          wdUser.trim().length > 0 &&
+          wdPassword.length > 0 &&
+          wdRemotePath.trim().length > 0,
+  );
+
+  function webdavPayload() {
+    return {
+      url: wdUrl.trim(),
+      username: wdUser.trim(),
+      password: wdPassword,
+      remote_path: wdRemotePath.trim(),
+    };
+  }
+
+  function runImport(commit: boolean): Promise<any> {
+    return source === 'path'
+      ? api.importCalibre(libraryId, path.trim(), commit)
+      : api.importCalibreWebdav(libraryId, webdavPayload(), commit);
+  }
+
+  function selectSource(s: Source): void {
+    if (busy) return;
+    source = s;
+    report = null;
+    outcome = null;
+    error = '';
+  }
+
   async function analyze(e?: Event): Promise<void> {
     e?.preventDefault();
-    const p = path.trim();
-    if (!p || busy) return;
+    if (!canSubmit || busy) return;
     busy = true;
     error = '';
     outcome = null;
     report = null;
     try {
-      const r = await api.importCalibre(libraryId, p, false);
+      const r = await runImport(false);
       report = r.report ?? null;
     } catch (err) {
       error = err instanceof Error ? err.message : $t('error_generic');
@@ -33,11 +72,11 @@
   }
 
   async function confirm(): Promise<void> {
-    if (busy || !path.trim()) return;
+    if (busy || !canSubmit) return;
     busy = true;
     error = '';
     try {
-      const r = await api.importCalibre(libraryId, path.trim(), true);
+      const r = await runImport(true);
       outcome = r.outcome ?? null;
       onImported();
     } catch (err) {
@@ -63,11 +102,59 @@
     </div>
   {:else}
     <form class="form" onsubmit={analyze}>
-      <label class="field">
-        <span>{$t('calibre_path')}</span>
-        <input bind:value={path} placeholder="/data/calibre" required autocomplete="off" />
-        <small>{$t('calibre_path_hint')}</small>
-      </label>
+      <div class="sources" role="tablist" aria-label={$t('import_source')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={source === 'path'}
+          class={source === 'path' ? 'active' : ''}
+          onclick={() => selectSource('path')}
+        >
+          {$t('import_source_path')}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={source === 'webdav'}
+          class={source === 'webdav' ? 'active' : ''}
+          onclick={() => selectSource('webdav')}
+        >
+          {$t('import_source_webdav')}
+        </button>
+      </div>
+
+      {#if source === 'path'}
+        <label class="field">
+          <span>{$t('calibre_path')}</span>
+          <input bind:value={path} placeholder="/data/calibre" autocomplete="off" />
+          <small>{$t('calibre_path_hint')}</small>
+        </label>
+      {:else}
+        <label class="field">
+          <span>{$t('webdav_url')}</span>
+          <input
+            bind:value={wdUrl}
+            type="url"
+            placeholder="https://cloud.exemple.org/remote.php/dav/files/alice"
+            autocomplete="off"
+          />
+          <small>{$t('webdav_url_hint')}</small>
+        </label>
+        <label class="field">
+          <span>{$t('webdav_username')}</span>
+          <input bind:value={wdUser} autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>{$t('webdav_password')}</span>
+          <input bind:value={wdPassword} type="password" autocomplete="new-password" />
+          <small>{$t('webdav_password_hint')}</small>
+        </label>
+        <label class="field">
+          <span>{$t('webdav_remote_path')}</span>
+          <input bind:value={wdRemotePath} placeholder="/Calibre" autocomplete="off" />
+          <small>{$t('webdav_remote_path_hint')}</small>
+        </label>
+      {/if}
 
       {#if error}<p class="error">{error}</p>{/if}
 
@@ -103,7 +190,7 @@
             {busy ? $t('importing') : $t('confirm_import')}
           </button>
         {:else}
-          <button type="submit" class="primary" disabled={busy || !path.trim()}>
+          <button type="submit" class="primary" disabled={busy || !canSubmit}>
             {busy ? $t('analyzing') : $t('analyze')}
           </button>
         {/if}
@@ -118,6 +205,29 @@
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
+  }
+  .sources {
+    display: flex;
+    gap: 0.25rem;
+    padding: 0.2rem;
+    border: 1px solid var(--line, #ccc);
+    border-radius: var(--radius, 0.5rem);
+    background: var(--surface-2, var(--surface, #f5f5f5));
+  }
+  .sources button {
+    flex: 1;
+    padding: 0.4rem 0.6rem;
+    border: none;
+    background: transparent;
+    border-radius: var(--radius-sm, 0.35rem);
+    cursor: pointer;
+    color: inherit;
+    font: inherit;
+  }
+  .sources button.active {
+    background: var(--surface, #fff);
+    font-weight: var(--weight-bold, 600);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
   }
   .field {
     display: flex;
