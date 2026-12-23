@@ -63,6 +63,10 @@ const messages: Record<Locale, Dict> = {
     footer_label: 'Pied de page',
     version: 'Version',
     all_rights_reserved: 'Tous droits réservés.',
+    theme: 'Thème',
+    theme_light: 'Clair',
+    theme_dark: 'Sombre',
+    theme_system: 'Système',
   },
   en: {
     tagline: 'Your multi-user, encrypted ebook library.',
@@ -122,6 +126,10 @@ const messages: Record<Locale, Dict> = {
     footer_label: 'Footer',
     version: 'Version',
     all_rights_reserved: 'All rights reserved.',
+    theme: 'Theme',
+    theme_light: 'Light',
+    theme_dark: 'Dark',
+    theme_system: 'System',
   },
 };
 
