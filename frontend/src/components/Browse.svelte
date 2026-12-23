@@ -3,16 +3,9 @@
   import { t } from '../lib/i18n';
   import Cover from './Cover.svelte';
   import NewLibraryDialog from './NewLibraryDialog.svelte';
+  import ImportCalibreDialog from './ImportCalibreDialog.svelte';
 
   let { onOpen }: { onOpen: (bookId: string) => void } = $props();
-
-  let showNewLibrary = $state(false);
-
-  async function onLibraryCreated(lib: { id: string }): Promise<void> {
-    showNewLibrary = false;
-    await loadLibraries();
-    if (lib?.id) currentLib = lib.id;
-  }
 
   type ViewMode = 'list' | 'grid' | 'shelves' | 'carousel';
 
@@ -27,6 +20,22 @@
   let semantic = $state(false);
   let loading = $state(false);
   let error = $state('');
+  let showNewLibrary = $state(false);
+  let showImport = $state(false);
+
+  // Rôle de l'utilisateur sur la bibliothèque sélectionnée (import réservé aux admins).
+  const currentRole = $derived(libraries.find((l) => l.id === currentLib)?.role);
+
+  async function onLibraryCreated(lib: { id: string }): Promise<void> {
+    showNewLibrary = false;
+    await loadLibraries();
+    if (lib?.id) currentLib = lib.id;
+  }
+
+  async function onImported(): Promise<void> {
+    await loadBooks(currentLib, sort);
+    await loadRecommendations(currentLib);
+  }
 
   const spineColors = ['#6d4c41', '#455a64', '#5d4037', '#37474f', '#4e342e', '#263238', '#795548'];
   const modes: ViewMode[] = ['list', 'grid', 'shelves', 'carousel'];
@@ -124,6 +133,11 @@
     <button class="new-lib" onclick={() => (showNewLibrary = true)} title={$t('new_library')}>
       ＋ {$t('new_library')}
     </button>
+    {#if currentRole === 'admin'}
+      <button onclick={() => (showImport = true)} title={$t('import_calibre')}>
+        ⇪ {$t('import')}
+      </button>
+    {/if}
 
     <input class="search" type="search" placeholder={$t('search')} bind:value={q} oninput={onSearch} />
     <button class={semantic ? 'active' : ''} onclick={toggleSemantic} title={$t('semantic')}>⌕ {$t('semantic')}</button>
@@ -212,4 +226,12 @@
 
 {#if showNewLibrary}
   <NewLibraryDialog onClose={() => (showNewLibrary = false)} onCreated={onLibraryCreated} />
+{/if}
+
+{#if showImport && currentLib}
+  <ImportCalibreDialog
+    libraryId={currentLib}
+    onClose={() => (showImport = false)}
+    onImported={onImported}
+  />
 {/if}
