@@ -55,7 +55,7 @@ async fn main() -> anyhow::Result<()> {
 
     let settings = std::sync::Arc::new(settings::Settings::new(pool.clone(), config.master_key));
 
-    let app = routes::router(pool, store, settings);
+    let app = routes::router(pool, store, settings, config.max_upload_bytes);
 
     let addr: SocketAddr = config.bind_addr.parse().context("RAYONNE_BIND invalide")?;
     let listener = tokio::net::TcpListener::bind(addr).await?;

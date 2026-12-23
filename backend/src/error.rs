@@ -9,6 +9,7 @@ pub enum AppError {
     Unauthorized,
     Forbidden,
     TooManyRequests,
+    PayloadTooLarge(String),
     BadRequest(String),
     Database(sqlx::Error),
     Internal(String),
@@ -35,6 +36,7 @@ impl IntoResponse for AppError {
                 StatusCode::TOO_MANY_REQUESTS,
                 "trop de tentatives, réessayez plus tard".to_string(),
             ),
+            AppError::PayloadTooLarge(m) => (StatusCode::PAYLOAD_TOO_LARGE, m),
             AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
             AppError::Database(e) => {
                 tracing::error!(error = %e, "erreur base de données");

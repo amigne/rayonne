@@ -7,7 +7,12 @@ pub struct Config {
     pub bind_addr: String,
     pub storage_dir: PathBuf,
     pub master_key: [u8; 32],
+    /// Taille maximale du corps d'une requête d'upload de livre, en octets.
+    pub max_upload_bytes: usize,
 }
+
+/// Valeur par défaut : 200 Mo (confortable pour EPUB/PDF et bandes dessinées CBZ/CBR).
+pub const DEFAULT_MAX_UPLOAD_BYTES: usize = 200 * 1024 * 1024;
 
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
@@ -33,6 +38,12 @@ impl Config {
                 .unwrap_or_else(|_| "./data/objects".to_string())
                 .into(),
             master_key,
+            max_upload_bytes: match std::env::var("RAYONNE_MAX_UPLOAD_BYTES") {
+                Ok(v) => v
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("RAYONNE_MAX_UPLOAD_BYTES invalide (octets)"))?,
+                Err(_) => DEFAULT_MAX_UPLOAD_BYTES,
+            },
         })
     }
 }

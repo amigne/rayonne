@@ -26,15 +26,23 @@ pub struct AppState {
     pub limiter: Arc<RateLimiter>,
     pub store: Arc<EncryptedStore>,
     pub settings: Arc<Settings>,
+    /// Taille maximale d'un upload de livre, en octets (pour les messages d'erreur).
+    pub max_upload_bytes: usize,
 }
 
 /// Construit le routeur complet : API sous `/api`, interface web en secours.
-pub fn router(pool: PgPool, store: Arc<EncryptedStore>, settings: Arc<Settings>) -> Router {
+pub fn router(
+    pool: PgPool,
+    store: Arc<EncryptedStore>,
+    settings: Arc<Settings>,
+    max_upload_bytes: usize,
+) -> Router {
     let state = AppState {
         pool,
         limiter: Arc::new(RateLimiter::new()),
         store,
         settings,
+        max_upload_bytes,
     };
 
     let api = Router::new()
@@ -42,7 +50,7 @@ pub fn router(pool: PgPool, store: Arc<EncryptedStore>, settings: Arc<Settings>)
         .merge(auth::routes())
         .merge(admin::routes())
         .merge(libraries::routes())
-        .merge(books::routes())
+        .merge(books::routes(max_upload_bytes))
         .merge(annotations::routes())
         .merge(tokens::routes())
         .merge(opds::routes())
