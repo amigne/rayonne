@@ -1,26 +1,85 @@
+/*
+ * Design tokens — source de vérité unique du style (couleur, espacement,
+ * typographie, rayons, élévation). Aucune valeur de couleur ne doit être
+ * codée en dur dans les composants : tout dérive d'un token.
+ * Palette beige « façon Calibre », contrastes conformes WCAG AA pour le texte.
+ */
 :root {
+  /* Couleurs — thème clair (beige) */
   --bg: #faf8f5;
   --surface: #ffffff;
+  --surface-2: #f3ede3; /* surface alternative / surélevée */
   --ink: #26201a;
-  --muted: #8a7f73;
+  --muted: #6e6454; /* assombri vs l'ancien #8a7f73 pour atteindre AA sur --bg */
   --line: #e7e0d7;
   --accent: #8d5a3b;
+  --accent-weak: #f0e4da; /* fond de survol teinté accent */
   --accent-ink: #ffffff;
+
+  /* Couleurs sémantiques */
+  --danger: #b23227;
+  --star: #a9780a; /* doré assombri pour rester lisible */
+  --highlight: #ffd54a; /* surlignage d'annotation */
+  --spine-ink: #ffffff; /* texte sur les tranches de livres */
+  --reader-page: #ffffff; /* fond de page de lecture (contenu du livre) */
+
+  /* Échelle d'espacement */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-8: 3rem;
+
+  /* Rayons */
+  --radius-sm: 8px;
   --radius: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Élévation */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --shadow-lg: 0 6px 20px rgba(0, 0, 0, 0.12);
+
+  /* Typographie */
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --text-xs: 0.75rem;
+  --text-sm: 0.85rem;
+  --text-base: 1rem;
+  --text-lg: 1.15rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 2rem;
+  --weight-normal: 400;
+  --weight-medium: 600;
+  --weight-bold: 700;
+  --leading-tight: 1.2;
+  --leading-normal: 1.5;
+
+  font-family: var(--font-sans);
+  line-height: var(--leading-normal);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #1b1713;
     --surface: #251f1a;
+    --surface-2: #2d261f;
     --ink: #ece4da;
-    --muted: #a99b8b;
+    --muted: #b1a390; /* AA sur --bg sombre */
     --line: #3a322a;
     --accent: #c4824f;
+    --accent-weak: #342a20;
     --accent-ink: #1b1713;
+
+    --danger: #e67c6f;
+    --star: #e3b341;
+    --highlight: #d8a53a;
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
     --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 6px 20px rgba(0, 0, 0, 0.55);
   }
 }
 
@@ -47,8 +106,8 @@ body {
 .appbar {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.6rem 1rem;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
   background: var(--surface);
   border-bottom: 1px solid var(--line);
   position: sticky;
@@ -59,8 +118,8 @@ body {
   flex: 1;
 }
 .brand {
-  font-weight: 700;
-  font-size: 1.15rem;
+  font-weight: var(--weight-bold);
+  font-size: var(--text-lg);
   color: var(--accent);
   background: none;
   border: none;
@@ -69,7 +128,7 @@ body {
 }
 .who {
   color: var(--muted);
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
 }
 .lang button.active {
   background: var(--accent);
@@ -79,9 +138,9 @@ body {
 
 button {
   font: inherit;
-  padding: 0.4rem 0.7rem;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink);
   cursor: pointer;
@@ -105,16 +164,16 @@ button:disabled {
 input,
 select {
   font: inherit;
-  padding: 0.45rem 0.6rem;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink);
 }
 
 .content {
   flex: 1;
-  padding: 1rem;
+  padding: var(--space-4);
   max-width: 1200px;
   width: 100%;
   margin: 0 auto;
@@ -124,15 +183,15 @@ select {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 0.4rem 0.6rem;
-  padding: 0.75rem 1rem;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-1) var(--space-4);
   background: var(--surface);
   border-top: 1px solid var(--line);
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: var(--text-xs);
 }
 .footer__brand {
-  font-weight: 700;
+  font-weight: var(--weight-bold);
   color: var(--accent);
 }
 .footer__sep {
@@ -142,7 +201,7 @@ select {
   color: var(--muted);
 }
 .error {
-  color: #c0392b;
+  color: var(--danger);
 }
 
 /* Connexion */
@@ -260,7 +319,7 @@ select {
   width: 100%;
   aspect-ratio: 2 / 3;
   object-fit: cover;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--line);
 }
 .cover--empty {
@@ -288,7 +347,7 @@ select {
   width: 34px;
   border: none;
   border-radius: 2px 2px 0 0;
-  color: #fff;
+  color: var(--spine-ink);
   cursor: pointer;
   writing-mode: vertical-rl;
   text-orientation: mixed;
@@ -370,7 +429,7 @@ select {
   width: 100%;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: #fff;
+  background: var(--reader-page);
 }
 .reader__pdf {
   border: none;
@@ -453,7 +512,7 @@ select {
   font: inherit;
   padding: 0.5rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink);
   resize: vertical;
@@ -480,7 +539,7 @@ select {
 }
 .star.on,
 .star:hover {
-  color: #e0a516;
+  color: var(--star);
 }
 .reviews {
   list-style: none;
@@ -492,11 +551,11 @@ select {
 }
 .reviews li {
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 0.5rem 0.7rem;
 }
 .rev-head {
-  color: #e0a516;
+  color: var(--star);
 }
 
 @media (max-width: 640px) {
