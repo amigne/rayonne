@@ -51,9 +51,102 @@
     }
   }
 
+  // --- Invitations (admin global) ---
+  let invEmail = $state('');
+  let invAdmin = $state(false);
+  let invLib = $state('');
+  let invRole = $state<'read' | 'read_write' | 'admin'>('read');
+  let invDownload = $state(false);
+  let invBusy = $state(false);
+  let invResult = $state('');
+
+  async function sendInvite(e: Event): Promise<void> {
+    e.preventDefault();
+    if (invBusy || !invEmail.trim()) return;
+    invBusy = true;
+    error = '';
+    invResult = '';
+    try {
+      const r = await api.createInvitation({
+        email: invEmail.trim(),
+        is_global_admin: invAdmin,
+        library_id: invLib || undefined,
+        role: invLib ? invRole : undefined,
+        can_download: invDownload,
+      });
+      invResult = r.accept_url ?? '';
+      invEmail = '';
+      invAdmin = false;
+      invLib = '';
+      invRole = 'read';
+      invDownload = false;
+    } catch (e) {
+      fail(e);
+    }
+    invBusy = false;
+  }
+
+  // --- Configuration SMTP (admin global) ---
+  let smtp = $state<Record<string, any>>({
+    smtp_host: '',
+    smtp_port: '',
+    smtp_username: '',
+    smtp_from: '',
+    smtp_password_set: false,
+  });
+  let smtpPassword = $state('');
+  let smtpBusy = $state(false);
+  let smtpSaved = $state(false);
+
+  async function loadSmtp(): Promise<void> {
+    if (!user.is_global_admin) return;
+    try {
+      const r = await api.adminGetSmtp();
+      smtp = {
+        smtp_host: r.smtp_host ?? '',
+        smtp_port: r.smtp_port ?? '',
+        smtp_username: r.smtp_username ?? '',
+        smtp_from: r.smtp_from ?? '',
+        smtp_password_set: !!r.smtp_password_set,
+      };
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  async function saveSmtp(e: Event): Promise<void> {
+    e.preventDefault();
+    smtpBusy = true;
+    error = '';
+    smtpSaved = false;
+    try {
+      const payload: Record<string, string> = {
+        smtp_host: smtp.smtp_host ?? '',
+        smtp_port: smtp.smtp_port ?? '',
+        smtp_username: smtp.smtp_username ?? '',
+        smtp_from: smtp.smtp_from ?? '',
+      };
+      if (smtpPassword) payload.smtp_password = smtpPassword;
+      const r = await api.adminSetSmtp(payload);
+      smtp = {
+        smtp_host: r.smtp_host ?? '',
+        smtp_port: r.smtp_port ?? '',
+        smtp_username: r.smtp_username ?? '',
+        smtp_from: r.smtp_from ?? '',
+        smtp_password_set: !!r.smtp_password_set,
+      };
+      smtpPassword = '';
+      smtpSaved = true;
+    } catch (e) {
+      fail(e);
+    }
+    smtpBusy = false;
+  }
+
   $effect(() => {
     loadUsers();
     loadLibs();
+    loadSmtp();
   });
   $effect(() => {
     loadMembers(selectedLib);
@@ -186,6 +279,55 @@
       </form>
     {/if}
   {/if}
+
+  {#if user.is_global_admin}
+    <h3>{$t('invitations')}</h3>
+    <form class="add" onsubmit={sendInvite}>
+      <input
+        type="email"
+        bind:value={invEmail}
+        placeholder={$t('account_email')}
+        required
+        autocomplete="off"
+      />
+      <label class="dl"><input type="checkbox" bind:checked={invAdmin} /> {$t('global_admin')}</label>
+      <select bind:value={invLib} aria-label={$t('libraries')}>
+        <option value="">{$t('no_library')}</option>
+        {#each adminLibs as lib (lib.id)}
+          <option value={lib.id}>{lib.name}</option>
+        {/each}
+      </select>
+      {#if invLib}
+        <select bind:value={invRole}>
+          <option value="read">{$t('role_read')}</option>
+          <option value="read_write">{$t('role_read_write')}</option>
+          <option value="admin">{$t('role_admin')}</option>
+        </select>
+        <label class="dl"><input type="checkbox" bind:checked={invDownload} /> {$t('can_download')}</label>
+      {/if}
+      <button type="submit" class="primary" disabled={invBusy || !invEmail.trim()}>
+        {$t('send_invite')}
+      </button>
+    </form>
+    {#if invResult}
+      <p class="muted">{$t('invite_sent')} <code>{invResult}</code></p>
+    {/if}
+
+    <h3>{$t('smtp_settings')}</h3>
+    <form class="smtp" onsubmit={saveSmtp}>
+      <label><span>{$t('smtp_host')}</span><input bind:value={smtp.smtp_host} autocomplete="off" /></label>
+      <label><span>{$t('smtp_port')}</span><input bind:value={smtp.smtp_port} autocomplete="off" /></label>
+      <label><span>{$t('smtp_username')}</span><input bind:value={smtp.smtp_username} autocomplete="off" /></label>
+      <label><span>{$t('smtp_from')}</span><input bind:value={smtp.smtp_from} autocomplete="off" /></label>
+      <label>
+        <span>{$t('smtp_password')} {smtp.smtp_password_set ? '✓' : ''}</span>
+        <input type="password" bind:value={smtpPassword} placeholder={$t('leave_blank_keep')} autocomplete="new-password" />
+      </label>
+      <p class="muted smtp__hint">{$t('smtp_hint')}</p>
+      <button type="submit" class="primary" disabled={smtpBusy}>{$t('save')}</button>
+      {#if smtpSaved}<span class="ok">{$t('saved')}</span>{/if}
+    </form>
+  {/if}
 </section>
 
 <style>
@@ -237,5 +379,30 @@
   }
   .error {
     color: var(--danger, #c0392b);
+  }
+  .smtp {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-width: 26rem;
+  }
+  .smtp label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .smtp label span {
+    font-size: 0.82rem;
+    color: var(--muted, #666);
+  }
+  .smtp__hint {
+    font-size: 0.8rem;
+  }
+  .ok {
+    color: var(--ink, inherit);
+    font-weight: 600;
+  }
+  code {
+    word-break: break-all;
   }
 </style>

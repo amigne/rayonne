@@ -7,9 +7,19 @@
   import Reader from './components/Reader.svelte';
   import Footer from './components/Footer.svelte';
   import AdminView from './components/AdminView.svelte';
+  import AcceptInvitation from './components/AcceptInvitation.svelte';
 
   let user = $state<User | null>(null);
   let ready = $state(false);
+
+  // Lien d'invitation : ?invite=<jeton> ouvre la page publique d'acceptation.
+  let inviteToken = $state(new URLSearchParams(window.location.search).get('invite') ?? '');
+  function clearInvite(): void {
+    inviteToken = '';
+    const url = new URL(window.location.href);
+    url.searchParams.delete('invite');
+    window.history.replaceState({}, '', url);
+  }
 
   type View =
     | { name: 'browse' }
@@ -69,6 +79,8 @@
   <main class="content">
     {#if !ready}
       <p class="muted">{$t('loading')}</p>
+    {:else if inviteToken && !user}
+      <AcceptInvitation token={inviteToken} onDone={clearInvite} />
     {:else if !user}
       <Login {onLogin} />
     {:else if view.name === 'browse'}

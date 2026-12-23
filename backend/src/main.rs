@@ -10,6 +10,7 @@ mod embed;
 mod error;
 mod export;
 mod import;
+mod mailer;
 mod metadata;
 mod ratelimit;
 mod routes;

@@ -98,6 +98,31 @@ fn spec() -> Value {
                     }
                 }
             },
+            "/auth/invitations/{token}": {
+                "get": {
+                    "summary": "Valider un jeton d'invitation (public)",
+                    "parameters": [ { "name": "token", "in": "path", "required": true, "schema": { "type": "string" } } ],
+                    "responses": { "200": obj("{ valid, email? }") }
+                }
+            },
+            "/auth/accept-invitation": {
+                "post": {
+                    "summary": "Finaliser un compte depuis une invitation (public)",
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "required": ["token", "name", "password"],
+                        "properties": {
+                            "token": { "type": "string" },
+                            "name": { "type": "string" },
+                            "password": { "type": "string", "description": "8 caractères minimum" }
+                        }
+                    }}}},
+                    "responses": {
+                        "200": obj("Compte créé ; l'utilisateur peut se connecter"),
+                        "400": obj("Invitation invalide/expirée, e-mail déjà utilisé, ou données invalides")
+                    }
+                }
+            },
             "/auth/logout": {
                 "post": { "summary": "Révoque la session courante", "security": secured(),
                     "responses": { "200": obj("Session révoquée") } }
@@ -200,6 +225,44 @@ fn spec() -> Value {
             "/admin/users": {
                 "post": { "summary": "Créer un utilisateur (admin global)", "security": secured(),
                     "responses": { "200": obj("Utilisateur créé"), "403": obj("Réservé à l'admin global") } }
+            },
+            "/admin/invitations": {
+                "post": {
+                    "summary": "Créer une invitation et envoyer le lien par e-mail (admin global)",
+                    "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "required": ["email", "base_url"],
+                        "properties": {
+                            "email": { "type": "string", "format": "email" },
+                            "is_global_admin": { "type": "boolean" },
+                            "library_id": { "type": "string", "format": "uuid" },
+                            "role": { "type": "string", "enum": ["read", "read_write", "admin"] },
+                            "can_download": { "type": "boolean" },
+                            "base_url": { "type": "string", "description": "Origine publique pour le lien d'acceptation" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("{ id, email, expires_at, accept_url }"), "403": obj("Réservé à l'admin global") }
+                }
+            },
+            "/admin/settings/smtp": {
+                "get": { "summary": "Configuration SMTP (admin global ; mot de passe jamais renvoyé)", "security": secured(),
+                    "responses": { "200": obj("{ smtp_host, smtp_port, smtp_username, smtp_from, smtp_password_set }"), "403": obj("Réservé à l'admin global") } },
+                "put": {
+                    "summary": "Définir la configuration SMTP (admin global)",
+                    "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "properties": {
+                            "smtp_host": { "type": "string", "description": "Vide pour effacer ; absent pour laisser inchangé" },
+                            "smtp_port": { "type": "string" },
+                            "smtp_username": { "type": "string" },
+                            "smtp_from": { "type": "string" },
+                            "smtp_password": { "type": "string", "description": "Vide pour effacer ; chiffré au repos" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("Configuration mise à jour (mot de passe jamais renvoyé)"), "403": obj("Réservé à l'admin global") }
+                }
             },
             "/admin/settings": {
                 "get": { "summary": "Réglages applicatifs (admin global)", "security": secured(),

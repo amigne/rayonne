@@ -14,6 +14,8 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/auth/login", post(login))
         .route("/auth/register", post(register))
+        .route("/auth/invitations/:token", get(invitation_info))
+        .route("/auth/accept-invitation", post(accept_invitation))
         .route("/auth/logout", post(logout))
         .route("/auth/totp/setup", post(totp_setup))
         .route("/auth/totp/verify", post(totp_verify))
@@ -64,6 +66,101 @@ async fn register(
     let id = id.ok_or_else(|| AppError::BadRequest("e-mail déjà utilisé".to_string()))?;
     state.limiter.reset(&key);
     Ok(Json(json!({ "id": id, "email": req.email })))
+}
+
+#[derive(sqlx::FromRow)]
+struct InvitationData {
+    email: String,
+    is_global_admin: bool,
+    library_id: Option<uuid::Uuid>,
+    library_role: Option<String>,
+    can_download: bool,
+}
+
+async fn load_invitation(
+    pool: &sqlx::PgPool,
+    token: &str,
+) -> Result<Option<InvitationData>, AppError> {
+    let row: Option<InvitationData> = sqlx::query_as(
+        "SELECT email::text AS email, is_global_admin, library_id, \
+         library_role::text AS library_role, can_download \
+         FROM invitations \
+         WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now()",
+    )
+    .bind(auth::token_hash(token))
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+/// Valide un jeton d'invitation (public) : renvoie l'e-mail invité si le jeton
+/// est valide, non expiré et non consommé ; sinon `valid: false`.
+async fn invitation_info(
+    State(state): State<AppState>,
+    axum::extract::Path(token): axum::extract::Path<String>,
+) -> Result<Json<Value>, AppError> {
+    match load_invitation(&state.pool, &token).await? {
+        Some(inv) => Ok(Json(json!({ "valid": true, "email": inv.email }))),
+        None => Ok(Json(json!({ "valid": false }))),
+    }
+}
+
+#[derive(Deserialize)]
+struct AcceptInvitation {
+    token: String,
+    name: String,
+    password: String,
+}
+
+/// Finalise un compte depuis une invitation (public) : fixe le nom et le mot de
+/// passe, applique les droits prévus, puis consomme le jeton (usage unique).
+async fn accept_invitation(
+    State(state): State<AppState>,
+    Json(req): Json<AcceptInvitation>,
+) -> Result<Json<Value>, AppError> {
+    let inv = load_invitation(&state.pool, &req.token)
+        .await?
+        .ok_or_else(|| AppError::BadRequest("invitation invalide ou expirée".to_string()))?;
+
+    if req.name.trim().is_empty() {
+        return Err(AppError::BadRequest("le nom est requis".to_string()));
+    }
+    settings::validate_password(&req.password)?;
+    let hash = auth::hash_password(&req.password)?;
+
+    let mut tx = state.pool.begin().await?;
+    let id: Option<uuid::Uuid> = sqlx::query_scalar(
+        "INSERT INTO users (email, password_hash, is_global_admin, name) \
+         VALUES ($1, $2, $3, $4) ON CONFLICT (email) DO NOTHING RETURNING id",
+    )
+    .bind(&inv.email)
+    .bind(&hash)
+    .bind(inv.is_global_admin)
+    .bind(req.name.trim())
+    .fetch_optional(&mut *tx)
+    .await?;
+    let id = id.ok_or_else(|| AppError::BadRequest("e-mail déjà utilisé".to_string()))?;
+
+    if let (Some(library_id), Some(role)) = (inv.library_id, inv.library_role.as_deref()) {
+        sqlx::query(
+            "INSERT INTO library_members (user_id, library_id, role, can_download) \
+             VALUES ($1, $2, $3::library_role, $4) ON CONFLICT (user_id, library_id) DO NOTHING",
+        )
+        .bind(id)
+        .bind(library_id)
+        .bind(role)
+        .bind(inv.can_download)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    sqlx::query("UPDATE invitations SET accepted_at = now() WHERE token_hash = $1")
+        .bind(auth::token_hash(&req.token))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    Ok(Json(json!({ "id": id, "email": inv.email })))
 }
 
 #[derive(Deserialize)]

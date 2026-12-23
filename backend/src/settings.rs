@@ -22,6 +22,13 @@ pub const VOYAGE_API_KEY: &str = "voyage_api_key";
 pub const VOYAGE_MODEL: &str = "voyage_model";
 pub const ANTHROPIC_API_KEY: &str = "anthropic_api_key";
 pub const ANTHROPIC_MODEL: &str = "anthropic_model";
+// Envoi d'e-mails (invitations). Sans hôte configuré, le courriel est journalisé
+// (repli de développement) au lieu d'être envoyé.
+pub const SMTP_HOST: &str = "smtp_host";
+pub const SMTP_PORT: &str = "smtp_port";
+pub const SMTP_USERNAME: &str = "smtp_username";
+pub const SMTP_PASSWORD: &str = "smtp_password";
+pub const SMTP_FROM: &str = "smtp_from";
 
 /// Accès aux réglages applicatifs.
 #[derive(Clone)]
