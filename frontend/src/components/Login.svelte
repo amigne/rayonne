@@ -4,6 +4,9 @@
 
   let { onLogin }: { onLogin: (u: User) => void } = $props();
 
+  let mode = $state<'login' | 'register'>('login');
+
+  // --- Connexion ---
   let email = $state('');
   let password = $state('');
   let totp = $state('');
@@ -25,34 +28,186 @@
       setToken(res.token);
       onLogin(await api.me());
     } catch (err) {
-      error = err instanceof Error ? err.message : 'erreur';
+      error = err instanceof Error ? err.message : $t('error_generic');
     }
     busy = false;
   }
+
+  // --- Inscription libre (si ouverte) ---
+  let reg = $state<{ open: boolean; captcha_enabled: boolean; captcha_site_key: string | null }>({
+    open: false,
+    captcha_enabled: false,
+    captcha_site_key: null,
+  });
+  let regEmail = $state('');
+  let regName = $state('');
+  let regPassword = $state('');
+  let captchaToken = $state('');
+  let regDone = $state(false);
+  let captchaEl = $state<HTMLDivElement>();
+
+  $effect(() => {
+    api
+      .registrationStatus()
+      .then((r) => (reg = { open: !!r.open, captcha_enabled: !!r.captcha_enabled, captcha_site_key: r.captcha_site_key ?? null }))
+      .catch(() => {});
+  });
+
+  // Charge et affiche le widget captcha (Turnstile) quand il est requis.
+  $effect(() => {
+    if (mode !== 'register' || !reg.captcha_enabled || !reg.captcha_site_key || !captchaEl) return;
+    const ts = () => (window as any).turnstile;
+    const render = (): void => {
+      if (!captchaEl) return;
+      captchaEl.innerHTML = '';
+      ts()?.render(captchaEl, {
+        sitekey: reg.captcha_site_key,
+        callback: (token: string) => (captchaToken = token),
+        'expired-callback': () => (captchaToken = ''),
+      });
+    };
+    if (ts()) {
+      render();
+    } else if (!document.getElementById('cf-turnstile')) {
+      const s = document.createElement('script');
+      s.id = 'cf-turnstile';
+      s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      s.async = true;
+      s.onload = render;
+      document.head.appendChild(s);
+    } else {
+      const timer = setInterval(() => {
+        if (ts()) {
+          clearInterval(timer);
+          render();
+        }
+      }, 200);
+      return () => clearInterval(timer);
+    }
+  });
+
+  async function registerSubmit(e: Event): Promise<void> {
+    e.preventDefault();
+    error = '';
+    if (reg.captcha_enabled && !captchaToken) {
+      error = $t('captcha_required');
+      return;
+    }
+    busy = true;
+    try {
+      await api.register({
+        email: regEmail.trim(),
+        name: regName.trim(),
+        password: regPassword,
+        captcha_token: captchaToken || undefined,
+      });
+      regDone = true;
+    } catch (err) {
+      error = err instanceof Error ? err.message : $t('error_generic');
+    }
+    busy = false;
+  }
+
+  function backToLogin(): void {
+    mode = 'login';
+    regDone = false;
+    error = '';
+    email = regEmail;
+  }
 </script>
 
-<form class="login" onsubmit={submit}>
-  <h1>Rayonne</h1>
-  <p class="tagline">{$t('tagline')}</p>
+{#if mode === 'login'}
+    <form class="login" onsubmit={submit}>
+      <h1>Rayonne</h1>
+      <p class="tagline">{$t('tagline')}</p>
 
-  <label>
-    {$t('email')}
-    <input type="email" bind:value={email} required autocomplete="username" />
-  </label>
-  <label>
-    {$t('password')}
-    <input type="password" bind:value={password} required autocomplete="current-password" />
-  </label>
+      <label>
+        {$t('email')}
+        <input type="email" bind:value={email} required autocomplete="username" />
+      </label>
+      <label>
+        {$t('password')}
+        <input type="password" bind:value={password} required autocomplete="current-password" />
+      </label>
 
-  {#if needTotp}
-    <p class="hint">{$t('totp_prompt')}</p>
-    <label>
-      {$t('totp_code')}
-      <input inputmode="numeric" bind:value={totp} autocomplete="one-time-code" />
-    </label>
-  {/if}
+      {#if needTotp}
+        <p class="hint">{$t('totp_prompt')}</p>
+        <label>
+          {$t('totp_code')}
+          <input inputmode="numeric" bind:value={totp} autocomplete="one-time-code" />
+        </label>
+      {/if}
 
-  {#if error}<p class="error">{error}</p>{/if}
+      {#if error}<p class="error">{error}</p>{/if}
 
-  <button type="submit" disabled={busy}>{busy ? $t('signing_in') : $t('sign_in')}</button>
-</form>
+      <button type="submit" disabled={busy}>{busy ? $t('signing_in') : $t('sign_in')}</button>
+
+      {#if reg.open}
+        <p class="switch">
+          {$t('no_account')}
+          <button type="button" class="link" onclick={() => { mode = 'register'; error = ''; }}>
+            {$t('create_account')}
+          </button>
+        </p>
+      {/if}
+    </form>
+{:else if regDone}
+    <div class="login done">
+      <h1>Rayonne</h1>
+      <p class="ok">{$t('account_ready')}</p>
+      <button onclick={backToLogin}>{$t('sign_in')}</button>
+    </div>
+  {:else}
+    <form class="login" onsubmit={registerSubmit}>
+      <h1>Rayonne</h1>
+      <p class="tagline">{$t('register_intro')}</p>
+
+      <label>
+        {$t('email')}
+        <input type="email" bind:value={regEmail} required autocomplete="username" />
+      </label>
+      <label>
+        {$t('your_name')}
+        <input bind:value={regName} required autocomplete="name" />
+      </label>
+      <label>
+        {$t('password')}
+        <input type="password" bind:value={regPassword} required autocomplete="new-password" />
+      </label>
+
+      {#if reg.captcha_enabled && reg.captcha_site_key}
+        <div class="captcha" bind:this={captchaEl}></div>
+      {/if}
+
+      {#if error}<p class="error">{error}</p>{/if}
+
+      <button type="submit" disabled={busy}>{busy ? $t('creating') : $t('create_account')}</button>
+      <p class="switch">
+        <button type="button" class="link" onclick={() => { mode = 'login'; error = ''; }}>
+          ← {$t('sign_in')}
+        </button>
+      </p>
+    </form>
+{/if}
+
+<style>
+  .switch {
+    font-size: 0.85rem;
+    color: var(--muted, #666);
+  }
+  .link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent, #6b4f2a);
+    text-decoration: underline;
+    cursor: pointer;
+    font: inherit;
+  }
+  .ok {
+    font-weight: 600;
+  }
+  .captcha {
+    min-height: 1rem;
+  }
+</style>

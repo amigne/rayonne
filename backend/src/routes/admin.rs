@@ -1,5 +1,5 @@
 use axum::extract::State;
-use axum::routing::post;
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -7,9 +7,168 @@ use serde_json::{json, Value};
 use super::AppState;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
+use crate::mailer::Mailer;
+use crate::settings;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/admin/users", post(create_user).get(list_users))
+    Router::new()
+        .route("/admin/users", post(create_user).get(list_users))
+        .route("/admin/invitations", post(create_invitation))
+        .route("/admin/settings", get(get_settings))
+        .route("/admin/settings/registration", put(set_registration))
+        .route(
+            "/admin/settings/ai",
+            get(get_ai_settings).put(set_ai_settings),
+        )
+        .route(
+            "/admin/settings/smtp",
+            get(get_smtp_settings).put(set_smtp_settings),
+        )
+}
+
+/// Normalise une entrée : vide/espaces → `None` (efface le réglage).
+fn opt(v: &str) -> Option<&str> {
+    let t = v.trim();
+    if t.is_empty() {
+        None
+    } else {
+        Some(t)
+    }
+}
+
+/// État des crédentials IA : indique seulement si chaque clé est définie
+/// (jamais la valeur), et renvoie les noms de modèles (non secrets).
+async fn get_ai_settings(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    let s = &state.settings;
+    Ok(Json(json!({
+        "voyage_key_set": s.is_secret_set(settings::VOYAGE_API_KEY).await?,
+        "voyage_model": s.get_text(settings::VOYAGE_MODEL).await?,
+        "anthropic_key_set": s.is_secret_set(settings::ANTHROPIC_API_KEY).await?,
+        "anthropic_model": s.get_text(settings::ANTHROPIC_MODEL).await?,
+    })))
+}
+
+#[derive(Deserialize)]
+struct AiSettings {
+    #[serde(default)]
+    voyage_api_key: Option<String>,
+    #[serde(default)]
+    voyage_model: Option<String>,
+    #[serde(default)]
+    anthropic_api_key: Option<String>,
+    #[serde(default)]
+    anthropic_model: Option<String>,
+}
+
+/// Définit ou fait tourner les crédentials IA (admin global). Un champ absent
+/// est laissé inchangé ; un champ fourni vide efface le réglage. Les clés sont
+/// chiffrées au repos et ne sont jamais renvoyées en clair.
+async fn set_ai_settings(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<AiSettings>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    let s = &state.settings;
+    if let Some(v) = req.voyage_api_key.as_deref() {
+        s.set_secret(settings::VOYAGE_API_KEY, opt(v)).await?;
+    }
+    if let Some(v) = req.voyage_model.as_deref() {
+        s.set_text(settings::VOYAGE_MODEL, opt(v)).await?;
+    }
+    if let Some(v) = req.anthropic_api_key.as_deref() {
+        s.set_secret(settings::ANTHROPIC_API_KEY, opt(v)).await?;
+    }
+    if let Some(v) = req.anthropic_model.as_deref() {
+        s.set_text(settings::ANTHROPIC_MODEL, opt(v)).await?;
+    }
+    Ok(Json(json!({
+        "voyage_key_set": s.is_secret_set(settings::VOYAGE_API_KEY).await?,
+        "voyage_model": s.get_text(settings::VOYAGE_MODEL).await?,
+        "anthropic_key_set": s.is_secret_set(settings::ANTHROPIC_API_KEY).await?,
+        "anthropic_model": s.get_text(settings::ANTHROPIC_MODEL).await?,
+    })))
+}
+
+/// Renvoie les réglages d'inscription (administrateur global requis).
+async fn get_settings(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    let s = &state.settings;
+    let mode = s
+        .get_text(settings::REGISTRATION_MODE)
+        .await?
+        .unwrap_or_else(|| "locked".to_string());
+    Ok(Json(json!({
+        "registration_mode": mode,
+        "captcha_enabled": s.get_bool(settings::CAPTCHA_ENABLED, false).await?,
+        "captcha_site_key": s.get_text(settings::CAPTCHA_SITE_KEY).await?,
+        "captcha_verify_url": s.get_text(settings::CAPTCHA_VERIFY_URL).await?,
+        "captcha_secret_set": s.is_secret_set(settings::CAPTCHA_SECRET).await?,
+    })))
+}
+
+#[derive(Deserialize)]
+struct RegistrationSettings {
+    /// "locked" (défaut) ou "open".
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    captcha_enabled: Option<bool>,
+    #[serde(default)]
+    captcha_site_key: Option<String>,
+    #[serde(default)]
+    captcha_verify_url: Option<String>,
+    #[serde(default)]
+    captcha_secret: Option<String>,
+}
+
+/// Configure le mode d'inscription et le captcha (administrateur global requis).
+/// Champ absent : inchangé. Le secret captcha est chiffré au repos.
+async fn set_registration(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<RegistrationSettings>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    let s = &state.settings;
+    if let Some(mode) = req.mode.as_deref() {
+        if !matches!(mode, "locked" | "open") {
+            return Err(AppError::BadRequest(
+                "mode d'inscription invalide".to_string(),
+            ));
+        }
+        s.set_text(settings::REGISTRATION_MODE, Some(mode)).await?;
+    }
+    if let Some(enabled) = req.captcha_enabled {
+        s.set_bool(settings::CAPTCHA_ENABLED, enabled).await?;
+    }
+    if let Some(v) = req.captcha_site_key.as_deref() {
+        s.set_text(settings::CAPTCHA_SITE_KEY, opt(v)).await?;
+    }
+    if let Some(v) = req.captcha_verify_url.as_deref() {
+        s.set_text(settings::CAPTCHA_VERIFY_URL, opt(v)).await?;
+    }
+    if let Some(v) = req.captcha_secret.as_deref() {
+        s.set_secret(settings::CAPTCHA_SECRET, opt(v)).await?;
+    }
+    let mode = s
+        .get_text(settings::REGISTRATION_MODE)
+        .await?
+        .unwrap_or_else(|| "locked".to_string());
+    Ok(Json(json!({
+        "registration_mode": mode,
+        "captcha_enabled": s.get_bool(settings::CAPTCHA_ENABLED, false).await?,
+        "captcha_site_key": s.get_text(settings::CAPTCHA_SITE_KEY).await?,
+        "captcha_verify_url": s.get_text(settings::CAPTCHA_VERIFY_URL).await?,
+        "captcha_secret_set": s.is_secret_set(settings::CAPTCHA_SECRET).await?,
+    })))
 }
 
 #[derive(Deserialize)]
@@ -40,6 +199,151 @@ async fn create_user(
 
     let id = id.ok_or_else(|| AppError::BadRequest("e-mail déjà utilisé".to_string()))?;
     Ok(Json(json!({ "id": id, "email": req.email })))
+}
+
+/// État de la configuration SMTP : jamais le mot de passe en clair, seulement
+/// s'il est défini.
+async fn get_smtp_settings(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    let s = &state.settings;
+    Ok(Json(json!({
+        "smtp_host": s.get_text(settings::SMTP_HOST).await?,
+        "smtp_port": s.get_text(settings::SMTP_PORT).await?,
+        "smtp_username": s.get_text(settings::SMTP_USERNAME).await?,
+        "smtp_from": s.get_text(settings::SMTP_FROM).await?,
+        "smtp_password_set": s.is_secret_set(settings::SMTP_PASSWORD).await?,
+    })))
+}
+
+#[derive(Deserialize)]
+struct SmtpSettings {
+    #[serde(default)]
+    smtp_host: Option<String>,
+    #[serde(default)]
+    smtp_port: Option<String>,
+    #[serde(default)]
+    smtp_username: Option<String>,
+    #[serde(default)]
+    smtp_from: Option<String>,
+    #[serde(default)]
+    smtp_password: Option<String>,
+}
+
+/// Définit la configuration SMTP (admin global). Champ absent : inchangé ;
+/// champ vide : effacé. Le mot de passe est chiffré au repos.
+async fn set_smtp_settings(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<SmtpSettings>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    let s = &state.settings;
+    if let Some(v) = req.smtp_host.as_deref() {
+        s.set_text(settings::SMTP_HOST, opt(v)).await?;
+    }
+    if let Some(v) = req.smtp_port.as_deref() {
+        s.set_text(settings::SMTP_PORT, opt(v)).await?;
+    }
+    if let Some(v) = req.smtp_username.as_deref() {
+        s.set_text(settings::SMTP_USERNAME, opt(v)).await?;
+    }
+    if let Some(v) = req.smtp_from.as_deref() {
+        s.set_text(settings::SMTP_FROM, opt(v)).await?;
+    }
+    if let Some(v) = req.smtp_password.as_deref() {
+        s.set_secret(settings::SMTP_PASSWORD, opt(v)).await?;
+    }
+    Ok(Json(json!({
+        "smtp_host": s.get_text(settings::SMTP_HOST).await?,
+        "smtp_port": s.get_text(settings::SMTP_PORT).await?,
+        "smtp_username": s.get_text(settings::SMTP_USERNAME).await?,
+        "smtp_from": s.get_text(settings::SMTP_FROM).await?,
+        "smtp_password_set": s.is_secret_set(settings::SMTP_PASSWORD).await?,
+    })))
+}
+
+#[derive(Deserialize)]
+struct CreateInvitation {
+    email: String,
+    #[serde(default)]
+    is_global_admin: bool,
+    #[serde(default)]
+    library_id: Option<uuid::Uuid>,
+    #[serde(default)]
+    role: Option<String>,
+    #[serde(default)]
+    can_download: bool,
+    /// Origine publique pour construire le lien d'acceptation (ex. https://app.exemple).
+    base_url: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct InvitationRow {
+    id: uuid::Uuid,
+    expires_at: String,
+}
+
+/// Crée une invitation (admin global) et envoie le lien par e-mail. Le jeton
+/// n'est stocké que sous forme d'empreinte ; le lien contient le jeton en clair.
+async fn create_invitation(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<CreateInvitation>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    settings::validate_email(&req.email)?;
+
+    let role = match (&req.library_id, req.role.as_deref()) {
+        (Some(_), Some(r)) if matches!(r, "read" | "read_write" | "admin") => Some(r.to_string()),
+        (Some(_), _) => {
+            return Err(AppError::BadRequest(
+                "rôle invalide pour la bibliothèque".to_string(),
+            ))
+        }
+        (None, _) => None,
+    };
+
+    let token = auth::generate_token();
+    let token_hash = auth::token_hash(&token);
+
+    let row: InvitationRow = sqlx::query_as(
+        "INSERT INTO invitations \
+         (token_hash, email, is_global_admin, library_id, library_role, can_download, expires_at) \
+         VALUES ($1, $2, $3, $4, $5::library_role, $6, now() + interval '7 days') \
+         RETURNING id, expires_at::text AS expires_at",
+    )
+    .bind(&token_hash)
+    .bind(&req.email)
+    .bind(req.is_global_admin)
+    .bind(req.library_id)
+    .bind(role)
+    .bind(req.can_download)
+    .fetch_one(&state.pool)
+    .await?;
+
+    let accept_url = format!("{}/?invite={}", req.base_url.trim_end_matches('/'), token);
+    let subject = "Rayonne — invitation / invitation";
+    let body = format!(
+        "Vous avez été invité·e à rejoindre Rayonne.\n\
+         Ouvrez ce lien pour créer votre compte (valable 7 jours) :\n{accept_url}\n\n\
+         You have been invited to join Rayonne.\n\
+         Open this link to create your account (valid for 7 days):\n{accept_url}\n"
+    );
+    let mailer = Mailer::resolve(&state.settings).await?;
+    mailer
+        .send(&req.email, subject, &body)
+        .await
+        .map_err(|e| AppError::Internal(format!("envoi de l'invitation : {e}")))?;
+
+    Ok(Json(json!({
+        "id": row.id,
+        "email": req.email,
+        "expires_at": row.expires_at,
+        "accept_url": accept_url,
+    })))
 }
 
 #[derive(sqlx::FromRow)]

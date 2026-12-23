@@ -71,6 +71,17 @@ export const api = {
   logout(): Promise<any> {
     return request('/auth/logout', { method: 'POST' });
   },
+  registrationStatus(): Promise<any> {
+    return request('/auth/registration');
+  },
+  register(payload: {
+    email: string;
+    name: string;
+    password: string;
+    captcha_token?: string;
+  }): Promise<any> {
+    return request('/auth/register', { method: 'POST', body: JSON.stringify(payload) });
+  },
   libraries(): Promise<any> {
     return request('/libraries');
   },
@@ -79,6 +90,39 @@ export const api = {
   },
   members(libraryId: string): Promise<any> {
     return request(`/libraries/${libraryId}/members`);
+  },
+  adminUsers(): Promise<any> {
+    return request('/admin/users');
+  },
+  createInvitation(payload: {
+    email: string;
+    is_global_admin?: boolean;
+    library_id?: string;
+    role?: string;
+    can_download?: boolean;
+  }): Promise<any> {
+    return request('/admin/invitations', {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, base_url: window.location.origin }),
+    });
+  },
+  getInvitation(token: string): Promise<any> {
+    return request(`/auth/invitations/${encodeURIComponent(token)}`);
+  },
+  acceptInvitation(token: string, name: string, password: string): Promise<any> {
+    return request('/auth/accept-invitation', {
+      method: 'POST',
+      body: JSON.stringify({ token, name, password }),
+    });
+  },
+  adminGetSmtp(): Promise<any> {
+    return request('/admin/settings/smtp');
+  },
+  adminSetSmtp(payload: Record<string, string>): Promise<any> {
+    return request('/admin/settings/smtp', { method: 'PUT', body: JSON.stringify(payload) });
+  },
+  removeMember(libraryId: string, userId: string): Promise<any> {
+    return request(`/libraries/${libraryId}/members/${userId}`, { method: 'DELETE' });
   },
   shareLibrary(
     libraryId: string,

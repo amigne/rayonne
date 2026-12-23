@@ -79,6 +79,58 @@ fn spec() -> Value {
                     }
                 }
             },
+            "/auth/register": {
+                "post": {
+                    "summary": "Inscription libre (si le mode est ouvert ; verrouillé par défaut)",
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "required": ["email", "password"],
+                        "properties": {
+                            "email": { "type": "string", "format": "email" },
+                            "name": { "type": "string" },
+                            "password": { "type": "string", "description": "8 caractères minimum" },
+                            "captcha_token": { "type": "string", "description": "Requis si le captcha est activé" }
+                        }
+                    }}}},
+                    "responses": {
+                        "200": obj("Compte créé (non-admin, sans bibliothèque)"),
+                        "400": obj("E-mail invalide/déjà utilisé, mot de passe trop court, ou captcha invalide"),
+                        "403": obj("Inscription libre fermée"),
+                        "429": obj("Trop de tentatives")
+                    }
+                }
+            },
+            "/auth/registration": {
+                "get": {
+                    "summary": "État public d'inscription (mode ouvert, captcha, clé publique)",
+                    "responses": { "200": obj("{ open, captcha_enabled, captcha_site_key }") }
+                }
+            },
+            "/auth/invitations/{token}": {
+                "get": {
+                    "summary": "Valider un jeton d'invitation (public)",
+                    "parameters": [ { "name": "token", "in": "path", "required": true, "schema": { "type": "string" } } ],
+                    "responses": { "200": obj("{ valid, email? }") }
+                }
+            },
+            "/auth/accept-invitation": {
+                "post": {
+                    "summary": "Finaliser un compte depuis une invitation (public)",
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "required": ["token", "name", "password"],
+                        "properties": {
+                            "token": { "type": "string" },
+                            "name": { "type": "string" },
+                            "password": { "type": "string", "description": "8 caractères minimum" }
+                        }
+                    }}}},
+                    "responses": {
+                        "200": obj("Compte créé ; l'utilisateur peut se connecter"),
+                        "400": obj("Invitation invalide/expirée, e-mail déjà utilisé, ou données invalides")
+                    }
+                }
+            },
             "/auth/logout": {
                 "post": { "summary": "Révoque la session courante", "security": secured(),
                     "responses": { "200": obj("Session révoquée") } }
@@ -182,6 +234,83 @@ fn spec() -> Value {
                 "post": { "summary": "Créer un utilisateur (admin global)", "security": secured(),
                     "responses": { "200": obj("Utilisateur créé"), "403": obj("Réservé à l'admin global") } }
             },
+            "/admin/invitations": {
+                "post": {
+                    "summary": "Créer une invitation et envoyer le lien par e-mail (admin global)",
+                    "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "required": ["email", "base_url"],
+                        "properties": {
+                            "email": { "type": "string", "format": "email" },
+                            "is_global_admin": { "type": "boolean" },
+                            "library_id": { "type": "string", "format": "uuid" },
+                            "role": { "type": "string", "enum": ["read", "read_write", "admin"] },
+                            "can_download": { "type": "boolean" },
+                            "base_url": { "type": "string", "description": "Origine publique pour le lien d'acceptation" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("{ id, email, expires_at, accept_url }"), "403": obj("Réservé à l'admin global") }
+                }
+            },
+            "/admin/settings/smtp": {
+                "get": { "summary": "Configuration SMTP (admin global ; mot de passe jamais renvoyé)", "security": secured(),
+                    "responses": { "200": obj("{ smtp_host, smtp_port, smtp_username, smtp_from, smtp_password_set }"), "403": obj("Réservé à l'admin global") } },
+                "put": {
+                    "summary": "Définir la configuration SMTP (admin global)",
+                    "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "properties": {
+                            "smtp_host": { "type": "string", "description": "Vide pour effacer ; absent pour laisser inchangé" },
+                            "smtp_port": { "type": "string" },
+                            "smtp_username": { "type": "string" },
+                            "smtp_from": { "type": "string" },
+                            "smtp_password": { "type": "string", "description": "Vide pour effacer ; chiffré au repos" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("Configuration mise à jour (mot de passe jamais renvoyé)"), "403": obj("Réservé à l'admin global") }
+                }
+            },
+            "/admin/settings": {
+                "get": { "summary": "Réglages d'inscription (admin global)", "security": secured(),
+                    "responses": { "200": obj("{ registration_mode, captcha_enabled, captcha_site_key, captcha_verify_url, captcha_secret_set }"), "403": obj("Réservé à l'admin global") } }
+            },
+            "/admin/settings/registration": {
+                "put": {
+                    "summary": "Configurer le mode d'inscription et le captcha (admin global)",
+                    "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "properties": {
+                            "mode": { "type": "string", "enum": ["locked", "open"] },
+                            "captcha_enabled": { "type": "boolean" },
+                            "captcha_site_key": { "type": "string" },
+                            "captcha_verify_url": { "type": "string" },
+                            "captcha_secret": { "type": "string", "description": "Vide pour effacer ; chiffré au repos" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("Réglages mis à jour"), "403": obj("Réservé à l'admin global") }
+                }
+            },
+            "/admin/settings/ai": {
+                "get": { "summary": "État des crédentials IA (admin global ; clés jamais renvoyées)", "security": secured(),
+                    "responses": { "200": obj("{ voyage_key_set, voyage_model, anthropic_key_set, anthropic_model }"), "403": obj("Réservé à l'admin global") } },
+                "put": {
+                    "summary": "Définir/faire tourner les crédentials IA (admin global)",
+                    "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "properties": {
+                            "voyage_api_key": { "type": "string", "description": "Vide pour effacer ; absent pour laisser inchangé" },
+                            "voyage_model": { "type": "string" },
+                            "anthropic_api_key": { "type": "string", "description": "Vide pour effacer ; absent pour laisser inchangé" },
+                            "anthropic_model": { "type": "string" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("État mis à jour (clés jamais renvoyées en clair)"), "403": obj("Réservé à l'admin global") }
+                }
+            },
             "/libraries/{id}/members": {
                 "get": { "summary": "Membres d'une bibliothèque (admin de la bibliothèque)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
@@ -198,6 +327,14 @@ fn spec() -> Value {
                         }
                     }}}},
                     "responses": { "200": obj("Membre enregistré"), "403": obj("Réservé à l'admin de la bibliothèque") } }
+            },
+            "/libraries/{id}/members/{user_id}": {
+                "delete": { "summary": "Retirer l'accès d'un membre (admin de la bibliothèque)", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "user_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+                    ],
+                    "responses": { "200": obj("Accès retiré"), "403": obj("Réservé à l'admin de la bibliothèque") } }
             },
             "/libraries/{id}/import": {
                 "post": { "summary": "Importer une bibliothèque Calibre (chemin serveur, admin de la bibliothèque)", "security": secured(),

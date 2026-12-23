@@ -3,7 +3,8 @@
 //! Chaque fichier est chiffré avec une clé par fichier (DEK) en AES-256-GCM ;
 //! la DEK est elle-même enveloppée (AES-256-GCM) par la clé maîtresse (KEK).
 //! Les objets portent des noms neutres, sans lien avec leur contenu.
-//! Un dorsal local sur disque sert au développement ; un dorsal S3 suivra.
+//! Deux dorsaux implémentent [`ObjectStore`] : local sur disque ([`LocalStore`])
+//! et S3-compatible ([`crate::s3::S3Store`]).
 #![allow(dead_code)] // câblé par l'import Calibre (étape suivante du Lot 1)
 
 use std::fs;
@@ -75,6 +76,17 @@ fn open(master: &[u8; 32], blob: &[u8]) -> Result<Vec<u8>> {
         .try_into()
         .map_err(|_| anyhow!("DEK de taille inattendue"))?;
     gcm_decrypt(&dek, &file_nonce, ciphertext)
+}
+
+/// Chiffre une valeur arbitraire (secret de réglage) avec la clé maîtresse,
+/// au même format scellé que les objets. Renvoie le blob chiffré.
+pub fn encrypt_value(master: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>> {
+    seal(master, plaintext)
+}
+
+/// Déchiffre une valeur produite par [`encrypt_value`].
+pub fn decrypt_value(master: &[u8; 32], blob: &[u8]) -> Result<Vec<u8>> {
+    open(master, blob)
 }
 
 /// Analyse une clé maîtresse en hexadécimal (64 caractères → 32 octets).

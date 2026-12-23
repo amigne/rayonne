@@ -9,15 +9,27 @@
   import Footer from './components/Footer.svelte';
   import AccountMenu from './components/AccountMenu.svelte';
   import PreferencesDialog from './components/PreferencesDialog.svelte';
+  import AdminView from './components/AdminView.svelte';
+  import AcceptInvitation from './components/AcceptInvitation.svelte';
 
   let user = $state<User | null>(null);
   let ready = $state(false);
   let prefsOpen = $state(false);
 
+  // Lien d'invitation : ?invite=<jeton> ouvre la page publique d'acceptation.
+  let inviteToken = $state(new URLSearchParams(window.location.search).get('invite') ?? '');
+  function clearInvite(): void {
+    inviteToken = '';
+    const url = new URL(window.location.href);
+    url.searchParams.delete('invite');
+    window.history.replaceState({}, '', url);
+  }
+
   type View =
     | { name: 'browse' }
     | { name: 'detail'; bookId: string }
-    | { name: 'reader'; bookId: string; format: string };
+    | { name: 'reader'; bookId: string; format: string }
+    | { name: 'admin' };
 
   let view = $state<View>({ name: 'browse' });
 
@@ -74,6 +86,11 @@
         aria-pressed={$theme === 'system'}>⌂</button>
     </nav>
     {#if user}
+      {#if user.is_global_admin}
+        <button
+          class={view.name === 'admin' ? 'active' : ''}
+          onclick={() => (view = { name: 'admin' })}>{$t('admin')}</button>
+      {/if}
       <AccountMenu {user} onLogout={logout} onPreferences={() => (prefsOpen = true)} />
     {/if}
   </header>
@@ -85,6 +102,8 @@
   <main class="content">
     {#if !ready}
       <p class="muted">{$t('loading')}</p>
+    {:else if inviteToken && !user}
+      <AcceptInvitation token={inviteToken} onDone={clearInvite} />
     {:else if !user}
       <Login {onLogin} />
     {:else if view.name === 'browse'}
@@ -102,6 +121,8 @@
         format={view.format}
         onBack={() => (view = { name: 'detail', bookId: (view as { bookId: string }).bookId })}
       />
+    {:else if view.name === 'admin'}
+      <AdminView {user} onBack={() => (view = { name: 'browse' })} />
     {/if}
   </main>
 
