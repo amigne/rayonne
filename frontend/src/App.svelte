@@ -6,6 +6,7 @@
   import Detail from './components/Detail.svelte';
   import Reader from './components/Reader.svelte';
   import Footer from './components/Footer.svelte';
+  import AdminView from './components/AdminView.svelte';
 
   let user = $state<User | null>(null);
   let ready = $state(false);
@@ -13,7 +14,8 @@
   type View =
     | { name: 'browse' }
     | { name: 'detail'; bookId: string }
-    | { name: 'reader'; bookId: string; format: string };
+    | { name: 'reader'; bookId: string; format: string }
+    | { name: 'admin' };
 
   let view = $state<View>({ name: 'browse' });
 
@@ -54,6 +56,11 @@
       <button class={$locale === 'en' ? 'active' : ''} onclick={() => setLocale('en')}>EN</button>
     </nav>
     {#if user}
+      {#if user.is_global_admin}
+        <button
+          class={view.name === 'admin' ? 'active' : ''}
+          onclick={() => (view = { name: 'admin' })}>{$t('admin')}</button>
+      {/if}
       <span class="who">{user.email}</span>
       <button onclick={logout}>{$t('sign_out')}</button>
     {/if}
@@ -79,6 +86,8 @@
         format={view.format}
         onBack={() => (view = { name: 'detail', bookId: (view as { bookId: string }).bookId })}
       />
+    {:else if view.name === 'admin'}
+      <AdminView {user} onBack={() => (view = { name: 'browse' })} />
     {/if}
   </main>
 

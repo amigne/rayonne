@@ -80,6 +80,12 @@ export const api = {
   members(libraryId: string): Promise<any> {
     return request(`/libraries/${libraryId}/members`);
   },
+  adminUsers(): Promise<any> {
+    return request('/admin/users');
+  },
+  removeMember(libraryId: string, userId: string): Promise<any> {
+    return request(`/libraries/${libraryId}/members/${userId}`, { method: 'DELETE' });
+  },
   shareLibrary(
     libraryId: string,
     userId: string,

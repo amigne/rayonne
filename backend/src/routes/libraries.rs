@@ -1,5 +1,5 @@
 use axum::extract::{Path, State};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -15,6 +15,7 @@ pub fn routes() -> Router<AppState> {
             "/libraries/:id/members",
             post(upsert_member).get(list_members),
         )
+        .route("/libraries/:id/members/:user_id", delete(remove_member))
         .route("/libraries/:id/import", post(import_library))
         .route("/libraries/:id/export", post(export_library))
 }
@@ -111,6 +112,22 @@ async fn upsert_member(
     .execute(&state.pool)
     .await?;
     Ok(Json(json!({ "status": "membre enregistré" })))
+}
+
+/// Retire l'accès d'un utilisateur à une bibliothèque
+/// (administrateur de la bibliothèque ou administrateur global).
+async fn remove_member(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((library_id, user_id)): Path<(uuid::Uuid, uuid::Uuid)>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    sqlx::query("DELETE FROM library_members WHERE library_id = $1 AND user_id = $2")
+        .bind(library_id)
+        .bind(user_id)
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(json!({ "status": "accès retiré" })))
 }
 
 #[derive(sqlx::FromRow)]

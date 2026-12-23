@@ -252,6 +252,14 @@ fn spec() -> Value {
                     }}}},
                     "responses": { "200": obj("Membre enregistré"), "403": obj("Réservé à l'admin de la bibliothèque") } }
             },
+            "/libraries/{id}/members/{user_id}": {
+                "delete": { "summary": "Retirer l'accès d'un membre (admin de la bibliothèque)", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "user_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+                    ],
+                    "responses": { "200": obj("Accès retiré"), "403": obj("Réservé à l'admin de la bibliothèque") } }
+            },
             "/libraries/{id}/import": {
                 "post": { "summary": "Importer une bibliothèque Calibre (chemin serveur, admin de la bibliothèque)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
