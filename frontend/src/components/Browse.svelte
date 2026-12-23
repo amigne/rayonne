@@ -2,8 +2,17 @@
   import { api } from '../lib/api';
   import { t } from '../lib/i18n';
   import Cover from './Cover.svelte';
+  import NewLibraryDialog from './NewLibraryDialog.svelte';
 
   let { onOpen }: { onOpen: (bookId: string) => void } = $props();
+
+  let showNewLibrary = $state(false);
+
+  async function onLibraryCreated(lib: { id: string }): Promise<void> {
+    showNewLibrary = false;
+    await loadLibraries();
+    if (lib?.id) currentLib = lib.id;
+  }
 
   type ViewMode = 'list' | 'grid' | 'shelves' | 'carousel';
 
@@ -112,6 +121,9 @@
         <option value={lib.id}>{lib.name}</option>
       {/each}
     </select>
+    <button class="new-lib" onclick={() => (showNewLibrary = true)} title={$t('new_library')}>
+      ＋ {$t('new_library')}
+    </button>
 
     <input class="search" type="search" placeholder={$t('search')} bind:value={q} oninput={onSearch} />
     <button class={semantic ? 'active' : ''} onclick={toggleSemantic} title={$t('semantic')}>⌕ {$t('semantic')}</button>
@@ -197,3 +209,7 @@
     </div>
   {/if}
 </section>
+
+{#if showNewLibrary}
+  <NewLibraryDialog onClose={() => (showNewLibrary = false)} onCreated={onLibraryCreated} />
+{/if}

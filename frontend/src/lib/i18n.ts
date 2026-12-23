@@ -63,6 +63,13 @@ const messages: Record<Locale, Dict> = {
     footer_label: 'Pied de page',
     version: 'Version',
     all_rights_reserved: 'Tous droits réservés.',
+    close: 'Fermer',
+    cancel: 'Annuler',
+    create: 'Créer',
+    creating: 'Création…',
+    error_generic: 'Une erreur est survenue.',
+    new_library: 'Nouvelle bibliothèque',
+    library_name: 'Nom de la bibliothèque',
   },
   en: {
     tagline: 'Your multi-user, encrypted ebook library.',
@@ -122,6 +129,13 @@ const messages: Record<Locale, Dict> = {
     footer_label: 'Footer',
     version: 'Version',
     all_rights_reserved: 'All rights reserved.',
+    close: 'Close',
+    cancel: 'Cancel',
+    create: 'Create',
+    creating: 'Creating…',
+    error_generic: 'Something went wrong.',
+    new_library: 'New library',
+    library_name: 'Library name',
   },
 };
 
