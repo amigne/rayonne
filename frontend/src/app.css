@@ -130,16 +130,10 @@ body {
   cursor: pointer;
   padding: 0;
 }
-.who {
-  color: var(--muted);
-  font-size: var(--text-sm);
-}
-.lang,
 .theme {
   display: flex;
   gap: var(--space-1);
 }
-.lang button.active,
 .theme button.active {
   background: var(--accent);
   color: var(--accent-ink);
@@ -149,6 +143,135 @@ body {
   padding: var(--space-1) var(--space-2);
   font-size: var(--text-base);
   line-height: 1;
+}
+
+/* Menu de compte : pastille avatar + menu déroulant */
+.account {
+  position: relative;
+}
+.avatar {
+  width: 2.1rem;
+  height: 2.1rem;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+  font-weight: var(--weight-bold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.avatar:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  filter: brightness(0.95);
+}
+.menu {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  min-width: 12rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  padding: var(--space-2);
+  z-index: 20;
+}
+.menu__email {
+  display: block;
+  padding: var(--space-1) var(--space-2) var(--space-2);
+  margin-bottom: var(--space-1);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.menu__items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.menu__items button {
+  width: 100%;
+  text-align: left;
+  border-color: transparent;
+  background: transparent;
+}
+.menu__items button:hover:not(:disabled),
+.menu__items button:focus-visible {
+  background: var(--accent-weak);
+  border-color: transparent;
+}
+
+/* Dialogue modal (préférences) */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: rgba(0, 0, 0, 0.45);
+}
+.dialog {
+  width: 100%;
+  max-width: 24rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+.dialog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+.dialog__head h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+}
+.dialog__close {
+  padding: var(--space-1) var(--space-2);
+  line-height: 1;
+}
+.dialog__body {
+  padding: var(--space-4);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.field__label {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.segmented {
+  display: inline-flex;
+  width: fit-content;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.segmented button {
+  border: none;
+  border-radius: 0;
+  background: var(--surface);
+}
+.segmented button + button {
+  border-left: 1px solid var(--line);
+}
+.segmented button.active {
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 
 button {

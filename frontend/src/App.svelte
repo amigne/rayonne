@@ -1,15 +1,18 @@
 <script lang="ts">
   import { api, getToken, setToken, type User } from './lib/api';
-  import { t, locale, setLocale } from './lib/i18n';
+  import { t } from './lib/i18n';
   import { theme, setTheme } from './lib/theme';
   import Login from './components/Login.svelte';
   import Browse from './components/Browse.svelte';
   import Detail from './components/Detail.svelte';
   import Reader from './components/Reader.svelte';
   import Footer from './components/Footer.svelte';
+  import AccountMenu from './components/AccountMenu.svelte';
+  import PreferencesDialog from './components/PreferencesDialog.svelte';
 
   let user = $state<User | null>(null);
   let ready = $state(false);
+  let prefsOpen = $state(false);
 
   type View =
     | { name: 'browse' }
@@ -70,15 +73,14 @@
         aria-label={$t('theme_system')}
         aria-pressed={$theme === 'system'}>⌂</button>
     </nav>
-    <nav class="lang">
-      <button class={$locale === 'fr' ? 'active' : ''} onclick={() => setLocale('fr')}>FR</button>
-      <button class={$locale === 'en' ? 'active' : ''} onclick={() => setLocale('en')}>EN</button>
-    </nav>
     {#if user}
-      <span class="who">{user.email}</span>
-      <button onclick={logout}>{$t('sign_out')}</button>
+      <AccountMenu {user} onLogout={logout} onPreferences={() => (prefsOpen = true)} />
     {/if}
   </header>
+
+  {#if prefsOpen}
+    <PreferencesDialog onClose={() => (prefsOpen = false)} />
+  {/if}
 
   <main class="content">
     {#if !ready}
