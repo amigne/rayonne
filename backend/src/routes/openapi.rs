@@ -81,21 +81,29 @@ fn spec() -> Value {
             },
             "/auth/register": {
                 "post": {
-                    "summary": "Inscription libre (si activée par l'admin ; désactivée par défaut)",
+                    "summary": "Inscription libre (si le mode est ouvert ; verrouillé par défaut)",
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
                         "required": ["email", "password"],
                         "properties": {
                             "email": { "type": "string", "format": "email" },
-                            "password": { "type": "string", "description": "8 caractères minimum" }
+                            "name": { "type": "string" },
+                            "password": { "type": "string", "description": "8 caractères minimum" },
+                            "captcha_token": { "type": "string", "description": "Requis si le captcha est activé" }
                         }
                     }}}},
                     "responses": {
                         "200": obj("Compte créé (non-admin, sans bibliothèque)"),
-                        "400": obj("E-mail invalide/déjà utilisé, ou mot de passe trop court"),
-                        "403": obj("Inscription libre désactivée"),
+                        "400": obj("E-mail invalide/déjà utilisé, mot de passe trop court, ou captcha invalide"),
+                        "403": obj("Inscription libre fermée"),
                         "429": obj("Trop de tentatives")
                     }
+                }
+            },
+            "/auth/registration": {
+                "get": {
+                    "summary": "État public d'inscription (mode ouvert, captcha, clé publique)",
+                    "responses": { "200": obj("{ open, captcha_enabled, captcha_site_key }") }
                 }
             },
             "/auth/invitations/{token}": {
@@ -265,19 +273,24 @@ fn spec() -> Value {
                 }
             },
             "/admin/settings": {
-                "get": { "summary": "Réglages applicatifs (admin global)", "security": secured(),
-                    "responses": { "200": obj("Réglages (secrets jamais renvoyés en clair)"), "403": obj("Réservé à l'admin global") } }
+                "get": { "summary": "Réglages d'inscription (admin global)", "security": secured(),
+                    "responses": { "200": obj("{ registration_mode, captcha_enabled, captcha_site_key, captcha_verify_url, captcha_secret_set }"), "403": obj("Réservé à l'admin global") } }
             },
             "/admin/settings/registration": {
                 "put": {
-                    "summary": "Activer/désactiver l'inscription libre (admin global)",
+                    "summary": "Configurer le mode d'inscription et le captcha (admin global)",
                     "security": secured(),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
-                        "required": ["allow_self_registration"],
-                        "properties": { "allow_self_registration": { "type": "boolean" } }
+                        "properties": {
+                            "mode": { "type": "string", "enum": ["locked", "open"] },
+                            "captcha_enabled": { "type": "boolean" },
+                            "captcha_site_key": { "type": "string" },
+                            "captcha_verify_url": { "type": "string" },
+                            "captcha_secret": { "type": "string", "description": "Vide pour effacer ; chiffré au repos" }
+                        }
                     }}}},
-                    "responses": { "200": obj("Réglage mis à jour"), "403": obj("Réservé à l'admin global") }
+                    "responses": { "200": obj("Réglages mis à jour"), "403": obj("Réservé à l'admin global") }
                 }
             },
             "/admin/settings/ai": {

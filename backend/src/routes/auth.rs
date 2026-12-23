@@ -14,6 +14,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/auth/login", post(login))
         .route("/auth/register", post(register))
+        .route("/auth/registration", get(registration_status))
         .route("/auth/invitations/:token", get(invitation_info))
         .route("/auth/accept-invitation", post(accept_invitation))
         .route("/auth/logout", post(logout))
@@ -25,21 +26,79 @@ pub fn routes() -> Router<AppState> {
 #[derive(Deserialize)]
 struct RegisterRequest {
     email: String,
+    #[serde(default)]
+    name: String,
     password: String,
+    #[serde(default)]
+    captcha_token: Option<String>,
 }
 
-/// Inscription libre. Honorée uniquement si l'administrateur global a activé
-/// le réglage `allow_self_registration` (désactivé par défaut) ; sinon rejetée.
-/// Les comptes ainsi créés sont non-administrateurs et sans bibliothèque.
+/// Indique si le mode d'inscription libre est ouvert (défaut : verrouillé).
+async fn registration_open(state: &AppState) -> Result<bool, AppError> {
+    Ok(state
+        .settings
+        .get_text(settings::REGISTRATION_MODE)
+        .await?
+        .as_deref()
+        == Some("open"))
+}
+
+/// État public d'inscription (sans secret) : mode ouvert, captcha, clé publique.
+async fn registration_status(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let s = &state.settings;
+    Ok(Json(json!({
+        "open": registration_open(&state).await?,
+        "captcha_enabled": s.get_bool(settings::CAPTCHA_ENABLED, false).await?,
+        "captcha_site_key": s.get_text(settings::CAPTCHA_SITE_KEY).await?,
+    })))
+}
+
+/// Vérifie un jeton captcha auprès du fournisseur configuré (API standard
+/// `siteverify` : POST `secret`+`response` → `{ success }`). Neutre vis-à-vis
+/// du fournisseur (hCaptcha, Turnstile, reCAPTCHA…).
+async fn verify_captcha(state: &AppState, token: Option<&str>) -> Result<(), AppError> {
+    let s = &state.settings;
+    if !s.get_bool(settings::CAPTCHA_ENABLED, false).await? {
+        return Ok(());
+    }
+    let secret = s
+        .get_secret(settings::CAPTCHA_SECRET)
+        .await?
+        .unwrap_or_default();
+    let url = s
+        .get_text(settings::CAPTCHA_VERIFY_URL)
+        .await?
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(|| "https://challenges.cloudflare.com/turnstile/v0/siteverify".to_string());
+    let token = token.unwrap_or_default();
+    if token.is_empty() {
+        return Err(AppError::BadRequest("captcha requis".to_string()));
+    }
+    let resp = reqwest::Client::new()
+        .post(url)
+        .form(&[("secret", secret.as_str()), ("response", token)])
+        .send()
+        .await
+        .map_err(|e| AppError::Internal(format!("vérification captcha : {e}")))?;
+    let body: Value = resp
+        .json()
+        .await
+        .map_err(|e| AppError::Internal(format!("réponse captcha : {e}")))?;
+    if body.get("success").and_then(Value::as_bool) == Some(true) {
+        Ok(())
+    } else {
+        Err(AppError::BadRequest("captcha invalide".to_string()))
+    }
+}
+
+/// Inscription libre. Honorée uniquement si l'administrateur a ouvert le mode
+/// d'inscription (verrouillé par défaut) ; sinon rejetée. Un captcha est exigé
+/// s'il est activé. Les comptes créés sont non-administrateurs et sans bibliothèque.
 async fn register(
     State(state): State<AppState>,
     Json(req): Json<RegisterRequest>,
 ) -> Result<Json<Value>, AppError> {
-    if !state
-        .settings
-        .get_bool(settings::ALLOW_SELF_REGISTRATION, false)
-        .await?
-    {
+    if !registration_open(&state).await? {
         return Err(AppError::Forbidden);
     }
 
@@ -52,14 +111,17 @@ async fn register(
 
     settings::validate_email(&req.email)?;
     settings::validate_password(&req.password)?;
+    verify_captcha(&state, req.captcha_token.as_deref()).await?;
 
+    let name = req.name.trim();
     let hash = auth::hash_password(&req.password)?;
     let id: Option<uuid::Uuid> = sqlx::query_scalar(
-        "INSERT INTO users (email, password_hash, is_global_admin) VALUES ($1, $2, false) \
-         ON CONFLICT (email) DO NOTHING RETURNING id",
+        "INSERT INTO users (email, password_hash, is_global_admin, name) \
+         VALUES ($1, $2, false, $3) ON CONFLICT (email) DO NOTHING RETURNING id",
     )
     .bind(&req.email)
     .bind(&hash)
+    .bind(if name.is_empty() { None } else { Some(name) })
     .fetch_optional(&state.pool)
     .await?;
 

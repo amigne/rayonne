@@ -29,6 +29,13 @@ pub const SMTP_PORT: &str = "smtp_port";
 pub const SMTP_USERNAME: &str = "smtp_username";
 pub const SMTP_PASSWORD: &str = "smtp_password";
 pub const SMTP_FROM: &str = "smtp_from";
+// Inscription libre (#33). Mode : "locked" (défaut) ou "open". Captcha optionnel
+// et neutre vis-à-vis du fournisseur (URL de vérification + clés).
+pub const REGISTRATION_MODE: &str = "registration_mode";
+pub const CAPTCHA_ENABLED: &str = "captcha_enabled";
+pub const CAPTCHA_SECRET: &str = "captcha_secret";
+pub const CAPTCHA_SITE_KEY: &str = "captcha_site_key";
+pub const CAPTCHA_VERIFY_URL: &str = "captcha_verify_url";
 
 /// Accès aux réglages applicatifs.
 #[derive(Clone)]

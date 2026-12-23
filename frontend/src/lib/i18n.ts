@@ -96,6 +96,9 @@ const messages: Record<Locale, Dict> = {
     account_ready: 'Compte créé. Vous pouvez vous connecter.',
     invitation_invalid: 'Invitation invalide ou expirée.',
     accept_intro: 'Finalisez votre compte pour',
+    no_account: 'Pas encore de compte ?',
+    register_intro: 'Créez votre compte.',
+    captcha_required: 'Veuillez valider le captcha.',
   },
   en: {
     tagline: 'Your multi-user, encrypted ebook library.',
@@ -188,6 +191,9 @@ const messages: Record<Locale, Dict> = {
     account_ready: 'Account created. You can sign in.',
     invitation_invalid: 'Invalid or expired invitation.',
     accept_intro: 'Complete your account for',
+    no_account: 'No account yet?',
+    register_intro: 'Create your account.',
+    captcha_required: 'Please complete the captcha.',
   },
 };
 

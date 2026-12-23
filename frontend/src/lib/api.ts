@@ -71,6 +71,17 @@ export const api = {
   logout(): Promise<any> {
     return request('/auth/logout', { method: 'POST' });
   },
+  registrationStatus(): Promise<any> {
+    return request('/auth/registration');
+  },
+  register(payload: {
+    email: string;
+    name: string;
+    password: string;
+    captcha_token?: string;
+  }): Promise<any> {
+    return request('/auth/register', { method: 'POST', body: JSON.stringify(payload) });
+  },
   libraries(): Promise<any> {
     return request('/libraries');
   },

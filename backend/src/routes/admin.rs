@@ -94,41 +94,81 @@ async fn set_ai_settings(
     })))
 }
 
-/// Renvoie les réglages applicatifs (administrateur global requis).
+/// Renvoie les réglages d'inscription (administrateur global requis).
 async fn get_settings(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_global_admin(&user)?;
-    let allow = state
-        .settings
-        .get_bool(settings::ALLOW_SELF_REGISTRATION, false)
-        .await?;
-    Ok(Json(json!({ "allow_self_registration": allow })))
+    let s = &state.settings;
+    let mode = s
+        .get_text(settings::REGISTRATION_MODE)
+        .await?
+        .unwrap_or_else(|| "locked".to_string());
+    Ok(Json(json!({
+        "registration_mode": mode,
+        "captcha_enabled": s.get_bool(settings::CAPTCHA_ENABLED, false).await?,
+        "captcha_site_key": s.get_text(settings::CAPTCHA_SITE_KEY).await?,
+        "captcha_verify_url": s.get_text(settings::CAPTCHA_VERIFY_URL).await?,
+        "captcha_secret_set": s.is_secret_set(settings::CAPTCHA_SECRET).await?,
+    })))
 }
 
 #[derive(Deserialize)]
-struct RegistrationToggle {
-    allow_self_registration: bool,
+struct RegistrationSettings {
+    /// "locked" (défaut) ou "open".
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    captcha_enabled: Option<bool>,
+    #[serde(default)]
+    captcha_site_key: Option<String>,
+    #[serde(default)]
+    captcha_verify_url: Option<String>,
+    #[serde(default)]
+    captcha_secret: Option<String>,
 }
 
-/// Active ou désactive l'inscription libre (administrateur global requis).
+/// Configure le mode d'inscription et le captcha (administrateur global requis).
+/// Champ absent : inchangé. Le secret captcha est chiffré au repos.
 async fn set_registration(
     State(state): State<AppState>,
     user: AuthUser,
-    Json(req): Json<RegistrationToggle>,
+    Json(req): Json<RegistrationSettings>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_global_admin(&user)?;
-    state
-        .settings
-        .set_bool(
-            settings::ALLOW_SELF_REGISTRATION,
-            req.allow_self_registration,
-        )
-        .await?;
-    Ok(Json(
-        json!({ "allow_self_registration": req.allow_self_registration }),
-    ))
+    let s = &state.settings;
+    if let Some(mode) = req.mode.as_deref() {
+        if !matches!(mode, "locked" | "open") {
+            return Err(AppError::BadRequest(
+                "mode d'inscription invalide".to_string(),
+            ));
+        }
+        s.set_text(settings::REGISTRATION_MODE, Some(mode)).await?;
+    }
+    if let Some(enabled) = req.captcha_enabled {
+        s.set_bool(settings::CAPTCHA_ENABLED, enabled).await?;
+    }
+    if let Some(v) = req.captcha_site_key.as_deref() {
+        s.set_text(settings::CAPTCHA_SITE_KEY, opt(v)).await?;
+    }
+    if let Some(v) = req.captcha_verify_url.as_deref() {
+        s.set_text(settings::CAPTCHA_VERIFY_URL, opt(v)).await?;
+    }
+    if let Some(v) = req.captcha_secret.as_deref() {
+        s.set_secret(settings::CAPTCHA_SECRET, opt(v)).await?;
+    }
+    let mode = s
+        .get_text(settings::REGISTRATION_MODE)
+        .await?
+        .unwrap_or_else(|| "locked".to_string());
+    Ok(Json(json!({
+        "registration_mode": mode,
+        "captcha_enabled": s.get_bool(settings::CAPTCHA_ENABLED, false).await?,
+        "captcha_site_key": s.get_text(settings::CAPTCHA_SITE_KEY).await?,
+        "captcha_verify_url": s.get_text(settings::CAPTCHA_VERIFY_URL).await?,
+        "captcha_secret_set": s.is_secret_set(settings::CAPTCHA_SECRET).await?,
+    })))
 }
 
 #[derive(Deserialize)]
