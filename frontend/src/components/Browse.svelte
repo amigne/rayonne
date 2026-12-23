@@ -4,6 +4,7 @@
   import Cover from './Cover.svelte';
   import NewLibraryDialog from './NewLibraryDialog.svelte';
   import ImportCalibreDialog from './ImportCalibreDialog.svelte';
+  import AddBookDialog from './AddBookDialog.svelte';
 
   let { onOpen }: { onOpen: (bookId: string) => void } = $props();
 
@@ -22,6 +23,7 @@
   let error = $state('');
   let showNewLibrary = $state(false);
   let showImport = $state(false);
+  let showAddBook = $state(false);
 
   // Rôle de l'utilisateur sur la bibliothèque sélectionnée (import réservé aux admins).
   const currentRole = $derived(libraries.find((l) => l.id === currentLib)?.role);
@@ -134,6 +136,9 @@
       ＋ {$t('new_library')}
     </button>
     {#if currentRole === 'admin'}
+      <button onclick={() => (showAddBook = true)} title={$t('add_book')}>
+        ＋ {$t('add_book')}
+      </button>
       <button onclick={() => (showImport = true)} title={$t('import_calibre')}>
         ⇪ {$t('import')}
       </button>
@@ -233,5 +238,13 @@
     libraryId={currentLib}
     onClose={() => (showImport = false)}
     onImported={onImported}
+  />
+{/if}
+
+{#if showAddBook && currentLib}
+  <AddBookDialog
+    libraryId={currentLib}
+    onClose={() => (showAddBook = false)}
+    onUploaded={onImported}
   />
 {/if}
