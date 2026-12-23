@@ -1,7 +1,7 @@
 //! Consultation : liste et détail des livres, couverture, téléchargement de fichier.
 
-use axum::extract::{Multipart, Path, Query, State};
-use axum::http::header;
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -15,9 +15,14 @@ use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 use crate::{import, metadata};
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
+pub fn routes(max_upload_bytes: usize) -> Router<AppState> {
+    // La route d'upload relève la limite de corps (défaut Axum : 2 Mo), trop basse
+    // pour un ebook. Les autres routes conservent la limite par défaut.
+    let upload = Router::new()
         .route("/libraries/:id/books", get(list_books).post(upload_book))
+        .layer(DefaultBodyLimit::max(max_upload_bytes));
+
+    upload
         .route("/books/:id", get(book_detail))
         .route("/books/:id/cover", get(book_cover))
         .route("/books/:id/formats/:format", get(download_format))
@@ -38,27 +43,31 @@ async fn upload_book(
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
 
+    // Un corps dépassant la limite fait échouer la lecture multipart avec un statut
+    // 413 : on le traduit en erreur claire plutôt qu'en « Bad Request » opaque.
+    let max_bytes = state.max_upload_bytes;
+    let map_mp = |e: axum::extract::multipart::MultipartError| -> AppError {
+        if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            AppError::PayloadTooLarge(format!(
+                "fichier trop volumineux (maximum {} Mo)",
+                max_bytes / (1024 * 1024)
+            ))
+        } else {
+            AppError::BadRequest(e.to_string())
+        }
+    };
+
     let mut data: Option<Vec<u8>> = None;
     let mut filename = String::new();
     let mut fmt_hint: Option<String> = None;
 
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| AppError::BadRequest(e.to_string()))?
-    {
+    while let Some(field) = multipart.next_field().await.map_err(&map_mp)? {
         match field.name() {
             Some("file") => {
                 if let Some(fname) = field.file_name() {
                     filename = fname.to_string();
                 }
-                data = Some(
-                    field
-                        .bytes()
-                        .await
-                        .map_err(|e| AppError::BadRequest(e.to_string()))?
-                        .to_vec(),
-                );
+                data = Some(field.bytes().await.map_err(&map_mp)?.to_vec());
             }
             Some("format") => {
                 fmt_hint = Some(

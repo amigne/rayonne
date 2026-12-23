@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api } from '../lib/api';
+  import { api, ApiError } from '../lib/api';
   import { t } from '../lib/i18n';
   import Modal from './Modal.svelte';
 
@@ -42,7 +42,12 @@
         items = items.map((it, i) => (i === idx ? next : it));
         didUpload = true;
       } catch (err) {
-        const message = err instanceof Error ? err.message : $t('error_generic');
+        let message =
+          err instanceof ApiError && err.status === 413
+            ? $t('upload_too_large')
+            : err instanceof Error
+              ? err.message
+              : $t('error_generic');
         items = items.map((it, i) => (i === idx ? { ...item, state: 'error', message } : it));
       }
     }
