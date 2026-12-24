@@ -189,7 +189,7 @@ async fn import_library(
         (_, Some(source)) => {
             let (tmp, lib) = crate::webdav::fetch_metadata(source)
                 .await
-                .map_err(|e| AppError::BadRequest(format!("import WebDAV : {e}")))?;
+                .map_err(|e| AppError::BadRequest(format!("import WebDAV : {e:#}")))?;
 
             if !req.commit {
                 let report = crate::import::report(&state.pool, library_id, &lib).await?;
@@ -200,7 +200,7 @@ async fn import_library(
 
             crate::webdav::fetch_referenced(source, &tmp, &lib)
                 .await
-                .map_err(|e| AppError::BadRequest(format!("import WebDAV : {e}")))?;
+                .map_err(|e| AppError::BadRequest(format!("import WebDAV : {e:#}")))?;
             let outcome =
                 crate::import::import(&state.pool, &state.store, library_id, &lib).await?;
             Ok(Json(
