@@ -1,0 +1,384 @@
+//! Commands to run by hand on the stored files: recovery key, change of format
+//! and of master key. The procedures are in `docs/encryption.md`.
+//!
+//! Commands that change files go through them one at a time and skip those that
+//! are done, so an interrupted command can be run again.
+
+use std::io::Read;
+use std::sync::Arc;
+
+use anyhow::{bail, ensure, Context, Result};
+use sqlx::PgPool;
+
+use crate::config::Config;
+use crate::sealed::{Key, RecoveryPrivateKey};
+use crate::storage::{self, EncryptedStore};
+
+const USAGE: &str = "\
+Usage: rayonne [COMMAND]
+
+Without a command, starts the server.
+
+Commands:
+  generate-recovery-key  Create a recovery key pair (run it on another computer)
+  upgrade-files          Make the files stored so far recoverable
+  rotate-master-key      Protect everything with RAYONNE_NEW_MASTER_KEY
+  recover-files          Protect the files with a new RAYONNE_MASTER_KEY, given
+                         the recovery private key on standard input
+
+Stop the server before running the last three. See docs/encryption.md.";
+
+/// Runs the command given on the command line. Returns false if there is none.
+pub async fn run(args: &[String]) -> Result<bool> {
+    match args {
+        [] => Ok(false),
+        [command] => {
+            match command.as_str() {
+                "generate-recovery-key" => generate_recovery_key(),
+                "upgrade-files" => upgrade_files().await?,
+                "rotate-master-key" => rotate_master_key().await?,
+                "recover-files" => recover_files().await?,
+                "help" | "--help" | "-h" => println!("{USAGE}"),
+                _ => bail!("unknown command: {command}\n\n{USAGE}"),
+            }
+            Ok(true)
+        }
+        _ => bail!("too many arguments\n\n{USAGE}"),
+    }
+}
+
+fn generate_recovery_key() {
+    let private = RecoveryPrivateKey::generate();
+    let public = private.public();
+    println!(
+        "Recovery key {}\n\n\
+         PRIVATE KEY. Keep it offline, in at least two safe places, and never on the\n\
+         server. Whoever has it and a copy of the stored files can read them all.\n\n\
+         {}\n\n\
+         PUBLIC KEY. Add this line to the configuration of the server:\n\n\
+         RAYONNE_RECOVERY_PUBLIC_KEY={}",
+        public.id(),
+        private.encode(),
+        public.encode()
+    );
+}
+
+/// Opens the database and the files with the configuration of the server.
+async fn connect() -> Result<(PgPool, Config, Arc<EncryptedStore>)> {
+    ensure!(
+        std::env::var("RAYONNE_MASTER_KEY").is_ok(),
+        "RAYONNE_MASTER_KEY is not set"
+    );
+    let config = Config::from_env()?;
+    let pool = crate::db::connect(&config)
+        .await
+        .context("connecting to the database")?;
+    let store = Arc::new(crate::open_store(&config)?);
+    Ok((pool, config, store))
+}
+
+async fn upgrade_files() -> Result<()> {
+    let (pool, config, store) = connect().await?;
+    ensure!(
+        config.recovery_key.is_some(),
+        "RAYONNE_RECOVERY_PUBLIC_KEY is not set"
+    );
+    for_each_file(&pool, store, |store, file| store.upgrade(&file.name))
+        .await?
+        .print("now recoverable")
+}
+
+async fn rotate_master_key() -> Result<()> {
+    let (pool, config, store) = connect().await?;
+    let new = std::env::var("RAYONNE_NEW_MASTER_KEY").context("RAYONNE_NEW_MASTER_KEY")?;
+    let new = storage::parse_master_key(&new).context("RAYONNE_NEW_MASTER_KEY")?;
+    ensure!(
+        new != config.master_key,
+        "the new master key is the old one"
+    );
+    let settings = rotate_settings(&pool, &config.master_key, &new).await?;
+    println!("Secret settings protected with the new key: {settings}");
+    for_each_file(&pool, store, move |store, file| {
+        store.change_master(&file.name, &new)
+    })
+    .await?
+    .print("protected with the new key")?;
+    println!("Now set RAYONNE_MASTER_KEY to the new key, then start the server.");
+    Ok(())
+}
+
+async fn recover_files() -> Result<()> {
+    let (pool, config, store) = connect().await?;
+    eprintln!("Recovery private key, then Ctrl-D:");
+    let mut text = String::new();
+    std::io::stdin().read_to_string(&mut text)?;
+    let private = Arc::new(RecoveryPrivateKey::parse(&text).context("recovery private key")?);
+    drop(text);
+    println!("Recovery key {}", private.public().id());
+    let lost = lost_settings(&pool, &config.master_key).await?;
+    if !lost.is_empty() {
+        println!(
+            "These settings cannot be recovered, enter them again in the administration: {}",
+            lost.join(", ")
+        );
+    }
+    for_each_file(&pool, store, move |store, file| {
+        store.recover(&file.name, &private, file.sha256.as_deref())
+    })
+    .await?
+    .print("recovered")
+}
+
+struct File {
+    name: String,
+    sha256: Option<String>,
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Report {
+    changed: usize,
+    skipped: usize,
+    failed: Vec<String>,
+}
+
+impl Report {
+    fn print(self, done: &str) -> Result<()> {
+        println!("Files {done}: {}", self.changed);
+        println!("Files already done: {}", self.skipped);
+        ensure!(
+            self.failed.is_empty(),
+            "{} files failed and were left as they were",
+            self.failed.len()
+        );
+        Ok(())
+    }
+}
+
+/// Applies `work` to all files known to the database, trash included. A file
+/// that fails does not stop the others.
+async fn for_each_file(
+    pool: &PgPool,
+    store: Arc<EncryptedStore>,
+    work: impl Fn(&EncryptedStore, &File) -> Result<bool> + Send + 'static,
+) -> Result<Report> {
+    let files: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT object_key, sha256 FROM book_formats WHERE object_key IS NOT NULL \
+         UNION ALL \
+         SELECT cover_object_key, NULL FROM books WHERE cover_object_key IS NOT NULL",
+    )
+    .fetch_all(pool)
+    .await?;
+    let report = tokio::task::spawn_blocking(move || {
+        let mut report = Report::default();
+        for (name, sha256) in files {
+            let file = File { name, sha256 };
+            match work(&store, &file) {
+                Ok(true) => report.changed += 1,
+                Ok(false) => report.skipped += 1,
+                Err(e) => {
+                    eprintln!("{}: {e:#}", file.name);
+                    report.failed.push(file.name);
+                }
+            }
+        }
+        report
+    });
+    Ok(report.await?)
+}
+
+async fn secret_settings(pool: &PgPool) -> Result<Vec<(String, Vec<u8>)>> {
+    Ok(sqlx::query_as(
+        "SELECT key, value_enc FROM app_settings WHERE value_enc IS NOT NULL ORDER BY key",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Encrypts the secret settings with the new key, all of them or none.
+async fn rotate_settings(pool: &PgPool, old: &Key, new: &Key) -> Result<usize> {
+    let mut changed = 0;
+    let mut tx = pool.begin().await?;
+    for (name, sealed) in secret_settings(pool).await? {
+        if storage::decrypt_value(new, &sealed).is_ok() {
+            continue;
+        }
+        let value =
+            storage::decrypt_value(old, &sealed).with_context(|| format!("setting {name}"))?;
+        sqlx::query("UPDATE app_settings SET value_enc = $2 WHERE key = $1")
+            .bind(&name)
+            .bind(storage::encrypt_value(new, &value)?)
+            .execute(&mut *tx)
+            .await?;
+        changed += 1;
+    }
+    tx.commit().await?;
+    Ok(changed)
+}
+
+/// Names of the secret settings this master key cannot read.
+async fn lost_settings(pool: &PgPool, master: &Key) -> Result<Vec<String>> {
+    Ok(secret_settings(pool)
+        .await?
+        .into_iter()
+        .filter(|(_, sealed)| storage::decrypt_value(master, sealed).is_err())
+        .map(|(name, _)| name)
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Settings;
+    use crate::storage::LocalStore;
+    use crate::test_support::{TestApp, MASTER_KEY};
+
+    const NEW_KEY: Key = [8; 32];
+
+    fn store(app: &TestApp, master: Key, recovery: &RecoveryPrivateKey) -> Arc<EncryptedStore> {
+        let backend = Box::new(LocalStore::new(&app.dir).unwrap());
+        Arc::new(EncryptedStore::new(
+            backend,
+            master,
+            Some(recovery.public()),
+        ))
+    }
+
+    async fn names(app: &TestApp) -> Vec<String> {
+        sqlx::query_scalar("SELECT object_key FROM book_formats ORDER BY format")
+            .fetch_all(&app.pool)
+            .await
+            .unwrap()
+    }
+
+    fn counts(report: &Report) -> (usize, usize, usize) {
+        (report.changed, report.skipped, report.failed.len())
+    }
+
+    /// A book stored in version 1 and one stored with the recovery key.
+    async fn two_versions(pool: PgPool, recovery: &RecoveryPrivateKey) -> TestApp {
+        let app = TestApp::new(pool.clone());
+        let library = app.library().await;
+        app.book(library, "A", b"old").await;
+        app.book(library, "B", b"new").await;
+        let key = store(&app, MASTER_KEY, recovery).store(b"new").unwrap();
+        sqlx::query("UPDATE book_formats SET object_key = $1 WHERE format = 'B'")
+            .bind(key)
+            .execute(&pool)
+            .await
+            .unwrap();
+        app
+    }
+
+    async fn upgrade(app: &TestApp, store: Arc<EncryptedStore>) -> Report {
+        for_each_file(&app.pool, store, |s, f| s.upgrade(&f.name))
+            .await
+            .unwrap()
+    }
+
+    async fn recover(
+        app: &TestApp,
+        store: Arc<EncryptedStore>,
+        key: &RecoveryPrivateKey,
+    ) -> Report {
+        let key = RecoveryPrivateKey::parse(&key.encode()).unwrap();
+        for_each_file(&app.pool, store, move |s, f| {
+            s.recover(&f.name, &key, f.sha256.as_deref())
+        })
+        .await
+        .unwrap()
+    }
+
+    #[sqlx::test]
+    async fn files_are_recovered_without_the_master_key(pool: PgPool) {
+        let recovery = RecoveryPrivateKey::generate();
+        let app = two_versions(pool, &recovery).await;
+        let files = names(&app).await;
+
+        // Before the upgrade, the older file is lost with the master key.
+        let rescue = store(&app, NEW_KEY, &recovery);
+        let stranger = RecoveryPrivateKey::generate();
+        let report = recover(&app, rescue.clone(), &stranger).await;
+        assert_eq!(counts(&report), (0, 0, 2));
+
+        let server = store(&app, MASTER_KEY, &recovery);
+        assert_eq!(counts(&upgrade(&app, server.clone()).await), (1, 1, 0));
+        assert_eq!(counts(&upgrade(&app, server.clone()).await), (0, 2, 0));
+        assert_eq!(server.load(&files[0]).unwrap(), b"old");
+
+        assert!(rescue.load(&files[0]).is_err());
+        let report = recover(&app, rescue.clone(), &recovery).await;
+        assert_eq!(counts(&report), (2, 0, 0));
+        assert_eq!(rescue.load(&files[0]).unwrap(), b"old");
+        assert_eq!(rescue.load(&files[1]).unwrap(), b"new");
+        let report = recover(&app, rescue, &recovery).await;
+        assert_eq!(counts(&report), (0, 2, 0));
+    }
+
+    #[sqlx::test]
+    async fn a_file_made_with_the_public_key_is_not_recovered(pool: PgPool) {
+        let recovery = RecoveryPrivateKey::generate();
+        let app = two_versions(pool, &recovery).await;
+        let files = names(&app).await;
+        sqlx::query("UPDATE book_formats SET sha256 = repeat('0', 64)")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let before = std::fs::read(app.dir.join(&files[1])).unwrap();
+        let report = recover(&app, store(&app, NEW_KEY, &recovery), &recovery).await;
+        assert_eq!(counts(&report), (0, 0, 2));
+        assert_eq!(std::fs::read(app.dir.join(&files[1])).unwrap(), before);
+    }
+
+    #[sqlx::test]
+    async fn another_recovery_key_can_replace_the_first(pool: PgPool) {
+        let (first, second) = (
+            RecoveryPrivateKey::generate(),
+            RecoveryPrivateKey::generate(),
+        );
+        let app = two_versions(pool, &first).await;
+        let server = store(&app, MASTER_KEY, &second);
+        assert_eq!(counts(&upgrade(&app, server).await), (2, 0, 0));
+        let rescue = store(&app, NEW_KEY, &second);
+        let report = recover(&app, rescue.clone(), &first).await;
+        assert_eq!(counts(&report), (0, 0, 2));
+        let report = recover(&app, rescue, &second).await;
+        assert_eq!(counts(&report), (2, 0, 0));
+    }
+
+    #[sqlx::test]
+    async fn the_master_key_can_be_changed(pool: PgPool) {
+        let recovery = RecoveryPrivateKey::generate();
+        let app = two_versions(pool, &recovery).await;
+        let files = names(&app).await;
+        let settings = Settings::new(app.pool.clone(), MASTER_KEY);
+        settings.set_secret("smtp", Some("hush")).await.unwrap();
+        // One file is already done, as after an interruption; one is missing.
+        let old = store(&app, MASTER_KEY, &recovery);
+        assert!(old.change_master(&files[0], &NEW_KEY).unwrap());
+        let library = app.library().await;
+        app.book(library, "C", b"missing").await;
+        old.delete(&names(&app).await[2]).unwrap();
+
+        assert_eq!(lost_settings(&app.pool, &NEW_KEY).await.unwrap(), ["smtp"]);
+        let rotate = || rotate_settings(&app.pool, &MASTER_KEY, &NEW_KEY);
+        assert_eq!(rotate().await.unwrap(), 1);
+        assert_eq!(rotate().await.unwrap(), 0);
+        let report = for_each_file(&app.pool, old.clone(), |s, f| {
+            s.change_master(&f.name, &NEW_KEY)
+        })
+        .await
+        .unwrap();
+        assert_eq!(counts(&report), (1, 1, 1));
+
+        let new = store(&app, NEW_KEY, &recovery);
+        assert_eq!(new.load(&files[0]).unwrap(), b"old");
+        assert_eq!(new.load(&files[1]).unwrap(), b"new");
+        assert!(old.load(&files[1]).is_err());
+        let settings = Settings::new(app.pool.clone(), NEW_KEY);
+        let secret = settings.get_secret("smtp").await.unwrap();
+        assert_eq!(secret.as_deref(), Some("hush"));
+        // The recovery key still works after the change.
+        let report = recover(&app, store(&app, [1; 32], &recovery), &recovery).await;
+        assert_eq!(counts(&report), (1, 0, 2));
+    }
+}

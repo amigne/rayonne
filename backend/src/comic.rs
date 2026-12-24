@@ -463,7 +463,7 @@ mod tests {
     async fn idle_comics_leave_memory() {
         let dir = std::env::temp_dir().join(format!("rayonne-comic-{}", uuid::Uuid::new_v4()));
         let backend = crate::storage::LocalStore::new(&dir).unwrap();
-        let store = Arc::new(EncryptedStore::new(Box::new(backend), [7; 32]));
+        let store = Arc::new(EncryptedStore::new(Box::new(backend), [7; 32], None));
         let key = store.store(&zip(&[("1.jpg", b"x")])).unwrap();
         let cache = Arc::new(ComicCache::new(1 << 20, Duration::from_millis(20)));
         cache.get(&store, &key).await.unwrap();

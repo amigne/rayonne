@@ -1,10 +1,15 @@
 //! Consultation : liste et détail des livres, couverture, téléchargement de fichier.
 
+use std::io::Read;
+use std::sync::Arc;
+
+use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use futures_util::{stream, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -12,7 +17,10 @@ use uuid::Uuid;
 
 use super::AppState;
 use crate::auth::{self, AuthUser};
+use crate::comic::blocking;
 use crate::error::AppError;
+use crate::sealed::Plain;
+use crate::storage::EncryptedStore;
 use crate::{import, metadata};
 
 pub fn routes(max_upload_bytes: usize) -> Router<AppState> {
@@ -443,7 +451,7 @@ async fn download_format(
     if !file.can_download {
         return Err(AppError::Forbidden);
     }
-    file.into_response(&state, "attachment")
+    file.into_response(&state, "attachment").await
 }
 
 /// Serves a file to the online reader. Library access is enough.
@@ -458,6 +466,7 @@ async fn read_format(
     open_format(&state, &user, book_id, &format)
         .await?
         .into_response(&state, "inline")
+        .await
 }
 
 /// A stored file the user may at least read.
@@ -476,20 +485,58 @@ impl FormatFile {
             .ok_or_else(|| AppError::BadRequest("fichier non stocké".to_string()))
     }
 
-    fn into_response(self, state: &AppState, disposition: &str) -> Result<Response, AppError> {
-        let key = self.stored_key()?;
-        let bytes = state.store.load(&key)?;
+    async fn into_response(
+        self,
+        state: &AppState,
+        disposition: &str,
+    ) -> Result<Response, AppError> {
+        let (len, body) = send(state.store.clone(), self.stored_key()?).await?;
         let filename = format!("{}.{}", self.original_name, self.format.to_lowercase());
         let disposition = format!("{disposition}; filename=\"{}\"", filename.replace('"', ""));
-        Ok((
+        let mut response = (
             [
                 (header::CONTENT_TYPE, content_type(&self.format).to_string()),
                 (header::CONTENT_DISPOSITION, disposition),
             ],
-            bytes,
+            body,
         )
-            .into_response())
+            .into_response();
+        if let Some(len) = len {
+            response
+                .headers_mut()
+                .insert(header::CONTENT_LENGTH, len.into());
+        }
+        Ok(response)
     }
+}
+
+/// Sends a stored file as it is decrypted. If the file turns out to be damaged,
+/// the response breaks off, so the client does not take it for a whole file.
+async fn send(store: Arc<EncryptedStore>, key: String) -> Result<(Option<u64>, Body), AppError> {
+    /// Read at a time, on a thread that is not held while the client is slow.
+    const BLOCK: u64 = 256 * 1024;
+
+    fn next(mut plain: Plain) -> std::io::Result<Option<(Vec<u8>, Plain)>> {
+        let mut block = Vec::new();
+        plain.by_ref().take(BLOCK).read_to_end(&mut block)?;
+        Ok((!block.is_empty()).then_some((block, plain)))
+    }
+
+    // The first block is read before answering, to report most errors properly.
+    let (len, first) = blocking(move || {
+        let plain = store.open(&key)?;
+        let len = plain.len;
+        Ok((len, next(plain).map_err(anyhow::Error::from)?))
+    })
+    .await?;
+    let Some((block, plain)) = first else {
+        return Ok((len, Body::empty()));
+    };
+    let rest = stream::try_unfold(plain, |plain| async {
+        tokio::task::spawn_blocking(move || next(plain)).await?
+    });
+    let body = stream::iter([Ok(block)]).chain(rest);
+    Ok((len, Body::from_stream(body)))
 }
 
 /// Finds a file and checks that the user has access to its library.
@@ -530,6 +577,23 @@ mod tests {
     use uuid::Uuid;
 
     use crate::test_support::TestApp;
+
+    #[sqlx::test]
+    async fn files_of_any_size_are_sent_whole(pool: PgPool) {
+        let key = crate::sealed::RecoveryPrivateKey::generate().public();
+        let app = TestApp::with_recovery(pool, Some(key));
+        let library = app.library().await;
+        let member = app.member(library, "read", true).await;
+        for len in [0, 10, 256 * 1024, 700_001] {
+            let content: Vec<u8> = (0..len).map(|i| (i / 251) as u8).collect();
+            let book = app.book(library, "PDF", &content).await;
+            let (status, body) = app
+                .get(&member, &format!("/books/{book}/formats/PDF"))
+                .await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(body == content, "{len} bytes");
+        }
+    }
 
     #[sqlx::test]
     async fn roles_limit_what_members_can_change(pool: PgPool) {

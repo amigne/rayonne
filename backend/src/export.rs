@@ -450,12 +450,12 @@ fn write_calibre(
         let bookdir = dest.join(&path);
         fs::create_dir_all(&bookdir)?;
         for f in &b.formats {
-            let bytes = store.load(&f.object_key)?;
             // Both come from the uploaded file and are not trusted.
             let name = sanitize(&f.name);
             let format = sanitize_format(&f.format);
             let fname = format!("{name}.{}", format.to_lowercase());
-            fs::write(bookdir.join(&fname), &bytes)?;
+            let mut file = fs::File::create(bookdir.join(&fname))?;
+            std::io::copy(&mut store.open(&f.object_key)?, &mut file)?;
             conn.execute(
                 "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?1, ?2, ?3, ?4)",
                 params![bid, format, f.size, name],
@@ -515,6 +515,7 @@ mod tests {
         let store = EncryptedStore::new(
             Box::new(LocalStore::new(tmp.join("objects")).unwrap()),
             [7u8; 32],
+            None,
         );
         let key = store.store(b"book").unwrap();
         let absolute = tmp.join("absolute").to_str().unwrap().to_string();

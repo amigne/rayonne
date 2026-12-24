@@ -14,16 +14,17 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+use crate::sealed::RecoveryPublicKey;
 use crate::settings::Settings;
 use crate::storage::{EncryptedStore, LocalStore};
 
-const MASTER_KEY: [u8; 32] = [7; 32];
+pub const MASTER_KEY: [u8; 32] = [7; 32];
 
 pub struct TestApp {
     pub pool: PgPool,
     router: Router,
     pub store: Arc<EncryptedStore>,
-    dir: std::path::PathBuf,
+    pub dir: std::path::PathBuf,
 }
 
 /// Session token of a test user.
@@ -31,9 +32,13 @@ pub struct Token(String);
 
 impl TestApp {
     pub fn new(pool: PgPool) -> Self {
+        Self::with_recovery(pool, None)
+    }
+
+    pub fn with_recovery(pool: PgPool, recovery: Option<RecoveryPublicKey>) -> Self {
         let dir = std::env::temp_dir().join(format!("rayonne-test-{}", Uuid::new_v4()));
         let backend = LocalStore::new(&dir).unwrap();
-        let store = Arc::new(EncryptedStore::new(Box::new(backend), MASTER_KEY));
+        let store = Arc::new(EncryptedStore::new(Box::new(backend), MASTER_KEY, recovery));
         let settings = Arc::new(Settings::new(pool.clone(), MASTER_KEY));
         let router =
             crate::routes::router(pool.clone(), store.clone(), settings, 1024 * 1024, None);
