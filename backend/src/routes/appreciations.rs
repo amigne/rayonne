@@ -339,8 +339,8 @@ mod tests {
         let liked = app.book(library, "EPUB", b"1").await;
         let other = app.book(library, "EPUB", b"2").await;
         let admin = app.member(library, "admin", false).await;
-        app.post(&admin, &format!("/libraries/{library}/index"), json!({}))
-            .await;
+        let _server = crate::test_support::embeddings_server(&app).await;
+        crate::test_support::index(&app).await.unwrap();
         let found = || async {
             let path = format!("/libraries/{library}/recommendations");
             app.get_json(&admin, &path).await["results"]

@@ -1,0 +1,525 @@
+//! Keeps the vectors of the books and of their passages, in the background.
+//!
+//! What has no vector is waiting for one. New and changed books are therefore
+//! found without being announced, and nothing is lost when the server stops.
+//! Books come first, because they take little time and already give results,
+//! then the passages of the latest books.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{anyhow, Result};
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
+
+use crate::embed::{self, Embedder, Input};
+use crate::settings::Settings;
+
+const POLL: Duration = Duration::from_secs(10);
+const LONGEST_WAIT: Duration = Duration::from_secs(300);
+/// Texts between two saves.
+const BATCH: i64 = 16;
+/// Part of a description that counts, in characters.
+const MAX_DESCRIPTION: usize = 4000;
+
+pub struct VectorIndexer {
+    pool: PgPool,
+    settings: Arc<Settings>,
+    /// Books that the model refused, until the next start.
+    refused: Vec<Uuid>,
+}
+
+#[derive(sqlx::FromRow)]
+struct Book {
+    id: Uuid,
+    /// Changes with the text.
+    version: String,
+    title: String,
+    authors: Vec<String>,
+    tags: Vec<String>,
+    comments: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct File {
+    book_id: Uuid,
+    format: String,
+    text_key: String,
+}
+
+impl VectorIndexer {
+    pub fn new(pool: PgPool, settings: Arc<Settings>) -> Self {
+        Self {
+            pool,
+            settings,
+            refused: Vec::new(),
+        }
+    }
+
+    /// Runs for as long as the process.
+    pub async fn run(mut self) {
+        let mut wait = POLL;
+        loop {
+            match self.next().await {
+                Ok(true) => {
+                    wait = POLL;
+                    continue;
+                }
+                Ok(false) => wait = POLL,
+                Err(e) => {
+                    tracing::warn!(error = %format!("{e:#}"), "computing vectors");
+                    wait = (wait * 2).min(LONGEST_WAIT);
+                }
+            }
+            tokio::time::sleep(wait).await;
+        }
+    }
+
+    /// Computes the vectors of some texts. Returns false if none is waiting.
+    pub async fn next(&mut self) -> Result<bool> {
+        let embedder = Embedder::resolve(&self.settings)
+            .await
+            .map_err(|e| anyhow!("{e:?}"))?;
+        let Some(embedder) = embedder else {
+            return Ok(false);
+        };
+        self.prepare(&embedder).await?;
+        let result = self.work(&embedder).await;
+        let error = result.as_ref().err().map(|e| format!("{e:#}"));
+        sqlx::query("UPDATE embedding_space SET error = $1 WHERE error IS DISTINCT FROM $1")
+            .bind(error)
+            .execute(&self.pool)
+            .await?;
+        result
+    }
+
+    async fn work(&mut self, embedder: &Embedder) -> Result<bool> {
+        Ok(self.books(embedder).await? || (embedder.is_local() && self.passages(embedder).await?))
+    }
+
+    /// Drops all vectors if they come from another model or have another size.
+    async fn prepare(&self, embedder: &Embedder) -> Result<()> {
+        if in_space(&self.pool, embedder).await? {
+            return Ok(());
+        }
+        let (model, dimensions) = (&embedder.model, embedder.dimensions);
+        tracing::info!(model, dimensions, "new vectors: indexing all books again");
+        let mut tx = self.pool.begin().await?;
+        // Waits for searches and saves in progress.
+        sqlx::query("SELECT FROM embedding_space FOR UPDATE")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("TRUNCATE book_embeddings, passage_embeddings")
+            .execute(&mut *tx)
+            .await?;
+        for table in ["book_embeddings", "passage_embeddings"] {
+            // Also creates the index again. `dimensions` is a number.
+            sqlx::query(&format!(
+                "ALTER TABLE {table} ALTER COLUMN embedding TYPE halfvec({dimensions})"
+            ))
+            .execute(&mut *tx)
+            .await?;
+        }
+        sqlx::query(
+            "UPDATE book_formats SET vectors_key = NULL, vectors_error = NULL \
+             WHERE vectors_key IS NOT NULL",
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE embedding_space SET model = $1, dimensions = $2, error = NULL")
+            .bind(model)
+            .bind(dimensions as i32)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn books(&mut self, embedder: &Embedder) -> Result<bool> {
+        let books: Vec<Book> = sqlx::query_as(
+            "SELECT b.id, s.xmin::text AS version, b.title, b.comments, \
+             ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
+                   WHERE ba.book_id = b.id ORDER BY ba.position) AS authors, \
+             ARRAY(SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id \
+                   WHERE bt.book_id = b.id ORDER BY t.name) AS tags \
+             FROM books b JOIN book_search s ON s.book_id = b.id \
+             WHERE b.deleted_at IS NULL AND b.id <> ALL($1) \
+             AND NOT EXISTS (SELECT FROM book_embeddings e WHERE e.book_id = b.id) \
+             ORDER BY b.added_at DESC LIMIT $2",
+        )
+        .bind(&self.refused)
+        .bind(BATCH)
+        .fetch_all(&self.pool)
+        .await?;
+        if books.is_empty() {
+            return Ok(false);
+        }
+
+        let texts: Vec<String> = books.iter().map(Book::text).collect();
+        let vectors = embedder.embed(&texts, Input::Document).await?;
+        let mut tx = self.pool.begin().await?;
+        if !hold_space(&mut tx, embedder).await? {
+            return Ok(true);
+        }
+        for (book, vector) in books.iter().zip(vectors) {
+            match vector {
+                Ok(vector) => {
+                    // Not if the book was changed in the meantime.
+                    sqlx::query(
+                        "INSERT INTO book_embeddings (book_id, embedding) \
+                         SELECT book_id, $2::halfvec FROM book_search \
+                         WHERE book_id = $1 AND xmin::text = $3 FOR SHARE \
+                         ON CONFLICT DO NOTHING",
+                    )
+                    .bind(book.id)
+                    .bind(embed::to_pg(&vector))
+                    .bind(&book.version)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                Err(error) => {
+                    tracing::warn!(book = %book.id, error, "no vector for this book");
+                    self.refused.push(book.id);
+                }
+            }
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    async fn passages(&self, embedder: &Embedder) -> Result<bool> {
+        let file: Option<File> = sqlx::query_as(
+            "SELECT f.book_id, f.format, f.text_key \
+             FROM book_formats f JOIN books b ON b.id = f.book_id \
+             WHERE f.text_key = f.object_key AND f.text_error IS NULL \
+             AND f.vectors_key IS DISTINCT FROM f.text_key AND b.deleted_at IS NULL \
+             ORDER BY b.added_at DESC, b.id, f.format LIMIT 1",
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(file) = file else {
+            return Ok(false);
+        };
+        let passages: Vec<(i32, String)> = sqlx::query_as(
+            "SELECT p.position, p.content FROM passages p \
+             WHERE p.book_id = $1 AND p.format = $2 AND NOT EXISTS ( \
+               SELECT FROM passage_embeddings e WHERE e.book_id = p.book_id \
+               AND e.format = p.format AND e.position = p.position) \
+             ORDER BY p.position LIMIT $3",
+        )
+        .bind(file.book_id)
+        .bind(&file.format)
+        .bind(BATCH)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let finished = passages.is_empty();
+        let (positions, texts): (Vec<i32>, Vec<String>) = passages.into_iter().unzip();
+        let vectors = embedder.embed(&texts, Input::Document).await?;
+        let refusal = vectors.iter().find_map(|v| v.as_ref().err()).cloned();
+        if let Some(error) = &refusal {
+            tracing::warn!(book = %file.book_id, format = file.format, error, "passage refused");
+        }
+        let vectors: Vec<Option<String>> = vectors
+            .into_iter()
+            .map(|v| v.ok().map(|v| embed::to_pg(&v)))
+            .collect();
+
+        let mut tx = self.pool.begin().await?;
+        if !hold_space(&mut tx, embedder).await? {
+            return Ok(true);
+        }
+        // Not if the file was replaced or deleted in the meantime.
+        let current = sqlx::query(
+            "UPDATE book_formats SET vectors_error = COALESCE($4, vectors_error), \
+             vectors_key = CASE WHEN $5 THEN text_key END \
+             WHERE book_id = $1 AND format = $2 AND text_key = $3",
+        )
+        .bind(file.book_id)
+        .bind(&file.format)
+        .bind(&file.text_key)
+        .bind(refusal)
+        .bind(finished)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if current > 0 {
+            sqlx::query(
+                "INSERT INTO passage_embeddings (book_id, format, position, embedding) \
+                 SELECT p.book_id, p.format, p.position, v.embedding::halfvec \
+                 FROM unnest($3::int[], $4::text[]) AS v (position, embedding) \
+                 JOIN passages p ON p.book_id = $1 AND p.format = $2 AND p.position = v.position \
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(file.book_id)
+            .bind(&file.format)
+            .bind(positions)
+            .bind(vectors)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+}
+
+impl Book {
+    /// What the vector of the book stands for.
+    fn text(&self) -> String {
+        let description = self.comments.as_deref().map(crate::text::plain);
+        let description = description.unwrap_or_default();
+        let parts = [
+            self.title.clone(),
+            self.authors.join(", "),
+            self.tags.join(", "),
+            description.chars().take(MAX_DESCRIPTION).collect(),
+        ];
+        let parts: Vec<String> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+        parts.join(". ")
+    }
+}
+
+const IN_SPACE: &str = "SELECT model = $1 AND dimensions = $2 FROM embedding_space";
+
+async fn in_space(pool: &PgPool, embedder: &Embedder) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(IN_SPACE)
+        .bind(&embedder.model)
+        .bind(embedder.dimensions as i32)
+        .fetch_one(pool)
+        .await
+}
+
+/// Whether the vectors in the database can be compared with those of `embedder`.
+/// They then stay so until the end of the transaction.
+pub async fn hold_space(db: &mut PgConnection, embedder: &Embedder) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(&format!("{IN_SPACE} FOR SHARE"))
+        .bind(&embedder.model)
+        .bind(embedder.dimensions as i32)
+        .fetch_one(db)
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    use super::*;
+    use crate::indexer::Indexer;
+    use crate::test_support::{embeddings_server, epub, index, TestApp, Token, MASTER_KEY};
+
+    async fn search(app: &TestApp, who: &Token, library: Uuid, query: &str) -> Vec<Value> {
+        let path = format!("/libraries/{library}/search?q={query}&limit=5");
+        let answer = app.get_json(who, &path).await;
+        let results = answer["results"].as_array().unwrap();
+        results.iter().map(|r| r["id"].clone()).collect()
+    }
+
+    async fn state(app: &TestApp, who: &Token, library: Uuid) -> Value {
+        app.get_json(who, &format!("/libraries/{library}/index"))
+            .await
+    }
+
+    async fn vectors(app: &TestApp) -> i64 {
+        sqlx::query_scalar("SELECT count(embedding) FROM passage_embeddings")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test]
+    async fn passages_and_descriptions_are_found(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let _server = embeddings_server(&app).await;
+        let (library, other) = (app.library().await, app.library().await);
+        let admin = app.member(library, "admin", false).await;
+        let whale = app
+            .book(
+                library,
+                "EPUB",
+                &epub(&["Nothing here", "blue whale swimming"]),
+            )
+            .await;
+        let city = app
+            .book(library, "EPUB", &epub(&["crowded city streets"]))
+            .await;
+        app.book(other, "EPUB", &epub(&["blue whale swimming"]))
+            .await;
+        assert!(search(&app, &admin, library, "whale").await.is_empty());
+        index(&app).await.unwrap();
+
+        let found = search(&app, &admin, library, "whale%20swimming").await;
+        assert_eq!(found, [json!(whale), json!(city)]);
+        let found = search(&app, &admin, library, "city%20streets").await;
+        assert_eq!(found, [json!(city), json!(whale)]);
+
+        // A change of description replaces the vector of the book.
+        let edit = json!({ "comments": "<p>distant <b>galaxies</b></p>" });
+        app.patch(&admin, &format!("/books/{city}"), edit).await;
+        assert_eq!(state(&app, &admin, library).await["books"]["done"], 1);
+        index(&app).await.unwrap();
+        let found = search(&app, &admin, library, "distant%20galaxies").await;
+        assert_eq!(found[0], json!(city));
+
+        app.post(&admin, &format!("/books/{city}/trash"), json!({}))
+            .await;
+        let found = search(&app, &admin, library, "city%20streets").await;
+        assert_eq!(found, [json!(whale)]);
+    }
+
+    #[sqlx::test]
+    async fn a_new_model_replaces_all_vectors(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let _server = embeddings_server(&app).await;
+        let library = app.library().await;
+        let admin = app.member(library, "admin", false).await;
+        let book = app.book(library, "EPUB", &epub(&["blue whale"])).await;
+        index(&app).await.unwrap();
+        assert_eq!(vectors(&app).await, 1);
+
+        // As if they came from another model, with other dimensions.
+        for sql in [
+            "TRUNCATE book_embeddings, passage_embeddings",
+            "ALTER TABLE passage_embeddings ALTER COLUMN embedding TYPE halfvec(3)",
+            "INSERT INTO passage_embeddings SELECT book_id, format, 0, '[1,2,3]' FROM book_formats",
+            "UPDATE embedding_space SET model = 'other', dimensions = 3",
+        ] {
+            sqlx::query(sql).execute(&app.pool).await.unwrap();
+        }
+        assert!(search(&app, &admin, library, "whale").await.is_empty());
+        index(&app).await.unwrap();
+        assert_eq!(search(&app, &admin, library, "whale").await, [json!(book)]);
+        let size: i32 = sqlx::query_scalar("SELECT vector_dims(embedding) FROM passage_embeddings")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        assert_eq!(size, 1024);
+    }
+
+    #[sqlx::test]
+    async fn work_resumes_when_the_server_is_back(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let admin = app.member(library, "admin", false).await;
+        let book = app.book(library, "EPUB", &epub(&["blue whale"])).await;
+        // Nothing is configured.
+        index(&app).await.unwrap();
+        let path = format!("/libraries/{library}/search?q=whale");
+        assert_eq!(app.get(&admin, &path).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(state(&app, &admin, library).await["model"], Value::Null);
+        assert_eq!(app.get_json(&admin, "/libraries").await["semantic"], false);
+
+        let server = embeddings_server(&app).await;
+        server.abort();
+        let _ = server.await;
+        assert!(index(&app).await.is_err());
+        let now = state(&app, &admin, library).await;
+        let error = now["error"].as_str().unwrap();
+        assert!(error.contains("unreachable"), "{error}");
+        assert_eq!(now["texts"], json!({ "done": 1, "total": 1 }));
+        assert_eq!(now["vectors"], json!({ "done": 0, "total": 1 }));
+
+        let _server = embeddings_server(&app).await;
+        index(&app).await.unwrap();
+        let now = state(&app, &admin, library).await;
+        assert_eq!(now["error"], Value::Null);
+        assert_eq!(now["vectors"], json!({ "done": 1, "total": 1 }));
+        assert_eq!(search(&app, &admin, library, "whale").await, [json!(book)]);
+        assert_eq!(app.get_json(&admin, "/libraries").await["semantic"], true);
+    }
+
+    #[sqlx::test]
+    async fn refused_and_long_texts_do_not_stop_the_rest(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let _server = embeddings_server(&app).await;
+        let library = app.library().await;
+        let admin = app.member(library, "admin", false).await;
+        let writer = app.member(library, "read_write", false).await;
+        let long = format!("whale {}", "word ".repeat(350));
+        let book = app
+            .book(library, "EPUB", &epub(&["this is refused", &long, "city"]))
+            .await;
+        app.book(library, "EPUB", b"broken").await;
+        app.book(library, "CBZ", b"comic").await;
+        index(&app).await.unwrap();
+        assert_eq!(vectors(&app).await, 2);
+        let now = state(&app, &admin, library).await;
+        assert_eq!(now["books"], json!({ "done": 3, "total": 3 }));
+        assert_eq!(now["vectors"], json!({ "done": 2, "total": 2 }));
+        assert_eq!(now["failure_count"], 2);
+        assert_eq!(now["failures"].as_array().unwrap().len(), 2);
+
+        // Only library administrators see it and start it again.
+        let path = format!("/libraries/{library}/index");
+        assert_eq!(app.get(&writer, &path).await.0, StatusCode::FORBIDDEN);
+        let status = app.post(&writer, &path, json!({ "all": true })).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        app.post(&admin, &path, json!({})).await;
+        let now = state(&app, &admin, library).await;
+        assert_eq!(now["failure_count"], 0);
+        assert_eq!(now["texts"]["done"], 1);
+        assert_eq!(vectors(&app).await, 2);
+
+        app.post(&admin, &path, json!({ "all": true })).await;
+        assert_eq!(vectors(&app).await, 0);
+        assert_eq!(state(&app, &admin, library).await["books"]["done"], 0);
+        index(&app).await.unwrap();
+        assert_eq!(vectors(&app).await, 2);
+
+        // Another language only changes the words, which the vectors ignore.
+        let edit = json!({ "languages": ["fra"] });
+        app.patch(&admin, &format!("/books/{book}"), edit).await;
+        let mut texts = Indexer::new(app.pool.clone(), app.store.clone());
+        while texts.next().await.unwrap() {}
+        assert_eq!(vectors(&app).await, 2);
+
+        // Another file has other passages.
+        let key = app.store.store(&epub(&["galaxies"])).unwrap();
+        sqlx::query("UPDATE book_formats SET object_key = $2 WHERE book_id = $1")
+            .bind(book)
+            .bind(key)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        index(&app).await.unwrap();
+        assert_eq!(vectors(&app).await, 1);
+        assert_eq!(
+            search(&app, &admin, library, "galaxies").await[0],
+            json!(book)
+        );
+    }
+
+    #[sqlx::test]
+    async fn the_text_of_books_is_not_given_to_voyage(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let settings = Settings::new(app.pool.clone(), MASTER_KEY);
+        settings
+            .set_secret(crate::settings::VOYAGE_API_KEY, Some("key"))
+            .await
+            .unwrap();
+        let embedder = Embedder::resolve(&settings).await.unwrap().unwrap();
+        assert!(!embedder.is_local());
+        let library = app.library().await;
+        let admin = app.member(library, "admin", false).await;
+        assert_eq!(state(&app, &admin, library).await["passages"], false);
+        // The only book already has a vector; its passages must not leave.
+        app.book(library, "EPUB", &epub(&["blue whale"])).await;
+        let mut texts = Indexer::new(app.pool.clone(), app.store.clone());
+        while texts.next().await.unwrap() {}
+        let mut vectors = VectorIndexer::new(app.pool.clone(), Arc::new(settings));
+        vectors.prepare(&embedder).await.unwrap();
+        let vector = embed::to_pg(&vec![0.5; embedder.dimensions]);
+        sqlx::query("INSERT INTO book_embeddings SELECT id, $1::halfvec FROM books")
+            .bind(vector)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        assert!(!vectors.next().await.unwrap());
+
+        // A local server takes over, even if there is a key.
+        let _server = embeddings_server(&app).await;
+        assert_eq!(state(&app, &admin, library).await["passages"], true);
+        index(&app).await.unwrap();
+    }
+}

@@ -175,13 +175,12 @@ mod tests {
         let library = app.library().await;
         let book = app.book(library, "EPUB", b"one").await;
         let other = app.book(library, "EPUB", b"two").await;
-        let admin = app.member(library, "admin", true).await;
         let writer = app.member(library, "read_write", true).await;
         let path = format!("/books/{book}");
         app.patch(&writer, &path, json!({ "tags": ["Only here"] }))
             .await;
-        app.post(&admin, &format!("/libraries/{library}/index"), json!({}))
-            .await;
+        let _server = crate::test_support::embeddings_server(&app).await;
+        crate::test_support::index(&app).await.unwrap();
         let note = json!({ "format": "EPUB", "location": { "cfi": "x" }, "note": "n" });
         let status = app
             .post(&writer, &format!("{path}/annotations"), note)

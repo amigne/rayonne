@@ -133,8 +133,19 @@ impl Indexer {
         };
 
         let mut tx = self.pool.begin().await?;
+        let old: Vec<String> = sqlx::query_scalar(
+            "SELECT content FROM passages WHERE book_id = $1 AND format = $2 ORDER BY position",
+        )
+        .bind(job.book_id)
+        .bind(&job.format)
+        .fetch_all(&mut *tx)
+        .await?;
+        // Vectors take long to compute: keep them if only the language changed.
+        let same = old.iter().eq(passages.iter().map(|p| &p.text));
         let current = sqlx::query(
-            "UPDATE book_formats SET text_key = object_key, text_language = $4, text_error = $5 \
+            "UPDATE book_formats SET text_key = object_key, text_language = $4, text_error = $5, \
+             vectors_key = CASE WHEN $6 THEN vectors_key END, \
+             vectors_error = CASE WHEN $6 THEN vectors_error END \
              WHERE book_id = $1 AND format = $2 AND object_key = $3",
         )
         .bind(job.book_id)
@@ -142,11 +153,25 @@ impl Indexer {
         .bind(&job.object_key)
         .bind(&language)
         .bind(error)
+        .bind(same)
         .execute(&mut *tx)
         .await?
         .rows_affected();
         if current == 0 {
             // Replaced or deleted in the meantime.
+            return Ok(());
+        }
+        if same {
+            sqlx::query(
+                "UPDATE passages SET tsv = search_vector($3, content) \
+                 WHERE book_id = $1 AND format = $2",
+            )
+            .bind(job.book_id)
+            .bind(&job.format)
+            .bind(&language)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
             return Ok(());
         }
         sqlx::query("DELETE FROM passages WHERE book_id = $1 AND format = $2")

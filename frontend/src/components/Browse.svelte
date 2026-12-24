@@ -6,6 +6,7 @@
   import NewLibraryDialog from './NewLibraryDialog.svelte';
   import ImportCalibreDialog from './ImportCalibreDialog.svelte';
   import AddBookDialog from './AddBookDialog.svelte';
+  import IndexDialog from './IndexDialog.svelte';
   import TrashDialog from './TrashDialog.svelte';
 
   let { onOpen }: { onOpen: (bookId: string) => void } = $props();
@@ -27,6 +28,9 @@
   let showImport = $state(false);
   let showAddBook = $state(false);
   let showTrash = $state(false);
+  let showIndex = $state(false);
+  /** Whether the server can search by meaning. */
+  let canSearchMeaning = $state(false);
 
   // The user's role in the selected library: writers add books, admins import.
   const currentRole = $derived(libraries.find((l) => l.id === currentLib)?.role);
@@ -50,6 +54,7 @@
     try {
       const r = await api.libraries();
       libraries = r.libraries ?? [];
+      canSearchMeaning = !!r.semantic;
       if (libraries.length && !currentLib) currentLib = libraries[0].id;
     } catch (e) {
       error = e instanceof Error ? e.message : 'erreur';
@@ -158,10 +163,13 @@
       <button onclick={() => (showImport = true)} title={$t('import_calibre')}>
         ⇪ {$t('import')}
       </button>
+      <button onclick={() => (showIndex = true)}>{$t('index')}</button>
     {/if}
 
     <input class="search" type="search" placeholder={$t('search')} bind:value={q} oninput={onSearch} />
-    <button class={semantic ? 'active' : ''} onclick={toggleSemantic} title={$t('semantic')}>⌕ {$t('semantic')}</button>
+    {#if canSearchMeaning}
+      <button class={semantic ? 'active' : ''} onclick={toggleSemantic} title={$t('semantic')}>⌕ {$t('semantic')}</button>
+    {/if}
 
     {#if !semantic && !q.trim()}
       <select bind:value={sort} aria-label={$t('sort')}>
@@ -263,6 +271,10 @@
     onClose={() => (showAddBook = false)}
     onUploaded={onImported}
   />
+{/if}
+
+{#if showIndex && currentLib}
+  <IndexDialog libraryId={currentLib} onClose={() => (showIndex = false)} />
 {/if}
 
 {#if showTrash && currentLib}

@@ -341,3 +341,60 @@ pub fn epub(chapters: &[&str]) -> Vec<u8> {
     );
     zip(&files)
 }
+
+/// Does all the background work.
+pub async fn index(app: &TestApp) -> anyhow::Result<()> {
+    let mut texts = crate::indexer::Indexer::new(app.pool.clone(), app.store.clone());
+    while texts.next().await? {}
+    let settings = Arc::new(Settings::new(app.pool.clone(), MASTER_KEY));
+    let mut vectors = crate::vectors::VectorIndexer::new(app.pool.clone(), settings);
+    while vectors.next().await? {}
+    Ok(())
+}
+
+/// Starts a stand-in for the local embeddings server, and uses it in `app`.
+/// Texts that share words get close vectors. It refuses texts with the word
+/// "refused", and those of more than 1000 characters as being too long.
+pub async fn embeddings_server(app: &TestApp) -> tokio::task::JoinHandle<()> {
+    use axum::http::HeaderMap;
+    use axum::Json;
+    use serde_json::json;
+
+    async fn embed(headers: HeaderMap, Json(body): Json<Value>) -> (StatusCode, Json<Value>) {
+        assert!(!headers.contains_key(header::AUTHORIZATION));
+        let texts = body["input"].as_array().unwrap();
+        assert_eq!(texts.len(), 1);
+        let (prompt, text) = texts[0].as_str().unwrap().split_once(": ").unwrap();
+        assert!(prompt.starts_with("Represent the "), "{prompt}");
+        if text.contains("refused") {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "no" })));
+        }
+        if text.chars().count() > 1000 {
+            let error = json!({ "error": { "type": "exceed_context_size_error" } });
+            return (StatusCode::BAD_REQUEST, Json(error));
+        }
+        let mut vector = vec![0f32; 2048];
+        vector[0] = 0.01;
+        for word in text.to_lowercase().split(|c: char| !c.is_alphanumeric()) {
+            let hash = word
+                .bytes()
+                .fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+            if word.len() > 2 {
+                vector[1 + hash as usize % 255] += 1.0;
+            }
+        }
+        (
+            StatusCode::OK,
+            Json(json!({ "data": [{ "embedding": vector }] })),
+        )
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    Settings::new(app.pool.clone(), MASTER_KEY)
+        .set_text(crate::settings::EMBEDDINGS_URL, Some(&url))
+        .await
+        .unwrap();
+    let router = Router::new().route("/v1/embeddings", axum::routing::post(embed));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() })
+}
