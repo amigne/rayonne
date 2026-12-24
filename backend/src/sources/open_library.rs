@@ -1,0 +1,224 @@
+//! Open Library, by the Internet Archive.
+//!
+//! It asks applications to identify themselves, to send one request per second
+//! at most, and to keep the answers. See <https://openlibrary.org/developers/api>.
+
+use reqwest::{StatusCode, Url};
+use serde_json::Value;
+
+use super::*;
+
+pub const URL: &str = "https://openlibrary.org";
+const COVERS_URL: &str = "https://covers.openlibrary.org";
+
+const FIELDS: &str = "key,title,author_name,subject,cover_i,series_name,series_position,\
+    editions,editions.key,editions.title,editions.publisher,editions.publish_date,\
+    editions.language,editions.isbn,editions.cover_i";
+const MAX_TAGS: usize = 8;
+
+pub async fn find(url: &str, lookup: &Lookup<'_>) -> Result<Option<Found>, Failure> {
+    let record = lookup.record;
+    if let Some(isbn) = record.isbn.as_deref().and_then(valid_isbn) {
+        let answer = search(url, lookup, &[("isbn", &isbn)]).await?;
+        if let Some(work) = answer["docs"].get(0) {
+            return found(url, lookup, work, true).await.map(Some);
+        }
+    }
+
+    let mut query = vec![("title", main_title(&record.title))];
+    query.extend(author(record).map(|author| ("author", author)));
+    let language = record.languages.first().and_then(|code| language(code));
+    if let Some(code) = &language {
+        let codes = language_codes(code);
+        let code = codes.and_then(|codes| codes.last().copied());
+        query.push(("language", code.unwrap_or(language.as_ref().unwrap())));
+    }
+    let answer = search(url, lookup, &query).await?;
+    let works = answer["docs"].as_array().into_iter().flatten();
+    let work = works.into_iter().find(|work| {
+        let titles = [&work["editions"]["docs"][0]["title"], &work["title"]];
+        let mut titles = titles.into_iter().filter_map(Value::as_str);
+        titles.any(|title| same_title(title, &record.title))
+    });
+    match work {
+        Some(work) => found(url, lookup, work, false).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+async fn search(url: &str, lookup: &Lookup<'_>, query: &[(&str, &str)]) -> Result<Value, Failure> {
+    let mut address = Url::parse(&format!("{url}/search.json"))
+        .map_err(|e| Failure::Other(format!("address of Open Library: {e}")))?;
+    address
+        .query_pairs_mut()
+        .extend_pairs(query)
+        .append_pair("limit", "5")
+        .append_pair("fields", FIELDS);
+    get(lookup, address.as_str()).await
+}
+
+/// Gets an answer, from those that were kept if possible.
+async fn get(lookup: &Lookup<'_>, url: &str) -> Result<Value, Failure> {
+    let kept: Option<String> = sqlx::query_scalar(
+        "SELECT answer FROM source_answers WHERE url = $1 AND expires_at > now()",
+    )
+    .bind(url)
+    .fetch_optional(lookup.pool)
+    .await?;
+    if let Some(kept) = kept {
+        return parse(kept.as_bytes());
+    }
+
+    lookup.pace.turn().await?;
+    let response = CLIENT.get(url).send().await?;
+    let status = response.status();
+    if !status.is_success() {
+        let reason = status.to_string();
+        // It blocks those who ask too much.
+        if status == StatusCode::TOO_MANY_REQUESTS || status == StatusCode::FORBIDDEN {
+            lookup.pace.pause(response.headers()).await;
+            return Err(Failure::Busy(reason));
+        }
+        return Err(match is_busy(status) {
+            true => Failure::Busy(reason),
+            false => Failure::Other(reason),
+        });
+    }
+    let answer = read(response, MAX_ANSWER_BYTES).await?;
+    let value = parse(&answer)?;
+
+    // A book that is not there may be added soon.
+    let days = if value["numFound"] == 0 { 2 } else { 30 };
+    sqlx::query("DELETE FROM source_answers WHERE expires_at <= now()")
+        .execute(lookup.pool)
+        .await?;
+    sqlx::query(
+        "INSERT INTO source_answers (url, answer, expires_at) \
+         VALUES ($1, $2, now() + make_interval(days => $3)) \
+         ON CONFLICT (url) DO UPDATE \
+         SET answer = EXCLUDED.answer, expires_at = EXCLUDED.expires_at",
+    )
+    .bind(url)
+    .bind(value.to_string())
+    .bind(days)
+    .execute(lookup.pool)
+    .await?;
+    Ok(value)
+}
+
+async fn found(
+    url: &str,
+    lookup: &Lookup<'_>,
+    work: &Value,
+    by_isbn: bool,
+) -> Result<Found, Failure> {
+    let edition = &work["editions"]["docs"][0];
+    let first = |list: &Value| texts(list).next().map(str::to_string);
+    let key = work["key"].as_str().unwrap_or_default();
+    // The description is worth another request, but the rest is good without it.
+    let summary = match key.strip_prefix("/works/") {
+        Some(id) if id.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+            match get(lookup, &format!("{url}{key}.json")).await {
+                Ok(work) => description(&work["description"]),
+                Err(reason) => {
+                    tracing::warn!(?reason, "no description from Open Library");
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+    let title = edition["title"].as_str().or(work["title"].as_str());
+    let page = edition["key"].as_str().unwrap_or(key);
+    let cover = edition["cover_i"].as_u64().or(work["cover_i"].as_u64());
+    Ok(Found {
+        matched: Some(Matched {
+            by_isbn,
+            title: title.unwrap_or_default().to_string(),
+            authors: texts(&work["author_name"]).map(str::to_string).collect(),
+            url: link(&format!("{url}{page}")),
+        }),
+        cover: cover.map(|id| format!("open_library/{id}")),
+        facts: Facts {
+            summary,
+            tags: tags(texts(&work["subject"])),
+            series: first(&work["series_name"]),
+            series_number: first(&work["series_position"]).and_then(|n| n.trim().parse().ok()),
+            publisher: first(&edition["publisher"]),
+            published: first(&edition["publish_date"]),
+            language: first(&edition["language"]),
+            isbn: best_isbn(texts(&edition["isbn"])),
+        },
+    })
+}
+
+/// A text, or an object with one, followed at times by sources and links.
+fn description(value: &Value) -> Option<String> {
+    let text = value.as_str().or(value["value"].as_str())?;
+    let end = ["\n----", "\r\n----", "([source", "[source"];
+    let end = end.iter().filter_map(|mark| text.find(mark)).min();
+    let text = text[..end.unwrap_or(text.len())].trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// Subjects that make good tags. Many are notes for librarians, or prizes.
+fn tags<'a>(subjects: impl Iterator<Item = &'a str>) -> Vec<String> {
+    const NOTES: [&str; 6] = [
+        "translations",
+        "language materials",
+        "reviewed",
+        "bestseller",
+        "winner",
+        "reading level",
+    ];
+    subjects
+        .filter(|subject| {
+            let lower = subject.to_lowercase();
+            subject.chars().count() <= 30
+                && !subject.contains([':', '=', '_', '(', ',', '/'])
+                && !subject.contains("--")
+                && !NOTES.iter().any(|note| lower.contains(note))
+        })
+        .take(MAX_TAGS)
+        .map(str::to_string)
+        .collect()
+}
+
+pub async fn cover(url: &str, id: &str) -> Option<Vec<u8>> {
+    if id.is_empty() || id.len() > 12 || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // Covers have a server of their own.
+    let server = if url == URL { COVERS_URL } else { url };
+    let address = format!("{server}/b/id/{id}-L.jpg?default=false");
+    let response = CLIENT.get(address).send().await.ok()?;
+    let response = response.error_for_status().ok()?;
+    read(response, MAX_COVER_BYTES).await.ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn descriptions_end_before_their_sources() {
+        let text = serde_json::json!({ "value": "A whale.\r\n\r\n([source][1])\r\n\r\n [1]: x" });
+        assert_eq!(description(&text).unwrap(), "A whale.");
+        let text = Value::from("A whale.\n----------\nAlso contained in: x");
+        assert_eq!(description(&text).unwrap(), "A whale.");
+        assert_eq!(description(&Value::Null), None);
+    }
+
+    #[test]
+    fn notes_for_librarians_are_not_tags() {
+        let subjects = [
+            "series:Harry_Potter",
+            "Fantasy fiction",
+            "Nestlé Smarties Book Prize winner",
+            "Dune (Imaginary place)",
+            "Reading Level-Grade 7",
+            "Whales",
+        ];
+        assert_eq!(tags(subjects.into_iter()), ["Fantasy fiction", "Whales"]);
+    }
+}

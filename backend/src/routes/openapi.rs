@@ -615,6 +615,19 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("Réglages mis à jour"), "403": obj("Réservé à l'admin global") }
                 }
             },
+            "/admin/settings/sources": {
+                "get": { "summary": "Public sources of metadata (global admin)", "security": secured(),
+                    "responses": { "200": obj("{ open_library, google_books, google_books_key_set }"), "403": obj("Global admin only") } },
+                "put": { "summary": "Choose the public sources of metadata (global admin)", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "properties": {
+                            "open_library": { "type": "boolean" },
+                            "google_books_key": { "type": "string", "description": "Empty to delete it, absent to leave it" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("{ open_library, google_books, google_books_key_set }"), "403": obj("Global admin only") } }
+            },
             "/admin/settings/ai": {
                 "get": { "summary": "État des crédentials IA (admin global ; clés jamais renvoyées)", "security": secured(),
                     "responses": { "200": obj("{ provider, ready, anthropic_key_set, anthropic_model, openai_url, openai_key_set, openai_model, voyage_key_set, voyage_model }"), "403": obj("Réservé à l'admin global") } },
@@ -713,13 +726,25 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("{ results }") } }
             },
             "/books/{id}/proposals": {
-                "post": { "summary": "Ask the AI for a summary, tags and missing metadata, without saving anything (write access)", "security": secured(),
+                "post": { "summary": "Ask a source for missing metadata, without saving anything (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
-                        "type": "object", "required": ["language"],
-                        "properties": { "language": { "type": "string", "description": "Of the summary and tags, as an ISO 639 code" } }
+                        "type": "object", "required": ["source", "language"],
+                        "properties": {
+                            "source": { "type": "string", "enum": ["open_library", "google_books", "ai"], "description": "One of the `sources` of the book" },
+                            "language": { "type": "string", "description": "Of the summary and tags that the AI writes, as an ISO 639 code" }
+                        }
                     }}}},
-                    "responses": { "200": obj("{ model, proposals: {comments,tags,series,series_index,publisher,pubdate,languages,isbn} }, with only the fields that have a proposal"), "400": obj("Code ai_not_configured, ai_key, ai_busy, ai_refused or ai_failed"), "403": obj("Write access required") } }
+                    "responses": { "200": obj("{ matched: {by_isbn,title,authors,url} or null, cover, proposals: {comments,tags,series,series_index,publisher,pubdate,languages,isbn} }, with only the fields that have a proposal"), "400": obj("Code source_not_configured, source_key, source_busy, source_failed, ai_key, ai_busy, ai_refused or ai_failed"), "403": obj("Write access required") } }
+            },
+            "/books/{id}/proposals/covers/{source}/{cover}": {
+                "get": { "summary": "A cover that a source proposed, as JPEG (write access)", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "source", "in": "path", "required": true, "schema": { "type": "string" } },
+                        { "name": "cover", "in": "path", "required": true, "schema": { "type": "string" } }
+                    ],
+                    "responses": { "200": { "description": "Image", "content": { "image/jpeg": {} } }, "400": obj("Code source_failed or source_not_configured"), "403": obj("Write access required") } }
             },
             "/books/{id}/annotations": {
                 "get": { "summary": "The user's annotations of this book, and those other members share", "security": secured(),

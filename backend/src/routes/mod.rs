@@ -26,6 +26,7 @@ use std::sync::Arc;
 use crate::comic::ComicCache;
 use crate::ratelimit::RateLimiter;
 use crate::settings::Settings;
+use crate::sources::Pace;
 use crate::storage::EncryptedStore;
 use crate::web;
 
@@ -38,6 +39,8 @@ pub struct AppState {
     pub settings: Arc<Settings>,
     pub comics: Arc<ComicCache>,
     pub exports: Arc<export::Exports>,
+    /// Spaces the requests to Open Library out.
+    pub pace: Arc<Pace>,
     /// Taille maximale d'un upload de livre, en octets (pour les messages d'erreur).
     pub max_upload_bytes: usize,
 }
@@ -56,6 +59,7 @@ pub fn router(
         settings,
         comics: Arc::default(),
         exports: Arc::default(),
+        pace: Arc::default(),
         max_upload_bytes,
     };
 

@@ -17,13 +17,13 @@ use sqlx::QueryBuilder;
 use uuid::Uuid;
 
 use super::AppState;
-use crate::ai::Model;
 use crate::audit;
 use crate::auth::{self, AuthUser, ReaderUser};
 use crate::comic::blocking;
 use crate::error::AppError;
 use crate::filters::{self, Order, Scope, Sort, Status};
 use crate::sealed::Plain;
+use crate::sources::Source;
 use crate::words::{self, Words};
 use crate::{import, metadata};
 
@@ -487,15 +487,19 @@ async fn book_detail(
         })
         .collect();
 
-    // Those who can ask the AI are told where the record of the book would go.
-    let ai = match role.as_str() {
-        "read" => None,
-        _ => Model::resolve(&state.settings).await?,
+    // Those who can ask for metadata are told where the record would go.
+    let sources = match role.as_str() {
+        "read" => Vec::new(),
+        _ => Source::all(&state.settings).await?,
     };
+    let sources: Vec<Value> = sources
+        .iter()
+        .map(|s| json!({ "id": s.id(), "name": s.name(), "server": s.server() }))
+        .collect();
 
     Ok(Json(json!({
         "id": row.id,
-        "ai": ai.map(|model| model.recipient()),
+        "sources": sources,
         "can_write": role != "read",
         "custom_columns": columns,
         "library_id": row.library_id,
@@ -799,7 +803,7 @@ mod tests {
                 .post(
                     &member,
                     &format!("/books/{book}/proposals"),
-                    json!({ "language": "fr" }),
+                    json!({ "source": "ai", "language": "fr" }),
                 )
                 .await;
             let unconfigured = StatusCode::BAD_REQUEST;

@@ -116,8 +116,8 @@
         {#if book.can_write}
           <p>
             <button class="ghost" onclick={() => (editing = true)}>✎ {$t('edit_metadata')}</button>
-            {#if book.ai}
-              <button class="ghost" onclick={() => (completing = true)}>✨ {$t('ai_complete')}</button>
+            {#if book.sources.length}
+              <button class="ghost" onclick={() => (completing = true)}>✨ {$t('src_complete')}</button>
             {/if}
             <button class="ghost" onclick={moveToTrash} disabled={trashing}>
               🗑 {$t('move_to_trash')}

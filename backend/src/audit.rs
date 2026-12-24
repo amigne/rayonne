@@ -40,6 +40,7 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("POST", "/admin/invitations") => "account.invite",
         ("PUT", "/admin/settings/registration") => "settings.registration",
         ("PUT", "/admin/settings/ai") => "settings.ai",
+        ("PUT", "/admin/settings/sources") => "settings.sources",
         ("PUT", "/admin/settings/smtp") => "settings.smtp",
         ("POST", "/tokens") => "token.create",
         ("DELETE", "/tokens/:id") => "token.revoke",

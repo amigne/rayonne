@@ -179,6 +179,14 @@ export interface Proposals {
   isbn?: string;
 }
 
+/** What a source answered about a book. */
+export interface Answer {
+  /** The book that a public source found. */
+  matched: { by_isbn: boolean; title: string; authors: string[]; url: string | null } | null;
+  cover: string | null;
+  proposals: Proposals;
+}
+
 export const api = {
   login(email: string, password: string, totpCode?: string): Promise<any> {
     return request('/auth/login', {
@@ -304,6 +312,12 @@ export const api = {
   },
   adminGetAi(): Promise<any> {
     return request('/admin/settings/ai');
+  },
+  adminGetSources(): Promise<any> {
+    return request('/admin/settings/sources');
+  },
+  adminSetSources(change: Record<string, unknown>): Promise<any> {
+    return request('/admin/settings/sources', { method: 'PUT', body: JSON.stringify(change) });
   },
   adminSetAi(change: Record<string, string>): Promise<any> {
     return request('/admin/settings/ai', { method: 'PUT', body: JSON.stringify(change) });
@@ -484,11 +498,11 @@ export const api = {
       body: JSON.stringify({ all }),
     });
   },
-  /** Asks the AI, which can take a minute. Nothing is saved. */
-  proposals(id: string, language: string): Promise<{ model: string; proposals: Proposals }> {
+  /** Asks a source, which can take a minute. Nothing is saved. */
+  proposals(id: string, source: string, language: string): Promise<Answer> {
     return request(`/books/${id}/proposals`, {
       method: 'POST',
-      body: JSON.stringify({ language }),
+      body: JSON.stringify({ source, language }),
     });
   },
 };

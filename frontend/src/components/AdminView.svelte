@@ -3,6 +3,7 @@
   import { t } from '../lib/i18n';
   import AiSettings from './AiSettings.svelte';
   import AuditLog from './AuditLog.svelte';
+  import SourceSettings from './SourceSettings.svelte';
 
   let { user, onBack }: { user: User; onBack: () => void } = $props();
 
@@ -329,6 +330,8 @@
       <button type="submit" class="primary" disabled={smtpBusy}>{$t('save')}</button>
       {#if smtpSaved}<span class="ok">{$t('saved')}</span>{/if}
     </form>
+
+    <SourceSettings />
 
     <AiSettings />
 
