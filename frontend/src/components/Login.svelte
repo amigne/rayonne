@@ -45,6 +45,7 @@
   let captchaToken = $state('');
   let regDone = $state(false);
   let captchaEl = $state<HTMLDivElement>();
+  let captchaWidget: string | undefined;
 
   $effect(() => {
     api
@@ -60,7 +61,7 @@
     const render = (): void => {
       if (!captchaEl) return;
       captchaEl.innerHTML = '';
-      ts()?.render(captchaEl, {
+      captchaWidget = ts()?.render(captchaEl, {
         sitekey: reg.captcha_site_key,
         callback: (token: string) => (captchaToken = token),
         'expired-callback': () => (captchaToken = ''),
@@ -103,6 +104,9 @@
       });
       regDone = true;
     } catch (err) {
+      // A captcha is only valid once: ask for a new one before the next try.
+      captchaToken = '';
+      if (captchaWidget) (window as any).turnstile?.reset(captchaWidget);
       error = err instanceof Error ? err.message : $t('error_generic');
     }
     busy = false;

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type User } from '../lib/api';
+  import RegistrationSettings from './RegistrationSettings.svelte';
   import { t } from '../lib/i18n';
   import LibraryMembers from './LibraryMembers.svelte';
 
@@ -204,6 +205,8 @@
     {#if invResult}
       <p class="muted">{$t('invite_sent')} <code>{invResult}</code></p>
     {/if}
+
+    <RegistrationSettings />
 
     <h3>{$t('smtp_settings')}</h3>
     <form class="smtp" onsubmit={saveSmtp}>
