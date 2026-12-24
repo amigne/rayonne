@@ -1,13 +1,13 @@
 <script lang="ts">
   import { api, getToken, setToken, type User } from './lib/api';
   import { t } from './lib/i18n';
-  import { theme, setTheme } from './lib/theme';
   import { lastSearch, type Passage } from './lib/search';
   import Login from './components/Login.svelte';
   import Browse from './components/Browse.svelte';
   import Detail from './components/Detail.svelte';
   import Reader from './components/Reader.svelte';
   import Footer from './components/Footer.svelte';
+  import ThemeToggle from './components/ThemeToggle.svelte';
   import AccountMenu from './components/AccountMenu.svelte';
   import PreferencesDialog from './components/PreferencesDialog.svelte';
   import AdminView from './components/AdminView.svelte';
@@ -68,26 +68,7 @@
   <header class="appbar">
     <button class="brand" onclick={() => (view = { name: 'browse' })}>Rayonne</button>
     <div class="spacer"></div>
-    <nav class="theme" aria-label={$t('theme')}>
-      <button
-        class={$theme === 'light' ? 'active' : ''}
-        onclick={() => setTheme('light')}
-        title={$t('theme_light')}
-        aria-label={$t('theme_light')}
-        aria-pressed={$theme === 'light'}>☀</button>
-      <button
-        class={$theme === 'dark' ? 'active' : ''}
-        onclick={() => setTheme('dark')}
-        title={$t('theme_dark')}
-        aria-label={$t('theme_dark')}
-        aria-pressed={$theme === 'dark'}>☾</button>
-      <button
-        class={$theme === 'system' ? 'active' : ''}
-        onclick={() => setTheme('system')}
-        title={$t('theme_system')}
-        aria-label={$t('theme_system')}
-        aria-pressed={$theme === 'system'}>⌂</button>
-    </nav>
+    <ThemeToggle />
     {#if user}
       {#if user.is_global_admin}
         <button
