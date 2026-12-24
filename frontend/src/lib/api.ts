@@ -166,6 +166,19 @@ function among(libraries: string[], query: [string, string][]): URLSearchParams 
 /** Settled once the last position is saved: it changes the reading status of a book. */
 let positionSaved: Promise<unknown> = Promise.resolve();
 
+/** Metadata proposed for a book: only the fields that have a proposal. */
+export interface Proposals {
+  comments?: string;
+  /** Those to add. */
+  tags?: string[];
+  series?: string;
+  series_index?: number;
+  publisher?: string;
+  pubdate?: string;
+  languages?: string[];
+  isbn?: string;
+}
+
 export const api = {
   login(email: string, password: string, totpCode?: string): Promise<any> {
     return request('/auth/login', {
@@ -288,6 +301,12 @@ export const api = {
   },
   adminSetSmtp(payload: Record<string, string>): Promise<any> {
     return request('/admin/settings/smtp', { method: 'PUT', body: JSON.stringify(payload) });
+  },
+  adminGetAi(): Promise<any> {
+    return request('/admin/settings/ai');
+  },
+  adminSetAi(change: Record<string, string>): Promise<any> {
+    return request('/admin/settings/ai', { method: 'PUT', body: JSON.stringify(change) });
   },
   removeMember(libraryId: string, userId: string): Promise<any> {
     return request(`/libraries/${libraryId}/members/${userId}`, { method: 'DELETE' });
@@ -465,7 +484,11 @@ export const api = {
       body: JSON.stringify({ all }),
     });
   },
-  enrich(id: string): Promise<any> {
-    return request(`/books/${id}/enrich`, { method: 'POST' });
+  /** Asks the AI, which can take a minute. Nothing is saved. */
+  proposals(id: string, language: string): Promise<{ model: string; proposals: Proposals }> {
+    return request(`/books/${id}/proposals`, {
+      method: 'POST',
+      body: JSON.stringify({ language }),
+    });
   },
 };

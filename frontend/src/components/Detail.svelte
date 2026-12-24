@@ -6,6 +6,7 @@
   import EditBookDialog from './EditBookDialog.svelte';
   import Appreciation from './Appreciation.svelte';
   import PersonalExport from './PersonalExport.svelte';
+  import ProposalsDialog from './ProposalsDialog.svelte';
   import SimilarBooks from './SimilarBooks.svelte';
 
   let {
@@ -23,6 +24,7 @@
   let book = $state<any>(null);
   let error = $state('');
   let editing = $state(false);
+  let completing = $state(false);
   let trashing = $state(false);
   let coverVersion = $state(0);
 
@@ -39,6 +41,7 @@
 
   async function onSaved(): Promise<void> {
     editing = false;
+    completing = false;
     book = await api.book(bookId);
     coverVersion += 1;
   }
@@ -113,6 +116,9 @@
         {#if book.can_write}
           <p>
             <button class="ghost" onclick={() => (editing = true)}>✎ {$t('edit_metadata')}</button>
+            {#if book.ai}
+              <button class="ghost" onclick={() => (completing = true)}>✨ {$t('ai_complete')}</button>
+            {/if}
             <button class="ghost" onclick={moveToTrash} disabled={trashing}>
               🗑 {$t('move_to_trash')}
             </button>
@@ -177,4 +183,7 @@
 
 {#if editing}
   <EditBookDialog {book} onClose={() => (editing = false)} {onSaved} />
+{/if}
+{#if completing}
+  <ProposalsDialog {book} onClose={() => (completing = false)} {onSaved} />
 {/if}

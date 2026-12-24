@@ -51,7 +51,6 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("POST", "/libraries/:id/books") => "book.add",
         ("PATCH", "/books/:id") => "book.edit",
         ("PUT", "/books/:id/cover") => "book.cover",
-        ("POST", "/books/:id/enrich") => "book.enrich",
         ("POST", "/books/:id/trash") => "book.trash",
         ("POST", "/books/:id/restore") => "book.restore",
         ("DELETE", "/books/:id") => "book.delete",
@@ -312,7 +311,7 @@ mod tests {
     use crate::test_support::{TestApp, Token};
 
     /// Changes that have no entry, on purpose.
-    const NOT_RECORDED: [(&str, &str); 16] = [
+    const NOT_RECORDED: [(&str, &str); 17] = [
         // Personal data. Admins must not learn what people read or write.
         ("PUT", "/books/:id/position"),
         ("PUT", "/books/:id/status"),
@@ -332,6 +331,8 @@ mod tests {
         ("POST", "/auth/totp/setup"),
         // Computes the same data again.
         ("POST", "/libraries/:id/index"),
+        // Changes nothing. What is accepted is recorded as an edit.
+        ("POST", "/books/:id/proposals"),
     ];
 
     #[test]

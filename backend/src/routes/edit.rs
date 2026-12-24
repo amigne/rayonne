@@ -89,7 +89,11 @@ struct Identifier {
     val: String,
 }
 
-async fn writable_book(state: &AppState, user: &AuthUser, book_id: Uuid) -> Result<Uuid, AppError> {
+pub async fn writable_book(
+    state: &AppState,
+    user: &AuthUser,
+    book_id: Uuid,
+) -> Result<Uuid, AppError> {
     let library_id = book_library(&state.pool, book_id).await?;
     auth::ensure_library_write(&state.pool, user, library_id).await?;
     Ok(library_id)

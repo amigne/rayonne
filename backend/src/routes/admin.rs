@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::AppState;
+use crate::ai::{Model, Provider};
 use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
@@ -37,24 +38,41 @@ fn opt(v: &str) -> Option<&str> {
     }
 }
 
-/// État des crédentials IA : indique seulement si chaque clé est définie
-/// (jamais la valeur), et renvoie les noms de modèles (non secrets).
+/// Settings of the AI. Of the keys, it only tells whether they are set.
 async fn get_ai_settings(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_global_admin(&user)?;
-    let s = &state.settings;
-    Ok(Json(json!({
+    Ok(Json(ai_settings(&state.settings).await?))
+}
+
+async fn ai_settings(s: &settings::Settings) -> Result<Value, AppError> {
+    Ok(json!({
+        "provider": Provider::chosen(s).await?.name(),
+        // Keys and models may also come from the environment.
+        "ready": Model::resolve(s).await?.is_some(),
         "voyage_key_set": s.is_secret_set(settings::VOYAGE_API_KEY).await?,
         "voyage_model": s.get_text(settings::VOYAGE_MODEL).await?,
         "anthropic_key_set": s.is_secret_set(settings::ANTHROPIC_API_KEY).await?,
         "anthropic_model": s.get_text(settings::ANTHROPIC_MODEL).await?,
-    })))
+        "openai_url": s.get_text(settings::OPENAI_URL).await?,
+        "openai_key_set": s.is_secret_set(settings::OPENAI_API_KEY).await?,
+        "openai_model": s.get_text(settings::OPENAI_MODEL).await?,
+    }))
 }
 
 #[derive(Deserialize)]
 struct AiSettings {
+    /// "anthropic" or "openai".
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    openai_url: Option<String>,
+    #[serde(default)]
+    openai_api_key: Option<String>,
+    #[serde(default)]
+    openai_model: Option<String>,
     #[serde(default)]
     voyage_api_key: Option<String>,
     #[serde(default)]
@@ -74,13 +92,38 @@ async fn set_ai_settings(
     Json(req): Json<AiSettings>,
 ) -> Result<Json<Value>, AppError> {
     audit::fields(&[
+        ("provider", req.provider.is_some()),
         ("voyage_api_key", req.voyage_api_key.is_some()),
         ("voyage_model", req.voyage_model.is_some()),
         ("anthropic_api_key", req.anthropic_api_key.is_some()),
         ("anthropic_model", req.anthropic_model.is_some()),
+        ("openai_url", req.openai_url.is_some()),
+        ("openai_api_key", req.openai_api_key.is_some()),
+        ("openai_model", req.openai_model.is_some()),
     ]);
     auth::ensure_global_admin(&user)?;
     let s = &state.settings;
+    let url = req.openai_url.as_deref().and_then(opt);
+    if url.is_some_and(|url| !url.starts_with("http://") && !url.starts_with("https://")) {
+        return Err(AppError::BadRequest("adresse invalide".to_string()));
+    }
+    if let Some(name) = req.provider.as_deref() {
+        let Some(provider) = Provider::parse(name) else {
+            return Err(AppError::BadRequest("fournisseur inconnu".to_string()));
+        };
+        audit::detail("provider", provider.name());
+        s.set_text(settings::AI_PROVIDER, Some(provider.name()))
+            .await?;
+    }
+    if req.openai_url.is_some() {
+        s.set_text(settings::OPENAI_URL, url).await?;
+    }
+    if let Some(v) = req.openai_api_key.as_deref() {
+        s.set_secret(settings::OPENAI_API_KEY, opt(v)).await?;
+    }
+    if let Some(v) = req.openai_model.as_deref() {
+        s.set_text(settings::OPENAI_MODEL, opt(v)).await?;
+    }
     if let Some(v) = req.voyage_api_key.as_deref() {
         s.set_secret(settings::VOYAGE_API_KEY, opt(v)).await?;
     }
@@ -93,12 +136,7 @@ async fn set_ai_settings(
     if let Some(v) = req.anthropic_model.as_deref() {
         s.set_text(settings::ANTHROPIC_MODEL, opt(v)).await?;
     }
-    Ok(Json(json!({
-        "voyage_key_set": s.is_secret_set(settings::VOYAGE_API_KEY).await?,
-        "voyage_model": s.get_text(settings::VOYAGE_MODEL).await?,
-        "anthropic_key_set": s.is_secret_set(settings::ANTHROPIC_API_KEY).await?,
-        "anthropic_model": s.get_text(settings::ANTHROPIC_MODEL).await?,
-    })))
+    Ok(Json(ai_settings(s).await?))
 }
 
 /// Renvoie les réglages d'inscription (administrateur global requis).

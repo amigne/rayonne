@@ -6,13 +6,13 @@ mod auth;
 mod books;
 mod catalogues;
 pub mod edit;
-mod enrich;
 mod export;
 mod health;
 mod libraries;
 mod opds;
 pub mod openapi;
 mod personal;
+mod proposals;
 mod reader;
 mod search;
 mod second_factor;
@@ -78,7 +78,7 @@ pub fn router(
         .merge(openapi::routes())
         .merge(search::routes())
         .merge(second_factor::routes())
-        .merge(enrich::routes())
+        .merge(proposals::routes())
         .merge(export::routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

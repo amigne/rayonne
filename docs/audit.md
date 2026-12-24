@@ -24,7 +24,7 @@ and the outcome: `success`, `refused` (not allowed, or wrong credentials) or
 | `token` | creation and revocation of API tokens |
 | `library` | creation, import, export |
 | `member` | access given, changed or removed |
-| `book` | upload, edit, cover, AI enrichment, trash, restoration, permanent deletion |
+| `book` | upload, edit (including accepted AI proposals), cover, trash, restoration, permanent deletion |
 
 Names are kept as they were at the time, so an entry can still be read once the
 book or the account is gone.
