@@ -354,6 +354,8 @@ fn pdf_passages(text: &str) -> Vec<Passage> {
         .enumerate()
         .flat_map(|(page, text)| {
             let mut out = Blocks::default();
+            // Fonts that do not say which letters they draw give control characters.
+            let text = text.replace(|c: char| c.is_control() && c != '\n', " ");
             let mut lines = text.lines().map(str::trim).peekable();
             while let Some(line) = lines.next() {
                 if line.is_empty() {
@@ -497,5 +499,13 @@ mod tests {
             "Titre\nUne ligne coupée en morceaux, Jean- Pierre"
         );
         assert_eq!(passages[1].location, json!({ "page": 3 }));
+    }
+
+    #[test]
+    fn unreadable_fonts_are_left_out() {
+        let passages = pdf_passages("\u{12}\u{98}\u{87}\0\n\u{c}Lisible \u{3}\u{99}\n");
+        assert_eq!(passages.len(), 1);
+        assert_eq!(passages[0].text, "Lisible");
+        assert_eq!(passages[0].location, json!({ "page": 2 }));
     }
 }
