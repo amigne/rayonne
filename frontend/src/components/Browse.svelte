@@ -25,8 +25,9 @@
   let showImport = $state(false);
   let showAddBook = $state(false);
 
-  // Rôle de l'utilisateur sur la bibliothèque sélectionnée (import réservé aux admins).
+  // The user's role in the selected library: writers add books, admins import.
   const currentRole = $derived(libraries.find((l) => l.id === currentLib)?.role);
+  const canWrite = $derived(currentRole === 'read_write' || currentRole === 'admin');
 
   async function onLibraryCreated(lib: { id: string }): Promise<void> {
     showNewLibrary = false;
@@ -135,10 +136,12 @@
     <button class="new-lib" onclick={() => (showNewLibrary = true)} title={$t('new_library')}>
       ＋ {$t('new_library')}
     </button>
-    {#if currentRole === 'admin'}
+    {#if canWrite}
       <button onclick={() => (showAddBook = true)} title={$t('add_book')}>
         ＋ {$t('add_book')}
       </button>
+    {/if}
+    {#if currentRole === 'admin'}
       <button onclick={() => (showImport = true)} title={$t('import_calibre')}>
         ⇪ {$t('import')}
       </button>

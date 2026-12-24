@@ -30,7 +30,7 @@ async fn enrich_book(
     .await?
     .ok_or_else(|| AppError::BadRequest("livre introuvable".to_string()))?;
 
-    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    auth::ensure_library_write(&state.pool, &user, library_id).await?;
 
     let cfg = AiConfig::resolve(&state.settings).await.ok_or_else(|| {
         AppError::BadRequest(

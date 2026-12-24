@@ -159,7 +159,7 @@ fn spec() -> Value {
                     "responses": { "200": obj("Liste paginée"), "403": obj("Accès refusé") }
                 },
                 "post": {
-                    "summary": "Téléverser un fichier comme nouveau livre (admin de la bibliothèque)",
+                    "summary": "Upload a file as a new book (write access)",
                     "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "multipart/form-data": { "schema": {
@@ -172,7 +172,7 @@ fn spec() -> Value {
                     }}}},
                     "responses": {
                         "200": obj("{ status: importé|doublon, book_id, format, title }"),
-                        "403": obj("Réservé aux administrateurs de la bibliothèque")
+                        "403": obj("Write access required")
                     }
                 }
             },

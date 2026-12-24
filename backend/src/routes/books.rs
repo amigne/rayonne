@@ -35,14 +35,14 @@ fn ext_format(filename: &str) -> Option<String> {
 }
 
 /// Téléversement d'un fichier (EPUB, PDF, CBZ…) comme nouveau livre.
-/// Réservé aux administrateurs de la bibliothèque. Déduplication par SHA-256.
+/// Requires write access to the library. Duplicates are detected by SHA-256.
 async fn upload_book(
     State(state): State<AppState>,
     user: AuthUser,
     Path(library_id): Path<Uuid>,
     mut multipart: Multipart,
 ) -> Result<Json<Value>, AppError> {
-    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    auth::ensure_library_write(&state.pool, &user, library_id).await?;
 
     // Un corps dépassant la limite fait échouer la lecture multipart avec un statut
     // 413 : on le traduit en erreur claire plutôt qu'en « Bad Request » opaque.
@@ -483,9 +483,65 @@ async fn open_format(
 #[cfg(test)]
 mod tests {
     use axum::http::StatusCode;
+    use serde_json::json;
     use sqlx::PgPool;
+    use uuid::Uuid;
 
     use crate::test_support::TestApp;
+
+    #[sqlx::test]
+    async fn roles_limit_what_members_can_change(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "PDF", b"existing").await;
+
+        for (role, writes, manages) in [
+            ("read", false, false),
+            ("read_write", true, false),
+            ("admin", true, true),
+        ] {
+            let member = app.member(library, role, false).await;
+            let refused = StatusCode::FORBIDDEN;
+
+            // Changing books
+            let upload = app
+                .upload(&member, library, "new.pdf", role.as_bytes())
+                .await;
+            assert_eq!(upload, if writes { StatusCode::OK } else { refused });
+            // Without an AI key, an authorised request stops at the configuration.
+            let enrich = app
+                .post(&member, &format!("/books/{book}/enrich"), json!({}))
+                .await;
+            let unconfigured = StatusCode::BAD_REQUEST;
+            assert_eq!(enrich, if writes { unconfigured } else { refused });
+
+            // Managing the library
+            let base = format!("/libraries/{library}");
+            let (members, _) = app.get(&member, &format!("{base}/members")).await;
+            assert_eq!(members, if manages { StatusCode::OK } else { refused });
+            let import = app
+                .post(
+                    &member,
+                    &format!("{base}/import"),
+                    json!({ "path": "/missing" }),
+                )
+                .await;
+            assert_eq!(import, if manages { unconfigured } else { refused });
+            if !manages {
+                for (path, body) in [
+                    (
+                        "members",
+                        json!({ "user_id": Uuid::new_v4(), "role": "admin" }),
+                    ),
+                    ("export", json!({ "path": "/missing" })),
+                    ("index", json!({})),
+                ] {
+                    let status = app.post(&member, &format!("{base}/{path}"), body).await;
+                    assert_eq!(status, refused, "{role} on {path}");
+                }
+            }
+        }
+    }
 
     #[sqlx::test]
     async fn reading_does_not_need_the_download_right(pool: PgPool) {
