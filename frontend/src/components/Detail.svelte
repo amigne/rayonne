@@ -5,6 +5,7 @@
   import type { Status } from '../lib/browse.svelte';
   import { holdPage, keepFocus } from '../lib/focus';
   import { languageName, locale, t } from '../lib/i18n';
+  import { paragraphs } from '../lib/text';
   import Cover from './Cover.svelte';
   import EditBookDialog from './EditBookDialog.svelte';
   import Appreciation from './Appreciation.svelte';
@@ -34,20 +35,41 @@
   let trashing = $state(false);
   let panel = $state<HTMLElement>();
 
+  /** Tags shown at first, when there are many. */
+  const SOME_TAGS = 8;
+  let allTags = $state(false);
+  let allText = $state(false);
+  let blurb = $state<HTMLElement>();
+  /** The description is longer than what is shown at first. */
+  let long = $state(false);
+
+  const PENCIL = 'M4 20h4L18 10l-4-4L4 16v4zM13 7l4 4';
+  const SPARKLES =
+    'M11 4l1.8 5.2L18 11l-5.2 1.8L11 18l-1.8-5.2L4 11l5.2-1.8zM19 3v4M17 5h4M19 17v4M17 19h4';
+  const BIN = 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5';
+  const DOWNLOAD = 'M12 3v11M8 10l4 4 4-4M5 20h14';
+
   const readable = new Set(['EPUB', 'PDF', 'CBZ', 'CBR']);
 
+  /** The book on screen, still known while the drawer closes. */
+  let latest = '';
   $effect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const release = holdPage();
     return () => {
       release();
-      previous?.focus({ preventScroll: true });
+      // Back from the reader, the list is a new one: its book takes the focus.
+      const known = previous?.isConnected && previous !== document.body;
+      const from = known
+        ? previous
+        : document.querySelector<HTMLElement>(`[data-book="${CSS.escape(latest)}"]`);
+      from?.focus({ preventScroll: true });
     };
   });
 
   // Also when another book is picked: what had the focus is gone.
   $effect(() => {
-    void bookId;
+    latest = bookId;
     panel?.focus({ preventScroll: true });
   });
 
@@ -62,6 +84,8 @@
   $effect(() => {
     error = '';
     book = null;
+    allTags = false;
+    allText = false;
     api
       .book(bookId)
       .then((b) => (book = b))
@@ -131,9 +155,26 @@
   const openable = $derived(
     (book?.formats ?? []).filter((f: any) => readable.has(f.format.toUpperCase())),
   );
+  const description = $derived(paragraphs(book?.comments ?? ''));
+  const tags = $derived<string[]>(book?.tags ?? []);
+  /** One more would take the place of the button that shows it. */
+  const shownTags = $derived(allTags || tags.length <= SOME_TAGS + 1 ? tags : tags.slice(0, SOME_TAGS));
+  // Publication days are the same everywhere.
+  const day = $derived(new Intl.DateTimeFormat($locale, { dateStyle: 'long', timeZone: 'UTC' }));
+
+  $effect(() => {
+    void description;
+    if (blurb && !allText) long = blurb.scrollHeight > blurb.clientHeight + 1;
+  });
 </script>
 
 <svelte:window onkeydown={onKeydown} />
+
+{#snippet icon(name: string, path: string, run: () => void, disabled = false)}
+  <button class="action action--icon" onclick={run} {disabled} title={name} aria-label={name}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>
+  </button>
+{/snippet}
 
 <button
   class="scrim"
@@ -170,61 +211,59 @@
         </div>
         <div class="hero__meta">
           <h2>{book.title}</h2>
-          <p class="authors">{(book.authors ?? []).join(', ')}</p>
+          {#if (book.authors ?? []).length}<p class="authors">{book.authors.join(', ')}</p>{/if}
           {#if book.series}
             <p class="series">{book.series} #{book.series_index}</p>
           {/if}
           {#if book.calibre_rating}
-            <p class="stars" aria-label={`${book.calibre_rating}/5`}>
-              {#each [1, 2, 3, 4, 5] as n (n)}<span
-                  class={n <= book.calibre_rating ? '' : 'off'}>★</span
-                >{/each}
-            </p>
-          {/if}
-          {#if (book.tags ?? []).length}
-            <p class="tags">
-              {#each book.tags as tag (tag)}<span class="tag">{tag}</span>{/each}
+            <p class="rated" title={$t('calibre_rating')}>
+              <span class="sr">{$t('calibre_rating')}{$t('colon')} {book.calibre_rating}/5</span>
+              <span aria-hidden="true">
+                {#each [1, 2, 3, 4, 5] as n (n)}<span class={n <= book.calibre_rating ? '' : 'off'}
+                    >★</span
+                  >{/each}
+              </span>
             </p>
           {/if}
         </div>
       </div>
 
       <div class="actions">
-        {#each openable as f (f.format)}
-          <button class="action action--read" onclick={() => onRead(book.id, f.format)}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l14 8-14 8V4z" /></svg>
-            {$t('read')}{openable.length > 1 ? ` · ${f.format}` : ''}
+        {#if openable.length}
+          <button class="action action--read" onclick={() => onRead(book.id, openable[0].format)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" /></svg>
+            {$t('read')}{openable.length > 1 ? ` · ${openable[0].format}` : ''}
           </button>
-        {/each}
+        {/if}
         {#if book.can_write}
-          <button class="action" onclick={() => (editing = true)} title={$t('edit_metadata')}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"
-              ><path d="M4 20h4L18 10l-4-4L4 16v4zM14 6l4 4" /></svg
-            >
-          </button>
+          {@render icon($t('edit_metadata'), PENCIL, () => (editing = true))}
           {#if book.sources.length}
-            <button class="action" onclick={() => (completing = true)} title={$t('src_complete')}>
-              ✨
-            </button>
+            {@render icon($t('src_complete'), SPARKLES, () => (completing = true))}
           {/if}
-          <button class="action" onclick={moveToTrash} disabled={trashing} title={$t('move_to_trash')}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"
-              ><path d="M5 7h14M9 7V5h6v2M7 7l1 13h8l1-13" /></svg
-            >
-          </button>
+          {@render icon($t('move_to_trash'), BIN, moveToTrash, trashing)}
         {/if}
       </div>
 
       <dl class="facts">
         <div>
-          <dt>{$t('library')}</dt>
-          <dd>{book.library}</dd>
+          <dt>{$t('reading_status')}</dt>
+          <dd>
+            <select
+              class={['chip', book.status !== 'unread' && 'on']}
+              bind:value={() => book.status, setStatus}
+              aria-label={$t('reading_status')}
+            >
+              {#each ['unread', 'reading', 'read'] as status (status)}
+                <option value={status}>{$t(`status_${status}`)}</option>
+              {/each}
+            </select>
+          </dd>
         </div>
         {#if book.publisher}
           <div><dt>{$t('publisher')}</dt><dd>{book.publisher}</dd></div>
         {/if}
         {#if book.pubdate}
-          <div><dt>{$t('published')}</dt><dd>{book.pubdate.slice(0, 10)}</dd></div>
+          <div><dt>{$t('published')}</dt><dd>{day.format(new Date(book.pubdate))}</dd></div>
         {/if}
         {#if (book.languages ?? []).length}
           <div>
@@ -232,50 +271,68 @@
             <dd>{book.languages.map((c: string) => languageName(c, $locale)).join(', ')}</dd>
           </div>
         {/if}
-        {#if (book.identifiers ?? []).length}
-          <div>
-            <dt>{$t('identifiers')}</dt>
-            <dd>{book.identifiers.map((i: any) => `${i.type}:${i.val}`).join(', ')}</dd>
-          </div>
-        {/if}
         {#each customFields(book) as f (f.label)}
           <div><dt>{f.name}</dt><dd>{f.text}</dd></div>
         {/each}
-        <div class="facts__status">
-          <dt>{$t('reading_status')}</dt>
-          <dd>
-            <select bind:value={() => book.status, setStatus} aria-label={$t('reading_status')}>
-              {#each ['unread', 'reading', 'read'] as status (status)}
-                <option value={status}>{$t(`status_${status}`)}</option>
+        {#if (book.identifiers ?? []).length}
+          <div>
+            <dt>{$t('identifiers')}</dt>
+            <dd>
+              {#each book.identifiers as { type, val } (type)}
+                <span class="identifier"><span class="type">{type}</span> {val}</span>
               {/each}
-            </select>
-          </dd>
-        </div>
+            </dd>
+          </div>
+        {/if}
       </dl>
 
-      {#if (book.formats ?? []).length}
-        <div class="formats">
-          <h3>{$t('formats')}</h3>
-          {#each book.formats ?? [] as f (f.format)}
-            <div class="format">
-              <span class="format__name">{f.format}</span>
-              <span class="spacer"></span>
-              {#if readable.has(f.format.toUpperCase())}
-                <button class="ghost" onclick={() => onRead(book.id, f.format)}>{$t('read')}</button>
-              {/if}
-              {#if book.can_download}
-                <button class="ghost" onclick={() => download(f.format)}>{$t('download')}</button>
-              {/if}
-            </div>
-          {/each}
-        </div>
+      {#if tags.length}
+        <section>
+          <h3>{$t('tags')}</h3>
+          <div class="tags">
+            {#each shownTags as tag (tag)}<span class="tag">{tag}</span>{/each}
+            {#if shownTags.length < tags.length}
+              <button class="tag more" onclick={() => (allTags = true)}
+                ><span class="sr">{$t('show_more')}</span> +{tags.length - shownTags.length}</button
+              >
+            {/if}
+          </div>
+        </section>
       {/if}
 
-      {#if book.comments}
-        <div class="blurb">
+      {#if description.length}
+        <section>
           <h3>{$t('comments')}</h3>
-          <p>{book.comments}</p>
-        </div>
+          <div class={['blurb', !allText && 'cut', long && 'long']} bind:this={blurb}>
+            {#each description as text, i (i)}<p>{text}</p>{/each}
+          </div>
+          {#if long}
+            <button class="link" aria-expanded={allText} onclick={() => (allText = !allText)}>
+              {$t(allText ? 'show_less' : 'show_more')}
+            </button>
+          {/if}
+        </section>
+      {/if}
+
+      {#if (book.formats ?? []).length}
+        <section>
+          <h3>{$t('formats')}</h3>
+          <ul class="files">
+            {#each book.formats as f (f.format)}
+              <li>
+                <span class="file">{f.format}</span>
+                {#if openable.includes(f) && f !== openable[0]}
+                  <button class="link" onclick={() => onRead(book.id, f.format)}>
+                    {$t('read')}<span class="sr"> {f.format}</span>
+                  </button>
+                {/if}
+                {#if book.can_download}
+                  {@render icon(`${$t('download')} ${f.format}`, DOWNLOAD, () => download(f.format))}
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        </section>
       {/if}
 
       <Appreciation
@@ -369,6 +426,7 @@
     flex: 1;
     overflow-y: auto;
     overscroll-behavior: contain;
+    scrollbar-color: var(--faint) transparent;
     padding: var(--space-5) var(--space-5) var(--space-8);
   }
 
@@ -385,10 +443,11 @@
     height: auto;
     aspect-ratio: 2 / 3;
     border-radius: var(--radius-sm);
-    box-shadow: var(--shadow-md);
+    box-shadow: var(--shadow-cover);
   }
   .hero__meta {
     min-width: 0;
+    overflow-wrap: anywhere;
   }
   .hero__meta h2 {
     margin: 0 0 2px;
@@ -402,35 +461,31 @@
     color: var(--muted);
   }
   .series {
-    margin: 2px 0 0;
-    color: var(--faint);
+    margin: var(--space-1) 0 0;
+    color: var(--muted);
     font-size: var(--text-sm);
   }
-  .stars {
+  .rated {
     margin: var(--space-2) 0 0;
-    color: var(--accent);
+    color: var(--star);
     letter-spacing: 1px;
   }
-  .stars .off {
+  .rated .off {
     color: var(--line);
   }
-  .tags {
-    margin: var(--space-3) 0 0;
-  }
-  .tag {
-    display: inline-block;
-    margin: 0 6px 6px 0;
-    padding: 3px 10px;
-    font-size: var(--text-xs);
-    color: var(--accent);
-    background: var(--accent-weak);
-    border-radius: var(--radius-pill);
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .actions {
     display: flex;
     gap: var(--space-2);
-    margin: var(--space-5) 0 var(--space-2);
+    margin: var(--space-5) 0 0;
   }
   .action {
     display: inline-flex;
@@ -446,6 +501,16 @@
     stroke-width: 2;
     stroke-linecap: round;
     stroke-linejoin: round;
+  }
+  .action--icon {
+    flex: none;
+    width: 2.6rem;
+    height: 2.6rem;
+    padding: 0;
+    color: var(--muted);
+  }
+  .action--icon:hover:not(:disabled) {
+    color: var(--accent);
   }
   .action--read {
     flex: 1;
@@ -465,68 +530,142 @@
   }
 
   .facts {
-    margin: var(--space-5) 0 0;
-    border-top: 1px solid var(--line-soft);
+    margin: var(--space-4) 0 0;
   }
   .facts > div {
     display: flex;
+    align-items: center;
     justify-content: space-between;
     gap: var(--space-4);
-    padding: var(--space-2) 0;
+    min-height: 2.6rem;
+    padding: var(--space-1) 0;
     border-bottom: 1px solid var(--line-soft);
     font-size: var(--text-sm);
   }
   .facts dt {
-    color: var(--muted);
     flex: 0 0 auto;
+    max-width: 45%;
+    color: var(--muted);
+    overflow-wrap: anywhere;
   }
   .facts dd {
+    min-width: 0;
     margin: 0;
     text-align: right;
-    min-width: 0;
+    overflow-wrap: anywhere;
   }
-  .facts__status dd {
-    display: flex;
-    justify-content: flex-end;
+  .identifier {
+    display: block;
   }
-  .facts__status select {
-    width: auto;
-  }
-
-  .formats {
-    margin-top: var(--space-5);
-  }
-  .formats h3,
-  .blurb h3 {
-    margin: 0 0 var(--space-2);
-    font-size: var(--text-sm);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
+  .type {
     color: var(--muted);
   }
-  .format {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-2) 0;
-    border-bottom: 1px solid var(--line-soft);
+
+  /* Every section of the drawer looks the same, those of other components too. */
+  section,
+  .drawer__body :global(:is(.appreciation, .export, .similar)) {
+    margin-top: var(--space-5);
+    padding-top: 0;
+    border-top: none;
   }
-  .format__name {
+  .drawer__body :global(h3) {
+    margin: 0 0 var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-xs);
     font-weight: var(--weight-medium);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
   }
-  .format .spacer {
-    flex: 1;
+  .drawer__body :global(.appreciation h3:not(:first-child)) {
+    margin-top: var(--space-5);
+  }
+  .drawer__body :global(.books--carousel) {
+    scrollbar-width: thin;
+  }
+  .drawer__body :global(.similar .card) {
+    width: 116px;
+  }
+
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .tag {
+    max-width: 100%;
+    padding: 3px 10px;
+    border: none;
+    border-radius: var(--radius-pill);
+    background: var(--accent-weak);
+    color: var(--accent);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+  .more {
+    position: relative;
+    font-weight: var(--weight-medium);
   }
 
   .blurb {
-    margin-top: var(--space-5);
+    font-size: 0.92rem;
+    line-height: 1.65;
+    overflow-wrap: anywhere;
   }
   .blurb p {
     margin: 0;
-    line-height: 1.65;
+  }
+  .blurb p + p {
+    margin-top: var(--space-2);
+  }
+  .cut {
+    max-height: 9.9em;
+    overflow: hidden;
+  }
+  .cut.long {
+    mask-image: linear-gradient(#000 60%, transparent);
+  }
+  .link {
+    position: relative;
+    padding: var(--space-1) 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+  }
+  .link:hover:not(:disabled) {
+    background: none;
+    text-decoration: underline;
+  }
+
+  .files {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .files li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    min-height: 2.6rem;
+    border-bottom: 1px solid var(--line-soft);
+    font-size: var(--text-sm);
+  }
+  .file {
+    flex: 1;
+    font-weight: var(--weight-medium);
+  }
+  .files .action--icon {
+    width: 2.2rem;
+    height: 2.2rem;
+    border-color: transparent;
+    background: none;
   }
 
   @media (max-width: 760px) {
+    .drawer__body {
+      padding-inline: var(--space-4);
+    }
     .hero__cover {
       width: 108px;
     }
