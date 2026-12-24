@@ -86,6 +86,18 @@ migrer un stockage local existant vers S3 :
 Sign-ins and changes to accounts, access, settings and books are recorded, and
 kept for a year by default. See [docs/audit.md](docs/audit.md).
 
+## Calibre folder on the server
+
+Calibre libraries can be imported over WebDAV (e.g. Nextcloud). Importing from a
+folder of the server itself is disabled by default. To enable it, create a
+dedicated folder and set `RAYONNE_CALIBRE_DIR` to its path:
+
+- Imports cannot leave this folder. Paths are relative to it.
+- With Docker, mount the folder into the `app` container.
+
+Any user can create a library, and can therefore import from this folder. Only
+put in it what all users may read.
+
 ## Internationalisation
 
 Interface en français et en anglais.
