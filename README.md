@@ -28,7 +28,8 @@ Prérequis : Rust (stable), Node 22 + pnpm, PostgreSQL (ou via Docker), et
 (see [docs/search.md](docs/search.md) and [docs/uploads.md](docs/uploads.md)).
 
 Filters, sorting and the reading status are described in
-[docs/browsing.md](docs/browsing.md), imports and exports in
+[docs/browsing.md](docs/browsing.md),
+[docs/display.md](docs/display.md), imports and exports in
 [docs/calibre.md](docs/calibre.md).
 Two-factor authentication, API tokens and reading applications (OPDS):
 [docs/account-security.md](docs/account-security.md).

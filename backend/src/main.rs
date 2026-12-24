@@ -17,6 +17,7 @@ mod export;
 mod filters;
 mod import;
 mod indexer;
+mod looks;
 mod mailer;
 mod maintenance;
 mod metadata;

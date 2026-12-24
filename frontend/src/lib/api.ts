@@ -1,7 +1,7 @@
 // Client de l'API Rayonne : jeton en localStorage, en-tête Bearer, aides au
 // téléchargement authentifié (couvertures et fichiers) sous forme de Blob.
 
-import type { Catalogue, Status, View, ViewSettings } from './browse.svelte';
+import type { Catalogue, Display, Status, View, ViewSettings } from './browse.svelte';
 import type { SearchResult } from './search';
 
 const TOKEN_KEY = 'rayonne_token';
@@ -235,6 +235,13 @@ export const api = {
   },
   deleteCatalogue(id: string): Promise<any> {
     return request(`/catalogues/${id}`, { method: 'DELETE' });
+  },
+  display(): Promise<{ display: Display | null }> {
+    return request('/me/display');
+  },
+  /** `display` is a Display, in JSON. Sent even if the page is being left. */
+  saveDisplay(display: string): Promise<any> {
+    return request('/me/display', { method: 'PUT', body: display, keepalive: true });
   },
   views(): Promise<{ views: View[] }> {
     return request('/views');

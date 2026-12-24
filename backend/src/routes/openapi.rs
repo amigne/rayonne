@@ -91,6 +91,20 @@ fn catalogue() -> Value {
     }}}})
 }
 
+fn display() -> Value {
+    json!({
+        "type": "object",
+        "required": ["mode", "sort", "columns", "cover_size"],
+        "properties": {
+            "mode": { "type": "string", "enum": ["list", "grid", "shelves", "carousel"] },
+            "sort": { "type": "string", "enum": ["title", "author", "series", "publisher", "published", "added", "pages", "rating", "status"] },
+            "order": { "type": "string", "enum": ["asc", "desc"] },
+            "columns": { "type": "array", "description": "Of the list, next to the title", "items": { "type": "string", "enum": ["author", "series", "tags", "publisher", "published", "language", "format", "pages", "rating", "status", "added", "library"] } },
+            "cover_size": { "type": "integer", "minimum": 80, "maximum": 300, "description": "Width of the covers in the grid, in pixels" }
+        }
+    })
+}
+
 fn view() -> Value {
     json!({
         "type": "object",
@@ -102,7 +116,7 @@ fn view() -> Value {
                 "required": ["mode", "sort"],
                 "properties": {
                     "mode": { "type": "string", "enum": ["list", "grid", "shelves", "carousel"] },
-                    "sort": { "type": "string", "enum": ["title", "author", "series", "publisher", "added", "rating", "status"] },
+                    "sort": { "type": "string", "enum": ["title", "author", "series", "publisher", "published", "added", "pages", "rating", "status"] },
                     "order": { "type": "string", "enum": ["asc", "desc"] },
                     "filters": {
                         "type": "object",
@@ -290,7 +304,7 @@ pub fn spec() -> Value {
                     "parameters": filtered(json!([
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
                         { "name": "q", "in": "query", "schema": { "type": "string" }, "description": "Words of the title, authors, series, tags, description or content. Without `sort`, the best matches come first" },
-                        { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["title", "author", "series", "publisher", "added", "rating", "status"] } },
+                        { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["title", "author", "series", "publisher", "published", "added", "pages", "rating", "status"] } },
                         { "name": "order", "in": "query", "schema": { "type": "string", "enum": ["asc", "desc"] } },
                         { "name": "limit", "in": "query", "schema": { "type": "integer", "maximum": 200 } },
                         { "name": "offset", "in": "query", "schema": { "type": "integer" } }
@@ -365,7 +379,7 @@ pub fn spec() -> Value {
                     "parameters": filtered(json!([
                         libraries(),
                         { "name": "q", "in": "query", "schema": { "type": "string" } },
-                        { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["title", "author", "series", "publisher", "added", "rating", "status"] } },
+                        { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["title", "author", "series", "publisher", "published", "added", "pages", "rating", "status"] } },
                         { "name": "order", "in": "query", "schema": { "type": "string", "enum": ["asc", "desc"] } },
                         { "name": "limit", "in": "query", "schema": { "type": "integer", "maximum": 200 } },
                         { "name": "offset", "in": "query", "schema": { "type": "integer" } }
@@ -405,6 +419,13 @@ pub fn spec() -> Value {
                 "delete": { "summary": "Delete a catalogue. Its libraries stay", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("{ ok }") } }
+            },
+            "/me/display": {
+                "get": { "summary": "How the user last displayed books", "security": secured(),
+                    "responses": { "200": obj("{ display: {mode,sort,order,columns,cover_size} | null }") } },
+                "put": { "summary": "Remember how the user displays books", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": display() }}},
+                    "responses": { "200": obj("{ ok }"), "400": obj("Bad cover size") } }
             },
             "/views": {
                 "get": { "summary": "The user's views: named modes, filters and sorting", "security": secured(),

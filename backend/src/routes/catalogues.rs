@@ -1,5 +1,5 @@
 //! What users save to browse their books: catalogues, which are sets of
-//! libraries, and views, which are ways of showing books.
+//! libraries, views, which are ways of showing books, and the display last used.
 
 use axum::extract::{Path, State};
 use axum::routing::{delete, get, put};
@@ -22,6 +22,7 @@ pub fn routes() -> Router<AppState> {
             "/catalogues/:id",
             put(change_catalogue).delete(delete_catalogue),
         )
+        .route("/me/display", get(get_display).put(put_display))
         .route("/views", get(list_views).post(save_view))
         .route("/views/:id", delete(delete_view))
 }
@@ -204,6 +205,63 @@ struct ViewSettings {
     order: Order,
     #[serde(default)]
     filters: ViewFilters,
+}
+
+/// Columns of the list, next to the title.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Column {
+    Author,
+    Series,
+    Tags,
+    Publisher,
+    Published,
+    Language,
+    Format,
+    Pages,
+    Rating,
+    Status,
+    Added,
+    Library,
+}
+
+/// How a user displays books, found again at the next visit.
+#[derive(Serialize, Deserialize)]
+struct Display {
+    mode: Mode,
+    sort: Sort,
+    #[serde(default)]
+    order: Order,
+    columns: Vec<Column>,
+    /// Width of the covers in the grid, in pixels.
+    cover_size: u16,
+}
+
+async fn get_display(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Value>, AppError> {
+    let display: Option<Value> = sqlx::query_scalar("SELECT display FROM users WHERE id = $1")
+        .bind(user.id)
+        .fetch_one(&state.pool)
+        .await?;
+    Ok(Json(json!({ "display": display })))
+}
+
+async fn put_display(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(display): Json<Display>,
+) -> Result<Json<Value>, AppError> {
+    if !(80..=300).contains(&display.cover_size) || display.columns.len() > 12 {
+        return Err(AppError::BadRequest("affichage invalide".to_string()));
+    }
+    sqlx::query("UPDATE users SET display = $2 WHERE id = $1")
+        .bind(user.id)
+        .bind(Jsonb(display))
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -418,6 +476,26 @@ mod tests {
         assert_eq!(now, [("Both".to_string(), 1), ("Two".to_string(), 0)]);
         assert_eq!(app.delete(&user, &path).await, StatusCode::OK);
         assert_eq!(list(app.get_json(&user, "/catalogues").await).len(), 1);
+    }
+
+    #[sqlx::test]
+    async fn the_display_is_remembered_for_each_user(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let (ada, bob) = (app.user().await, app.user().await);
+        let display = json!({ "mode": "list", "sort": "pages", "order": "desc",
+            "columns": ["author", "library"], "cover_size": 200 });
+        assert!(app.get_json(&ada, "/me/display").await["display"].is_null());
+        let status = app.put_json(&ada, "/me/display", display.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(app.get_json(&ada, "/me/display").await["display"], display);
+        assert!(app.get_json(&bob, "/me/display").await["display"].is_null());
+
+        for (field, value) in [("cover_size", json!(5000)), ("columns", json!(["secret"]))] {
+            let mut wrong = display.clone();
+            wrong[field] = value;
+            let status = app.put_json(&ada, "/me/display", wrong).await;
+            assert!(status.is_client_error(), "{field}");
+        }
     }
 
     #[sqlx::test]

@@ -1,0 +1,38 @@
+# Display modes
+
+| Mode | What it is for |
+|---|---|
+| List | A table. Choose its columns, and sort with its headers |
+| Grid | Covers, in the size you like |
+| Shelves | Spines, in the colour of the covers and as thick as the books are long |
+| Carousel | One cover at a time, among its neighbours |
+
+The mode, the sorting, the columns and the size of the covers are kept for each
+user on the server (`/me/display`), and found again on any device.
+
+## Carousel
+
+| | |
+|---|---|
+| Keyboard | ← → one book, Page Up and Page Down ten books, Home and End, Enter to open |
+| Mouse | Pull the covers, or click one: it comes to the middle, then opens |
+| Touch | Swipe |
+
+Covers do not turn if the system asks for reduced motion.
+
+## Colour and length
+
+Both are computed by the background work (see `RAYONNE_WORKER` in
+[search.md](search.md)), a few seconds after a book is added and once for each
+file. The books that were there before are done after the update.
+
+- **Colour:** the most present colour of the cover, where vivid colours count
+  more than paper. The text of a spine is black or white, whichever has the
+  better contrast, which is always at least 4.5:1.
+- **Length:** the number of pages of PDF and comic files. For EPUBs it is
+  estimated, with 1,500 characters a page, once their text has been extracted.
+  PDFs need `poppler-utils`.
+
+A book without a readable cover gets a plain colour of its own, and one without
+a known length an average thickness. Thickness is adjusted a little for each
+shelf to be filled: compare books of the same shelf.

@@ -1,4 +1,4 @@
-//! Background work: text of the books, then vectors.
+//! Background work: text of the books, then vectors, colours and lengths.
 //!
 //! It runs in the server, or in a process of its own (`rayonne worker`) if the
 //! server has `RAYONNE_WORKER=external`.
@@ -9,6 +9,7 @@ use std::time::Duration;
 use sqlx::{PgConnection, PgPool};
 
 use crate::indexer::Indexer;
+use crate::looks::Looks;
 use crate::settings::Settings;
 use crate::storage::EncryptedStore;
 use crate::vectors::VectorIndexer;
@@ -33,7 +34,8 @@ pub async fn run(pool: PgPool, store: Arc<EncryptedStore>, settings: Arc<Setting
     };
     tracing::info!("background work started");
     tokio::join!(
-        Indexer::new(pool.clone(), store).run(),
+        Indexer::new(pool.clone(), store.clone()).run(),
+        Looks::new(pool.clone(), store).run(),
         VectorIndexer::new(pool, settings).run()
     );
 }

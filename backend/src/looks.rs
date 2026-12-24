@@ -1,0 +1,270 @@
+//! What a book looks like on a shelf: the colour of its cover and its length.
+//!
+//! Computed in the background and once for each file, in the same way as the
+//! text (see `indexer.rs`), for new books and for those that were there before.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Result;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::comic::Comic;
+use crate::cover;
+use crate::poppler::{self, PdfError};
+use crate::storage::EncryptedStore;
+
+const POLL: Duration = Duration::from_secs(10);
+/// How long to leave files alone after a problem that is not theirs.
+const RETRY: Duration = Duration::from_secs(600);
+const PDF_TIMEOUT: Duration = Duration::from_secs(60);
+/// Characters on a page of a paperback, for books that have no pages.
+const PAGE_CHARS: i32 = 1500;
+
+pub struct Looks {
+    pool: PgPool,
+    store: Arc<EncryptedStore>,
+    /// Formats whose files have pages to count.
+    formats: Vec<String>,
+    /// Objects that could not be read from storage.
+    unavailable: Vec<String>,
+}
+
+impl Looks {
+    pub fn new(pool: PgPool, store: Arc<EncryptedStore>) -> Self {
+        Self {
+            pool,
+            store,
+            formats: paged_formats(),
+            unavailable: Vec::new(),
+        }
+    }
+
+    /// Runs for as long as the server.
+    pub async fn run(mut self) {
+        let mut retry = tokio::time::Instant::now() + RETRY;
+        loop {
+            match self.next().await {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(e) => tracing::error!(error = %format!("{e:#}"), "colours and lengths"),
+            }
+            tokio::time::sleep(POLL).await;
+            if tokio::time::Instant::now() > retry {
+                self.formats = paged_formats();
+                self.unavailable.clear();
+                retry = tokio::time::Instant::now() + RETRY;
+            }
+        }
+    }
+
+    /// Does one piece of the work. Returns false if there is none.
+    pub async fn next(&mut self) -> Result<bool> {
+        Ok(self.color().await? || self.estimate().await? || self.count().await?)
+    }
+
+    async fn color(&mut self) -> Result<bool> {
+        let waiting: Option<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, cover_object_key FROM books \
+             WHERE cover_object_key IS NOT NULL \
+             AND cover_color_key IS DISTINCT FROM cover_object_key \
+             AND cover_object_key <> ALL($1) AND deleted_at IS NULL LIMIT 1",
+        )
+        .bind(&self.unavailable)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((book, key)) = waiting else {
+            return Ok(false);
+        };
+        let Some(image) = self.load(book, &key).await? else {
+            return Ok(true);
+        };
+        let color = tokio::task::spawn_blocking(move || cover::color(&image)).await?;
+        // Unless the cover was replaced in the meantime.
+        sqlx::query(
+            "UPDATE books SET cover_color = $3, cover_color_key = $2 \
+             WHERE id = $1 AND cover_object_key = $2",
+        )
+        .bind(book)
+        .bind(&key)
+        .bind(color.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")))
+        .execute(&self.pool)
+        .await?;
+        Ok(true)
+    }
+
+    /// Lengths of the EPUBs whose text is there.
+    async fn estimate(&self) -> Result<bool> {
+        let done = sqlx::query(
+            "UPDATE book_formats f SET pages_key = object_key, pages = \
+             (SELECT ceil(sum(length(p.content)) / $1::float8)::int FROM passages p \
+              WHERE p.book_id = f.book_id AND p.format = f.format) \
+             WHERE (f.book_id, f.format) IN \
+             (SELECT w.book_id, w.format FROM book_formats w \
+              WHERE w.format = 'EPUB' AND w.object_key IS NOT NULL \
+              AND w.text_key = w.object_key AND w.pages_key IS DISTINCT FROM w.object_key \
+              LIMIT 100)",
+        )
+        .bind(PAGE_CHARS)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    async fn count(&mut self) -> Result<bool> {
+        let waiting: Option<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT f.book_id, f.format, f.object_key \
+             FROM book_formats f JOIN books b ON b.id = f.book_id \
+             WHERE f.object_key IS NOT NULL AND f.pages_key IS DISTINCT FROM f.object_key \
+             AND f.format = ANY($1) AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
+             LIMIT 1",
+        )
+        .bind(&self.formats)
+        .bind(&self.unavailable)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((book, format, key)) = waiting else {
+            return Ok(false);
+        };
+        let Some(file) = self.load(book, &key).await? else {
+            return Ok(true);
+        };
+        let pages = if format == "PDF" {
+            match pdf_pages(&file).await {
+                Ok(pages) => pages,
+                Err(PdfError::File(_)) => None,
+                Err(PdfError::NoTool) => {
+                    tracing::warn!("pdfinfo (poppler-utils) is not installed: no length of PDFs");
+                    self.formats.retain(|f| f != "PDF");
+                    return Ok(true);
+                }
+            }
+        } else {
+            // A damaged archive must not stop the others.
+            tokio::task::spawn_blocking(move || Some(Comic::open(file).ok()?.page_count() as i32))
+                .await
+                .unwrap_or(None)
+        };
+        sqlx::query(
+            "UPDATE book_formats SET pages = $4, pages_key = $3 \
+             WHERE book_id = $1 AND format = $2 AND object_key = $3",
+        )
+        .bind(book)
+        .bind(&format)
+        .bind(&key)
+        .bind(pages)
+        .execute(&self.pool)
+        .await?;
+        Ok(true)
+    }
+
+    /// A file, or `None` if it is left for later.
+    async fn load(&mut self, book: Uuid, key: &str) -> Result<Option<Vec<u8>>> {
+        let (store, wanted) = (self.store.clone(), key.to_string());
+        match tokio::task::spawn_blocking(move || store.load(&wanted)).await? {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) => {
+                tracing::warn!(%book, error = %format!("{e:#}"), "file unavailable");
+                self.unavailable.push(key.to_string());
+                Ok(None)
+            }
+        }
+    }
+}
+
+fn paged_formats() -> Vec<String> {
+    ["PDF", "CBZ", "CBR"].map(String::from).to_vec()
+}
+
+async fn pdf_pages(file: &[u8]) -> Result<Option<i32>, PdfError> {
+    let info = poppler::run("pdfinfo", &["-"], file, 1 << 20, PDF_TIMEOUT).await?;
+    let info = String::from_utf8_lossy(&info);
+    let pages = info.lines().find_map(|line| line.strip_prefix("Pages:"));
+    Ok(pages.and_then(|pages| pages.trim().parse().ok()))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use image::ImageFormat;
+
+    use super::*;
+    use crate::indexer::Indexer;
+    use crate::test_support::{epub, image, pdf, zip, TestApp, Token};
+
+    async fn work(app: &TestApp) {
+        let mut indexer = Indexer::new(app.pool.clone(), app.store.clone());
+        while indexer.next().await.unwrap() {}
+        let mut looks = Looks::new(app.pool.clone(), app.store.clone());
+        while looks.next().await.unwrap() {}
+    }
+
+    async fn pages(app: &TestApp, who: &Token, book: Uuid) -> Option<i64> {
+        let list = app.get_json(who, "/books").await;
+        let books = list["books"].as_array().unwrap();
+        let book = books.iter().find(|b| b["id"] == book.to_string());
+        book.unwrap()["pages"].as_i64()
+    }
+
+    #[sqlx::test]
+    async fn lengths_are_counted_or_estimated(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let reader = app.member(library, "read", false).await;
+        let page = image(ImageFormat::Png, 10, 10);
+        let comic = zip(&[("1.png", &page), ("2.png", &page), ("3.png", &page)]);
+        let comic = app.book(library, "CBZ", &comic).await;
+        let paper = app.book(library, "PDF", &pdf(&["One", "Two"])).await;
+        let novel = app
+            .book(library, "EPUB", &epub(&[&"word ".repeat(1000)]))
+            .await;
+        let damaged = app.book(library, "CBR", b"PK nothing").await;
+        let unknown = app.book(library, "MOBI", b"text").await;
+        assert_eq!(pages(&app, &reader, comic).await, None);
+
+        work(&app).await;
+        assert_eq!(pages(&app, &reader, comic).await, Some(3));
+        assert_eq!(pages(&app, &reader, paper).await, Some(2));
+        assert_eq!(pages(&app, &reader, novel).await, Some(4));
+        assert_eq!(pages(&app, &reader, damaged).await, None);
+        assert_eq!(pages(&app, &reader, unknown).await, None);
+
+        let list = app.get_json(&reader, "/books?sort=pages&order=desc").await;
+        let lengths: Vec<_> = list["books"].as_array().unwrap().iter().collect();
+        let lengths: Vec<_> = lengths.iter().map(|b| b["pages"].as_i64()).collect();
+        assert_eq!(lengths, [Some(4), Some(3), Some(2), None, None]);
+    }
+
+    #[sqlx::test]
+    async fn colors_follow_the_cover(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        let book = app.book(library, "MOBI", b"text").await;
+        let color = || async {
+            work(&app).await;
+            app.get_json(&writer, "/books").await["books"][0]["cover_color"].clone()
+        };
+        assert!(color().await.is_null());
+
+        for (r, g, b) in [(200, 30, 30), (20, 40, 160)] {
+            let pixels = image::RgbImage::from_pixel(60, 90, image::Rgb([r, g, b]));
+            let mut jpeg = std::io::Cursor::new(Vec::new());
+            pixels.write_to(&mut jpeg, ImageFormat::Jpeg).unwrap();
+            let path = format!("/books/{book}/cover");
+            let status = app.put_bytes(&writer, &path, jpeg.get_ref()).await;
+            assert_eq!(status, StatusCode::OK);
+            let found = color().await;
+            let found = u32::from_str_radix(&found.as_str().unwrap()[1..], 16).unwrap();
+            for (shift, wanted) in [(16, r), (8, g), (0, b)] {
+                let value = (found >> shift & 0xFF) as i32;
+                assert!((value - i32::from(wanted)).abs() < 6, "{found:06x}");
+            }
+        }
+        // Not an image after all: no colour, and it is not tried for ever.
+        let path = format!("/books/{book}/cover");
+        app.put_bytes(&writer, &path, &[0xFF, 0xD8, 0xFF]).await;
+        assert!(color().await.is_null());
+    }
+}

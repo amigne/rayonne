@@ -20,7 +20,7 @@
   --danger: #b23227;
   --star: #a9780a; /* doré assombri pour rester lisible */
   --highlight: #ffd54a; /* surlignage d'annotation */
-  --spine-ink: #ffffff; /* texte sur les tranches de livres */
+  --shelf: #a5825f; /* planche des rayons */
   --reader-page: #ffffff; /* fond de page de lecture (contenu du livre) */
 
   /* Échelle d'espacement */
@@ -80,6 +80,7 @@
   --danger: #e67c6f;
   --star: #e3b341;
   --highlight: #d8a53a;
+  --shelf: #5a4531;
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
@@ -545,40 +546,6 @@ textarea::placeholder {
   color: var(--muted);
   font-size: 0.75rem;
   text-align: center;
-}
-
-/* Rayons (tranches) */
-.spine {
-  width: 34px;
-  border: none;
-  border-radius: 2px 2px 0 0;
-  color: var(--spine-ink);
-  cursor: pointer;
-  writing-mode: vertical-rl;
-  text-orientation: mixed;
-  padding: 8px 2px;
-  font-size: 0.72rem;
-  overflow: hidden;
-  white-space: nowrap;
-  box-shadow: inset -3px 0 6px rgba(0, 0, 0, 0.25);
-  transition:
-    transform 0.15s ease,
-    filter 0.15s ease;
-}
-.spine:hover {
-  transform: translateY(-6px);
-  filter: brightness(1.1);
-}
-.spine:focus-visible {
-  transform: translateY(-6px);
-}
-@media (prefers-reduced-motion: reduce) {
-  .spine {
-    transition: none;
-  }
-  .spine:hover {
-    transform: none;
-  }
 }
 
 /* Détail */

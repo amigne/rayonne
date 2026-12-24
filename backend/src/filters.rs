@@ -213,7 +213,9 @@ pub enum Sort {
     Author,
     Series,
     Publisher,
+    Published,
     Added,
+    Pages,
     Rating,
     Status,
 }
@@ -225,6 +227,9 @@ pub enum Order {
     Asc,
     Desc,
 }
+
+/// Length of `books b`. Files of the same book may differ a little.
+pub const PAGES: &str = "(SELECT max(f.pages) FROM book_formats f WHERE f.book_id = b.id)";
 
 impl Sort {
     /// Adds the sort keys of `books b`. Books without a value come last in both
@@ -246,8 +251,14 @@ impl Sort {
             Sort::Publisher => {
                 query.push("(SELECT p.name FROM publishers p WHERE p.id = b.publisher_id)");
             }
+            Sort::Published => {
+                query.push("b.pubdate");
+            }
             Sort::Added => {
                 query.push("b.added_at");
+            }
+            Sort::Pages => {
+                query.push(PAGES);
             }
             Sort::Rating => push_rating(query, user),
             Sort::Status => {
