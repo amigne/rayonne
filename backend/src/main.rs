@@ -5,6 +5,7 @@ mod ai;
 mod audit;
 mod auth;
 mod calibre;
+mod calibre_dir;
 mod comic;
 mod config;
 mod db;
@@ -82,7 +83,22 @@ async fn main() -> anyhow::Result<()> {
     let days = audit::retention_days().context("configuration invalide")?;
     tokio::spawn(audit::keep_retention(pool.clone(), days));
 
-    let app = routes::router(pool, store, settings, config.max_upload_bytes);
+    match &config.calibre_dir {
+        Some(dir) => {
+            tracing::info!(dir = %dir.path().display(), "Calibre import/export by server path: enabled")
+        }
+        None => tracing::info!(
+            "Calibre import/export by server path: disabled (RAYONNE_CALIBRE_DIR not set)"
+        ),
+    }
+
+    let app = routes::router(
+        pool,
+        store,
+        settings,
+        config.max_upload_bytes,
+        config.calibre_dir,
+    );
 
     let addr: SocketAddr = config.bind_addr.parse().context("RAYONNE_BIND invalide")?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
