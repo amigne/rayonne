@@ -26,6 +26,7 @@ pub fn routes(max_upload_bytes: usize) -> Router<AppState> {
         .route("/books/:id", get(book_detail))
         .route("/books/:id/cover", get(book_cover))
         .route("/books/:id/formats/:format", get(download_format))
+        .route("/books/:id/formats/:format/read", get(read_format))
         .route("/books/:id/position", get(get_position).put(put_position))
 }
 
@@ -320,7 +321,7 @@ async fn book_detail(
     .await?;
 
     let row = row.ok_or_else(|| AppError::BadRequest("livre introuvable".to_string()))?;
-    auth::library_access(&state.pool, &user, row.library_id).await?;
+    let (_role, can_download) = auth::library_access(&state.pool, &user, row.library_id).await?;
 
     let formats: Vec<(String, i64, String)> = sqlx::query_as(
         "SELECT format, file_size, original_name FROM book_formats WHERE book_id = $1 ORDER BY format",
@@ -354,6 +355,7 @@ async fn book_detail(
         "isbn": row.isbn,
         "comments": row.comments,
         "has_cover": row.has_cover,
+        "can_download": can_download,
         "authors": row.authors,
         "tags": row.tags,
         "languages": row.languages,
@@ -395,11 +397,67 @@ fn content_type(format: &str) -> &'static str {
     }
 }
 
+/// Downloads a file. Requires the download right.
 async fn download_format(
     State(state): State<AppState>,
     user: AuthUser,
     Path((book_id, format)): Path<(Uuid, String)>,
 ) -> Result<Response, AppError> {
+    let file = open_format(&state, &user, book_id, &format).await?;
+    if !file.can_download {
+        return Err(AppError::Forbidden);
+    }
+    file.into_response(&state, "attachment")
+}
+
+/// Serves a file to the online reader. Library access is enough.
+///
+/// The browser has to receive the content to display it, so the download right
+/// controls the download feature; it is not copy protection.
+async fn read_format(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((book_id, format)): Path<(Uuid, String)>,
+) -> Result<Response, AppError> {
+    open_format(&state, &user, book_id, &format)
+        .await?
+        .into_response(&state, "inline")
+}
+
+/// A stored file the user may at least read.
+struct FormatFile {
+    format: String,
+    object_key: Option<String>,
+    original_name: String,
+    can_download: bool,
+}
+
+impl FormatFile {
+    fn into_response(self, state: &AppState, disposition: &str) -> Result<Response, AppError> {
+        let key = self
+            .object_key
+            .ok_or_else(|| AppError::BadRequest("fichier non stocké".to_string()))?;
+        let bytes = state.store.load(&key)?;
+        let filename = format!("{}.{}", self.original_name, self.format.to_lowercase());
+        let disposition = format!("{disposition}; filename=\"{}\"", filename.replace('"', ""));
+        Ok((
+            [
+                (header::CONTENT_TYPE, content_type(&self.format).to_string()),
+                (header::CONTENT_DISPOSITION, disposition),
+            ],
+            bytes,
+        )
+            .into_response())
+    }
+}
+
+/// Finds a file and checks that the user has access to its library.
+async fn open_format(
+    state: &AppState,
+    user: &AuthUser,
+    book_id: Uuid,
+    format: &str,
+) -> Result<FormatFile, AppError> {
     let fmt = format.to_uppercase();
     let row: Option<(Uuid, Option<String>, String)> = sqlx::query_as(
         "SELECT b.library_id, bf.object_key, bf.original_name FROM book_formats bf \
@@ -413,22 +471,56 @@ async fn download_format(
     let (library_id, object_key, original_name) =
         row.ok_or_else(|| AppError::BadRequest("format introuvable".to_string()))?;
 
-    let (_role, can_download) = auth::library_access(&state.pool, &user, library_id).await?;
-    if !can_download {
-        return Err(AppError::Forbidden);
+    let (_role, can_download) = auth::library_access(&state.pool, user, library_id).await?;
+    Ok(FormatFile {
+        format: fmt,
+        object_key,
+        original_name,
+        can_download,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use sqlx::PgPool;
+
+    use crate::test_support::TestApp;
+
+    #[sqlx::test]
+    async fn reading_does_not_need_the_download_right(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "PDF", b"%PDF-content").await;
+        let reader = app.member(library, "read", false).await;
+        let downloader = app.member(library, "read", true).await;
+        let stranger = app.user().await;
+
+        let download = format!("/books/{book}/formats/PDF");
+        let read = format!("{download}/read");
+        for (who, path, expected) in [
+            (&reader, &read, StatusCode::OK),
+            (&reader, &download, StatusCode::FORBIDDEN),
+            (&downloader, &read, StatusCode::OK),
+            (&downloader, &download, StatusCode::OK),
+            (&stranger, &read, StatusCode::FORBIDDEN),
+            (&stranger, &download, StatusCode::FORBIDDEN),
+        ] {
+            let (status, body) = app.get(who, path).await;
+            assert_eq!(status, expected, "{path}");
+            if expected == StatusCode::OK {
+                assert_eq!(body, b"%PDF-content");
+            }
+        }
+
+        for (who, expected) in [(&reader, false), (&downloader, true)] {
+            let detail = app.get_json(who, &format!("/books/{book}")).await;
+            assert_eq!(detail["can_download"], expected);
+
+            let (_, feed) = app.get(who, &format!("/opds/libraries/{library}")).await;
+            let feed = String::from_utf8(feed).unwrap();
+            assert!(feed.contains("<entry>"));
+            assert_eq!(feed.contains("opds-spec.org/acquisition"), expected);
+        }
     }
-
-    let key = object_key.ok_or_else(|| AppError::BadRequest("fichier non stocké".to_string()))?;
-    let bytes = state.store.load(&key)?;
-
-    let filename = format!("{}.{}", original_name, fmt.to_lowercase());
-    let disposition = format!("attachment; filename=\"{}\"", filename.replace('"', ""));
-    Ok((
-        [
-            (header::CONTENT_TYPE, content_type(&fmt).to_string()),
-            (header::CONTENT_DISPOSITION, disposition),
-        ],
-        bytes,
-    )
-        .into_response())
 }

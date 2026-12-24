@@ -1,0 +1,142 @@
+//! Helpers for tests that go through the HTTP API with a real database.
+//!
+//! Use them with `#[sqlx::test]`, which creates a migrated database per test.
+//! They need `DATABASE_URL` to point to a PostgreSQL server with pgvector.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use axum::Router;
+use http_body_util::BodyExt;
+use serde_json::Value;
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use crate::settings::Settings;
+use crate::storage::{EncryptedStore, LocalStore};
+
+const MASTER_KEY: [u8; 32] = [7; 32];
+
+pub struct TestApp {
+    pub pool: PgPool,
+    router: Router,
+    store: Arc<EncryptedStore>,
+    dir: std::path::PathBuf,
+}
+
+/// Session token of a test user.
+pub struct Token(String);
+
+impl TestApp {
+    pub fn new(pool: PgPool) -> Self {
+        let dir = std::env::temp_dir().join(format!("rayonne-test-{}", Uuid::new_v4()));
+        let backend = LocalStore::new(&dir).unwrap();
+        let store = Arc::new(EncryptedStore::new(Box::new(backend), MASTER_KEY));
+        let settings = Arc::new(Settings::new(pool.clone(), MASTER_KEY));
+        let router = crate::routes::router(pool.clone(), store.clone(), settings, 1024 * 1024);
+        Self {
+            pool,
+            router,
+            store,
+            dir,
+        }
+    }
+
+    /// Creates a signed-in user without any library.
+    pub async fn user(&self) -> Token {
+        self.create_user().await.1
+    }
+
+    async fn create_user(&self) -> (Uuid, Token) {
+        let token = Uuid::new_v4().to_string();
+        let id = sqlx::query_scalar(
+            "INSERT INTO users (email, password_hash) VALUES ($1, 'unused') RETURNING id",
+        )
+        .bind(format!("{token}@example.org"))
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO sessions (token_hash, user_id, expires_at) \
+             VALUES ($1, $2, now() + interval '1 hour')",
+        )
+        .bind(crate::auth::token_hash(&token))
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        (id, Token(token))
+    }
+
+    pub async fn library(&self) -> Uuid {
+        sqlx::query_scalar("INSERT INTO libraries (name) VALUES ('Test') RETURNING id")
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    /// Creates a signed-in user who is a member of `library`.
+    pub async fn member(&self, library: Uuid, role: &str, can_download: bool) -> Token {
+        let (id, token) = self.create_user().await;
+        sqlx::query(
+            "INSERT INTO library_members (user_id, library_id, role, can_download) \
+             VALUES ($1, $2, $3::library_role, $4)",
+        )
+        .bind(id)
+        .bind(library)
+        .bind(role)
+        .bind(can_download)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        token
+    }
+
+    /// Creates a book with one stored file.
+    pub async fn book(&self, library: Uuid, format: &str, content: &[u8]) -> Uuid {
+        let book: Uuid = sqlx::query_scalar(
+            "INSERT INTO books (library_id, title) VALUES ($1, 'Test book') RETURNING id",
+        )
+        .bind(library)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO book_formats (book_id, format, original_name, object_key) \
+             VALUES ($1, $2, 'test', $3)",
+        )
+        .bind(book)
+        .bind(format)
+        .bind(self.store.store(content).unwrap())
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        book
+    }
+
+    /// Sends a GET request to a path below `/api`.
+    pub async fn get(&self, who: &Token, path: &str) -> (StatusCode, Vec<u8>) {
+        let request = Request::get(format!("/api{path}"))
+            .header(header::AUTHORIZATION, format!("Bearer {}", who.0))
+            .body(Body::empty())
+            .unwrap();
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, body.to_vec())
+    }
+
+    pub async fn get_json(&self, who: &Token, path: &str) -> Value {
+        let (status, body) = self.get(who, path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        serde_json::from_slice(&body).unwrap()
+    }
+}
+
+impl Drop for TestApp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}

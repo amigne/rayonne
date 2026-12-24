@@ -181,7 +181,7 @@ async fn library_feed(
     Path(library_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     let OpdsUser(user) = user;
-    auth::library_access(&state.pool, &user, library_id).await?;
+    let (_role, can_download) = auth::library_access(&state.pool, &user, library_id).await?;
 
     let name: String = sqlx::query_scalar("SELECT name FROM libraries WHERE id = $1")
         .bind(library_id)
@@ -244,12 +244,13 @@ async fn library_feed(
                 b.id
             ));
         }
-        for f in formats {
+        // Acquisition links lead to downloads, which need the matching right.
+        for f in formats.iter().filter(|_| can_download) {
             x.push_str(&format!(
                 "<link rel=\"http://opds-spec.org/acquisition\" href=\"/api/books/{}/formats/{}\" type=\"{}\"/>\n",
                 b.id,
                 f,
-                content_type(&f)
+                content_type(f)
             ));
         }
         x.push_str("</entry>\n");
