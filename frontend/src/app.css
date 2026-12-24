@@ -514,6 +514,21 @@ textarea::placeholder {
   font-size: 0.8rem;
 }
 
+/* The library that a book comes from, where there are several */
+.origin {
+  display: inline-block;
+  align-self: center;
+  max-width: 100%;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .cover {
   width: 100%;
   aspect-ratio: 2 / 3;

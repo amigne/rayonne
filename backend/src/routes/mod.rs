@@ -4,6 +4,7 @@ mod appreciations;
 mod audit;
 mod auth;
 mod books;
+mod catalogues;
 pub mod edit;
 mod enrich;
 mod export;
@@ -65,6 +66,7 @@ pub fn router(
         .merge(audit::routes())
         .merge(libraries::routes())
         .merge(books::routes(max_upload_bytes))
+        .merge(catalogues::routes())
         .merge(edit::routes())
         .merge(trash::routes())
         .merge(reader::routes())

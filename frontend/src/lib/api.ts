@@ -1,7 +1,7 @@
 // Client de l'API Rayonne : jeton en localStorage, en-tête Bearer, aides au
 // téléchargement authentifié (couvertures et fichiers) sous forme de Blob.
 
-import type { Status } from './browse.svelte';
+import type { Catalogue, Status, View, ViewSettings } from './browse.svelte';
 import type { SearchResult } from './search';
 
 const TOKEN_KEY = 'rayonne_token';
@@ -153,6 +153,16 @@ export interface IndexState {
   failures: { id: string; title: string; format: string; error: string }[];
 }
 
+/** Parameters of a request about these libraries. There must be some: without
+ * any, the server answers for all those of the user. */
+function among(libraries: string[], query: [string, string][]): URLSearchParams {
+  if (!libraries.length) throw new Error('no library');
+  return new URLSearchParams([
+    ...libraries.map((id): [string, string] => ['library', id]),
+    ...query,
+  ]);
+}
+
 /** Settled once the last position is saved: it changes the reading status of a book. */
 let positionSaved: Promise<unknown> = Promise.resolve();
 
@@ -212,6 +222,29 @@ export const api = {
   },
   libraries(): Promise<any> {
     return request('/libraries');
+  },
+  catalogues(): Promise<{ catalogues: Catalogue[] }> {
+    return request('/catalogues');
+  },
+  /** Replaces the catalogue `id`, or makes one. */
+  saveCatalogue(name: string, libraries: string[], id?: string): Promise<{ id: string }> {
+    return request(id ? `/catalogues/${id}` : '/catalogues', {
+      method: id ? 'PUT' : 'POST',
+      body: JSON.stringify({ name, libraries }),
+    });
+  },
+  deleteCatalogue(id: string): Promise<any> {
+    return request(`/catalogues/${id}`, { method: 'DELETE' });
+  },
+  views(): Promise<{ views: View[] }> {
+    return request('/views');
+  },
+  /** Replaces the view that has this name, if there is one. */
+  saveView(name: string, settings: ViewSettings): Promise<any> {
+    return request('/views', { method: 'POST', body: JSON.stringify({ name, settings }) });
+  },
+  deleteView(id: string): Promise<any> {
+    return request(`/views/${id}`, { method: 'DELETE' });
   },
   createLibrary(name: string): Promise<any> {
     return request('/libraries', { method: 'POST', body: JSON.stringify({ name }) });
@@ -291,9 +324,9 @@ export const api = {
   exportState(libraryId: string, ticket: string): Promise<ExportState> {
     return request(`/libraries/${libraryId}/export/${ticket}`);
   },
-  async books(libraryId: string, query: [string, string][]): Promise<any> {
+  async books(libraries: string[], query: [string, string][]): Promise<any> {
     await positionSaved;
-    return request(`/libraries/${libraryId}/books?${new URLSearchParams(query)}`);
+    return request(`/books?${among(libraries, query)}`);
   },
   async book(id: string): Promise<any> {
     await positionSaved;
@@ -323,9 +356,12 @@ export const api = {
   purgeBook(id: string): Promise<any> {
     return request(`/books/${id}`, { method: 'DELETE' });
   },
-  suggestions(libraryId: string, field: string, q: string): Promise<{ values: string[] }> {
-    const qs = new URLSearchParams({ field, q }).toString();
-    return request(`/libraries/${libraryId}/suggestions?${qs}`);
+  suggestions(libraries: string[], field: string, q: string): Promise<{ values: string[] }> {
+    const query = among(libraries, [
+      ['field', field],
+      ['q', q],
+    ]);
+    return request(`/suggestions?${query}`);
   },
   /** Number of pages of a comic (CBZ or CBR). */
   comicPages(id: string, format: string): Promise<{ pages: number }> {
@@ -390,13 +426,12 @@ export const api = {
   },
   /** `meaning` is "failed" if only words could be searched. */
   search(
-    libraryId: string,
+    libraries: string[],
     q: string,
     filters: [string, string][],
     limit: number,
   ): Promise<{ results: SearchResult[]; meaning: 'on' | 'off' | 'failed' }> {
-    const query = new URLSearchParams([...filters, ['q', q], ['limit', `${limit}`]]);
-    return request(`/libraries/${libraryId}/search?${query}`);
+    return request(`/search?${among(libraries, [...filters, ['q', q], ['limit', `${limit}`]])}`);
   },
   similar(id: string, limit = 8): Promise<any> {
     return request(`/books/${id}/similar?limit=${limit}`);

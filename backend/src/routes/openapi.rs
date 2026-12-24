@@ -71,6 +71,49 @@ fn filtered(mut parameters: Value) -> Value {
     parameters
 }
 
+/// The parameter that chooses libraries.
+fn libraries() -> Value {
+    json!({
+        "name": "library", "in": "query",
+        "schema": { "type": "array", "items": { "type": "string", "format": "uuid" } },
+        "description": "Only these libraries, without those that the user cannot access. All by default"
+    })
+}
+
+fn catalogue() -> Value {
+    json!({ "required": true, "content": { "application/json": { "schema": {
+        "type": "object",
+        "required": ["name", "libraries"],
+        "properties": {
+            "name": { "type": "string", "maxLength": 100 },
+            "libraries": { "type": "array", "items": { "type": "string", "format": "uuid" } }
+        }
+    }}}})
+}
+
+fn view() -> Value {
+    json!({
+        "type": "object",
+        "required": ["name", "settings"],
+        "properties": {
+            "name": { "type": "string", "maxLength": 100 },
+            "settings": {
+                "type": "object",
+                "required": ["mode", "sort"],
+                "properties": {
+                    "mode": { "type": "string", "enum": ["list", "grid", "shelves", "carousel"] },
+                    "sort": { "type": "string", "enum": ["title", "author", "series", "publisher", "added", "rating", "status"] },
+                    "order": { "type": "string", "enum": ["asc", "desc"] },
+                    "filters": {
+                        "type": "object",
+                        "description": "Lists: author, series, tag, publisher, language, format, status. Texts: rating, and the days from and to"
+                    }
+                }
+            }
+        }
+    })
+}
+
 /// Référence un schéma de sécurité Bearer sur une opération.
 fn secured() -> Value {
     json!([{ "bearerAuth": [] }])
@@ -252,7 +295,7 @@ pub fn spec() -> Value {
                         { "name": "limit", "in": "query", "schema": { "type": "integer", "maximum": 200 } },
                         { "name": "offset", "in": "query", "schema": { "type": "integer" } }
                     ])),
-                    "responses": { "200": obj("{ total, limit, offset, books: [{id,title,series,series_index,has_cover,authors,formats,status,rating}] }"), "403": obj("Accès refusé") }
+                    "responses": { "200": obj("{ total, limit, offset, books: [{id,library_id,title,series,series_index,has_cover,authors,formats,status,rating}] }"), "403": obj("Accès refusé") }
                 },
                 "post": {
                     "summary": "Upload a file as a new book (write access)",
@@ -316,6 +359,64 @@ pub fn spec() -> Value {
                 "get": { "summary": "Trashed books (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("{ books }"), "403": obj("Write access required") } }
+            },
+            "/books": {
+                "get": { "summary": "Books of several libraries, or of all the user's", "security": secured(),
+                    "parameters": filtered(json!([
+                        libraries(),
+                        { "name": "q", "in": "query", "schema": { "type": "string" } },
+                        { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["title", "author", "series", "publisher", "added", "rating", "status"] } },
+                        { "name": "order", "in": "query", "schema": { "type": "string", "enum": ["asc", "desc"] } },
+                        { "name": "limit", "in": "query", "schema": { "type": "integer", "maximum": 200 } },
+                        { "name": "offset", "in": "query", "schema": { "type": "integer" } }
+                    ])),
+                    "responses": { "200": obj("Same as /libraries/{id}/books") } }
+            },
+            "/search": {
+                "get": { "summary": "Search in several libraries, or in all the user's", "security": secured(),
+                    "parameters": filtered(json!([
+                        libraries(),
+                        { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } },
+                        { "name": "limit", "in": "query", "schema": { "type": "integer" } }
+                    ])),
+                    "responses": { "200": obj("Same as /libraries/{id}/search") } }
+            },
+            "/suggestions": {
+                "get": { "summary": "Values already used in several libraries, or in all the user's", "security": secured(),
+                    "parameters": [
+                        libraries(),
+                        { "name": "field", "in": "query", "required": true, "schema": { "type": "string", "enum": ["authors", "series", "tags", "publishers", "languages", "formats"] } },
+                        { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } }
+                    ],
+                    "responses": { "200": obj("{ values }") } }
+            },
+            "/catalogues": {
+                "get": { "summary": "The user's catalogues: sets of libraries browsed together", "security": secured(),
+                    "responses": { "200": obj("{ catalogues: [{id,name,libraries}] }, without the libraries that the user has lost access to") } },
+                "post": { "summary": "Save a catalogue", "security": secured(),
+                    "requestBody": catalogue(),
+                    "responses": { "200": obj("{ id }"), "403": obj("No access to one of the libraries") } }
+            },
+            "/catalogues/{id}": {
+                "put": { "summary": "Replace the name and libraries of a catalogue", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": catalogue(),
+                    "responses": { "200": obj("{ id }"), "403": obj("No access to one of the libraries") } },
+                "delete": { "summary": "Delete a catalogue. Its libraries stay", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ ok }") } }
+            },
+            "/views": {
+                "get": { "summary": "The user's views: named modes, filters and sorting", "security": secured(),
+                    "responses": { "200": obj("{ views: [{id,name,settings}] }") } },
+                "post": { "summary": "Save a view, in place of the one with the same name", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": view() }}},
+                    "responses": { "200": obj("{ id }") } }
+            },
+            "/views/{id}": {
+                "delete": { "summary": "Delete a view", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ ok }") } }
             },
             "/libraries/{id}/suggestions": {
                 "get": { "summary": "Values already used in a library", "security": secured(),
@@ -574,7 +675,7 @@ pub fn spec() -> Value {
                         { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } },
                         { "name": "limit", "in": "query", "schema": { "type": "integer" } }
                     ])),
-                    "responses": { "200": obj("{ results: [{id,title,authors,has_cover,passages: [{format,location,length,text: [{text,found}],cut_start,cut_end}]}], meaning: 'on' | 'off' | 'failed' }") } }
+                    "responses": { "200": obj("{ results: [{id,library_id,title,authors,has_cover,passages: [{format,location,length,text: [{text,found}],cut_start,cut_end}]}], meaning: 'on' | 'off' | 'failed' }") } }
             },
             "/libraries/{id}/recommendations": {
                 "get": { "summary": "Recommandations (centroïde des livres notés ≥ 4)", "security": secured(),

@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 
-/// Books of the library `$1` matching `$2` (and `$3`, the same as a LIKE pattern), best first: part
+/// Books of the libraries `$1` matching `$2` (and `$3`, the same as a LIKE pattern), best first: part
 /// of the title, authors or series, even misspelt; then words of the whole
 /// description; then words of the content, within one passage. Small words may
 /// be missing, but books that have them all come first. `$4` lists
@@ -34,7 +34,7 @@ const MATCHES: &str = "\
         JOIN book_formats f ON f.book_id = p.book_id AND f.format = p.format \
         JOIN books b ON b.id = p.book_id \
         WHERE p.tsv @@ l.query AND f.text_language = l.language \
-          AND b.library_id = $1 AND b.deleted_at IS NULL \
+          AND b.library_id = ANY($1) AND b.deleted_at IS NULL \
         LIMIT 10000 \
       ) p GROUP BY p.book_id \
     ), matches AS (SELECT book_id, max(score) AS score FROM hits GROUP BY book_id) ";
@@ -74,11 +74,11 @@ impl Words {
     /// Starts a query on `matches`, to which conditions can be added.
     pub fn select(
         &self,
-        library: Uuid,
+        libraries: &[Uuid],
         select: &str,
     ) -> Result<QueryBuilder<'static, Postgres>, sqlx::Error> {
         let mut values = PgArguments::default();
-        values.add(library).map_err(sqlx::Error::Encode)?;
+        values.add(libraries).map_err(sqlx::Error::Encode)?;
         for text in [&self.text, &self.pattern] {
             values.add(text).map_err(sqlx::Error::Encode)?;
         }

@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use axum_extra::extract::Query as MultiQuery;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::QueryBuilder;
@@ -18,7 +17,7 @@ use crate::auth::{self, AuthUser};
 use crate::embed::{self, Embedder};
 use crate::error::AppError;
 use crate::excerpt;
-use crate::filters::{Filters, Scope};
+use crate::filters::Scope;
 use crate::text::visible_chars;
 use crate::vectors;
 use crate::words::{self, Words};
@@ -27,6 +26,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/libraries/:id/index", get(index_state).post(index_library))
         .route("/libraries/:id/search", get(search))
+        .route("/search", get(search))
         .route("/libraries/:id/recommendations", get(recommendations))
         .route("/books/:id/similar", get(similar))
 }
@@ -212,17 +212,9 @@ fn points(rank: usize) -> f64 {
 /// with the passages that show it.
 async fn search(
     State(state): State<AppState>,
-    user: AuthUser,
-    Path(library_id): Path<Uuid>,
+    scope: Scope,
     Query(sq): Query<SearchQuery>,
-    MultiQuery(filters): MultiQuery<Filters>,
 ) -> Result<Json<Value>, AppError> {
-    auth::library_access(&state.pool, &user, library_id).await?;
-    let scope = Scope {
-        library: library_id,
-        user: user.id,
-        filters,
-    };
     let limit = sq.limit.unwrap_or(20).clamp(1, 100);
     let query = sq.q.trim();
     if query.is_empty() {
@@ -287,10 +279,11 @@ async fn search(
     let total = start.elapsed();
     let (words_ms, total_ms) = (words_time.as_millis() as u64, total.as_millis() as u64);
     let meaning_ms = meaning_time;
+    let libraries = &scope.libraries;
     if total >= SLOW {
-        tracing::warn!(%library_id, words_ms, meaning_ms, total_ms, "slow search");
+        tracing::warn!(?libraries, words_ms, meaning_ms, total_ms, "slow search");
     } else {
-        tracing::debug!(%library_id, words_ms, meaning_ms, total_ms, "search");
+        tracing::debug!(?libraries, words_ms, meaning_ms, total_ms, "search");
     }
     Ok(Json(
         json!({ "results": results, "meaning": state_of_meaning }),
@@ -316,7 +309,7 @@ async fn by_words(
     let mut tx = state.pool.begin().await?;
     words::set_limits(&mut tx).await?;
     let mut select = words.select(
-        scope.library,
+        &scope.libraries,
         "SELECT m.book_id, s.names LIKE search_fold(lower($3)) \
          FROM matches m JOIN books b ON b.id = m.book_id \
          JOIN book_search s ON s.book_id = m.book_id WHERE ",
@@ -468,8 +461,8 @@ async fn present(
     words: &Ranking,
     meaning: &Ranking,
 ) -> Result<Vec<Value>, AppError> {
-    let details: Vec<(Uuid, String, Vec<String>, bool)> = sqlx::query_as(
-        "SELECT b.id, b.title, \
+    let details: Vec<(Uuid, Uuid, String, Vec<String>, bool)> = sqlx::query_as(
+        "SELECT b.id, b.library_id, b.title, \
          ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
                WHERE ba.book_id = b.id ORDER BY ba.position), b.has_cover \
          FROM books b WHERE b.id = ANY($1) ORDER BY array_position($1, b.id)",
@@ -505,13 +498,14 @@ async fn present(
 
     let results = details.into_iter().zip(passages);
     Ok(results
-        .map(|((id, title, authors, has_cover), passages)| {
+        .map(|((id, library_id, title, authors, has_cover), passages)| {
             let passages: Vec<Value> = passages
                 .into_iter()
                 .map(|hit| show(hit, &found[hit.language.as_str()]))
                 .collect();
             json!({
                 "id": id,
+                "library_id": library_id,
                 "title": title,
                 "authors": authors,
                 "has_cover": has_cover,

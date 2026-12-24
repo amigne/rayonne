@@ -7,7 +7,16 @@
 
   // Shows a list of any length. Only the books on screen, and a few around, are in
   // the page: their sizes are known, so that the others only take up space.
-  let { books, onOpen }: { books: BookPages; onOpen: (bookId: string) => void } = $props();
+  let {
+    books,
+    origins,
+    onOpen,
+  }: {
+    books: BookPages;
+    /** Names of the libraries, if they matter. */
+    origins: Map<string, string> | null;
+    onOpen: (bookId: string) => void;
+  } = $props();
 
   interface Layout {
     horizontal: boolean;
@@ -30,8 +39,9 @@
   let position = $state(0);
   let viewport = $state(0);
 
-  /** Height of a card: its cover, two lines of title and one of authors. */
-  const cardHeight = (cardWidth: number) => (cardWidth - rem - 2) * 1.5 + 5.6 * rem;
+  /** Height of a card: its cover, two lines of title, the authors and the library. */
+  const cardHeight = (cardWidth: number) =>
+    (cardWidth - rem - 2) * 1.5 + (origins ? 7.1 : 5.6) * rem;
 
   const layout = $derived.by((): Layout => {
     const grid = (column: number, line: (width: number) => number, gap: number): Layout => {
@@ -172,7 +182,7 @@
             style:background={spineColors[index % spineColors.length]}
             style:height="{150 + ((book.title.length * 7) % 90)}px"
             onclick={() => onOpen(book.id)}
-            title={book.title}
+            title={origins ? `${book.title} (${origins.get(book.library_id)})` : book.title}
           >
             <span>{book.title}</span>
           </button>
@@ -182,7 +192,13 @@
             <div class="card__meta">
               <span class="card__title">{book.title}</span>
               <span class="card__authors">{book.authors.join(', ')}</span>
+              {#if origins && browse.mode !== 'list'}
+                <span class="origin">{origins.get(book.library_id)}</span>
+              {/if}
             </div>
+            {#if origins && browse.mode === 'list'}
+              <span class="origin">{origins.get(book.library_id)}</span>
+            {/if}
             {#if browse.mode === 'list' && book.rating !== null}
               <span class="rating" title={$t('rating')}>★ {number.format(book.rating)}</span>
             {/if}
@@ -256,6 +272,9 @@
   }
   .list .card__meta {
     flex: 1;
+  }
+  .list .origin {
+    max-width: 30%;
   }
   .rating {
     color: var(--star);

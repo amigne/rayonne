@@ -37,8 +37,24 @@ export function noFilters(): Filters {
   };
 }
 
+export interface Library {
+  id: string;
+  name: string;
+  role: string;
+}
+
+/** Libraries that the user browses together. */
+export interface Catalogue {
+  id: string;
+  name: string;
+  libraries: string[];
+}
+
 const initial = () => ({
-  library: '',
+  /** The libraries on screen, in the order of the user's list. */
+  libraries: [] as string[],
+  /** The saved catalogue they come from, 'all', or '' for neither. */
+  catalogue: '',
   query: '',
   filters: noFilters(),
   showFilters: false,
@@ -50,6 +66,43 @@ const initial = () => ({
 });
 
 export const browse = $state(initial());
+
+/** A saved way of showing books. */
+export interface View {
+  id: string;
+  name: string;
+  settings: ViewSettings;
+}
+export interface ViewSettings {
+  mode: ViewMode;
+  sort: Sort;
+  order: 'asc' | 'desc';
+  filters: Filters;
+}
+
+export function currentView(): ViewSettings {
+  return {
+    mode: browse.mode,
+    sort: browse.sort,
+    order: browse.descending ? 'desc' : 'asc',
+    filters: $state.snapshot(browse.filters),
+  };
+}
+
+export function showView({ mode, sort, order, filters }: ViewSettings): void {
+  Object.assign(browse, {
+    mode,
+    sort,
+    descending: order === 'desc',
+    filters: structuredClone(filters),
+  });
+}
+
+export function sameView(a: ViewSettings, b: ViewSettings): boolean {
+  const text = ({ mode, sort, order, filters }: ViewSettings) =>
+    JSON.stringify([mode, sort, order, Object.entries(filters).sort(([x], [y]) => (x < y ? -1 : 1))]);
+  return text(a) === text(b);
+}
 
 /** The first book on screen, and how far the list and the page are scrolled. */
 export interface Place {

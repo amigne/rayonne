@@ -39,6 +39,24 @@ changes it on the page of the book.
 Other applications tell that the end was reached with `finished` in
 `PUT /books/{id}/position`.
 
+## Several libraries
+
+`GET /books`, `/search` and `/suggestions` work like those of one library, for
+all the libraries of the user, or for those given by `library` parameters:
+
+    /api/books?library={id}&library={id}&format=EPUB
+
+Libraries that the user cannot access are left out. Each book tells its
+`library_id`.
+
+A **catalogue** is a set of libraries that a user saved under a name
+(`/catalogues`). It only holds libraries they are a member of, and the database
+removes a library from their catalogues as soon as they lose access to it. A
+catalogue may end up empty; getting the access back does not fill it again.
+
+A **view** is a mode, with its filters and sorting, saved under a name
+(`/views`). It works with any library or catalogue. Both are personal.
+
 ## Large libraries
 
 The list is loaded by parts of 100 books, for what is on screen only, and the
