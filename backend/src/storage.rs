@@ -5,7 +5,8 @@
 //! [`ObjectStore`]: local disk ([`LocalStore`]) and S3 ([`crate::s3::S3Store`]).
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::ops::Range;
 use std::path::PathBuf;
 
 use anyhow::{anyhow, ensure, Context, Result};
@@ -45,6 +46,9 @@ pub trait ObjectStore: Send + Sync {
     /// Creates or replaces an object: readers see the old or the new one.
     fn put(&self, key: &str, bytes: &[u8]) -> Result<()>;
     fn get(&self, key: &str) -> Result<Object>;
+    /// Reads some bytes of an object, and gives the size of the whole object.
+    /// Stops early if the object ends before the range.
+    fn get_range(&self, key: &str, range: Range<u64>) -> Result<(Box<dyn Read + Send>, u64)>;
     fn delete(&self, key: &str) -> Result<()>;
 }
 
@@ -90,6 +94,17 @@ impl ObjectStore for LocalStore {
         Ok((Box::new(file), Some(len)))
     }
 
+    fn get_range(&self, key: &str, range: Range<u64>) -> Result<(Box<dyn Read + Send>, u64)> {
+        let open = || {
+            let mut file = fs::File::open(self.path(key))?;
+            let len = file.metadata()?.len();
+            file.seek(SeekFrom::Start(range.start))?;
+            Ok::<_, std::io::Error>((file.take(range.end - range.start), len))
+        };
+        let (part, len) = open().with_context(|| format!("lecture de l'objet {key}"))?;
+        Ok((Box::new(part), len))
+    }
+
     fn delete(&self, key: &str) -> Result<()> {
         match fs::remove_file(self.path(key)) {
             Ok(()) => Ok(()),
@@ -97,6 +112,13 @@ impl ObjectStore for LocalStore {
             Err(e) => Err(e).with_context(|| format!("suppression de l'objet {key}")),
         }
     }
+}
+
+/// Part of a decrypted object.
+pub struct Part {
+    pub plain: Plain,
+    /// Size of the whole content.
+    pub total: u64,
 }
 
 /// Encrypts and decrypts around a backend.
@@ -138,6 +160,33 @@ impl EncryptedStore {
             sealed::key_from_master(&self.master, name, head)
         })
         .with_context(|| format!("objet {name}"))
+    }
+
+    /// Decrypts only some bytes of an object. Returns nothing for objects
+    /// encrypted in one piece (version 1), which can only be read whole.
+    pub fn open_range(&self, name: &str, range: Range<u64>) -> Result<Option<Part>> {
+        let read = || -> Result<Option<Part>> {
+            let mut head = Vec::new();
+            let (mut start, len) = self
+                .backend
+                .get_range(name, 0..sealed::V2_HEADER_LEN as u64)?;
+            start.read_to_end(&mut head)?;
+            if sealed::version(&head) != Some(2) {
+                return Ok(None);
+            }
+            let key = sealed::key_from_master(&self.master, name, &head)?;
+            let section = sealed::Section::new(len, range)?;
+            let object: Box<dyn Read + Send> = if section.object.is_empty() {
+                Box::new(std::io::empty())
+            } else {
+                self.backend.get_range(name, section.object.clone())?.0
+            };
+            Ok(Some(Part {
+                plain: section.open(key, object)?,
+                total: section.len,
+            }))
+        };
+        read().with_context(|| format!("objet {name}"))
     }
 
     /// Decrypts a whole object in memory.

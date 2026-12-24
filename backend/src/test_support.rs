@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::http::{header, request::Builder, Request, StatusCode};
+use axum::http::{header, request::Builder, HeaderMap, Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
 use serde_json::Value;
@@ -128,6 +128,20 @@ impl TestApp {
             .await
     }
 
+    /// Same as [`Self::get`], with headers in the request and in the answer.
+    pub async fn get_with(
+        &self,
+        who: &Token,
+        path: &str,
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let mut request = Request::get(format!("/api{path}"));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        self.exchange(who, request, Body::empty()).await
+    }
+
     /// Sends a JSON POST request to a path below `/api`.
     pub async fn post(&self, who: &Token, path: &str, body: Value) -> StatusCode {
         let request =
@@ -195,14 +209,24 @@ impl TestApp {
     }
 
     async fn send(&self, who: &Token, request: Builder, body: Body) -> (StatusCode, Vec<u8>) {
+        let (status, _, body) = self.exchange(who, request, body).await;
+        (status, body)
+    }
+
+    async fn exchange(
+        &self,
+        who: &Token,
+        request: Builder,
+        body: Body,
+    ) -> (StatusCode, HeaderMap, Vec<u8>) {
         let request = request
             .header(header::AUTHORIZATION, format!("Bearer {}", who.0))
             .body(body)
             .unwrap();
         let response = self.router.clone().oneshot(request).await.unwrap();
-        let status = response.status();
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        (status, body.to_vec())
+        let (head, body) = response.into_parts();
+        let body = body.collect().await.unwrap().to_bytes();
+        (head.status, head.headers, body.to_vec())
     }
 
     pub async fn get_json(&self, who: &Token, path: &str) -> Value {

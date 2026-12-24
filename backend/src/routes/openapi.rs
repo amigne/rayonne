@@ -280,11 +280,12 @@ fn spec() -> Value {
             },
             "/books/{id}/formats/{format}/read": {
                 "get": { "summary": "Read a format online (no download right needed)", "security": secured(),
+                    "description": "Accepts `Range: bytes=first-last`. Files encrypted in one piece, stored without a recovery key, are always sent whole with status 200. `If-Match` with the `ETag` of a former answer makes sure that the file is still the same.",
                     "parameters": [
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
                         { "name": "format", "in": "path", "required": true, "schema": { "type": "string" } }
                     ],
-                    "responses": { "200": obj("File content"), "403": obj("No access to the library") } }
+                    "responses": { "200": obj("File content"), "206": obj("Part of the content"), "403": obj("No access to the library"), "412": obj("The file was replaced"), "416": obj("After the end of the file") } }
             },
             "/books/{id}/position": {
                 "get": { "summary": "Position de lecture", "security": secured(),

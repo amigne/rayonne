@@ -692,6 +692,9 @@ textarea::placeholder {
 .reader__bar .spacer {
   flex: 1;
 }
+.reader__bar .icon:not(.both) {
+  display: none;
+}
 .reader__bar .hint {
   font-size: var(--text-xs);
 }
@@ -709,8 +712,7 @@ textarea::placeholder {
   /* Without this, an EPUB laid out in columns keeps widening its own container. */
   min-width: 0;
 }
-.reader__epub,
-.reader__pdf {
+.reader__epub {
   flex: 1;
   width: 100%;
   border: 1px solid var(--line);
@@ -721,9 +723,6 @@ textarea::placeholder {
 /* La surface EPUB suit le thème (le contenu est thématisé via epub.js). */
 .reader__epub {
   background: var(--surface);
-}
-.reader__pdf {
-  border: none;
 }
 .reader__panel {
   width: 300px;
@@ -781,6 +780,27 @@ textarea::placeholder {
 }
 
 @media (max-width: 640px) {
+  /* Icons only; the texts are still there for screen readers. */
+  .reader__bar {
+    gap: var(--space-1);
+    padding: var(--space-1);
+    margin-bottom: var(--space-2);
+  }
+  .reader__bar button {
+    min-width: 2.4rem;
+    padding: var(--space-1) var(--space-2);
+  }
+  .reader__bar .icon:not(.both) {
+    display: inline;
+  }
+  .reader__bar .text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .reader__body {
     flex-direction: column;
   }

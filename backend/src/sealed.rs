@@ -33,7 +33,7 @@ const V1_HEADER_LEN: usize = 1 + MASTER_LEN + NONCE_LEN;
 const KEY_ID_LEN: usize = 8;
 /// Recovery key identifier, X-Wing ciphertext and wrapped object key.
 const RECOVERY_LEN: usize = KEY_ID_LEN + x_wing::CIPHERTEXT_SIZE + WRAPPED_LEN;
-const V2_HEADER_LEN: usize = 1 + RECOVERY_LEN + MASTER_LEN;
+pub const V2_HEADER_LEN: usize = 1 + RECOVERY_LEN + MASTER_LEN;
 const CHUNK_LEN: usize = 64 * 1024;
 
 const MASTER_LABEL: &[u8] = b"rayonne object v2 master";
@@ -291,17 +291,13 @@ pub fn open(
                 .read_exact(&mut head[1..])
                 .context("truncated object")?;
             let key = unwrap(&head)?;
-            let len = len.and_then(|len| {
-                let content = len.checked_sub(V2_HEADER_LEN as u64)?;
-                let chunks = content.div_ceil((CHUNK_LEN + TAG_LEN) as u64);
-                content.checked_sub(chunks * TAG_LEN as u64)
-            });
             Ok(Plain {
-                len,
+                len: len.and_then(v2_content).map(|(len, _)| len),
                 reader: Box::new(ChunkReader {
                     object: BufReader::new(object),
                     key,
                     position: 0,
+                    chunks: None,
                     chunk: Cursor::default(),
                     finished: false,
                 }),
@@ -311,10 +307,73 @@ pub fn open(
     }
 }
 
+/// Size of the content of a version 2 object of `len` bytes, and its number of
+/// chunks.
+fn v2_content(len: u64) -> Option<(u64, u64)> {
+    let sealed = len.checked_sub(V2_HEADER_LEN as u64)?;
+    let chunks = sealed.div_ceil((CHUNK_LEN + TAG_LEN) as u64);
+    Some((sealed.checked_sub(chunks * TAG_LEN as u64)?, chunks))
+}
+
+/// Part of the content of a version 2 object, in whole chunks.
+pub struct Section {
+    /// Size of the whole content.
+    pub len: u64,
+    /// The bytes of the object to read for this part.
+    pub object: Range<u64>,
+    wanted: Range<u64>,
+    chunks: u64,
+}
+
+impl Section {
+    /// Finds the bytes `wanted` of the content, in an object of `object_len`
+    /// bytes. `wanted` is cut at the end of the content, and can be empty.
+    pub fn new(object_len: u64, wanted: Range<u64>) -> Result<Self> {
+        const PLAIN: u64 = CHUNK_LEN as u64;
+        const SEALED: u64 = (CHUNK_LEN + TAG_LEN) as u64;
+
+        let (len, chunks) = v2_content(object_len).context("truncated object")?;
+        let wanted = wanted.start.min(len)..wanted.end.min(len);
+        let header = V2_HEADER_LEN as u64;
+        let start = header + wanted.start / PLAIN * SEALED;
+        let end = (header + wanted.end.div_ceil(PLAIN) * SEALED).min(object_len);
+        Ok(Self {
+            len,
+            object: start..end.max(start),
+            wanted,
+            chunks,
+        })
+    }
+
+    /// Decrypts this part. `object` gives the bytes `self.object`. Each chunk is
+    /// checked, with its position, but nothing is known of the others.
+    pub fn open(&self, key: Key, object: impl Read + Send + 'static) -> Result<Plain> {
+        let len = self.wanted.end.saturating_sub(self.wanted.start);
+        let mut content = ChunkReader {
+            object: BufReader::new(object),
+            key,
+            position: self.wanted.start / CHUNK_LEN as u64,
+            chunks: Some(self.chunks),
+            chunk: Cursor::default(),
+            finished: len == 0,
+        };
+        let skipped = self.wanted.start % CHUNK_LEN as u64;
+        if len > 0 {
+            io::copy(&mut (&mut content).take(skipped), &mut io::sink())?;
+        }
+        Ok(Plain {
+            len: Some(len),
+            reader: Box::new(content.take(len)),
+        })
+    }
+}
+
 struct ChunkReader<R> {
     object: BufReader<R>,
     key: Key,
     position: u64,
+    /// Number of chunks, when `object` stops before the last one.
+    chunks: Option<u64>,
     chunk: Cursor<Vec<u8>>,
     finished: bool,
 }
@@ -326,7 +385,10 @@ impl<R: Read> Read for ChunkReader<R> {
             (&mut self.object)
                 .take((CHUNK_LEN + TAG_LEN) as u64)
                 .read_to_end(&mut sealed)?;
-            let last = self.object.fill_buf()?.is_empty();
+            let last = match self.chunks {
+                Some(chunks) => self.position + 1 == chunks,
+                None => self.object.fill_buf()?.is_empty(),
+            };
             let nonce = chunk_nonce(self.position, last);
             let chunk = decrypt(&self.key, &nonce, &[], &sealed).map_err(|_| {
                 io::Error::new(io::ErrorKind::InvalidData, "altered or truncated object")
@@ -382,6 +444,53 @@ mod tests {
             assert_eq!(with_master(&object).unwrap(), content(len), "{len}");
             assert_eq!(with_recovery(&object).unwrap(), content(len), "{len}");
         }
+    }
+
+    #[test]
+    fn any_part_can_be_read_alone() {
+        let len = 2 * CHUNK_LEN + 10;
+        let object = sealed(len);
+        let all = content(len);
+        let part = |object: &[u8], wanted: Range<usize>| -> Result<(Vec<u8>, usize)> {
+            let section =
+                Section::new(object.len() as u64, wanted.start as u64..wanted.end as u64)?;
+            let bytes = object[section.object.start as usize..section.object.end as usize].to_vec();
+            let read = bytes.len();
+            let key = key_from_master(&MASTER, NAME, object)?;
+            let mut out = Vec::new();
+            section
+                .open(key, Cursor::new(bytes))?
+                .read_to_end(&mut out)?;
+            Ok((out, read))
+        };
+        let edges = [
+            0,
+            1,
+            CHUNK_LEN - 1,
+            CHUNK_LEN,
+            CHUNK_LEN + 1,
+            2 * CHUNK_LEN,
+            len - 1,
+            len,
+        ];
+        for start in edges {
+            for end in edges.into_iter().filter(|end| *end >= start) {
+                let (out, _) = part(&object, start..end).unwrap();
+                assert_eq!(out, all[start..end], "{start}..{end}");
+            }
+        }
+        assert_eq!(part(&object, len - 1..len + 99).unwrap().0, all[len - 1..]);
+        assert_eq!(part(&object, len + 5..len + 9).unwrap().0, b"");
+        // Only the chunks needed are read.
+        assert_eq!(part(&object, 5..9).unwrap().1, CHUNK_LEN + TAG_LEN);
+
+        let mut altered = object.clone();
+        altered[V2_HEADER_LEN + CHUNK_LEN + TAG_LEN] ^= 1;
+        assert!(part(&altered, 5..9).is_ok());
+        assert!(part(&altered, CHUNK_LEN..CHUNK_LEN + 1).is_err());
+        // The end of a truncated object is not taken for the last chunk.
+        let truncated = &object[..V2_HEADER_LEN + 2 * (CHUNK_LEN + TAG_LEN)];
+        assert!(part(truncated, CHUNK_LEN..CHUNK_LEN + 1).is_err());
     }
 
     /// These objects were made from the specification by another program, with

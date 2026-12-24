@@ -15,6 +15,9 @@
 //! - `RAYONNE_S3_PATH_STYLE` : `true` pour l'adressage « path-style »
 //!   (recommandé pour MinIO et la plupart des compatibles ; défaut `true`).
 
+use std::io::Read;
+use std::ops::Range;
+
 use anyhow::{anyhow, Context, Result};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
@@ -192,6 +195,25 @@ impl ObjectStore for S3Store {
         let resp = ok_resp(resp, key, "GET")?;
         let len = resp.content_length();
         Ok((Box::new(resp), len))
+    }
+
+    fn get_range(&self, key: &str, range: Range<u64>) -> Result<(Box<dyn Read + Send>, u64)> {
+        let headers = self.signed_headers("GET", key, b"")?;
+        let bytes = format!("bytes={}-{}", range.start, range.end - 1);
+        let resp = self
+            .client
+            .get(self.url(key))
+            .headers(headers)
+            .header(reqwest::header::RANGE, bytes)
+            .send()
+            .with_context(|| format!("GET S3 de l'objet {key}"))?;
+        let resp = ok_resp(resp, key, "GET")?;
+        let total = resp
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|value| value.to_str().ok()?.rsplit('/').next()?.parse().ok())
+            .with_context(|| format!("GET S3 {key}: the server does not support ranges"))?;
+        Ok((Box::new(resp), total))
     }
 
     fn delete(&self, key: &str) -> Result<()> {
@@ -372,6 +394,43 @@ mod tests {
              SignedHeaders=host;x-amz-date, \
              Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"
         );
+    }
+
+    #[test]
+    fn ranges_are_asked_for_and_read() {
+        use std::io::{BufRead, BufReader, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request: Vec<String> = BufReader::new(stream.try_clone().unwrap())
+                .lines()
+                .map_while(|line| line.ok().filter(|line| !line.is_empty()))
+                .collect();
+            stream
+                .write_all(
+                    b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 10-13/99\r\n\
+                      Content-Length: 4\r\nConnection: close\r\n\r\nabcd",
+                )
+                .unwrap();
+            request
+        });
+        let store = S3Store::new(S3Config {
+            bucket: "books".to_string(),
+            region: "us-east-1".to_string(),
+            endpoint,
+            access_key: "id".to_string(),
+            secret_key: "secret".to_string(),
+            path_style: true,
+        })
+        .unwrap();
+        let (mut part, total) = store.get_range("name", 10..14).unwrap();
+        let mut content = String::new();
+        part.read_to_string(&mut content).unwrap();
+        assert_eq!((content.as_str(), total), ("abcd", 99));
+        let request = server.join().unwrap().join("\n").to_lowercase();
+        assert!(request.contains("range: bytes=10-13"), "{request}");
     }
 
     #[test]
