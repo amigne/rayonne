@@ -4,9 +4,12 @@
   import {
     browse,
     countFilters,
+    currentDisplay,
     filterParams,
     noFilters,
     place,
+    restoreDisplay,
+    sortBy,
     sorts,
     type Catalogue,
     type Library,
@@ -18,6 +21,8 @@
   import BookFilters from './BookFilters.svelte';
   import BookList from './BookList.svelte';
   import Cover from './Cover.svelte';
+  import CoverFlow from './CoverFlow.svelte';
+  import DisplayOptions from './DisplayOptions.svelte';
   import LibraryPicker from './LibraryPicker.svelte';
   import ViewPicker from './ViewPicker.svelte';
   import SearchResults from './SearchResults.svelte';
@@ -86,7 +91,13 @@
   /** Loads the libraries, then shows `catalogue` or what was on screen. */
   async function loadLibraries(catalogue = browse.catalogue): Promise<void> {
     try {
-      const [mine, saved] = await Promise.all([api.libraries(), api.catalogues()]);
+      const [mine, saved, remembered] = await Promise.all([
+        api.libraries(),
+        api.catalogues(),
+        // Only asked once; without an answer, the usual display will do.
+        browse.savedDisplay ? null : api.display().catch(() => ({ display: null })),
+      ]);
+      if (remembered) restoreDisplay(remembered.display);
       libraries = mine.libraries ?? [];
       serverPaths = mine.server_paths ?? false;
       catalogues = saved.catalogues;
@@ -205,10 +216,21 @@
     }
   }
 
-  function changeSort(): void {
-    // The latest books and the best ones are what one looks for.
-    browse.descending = browse.sort === 'added' || browse.sort === 'rating';
+  // Remembers the display, once the user is done with changing it.
+  const display = $derived(JSON.stringify(currentDisplay()));
+  function saveDisplay(): void {
+    const now = display;
+    if (!browse.savedDisplay || now === browse.savedDisplay) return;
+    api.saveDisplay(now).then(
+      () => (browse.savedDisplay = now),
+      () => {}, // It will be with the next change.
+    );
   }
+  $effect(() => {
+    void display;
+    const timer = setTimeout(saveDisplay, 500);
+    return () => clearTimeout(timer);
+  });
 
   /** "1 book", "50,000 books". */
   const counted = $derived.by(() => {
@@ -224,7 +246,7 @@
   }
 </script>
 
-<svelte:window onscroll={onScroll} />
+<svelte:window onscroll={onScroll} onpagehide={saveDisplay} />
 
 <section class="browse">
   <div class="toolbar">
@@ -263,7 +285,7 @@
     <ViewPicker onShow={() => (q = browse.query = '')} />
     {#if !q.trim()}
       <span class="sort">
-        <select bind:value={browse.sort} onchange={changeSort} aria-label={$t('sort')}>
+        <select bind:value={() => browse.sort, sortBy} aria-label={$t('sort')}>
           {#each sorts as sort (sort)}<option value={sort}>{$t(`sort_${sort}`)}</option>{/each}
         </select>
         <button
@@ -282,6 +304,7 @@
           </button>
         {/each}
       </div>
+      <DisplayOptions />
     {/if}
   </div>
 
@@ -328,7 +351,11 @@
       {/if}
     {:else if books?.total}
       {#if books.error}<p class="error" role="alert">{$explain(books.error)}</p>{/if}
-      <BookList {books} {origins} {onOpen} />
+      {#if browse.mode === 'carousel'}
+        <CoverFlow {books} {origins} {onOpen} />
+      {:else}
+        <BookList {books} {origins} {onOpen} />
+      {/if}
     {:else if books}
       <p class="muted">{$t(filterCount ? 'no_match' : 'no_books')}</p>
     {:else if loading}

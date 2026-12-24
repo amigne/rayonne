@@ -2,9 +2,39 @@
 
 export type ViewMode = 'list' | 'grid' | 'shelves' | 'carousel';
 export type Status = 'unread' | 'reading' | 'read';
-export type Sort = 'title' | 'author' | 'series' | 'publisher' | 'added' | 'rating' | 'status';
 
-export const sorts: Sort[] = ['title', 'author', 'series', 'publisher', 'added', 'rating', 'status'];
+export const sorts = [
+  'title',
+  'author',
+  'series',
+  'publisher',
+  'published',
+  'added',
+  'pages',
+  'rating',
+  'status',
+] as const;
+export type Sort = (typeof sorts)[number];
+
+/** Columns of the list, next to the title. */
+export const columns = [
+  'author',
+  'series',
+  'tags',
+  'publisher',
+  'published',
+  'language',
+  'format',
+  'pages',
+  'rating',
+  'status',
+  'added',
+  'library',
+] as const;
+export type Column = (typeof columns)[number];
+
+/** Width of the covers in the grid, in pixels. */
+export const COVER_SIZES = { min: 80, max: 300 };
 
 /** Books must meet every criterion that is set, with any of its values. */
 export interface Filters {
@@ -61,11 +91,57 @@ const initial = () => ({
   sort: 'title' as Sort,
   descending: false,
   mode: 'grid' as ViewMode,
+  /** The library is only shown if there are several. */
+  columns: ['author', 'series', 'rating', 'status', 'added', 'library'] as Column[],
+  coverSize: 150,
+  /** The display that the server knows, or '' until it is asked. */
+  savedDisplay: '',
   /** Suggestions, and the library they are for. */
   recommended: { library: '', books: [] as any[] },
 });
 
 export const browse = $state(initial());
+
+/** How the user displays books, found again at the next visit. */
+export interface Display {
+  mode: ViewMode;
+  sort: Sort;
+  order: 'asc' | 'desc';
+  columns: Column[];
+  cover_size: number;
+}
+
+export function currentDisplay(): Display {
+  return {
+    mode: browse.mode,
+    sort: browse.sort,
+    order: browse.descending ? 'desc' : 'asc',
+    columns: columns.filter((column) => browse.columns.includes(column)),
+    cover_size: browse.coverSize,
+  };
+}
+
+/** Shows books as the user last did, if they ever did. */
+export function restoreDisplay(display: Display | null): void {
+  if (display) {
+    const { mode, sort, order, columns, cover_size } = display;
+    Object.assign(browse, {
+      mode,
+      sort,
+      descending: order === 'desc',
+      columns,
+      coverSize: cover_size,
+    });
+  }
+  browse.savedDisplay = JSON.stringify(currentDisplay());
+}
+
+/** Sorts in the direction that is most likely wanted. */
+export function sortBy(sort: Sort): void {
+  browse.sort = sort;
+  // The latest books and the best ones are what one looks for.
+  browse.descending = sort === 'added' || sort === 'rating' || sort === 'published';
+}
 
 /** A saved way of showing books. */
 export interface View {

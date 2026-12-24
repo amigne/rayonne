@@ -295,6 +295,17 @@ struct BookSummary {
     formats: Vec<String>,
     status: String,
     rating: Option<f64>,
+    tags: Vec<String>,
+    languages: Vec<String>,
+    publisher: Option<String>,
+    /// Day, as YYYY-MM-DD.
+    published: Option<String>,
+    /// Moment, in ISO 8601.
+    added: String,
+    /// Estimated if no file has pages.
+    pages: Option<i32>,
+    /// As #rrggbb.
+    cover_color: Option<String>,
 }
 
 async fn list_books(
@@ -357,8 +368,17 @@ async fn list_books(
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
            JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id), '{}') AS authors, \
          COALESCE((SELECT array_agg(bf.format ORDER BY bf.format) FROM book_formats bf \
-           WHERE bf.book_id = b.id), '{}') AS formats, ",
+           WHERE bf.book_id = b.id), '{}') AS formats, \
+         COALESCE((SELECT array_agg(t.name ORDER BY t.name) FROM book_tags bt \
+           JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = b.id), '{}') AS tags, \
+         COALESCE((SELECT array_agg(lg.code ORDER BY bl.position) FROM book_languages bl \
+           JOIN languages lg ON lg.id = bl.language_id WHERE bl.book_id = b.id), '{}') AS languages, \
+         (SELECT name FROM publishers p WHERE p.id = b.publisher_id) AS publisher, \
+         to_char(b.pubdate AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS published, \
+         to_char(b.added_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS added, \
+         b.cover_color, ",
     );
+    query.push(filters::PAGES).push(" AS pages, ");
     filters::push_status(&mut query, scope.user);
     query.push(" AS status, ");
     filters::push_rating(&mut query, scope.user);

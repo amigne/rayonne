@@ -7,7 +7,19 @@ export interface Book {
   library_id: string;
   title: string;
   authors: string[];
+  series: string | null;
+  series_index: number;
+  tags: string[];
+  languages: string[];
+  publisher: string | null;
+  /** YYYY-MM-DD */
+  published: string | null;
+  added: string;
+  formats: string[];
+  pages: number | null;
   has_cover: boolean;
+  /** #rrggbb */
+  cover_color: string | null;
   status: Status;
   rating: number | null;
 }
@@ -32,6 +44,19 @@ export class BookPages {
   /** The book at this place, if it is loaded. */
   get(index: number): Book | undefined {
     return this.pages.get(Math.floor(index / PAGE))?.[index % PAGE];
+  }
+
+  private seen = [0, 0];
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  /** Loads the books between two places, on screen, and as many before and after.
+   * Not at once: dragging the scroll bar goes through thousands of books. */
+  show(first: number, last: number): void {
+    this.seen = [first, last];
+    this.timer ??= setTimeout(() => {
+      this.timer = undefined;
+      const [from, to] = this.seen;
+      void this.load(from - (to - from), Math.min(to + (to - from), this.total - 1));
+    }, 100);
   }
 
   /** Loads what is missing between two places. */
