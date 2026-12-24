@@ -1,22 +1,17 @@
 <script lang="ts">
   import { api, type User } from '../lib/api';
+  import RegistrationSettings from './RegistrationSettings.svelte';
   import { t } from '../lib/i18n';
   import AiSettings from './AiSettings.svelte';
   import AuditLog from './AuditLog.svelte';
+  import LibraryMembers from './LibraryMembers.svelte';
 
   let { user, onBack }: { user: User; onBack: () => void } = $props();
 
   let users = $state<any[]>([]);
   let adminLibs = $state<any[]>([]);
   let selectedLib = $state('');
-  let members = $state<any[]>([]);
   let error = $state('');
-  let busy = $state(false);
-
-  // Formulaire d'ajout de membre.
-  let addUserId = $state('');
-  let addRole = $state<'read' | 'read_write' | 'admin'>('read');
-  let addDownload = $state(false);
 
   function fail(e: unknown): void {
     error = e instanceof Error ? e.message : $t('error_generic');
@@ -36,18 +31,7 @@
     try {
       const r = await api.libraries();
       adminLibs = (r.libraries ?? []).filter((l: any) => l.role === 'admin');
-      if (adminLibs.length && !selectedLib) selectedLib = adminLibs[0].id;
-    } catch (e) {
-      fail(e);
-    }
-  }
-
-  async function loadMembers(lib: string): Promise<void> {
-    members = [];
-    if (!lib) return;
-    try {
-      const r = await api.members(lib);
-      members = r.members ?? [];
+      if (!adminLibs.some((l) => l.id === selectedLib)) selectedLib = adminLibs[0]?.id ?? '';
     } catch (e) {
       fail(e);
     }
@@ -150,52 +134,6 @@
     loadLibs();
     loadSmtp();
   });
-  $effect(() => {
-    loadMembers(selectedLib);
-  });
-
-  async function saveMember(m: any): Promise<void> {
-    busy = true;
-    error = '';
-    try {
-      await api.shareLibrary(selectedLib, m.id, m.role, m.can_download);
-    } catch (e) {
-      fail(e);
-    }
-    busy = false;
-  }
-
-  async function removeMember(m: any): Promise<void> {
-    busy = true;
-    error = '';
-    try {
-      await api.removeMember(selectedLib, m.id);
-      await loadMembers(selectedLib);
-    } catch (e) {
-      fail(e);
-    }
-    busy = false;
-  }
-
-  async function addMember(e: Event): Promise<void> {
-    e.preventDefault();
-    if (!addUserId || busy) return;
-    busy = true;
-    error = '';
-    try {
-      await api.shareLibrary(selectedLib, addUserId, addRole, addDownload);
-      addUserId = '';
-      addRole = 'read';
-      addDownload = false;
-      await loadMembers(selectedLib);
-    } catch (e) {
-      fail(e);
-    }
-    busy = false;
-  }
-
-  // Comptes pas encore membres de la bibliothèque sélectionnée.
-  const candidates = $derived(users.filter((u) => !members.some((m) => m.id === u.id)));
 </script>
 
 <section class="admin">
@@ -230,56 +168,11 @@
       {/each}
     </select>
 
-    <table class="grid">
-      <thead>
-        <tr>
-          <th>{$t('account_email')}</th>
-          <th>{$t('role')}</th>
-          <th>{$t('can_download')}</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each members as m (m.id)}
-          <tr>
-            <td>{m.email}</td>
-            <td>
-              <select bind:value={m.role}>
-                <option value="read">{$t('role_read')}</option>
-                <option value="read_write">{$t('role_read_write')}</option>
-                <option value="admin">{$t('role_admin')}</option>
-              </select>
-            </td>
-            <td><input type="checkbox" bind:checked={m.can_download} /></td>
-            <td class="row-actions">
-              <button onclick={() => saveMember(m)} disabled={busy}>{$t('save')}</button>
-              <button onclick={() => removeMember(m)} disabled={busy}>{$t('delete')}</button>
-            </td>
-          </tr>
-        {/each}
-        {#if members.length === 0}
-          <tr><td colspan="4" class="muted">—</td></tr>
-        {/if}
-      </tbody>
-    </table>
-
-    {#if user.is_global_admin}
-      <form class="add" onsubmit={addMember}>
-        <select bind:value={addUserId} aria-label={$t('select_user')}>
-          <option value="" disabled>{$t('select_user')}</option>
-          {#each candidates as u (u.id)}
-            <option value={u.id}>{u.email}</option>
-          {/each}
-        </select>
-        <select bind:value={addRole}>
-          <option value="read">{$t('role_read')}</option>
-          <option value="read_write">{$t('role_read_write')}</option>
-          <option value="admin">{$t('role_admin')}</option>
-        </select>
-        <label class="dl"><input type="checkbox" bind:checked={addDownload} /> {$t('can_download')}</label>
-        <button type="submit" class="primary" disabled={busy || !addUserId}>{$t('add_member')}</button>
-      </form>
-    {/if}
+    <LibraryMembers
+      libraryId={selectedLib}
+      suggestions={users.map((u) => u.email)}
+      onChanged={loadLibs}
+    />
   {/if}
 
   {#if user.is_global_admin}
@@ -314,6 +207,8 @@
     {#if invResult}
       <p class="muted">{$t('invite_sent')} <code>{invResult}</code></p>
     {/if}
+
+    <RegistrationSettings />
 
     <h3>{$t('smtp_settings')}</h3>
     <form class="smtp" onsubmit={saveSmtp}>
@@ -367,10 +262,6 @@
     border-bottom: 1px solid var(--line, #ddd);
     text-align: left;
     vertical-align: middle;
-  }
-  .row-actions {
-    display: flex;
-    gap: 0.4rem;
   }
   .add {
     display: flex;
