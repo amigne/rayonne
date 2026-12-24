@@ -241,6 +241,35 @@ struct RegistrationSettings {
     captcha_secret: Option<String>,
 }
 
+/// Refuses a captcha without its keys: nobody could register any more.
+async fn check_captcha(s: &settings::Settings, req: &RegistrationSettings) -> Result<(), AppError> {
+    let captcha_changes = req.captcha_enabled.is_some()
+        || req.captcha_site_key.is_some()
+        || req.captcha_secret.is_some();
+    // Registration can always be closed, whatever the other settings.
+    if !captcha_changes && req.mode.as_deref() != Some("open") {
+        return Ok(());
+    }
+    let enabled = match req.captcha_enabled {
+        Some(enabled) => enabled,
+        None => s.get_bool(settings::CAPTCHA_ENABLED, false).await?,
+    };
+    let site_key = match req.captcha_site_key.as_deref() {
+        Some(key) => opt(key).is_some(),
+        None => s.get_text(settings::CAPTCHA_SITE_KEY).await?.is_some(),
+    };
+    let secret = match req.captcha_secret.as_deref() {
+        Some(key) => opt(key).is_some(),
+        None => s.is_secret_set(settings::CAPTCHA_SECRET).await?,
+    };
+    if enabled && !(site_key && secret) {
+        return Err(AppError::BadRequest(
+            "le captcha nécessite une clé du site et une clé secrète".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Configure le mode d'inscription et le captcha (administrateur global requis).
 /// Champ absent : inchangé. Le secret captcha est chiffré au repos.
 async fn set_registration(
@@ -263,6 +292,9 @@ async fn set_registration(
                 "mode d'inscription invalide".to_string(),
             ));
         }
+    }
+    check_captcha(s, &req).await?;
+    if let Some(mode) = req.mode.as_deref() {
         audit::detail("mode", mode);
         s.set_text(settings::REGISTRATION_MODE, Some(mode)).await?;
     }
@@ -506,4 +538,81 @@ async fn list_users(
         .map(|r| json!({ "id": r.id, "email": r.email, "is_global_admin": r.is_global_admin }))
         .collect();
     Ok(Json(json!({ "users": users })))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::json;
+    use sqlx::PgPool;
+
+    use crate::test_support::{TestApp, Token};
+
+    const REGISTRATION: &str = "/admin/settings/registration";
+
+    async fn global_admin(app: &TestApp) -> Token {
+        let admin = app.user().await;
+        let id = app.get_json(&admin, "/me").await["id"].clone();
+        sqlx::query("UPDATE users SET is_global_admin = true WHERE id::text = $1")
+            .bind(id.as_str().unwrap())
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        admin
+    }
+
+    #[sqlx::test]
+    async fn only_a_global_admin_opens_registration(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let admin = global_admin(&app).await;
+        let user = app.user().await;
+        let account = |email: &str| json!({ "email": email, "name": "N", "password": "password" });
+        let register = "/auth/register";
+
+        let status = app.post(&user, register, account("a@example.org")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let open = json!({ "mode": "open" });
+        let status = app.put_json(&user, REGISTRATION, open.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let status = app.put_json(&admin, REGISTRATION, open).await;
+        assert_eq!(status, StatusCode::OK);
+        let status = app.post(&user, register, account("b@example.org")).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let locked = json!({ "mode": "locked" });
+        app.put_json(&admin, REGISTRATION, locked).await;
+        let status = app.post(&user, register, account("c@example.org")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[sqlx::test]
+    async fn a_captcha_needs_its_keys(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let admin = global_admin(&app).await;
+        let settings = || app.get_json(&admin, "/admin/settings");
+        let put = |change| app.put_json(&admin, REGISTRATION, change);
+
+        for incomplete in [
+            json!({ "mode": "open", "captcha_enabled": true }),
+            json!({ "mode": "open", "captcha_enabled": true, "captcha_site_key": "k" }),
+            json!({ "mode": "open", "captcha_enabled": true, "captcha_site_key": " ", "captcha_secret": "s" }),
+        ] {
+            assert_eq!(put(incomplete).await, StatusCode::BAD_REQUEST);
+        }
+        // A refused change is not applied in part.
+        let current = settings().await;
+        assert_eq!(current["registration_mode"], "locked");
+        assert_eq!(current["captcha_site_key"], json!(null));
+
+        let complete =
+            json!({ "captcha_enabled": true, "captcha_site_key": "k", "captcha_secret": "s" });
+        assert_eq!(put(complete).await, StatusCode::OK);
+        assert_eq!(put(json!({ "mode": "open" })).await, StatusCode::OK);
+        // The keys in use cannot be removed.
+        let remove = json!({ "captcha_secret": "" });
+        assert_eq!(put(remove).await, StatusCode::BAD_REQUEST);
+        assert_eq!(settings().await["captcha_secret_set"], true);
+        assert_eq!(put(json!({ "mode": "locked" })).await, StatusCode::OK);
+    }
 }
