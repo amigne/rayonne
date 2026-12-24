@@ -1,0 +1,149 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { api } from '../lib/api';
+  import { explain, t } from '../lib/i18n';
+  import Modal from './Modal.svelte';
+  import ProposalReview, { type Source, type State } from './ProposalReview.svelte';
+
+  // Goes through the books that a batch found something for, one after the other.
+  let { libraryId, onClose }: { libraryId: string; onClose: () => void } = $props();
+
+  type Current = { book: any; sources: Source[]; states: Record<string, State> };
+
+  let queue = $state.raw<{ id: string; title: string }[] | null>(null);
+  let current = $state.raw<Current | null>(null);
+  let done = $state(0);
+  let busy = $state(false);
+  let error = $state('');
+  /** Books left for another time. */
+  const later = new Set<string>();
+  let top = $state<HTMLElement>();
+  let gone = false;
+
+  onMount(() => {
+    void next();
+    return () => (gone = true);
+  });
+
+  /** Shows the first book of the queue, once those before are out of it. */
+  async function next(): Promise<void> {
+    busy = true;
+    error = '';
+    try {
+      current = null;
+      while (!current && !gone) {
+        if (!queue?.length) {
+          const { books } = await api.reviewQueue(libraryId);
+          queue = books.filter((b) => !later.has(b.id));
+          if (!queue.length) break;
+        }
+        current = await load(queue[0].id);
+        // Someone may have completed it, or reviewed it, in the meantime.
+        if (!current) await leave(true);
+      }
+    } catch (e) {
+      error = $explain(e);
+    }
+    busy = false;
+    top?.scrollIntoView({ block: 'nearest' });
+    top?.focus();
+  }
+
+  async function load(id: string): Promise<Current | null> {
+    // Not in advance: what was just accepted changes how names are written.
+    const [book, kept] = await Promise.all([api.book(id), api.keptProposals(id)]);
+    const answers = Object.entries(kept.answers);
+    const useful = answers.some(
+      ([, a]) => !a.error && (a.cover || Object.keys(a.proposals).length),
+    );
+    if (!useful) return null;
+    const name = (source: string) =>
+      source === 'ai'
+        ? (kept.model ?? '')
+        : (book.sources.find((s: Source) => s.id === source)?.name ?? source);
+    return {
+      book,
+      sources: answers.map(([id]) => ({ id, name: name(id) })),
+      states: Object.fromEntries(
+        answers.map(([id, answer]) => [
+          id,
+          answer.error
+            ? { asking: false, error: $t(`rejected_${answer.error}`) }
+            : { asking: false, answer },
+        ]),
+      ),
+    };
+  }
+
+  /** Takes the first book out of the queue, for good or not. */
+  async function leave(reviewed: boolean): Promise<void> {
+    const [first, ...rest] = queue!;
+    if (reviewed) await api.reviewed(first.id);
+    else later.add(first.id);
+    queue = rest;
+  }
+
+  async function finish(reviewed: boolean): Promise<void> {
+    if (busy) return;
+    busy = true;
+    try {
+      await leave(reviewed);
+      done += 1;
+    } catch (e) {
+      error = $explain(e);
+      busy = false;
+      return;
+    }
+    await next();
+  }
+</script>
+
+<Modal title={$t('review_title')} {onClose} wide>
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if current && queue}
+    {const book = $derived(current.book)}
+    <header bind:this={top} tabindex="-1">
+      <h3>{book.title}</h3>
+      <p class="muted">
+        {[book.authors.join(', '), book.series].filter(Boolean).join(' · ')}
+      </p>
+      <p class="muted" role="status">{done + 1} / {done + queue.length}</p>
+    </header>
+    {#key book.id}
+      <ProposalReview
+        {book}
+        sources={current.sources}
+        states={current.states}
+        saveLabel={$t('review_save')}
+        onSaved={() => finish(true)}
+      >
+        {#snippet actions()}
+          <button type="button" class="ghost" disabled={busy} onclick={() => finish(false)}>
+            {$t('review_later')}
+          </button>
+          <button type="button" disabled={busy} onclick={() => finish(true)}>
+            {$t('review_refuse')}
+          </button>
+        {/snippet}
+      </ProposalReview>
+    {/key}
+  {:else if busy}
+    <p class="muted">{$t('loading')}</p>
+  {:else if !error}
+    <p>{$t(later.size ? 'review_later_left' : 'review_done')}</p>
+  {/if}
+</Modal>
+
+<style>
+  header {
+    outline: none;
+    overflow-wrap: anywhere;
+  }
+  h3,
+  p {
+    margin: 0;
+  }
+  .error {
+    color: var(--danger);
+  }
+</style>

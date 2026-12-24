@@ -139,7 +139,9 @@ async fn found(
             url: link(&format!("{url}{page}")),
         }),
         cover: cover.map(|id| format!("open_library/{id}")),
+        usage: Usage::default(),
         facts: Facts {
+            authors: Vec::new(),
             summary,
             tags: tags(texts(&work["subject"])),
             series: first(&work["series_name"]),

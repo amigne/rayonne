@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { api } from '../lib/api';
   import {
     browse,
@@ -16,7 +17,7 @@
     type ViewMode,
   } from '../lib/browse.svelte';
   import { BookPages } from '../lib/books.svelte';
-  import { explain, locale, t } from '../lib/i18n';
+  import { countBooks, explain, locale, t } from '../lib/i18n';
   import type { Passage, SearchResult } from '../lib/search';
   import BookFilters from './BookFilters.svelte';
   import BookList from './BookList.svelte';
@@ -31,9 +32,12 @@
   import ImportCalibreDialog from './ImportCalibreDialog.svelte';
   import AddBookDialog from './AddBookDialog.svelte';
   import AuditLog from './AuditLog.svelte';
+  import BatchDialog from './BatchDialog.svelte';
   import IndexDialog from './IndexDialog.svelte';
   import LibraryMembers from './LibraryMembers.svelte';
   import Modal from './Modal.svelte';
+  import NamesDialog from './NamesDialog.svelte';
+  import ReviewDialog from './ReviewDialog.svelte';
   import TrashDialog from './TrashDialog.svelte';
 
   let {
@@ -65,6 +69,9 @@
   let showTrash = $state(false);
   let showIndex = $state(false);
   let showAudit = $state(false);
+  let showBatch = $state(false);
+  let showReview = $state(false);
+  let showNames = $state(false);
   let showMembers = $state(false);
 
   /** The only library on screen, or '': what follows is about one at a time. */
@@ -74,6 +81,27 @@
   /** Where each book comes from, when several libraries are on screen. */
   const origins = $derived(library ? null : new Map(libraries.map((l) => [l.id, l.name])));
   const canWrite = $derived(currentRole === 'read_write' || currentRole === 'admin');
+
+  /** Books with proposals to review. */
+  let toReview = $state(0);
+  async function countReviews(id: string): Promise<void> {
+    const found = await api.batches(id).catch(() => null);
+    if (id === library) toReview = found?.ready ?? 0;
+  }
+  $effect(() => {
+    toReview = 0;
+    if (canWrite) void countReviews(library);
+  });
+
+  /** The books that the user chooses, if they do. */
+  let selected = $state.raw<SvelteSet<string> | null>(null);
+  $effect(() => {
+    void library;
+    selected = null;
+  });
+  function choose(id: string): void {
+    if (!selected?.delete(id)) selected?.add(id);
+  }
 
   async function onLibraryCreated(lib: { id: string }): Promise<void> {
     showNewLibrary = false;
@@ -235,10 +263,10 @@
   /** "1 book", "50,000 books". */
   const counted = $derived.by(() => {
     const number = shownQuery ? results.length : (books?.total ?? 0);
-    const text = new Intl.NumberFormat($locale).format(number);
-    if (shownQuery && number === BEST) return `${text} ${$t('best_results')}`;
-    const one = new Intl.PluralRules($locale).select(number) === 'one';
-    return `${text} ${$t(one ? 'books_one' : 'books_other')}`;
+    if (shownQuery && number === BEST) {
+      return `${new Intl.NumberFormat($locale).format(number)} ${$t('best_results')}`;
+    }
+    return $countBooks(number);
   });
 
   function authorLine(b: any): string {
@@ -259,6 +287,10 @@
         ＋ {$t('add_book')}
       </button>
       <button onclick={() => (showTrash = true)}>🗑 {$t('trash')}</button>
+      <button onclick={() => (showBatch = true)}>
+        ✨ {$t('batch')}{toReview ? ` (${toReview})` : ''}
+      </button>
+      <button onclick={() => (showNames = true)}>{$t('names')}</button>
     {/if}
     {#if currentRole === 'admin'}
       <button onclick={() => (showImport = true)} title={$t('import_calibre')}>
@@ -335,6 +367,17 @@
       {#if filterCount}
         <button onclick={() => (browse.filters = noFilters())}>{$t('clear_filters')}</button>
       {/if}
+      {#if canWrite && !shownQuery && browse.mode !== 'carousel'}
+        {#if selected}
+          <span role="status">{$t('selected')} {$countBooks(selected.size)}</span>
+          <button disabled={!selected.size} onclick={() => (showBatch = true)}>
+            ✨ {$t('batch')}
+          </button>
+          <button onclick={() => (selected = null)}>{$t('cancel')}</button>
+        {:else}
+          <button onclick={() => (selected = new SvelteSet())}>{$t('select_books')}</button>
+        {/if}
+      {/if}
     </p>
   {/if}
 
@@ -354,7 +397,7 @@
       {#if browse.mode === 'carousel'}
         <CoverFlow {books} {origins} {onOpen} />
       {:else}
-        <BookList {books} {origins} {onOpen} />
+        <BookList {books} {origins} {selected} onOpen={selected ? choose : onOpen} />
       {/if}
     {:else if books}
       <p class="muted">{$t(filterCount ? 'no_match' : 'no_books')}</p>
@@ -386,6 +429,41 @@
     libraryId={library}
     onClose={() => (showAddBook = false)}
     onUploaded={onImported}
+  />
+{/if}
+
+{#if showBatch && library}
+  <BatchDialog
+    libraryId={library}
+    filters={request.filters}
+    chosen={shownQuery ? results.map((r) => r.id) : selected?.size ? [...selected] : null}
+    onReview={() => {
+      showBatch = false;
+      showReview = true;
+    }}
+    onClose={() => {
+      showBatch = false;
+      void countReviews(library);
+    }}
+  />
+{/if}
+
+{#if showReview && library}
+  <ReviewDialog
+    libraryId={library}
+    onClose={() => {
+      showReview = false;
+      void countReviews(library);
+      void loadBooks();
+    }}
+  />
+{/if}
+
+{#if showNames && library}
+  <NamesDialog
+    libraryId={library}
+    onChanged={loadBooks}
+    onClose={() => (showNames = false)}
   />
 {/if}
 
@@ -425,7 +503,8 @@
   .count {
     display: flex;
     align-items: center;
-    gap: var(--space-3);
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-3);
     margin: 0 0 var(--space-3);
   }
 </style>

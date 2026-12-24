@@ -39,6 +39,19 @@ fn obj(description: &str) -> Value {
     json!({ "description": description })
 }
 
+/// What to ask about many books. The parameters choose among those of the library.
+fn batch() -> Value {
+    json!({
+        "type": "object", "required": ["sources", "language"],
+        "properties": {
+            "sources": { "type": "array", "items": { "type": "string", "enum": ["open_library", "ai"] } },
+            "language": { "type": "string", "description": "Of the summary and tags that the AI writes, as an ISO 639 code" },
+            "lacking": { "type": "string", "enum": ["authors", "comments", "cover", "isbn", "languages", "pubdate", "publisher", "tags"], "description": "Only books without it" },
+            "books": { "type": "array", "items": { "type": "string", "format": "uuid" }, "description": "Only these books" }
+        }
+    })
+}
+
 /// Adds the parameters that choose books.
 fn filtered(mut parameters: Value) -> Value {
     let list = |values: Value| json!({ "type": "array", "items": values });
@@ -369,6 +382,71 @@ pub fn spec() -> Value {
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Restored"), "403": obj("Write access required") } }
             },
+            "/libraries/{id}/names/duplicates": {
+                "get": { "summary": "Names that seem to be the same, written in several ways (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("For each of authors, series, publishers and tags: { total, groups: [[{name, books}]] }"), "403": obj("Write access required") } }
+            },
+            "/libraries/{id}/names/merge": {
+                "post": { "summary": "Give all the books that have some names another one instead (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["field", "names", "into"],
+                        "properties": {
+                            "field": { "type": "string", "enum": ["authors", "series", "publishers", "tags"] },
+                            "names": { "type": "array", "items": { "type": "string" } },
+                            "into": { "type": "string", "description": "One of these names, or any other" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("{ books }: number of books changed"), "403": obj("Write access required") } }
+            },
+            "/libraries/{id}/names/distinct": {
+                "post": { "summary": "Tell that names which look alike are not the same (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["field", "names"],
+                        "properties": {
+                            "field": { "type": "string", "enum": ["authors", "series", "publishers", "tags"] },
+                            "names": { "type": "array", "items": { "type": "string" } }
+                        }
+                    }}}},
+                    "responses": { "200": obj("They are no longer among the duplicates"), "403": obj("Write access required") } }
+            },
+            "/libraries/{id}/batches": {
+                "get": { "summary": "The latest batches, and their progress (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ ready, sources: [{id, name, server}], batches: [{id, started_by, created_at, sources, model, books, waiting, ready, failed, nothing, stopped, problem, tokens, dollars}] }"), "403": obj("Write access required") } },
+                "post": { "summary": "Ask sources about many books in the background, without changing them (write access)", "security": secured(),
+                    "parameters": filtered(json!([ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ])),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": batch() } } },
+                    "responses": { "200": obj("{ id, books }"), "400": obj("Code batch_empty, batch_too_big or source_not_configured"), "403": obj("Write access required") } }
+            },
+            "/libraries/{id}/batches/estimate": {
+                "post": { "summary": "What a batch would do, and roughly cost (write access)", "security": secured(),
+                    "parameters": filtered(json!([ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ])),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": batch() } } },
+                    "responses": { "200": obj("{ books, queued, max, cost: {model, tokens, dollars, measured} or null }"), "400": obj("Code source_not_configured"), "403": obj("Write access required") } }
+            },
+            "/libraries/{id}/review": {
+                "get": { "summary": "The first books that have proposals to review (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ books: [{id, title}] }"), "403": obj("Write access required") } }
+            },
+            "/batches/{id}": {
+                "delete": { "summary": "Stop a batch, and forget what it found (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ books }"), "403": obj("Write access required") } }
+            },
+            "/batches/{id}/stop": {
+                "post": { "summary": "Stop a batch. What it found can still be reviewed (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ books }: number of books given up"), "403": obj("Write access required") } }
+            },
+            "/batches/{id}/retry": {
+                "post": { "summary": "Ask again about the books that failed (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ books }: number of books asked about again"), "403": obj("Write access required") } }
+            },
             "/libraries/{id}/trash": {
                 "get": { "summary": "Trashed books (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
@@ -630,7 +708,7 @@ pub fn spec() -> Value {
             },
             "/admin/settings/ai": {
                 "get": { "summary": "État des crédentials IA (admin global ; clés jamais renvoyées)", "security": secured(),
-                    "responses": { "200": obj("{ provider, ready, anthropic_key_set, anthropic_model, openai_url, openai_key_set, openai_model, voyage_key_set, voyage_model }"), "403": obj("Réservé à l'admin global") } },
+                    "responses": { "200": obj("{ provider, ready, anthropic_key_set, anthropic_model, openai_url, openai_key_set, openai_model, price, voyage_key_set, voyage_model }"), "403": obj("Réservé à l'admin global") } },
                 "put": {
                     "summary": "Définir/faire tourner les crédentials IA (admin global)",
                     "security": secured(),
@@ -644,7 +722,8 @@ pub fn spec() -> Value {
                             "provider": { "type": "string", "enum": ["anthropic", "openai"], "description": "`openai` is any server with the chat completions of OpenAI" },
                             "openai_url": { "type": "string", "description": "https://api.openai.com/v1 if empty" },
                             "openai_api_key": { "type": "string", "description": "Empty to delete it, absent to leave it" },
-                            "openai_model": { "type": "string" }
+                            "openai_model": { "type": "string" },
+                            "price": { "type": "object", "description": "Of the model in use, in US dollars for a million tokens", "properties": { "input": { "type": "number" }, "output": { "type": "number" } } }
                         }
                     }}}},
                     "responses": { "200": obj("État mis à jour (clés jamais renvoyées en clair)"), "403": obj("Réservé à l'admin global") }
@@ -728,6 +807,12 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("{ results }") } }
             },
             "/books/{id}/proposals": {
+                "get": { "summary": "What a batch found for this book, if it has to be reviewed (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ model, answers }: for each source, the same as the answer to POST, or {error}"), "403": obj("Write access required") } },
+                "delete": { "summary": "Take this book out of those to review (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Done"), "403": obj("Write access required") } },
                 "post": { "summary": "Ask a source for missing metadata, without saving anything (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
@@ -737,7 +822,7 @@ pub fn spec() -> Value {
                             "language": { "type": "string", "description": "Of the summary and tags that the AI writes, as an ISO 639 code" }
                         }
                     }}}},
-                    "responses": { "200": obj("{ matched: {by_isbn,title,authors,url} or null, cover, proposals: {comments,tags,series,series_index,publisher,pubdate,languages,isbn} }, with only the fields that have a proposal"), "400": obj("Code source_not_configured, source_key, source_busy, source_failed, ai_key, ai_busy, ai_refused or ai_failed"), "403": obj("Write access required") } }
+                    "responses": { "200": obj("{ matched: {by_isbn,title,authors,url} or null, cover, proposals: {authors,comments,tags,series,series_index,publisher,pubdate,languages,isbn} }, with only the fields that have a proposal"), "400": obj("Code source_not_configured, source_key, source_busy, source_failed, ai_key, ai_busy, ai_refused or ai_failed"), "403": obj("Write access required") } }
             },
             "/books/{id}/proposals/covers/{source}/{cover}": {
                 "get": { "summary": "A cover that a source proposed, as JPEG (write access)", "security": secured(),

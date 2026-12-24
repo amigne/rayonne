@@ -49,6 +49,11 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("POST", "/libraries/:id/export") => "library.export",
         ("POST", "/libraries/:id/members") => "member.set",
         ("DELETE", "/libraries/:id/members/:user_id") => "member.remove",
+        ("POST", "/libraries/:id/names/merge") => "library.merge",
+        ("POST", "/libraries/:id/batches") => "batch.start",
+        ("POST", "/batches/:id/stop") => "batch.stop",
+        ("POST", "/batches/:id/retry") => "batch.retry",
+        ("DELETE", "/batches/:id") => "batch.discard",
         ("POST", "/libraries/:id/books") => "book.add",
         ("PATCH", "/books/:id") => "book.edit",
         ("PUT", "/books/:id/cover") => "book.cover",
@@ -312,7 +317,7 @@ mod tests {
     use crate::test_support::{TestApp, Token};
 
     /// Changes that have no entry, on purpose.
-    const NOT_RECORDED: [(&str, &str); 17] = [
+    const NOT_RECORDED: [(&str, &str); 20] = [
         // Personal data. Admins must not learn what people read or write.
         ("PUT", "/books/:id/position"),
         ("PUT", "/books/:id/status"),
@@ -334,6 +339,10 @@ mod tests {
         ("POST", "/libraries/:id/index"),
         // Changes nothing. What is accepted is recorded as an edit.
         ("POST", "/books/:id/proposals"),
+        ("DELETE", "/books/:id/proposals"),
+        ("POST", "/libraries/:id/batches/estimate"),
+        // Only hides a suggestion.
+        ("POST", "/libraries/:id/names/distinct"),
     ];
 
     #[test]

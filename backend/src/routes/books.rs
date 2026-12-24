@@ -492,10 +492,7 @@ async fn book_detail(
         "read" => Vec::new(),
         _ => Source::all(&state.settings).await?,
     };
-    let sources: Vec<Value> = sources
-        .iter()
-        .map(|s| json!({ "id": s.id(), "name": s.name(), "server": s.server() }))
-        .collect();
+    let sources: Vec<Value> = sources.iter().map(Source::describe).collect();
 
     Ok(Json(json!({
         "id": row.id,

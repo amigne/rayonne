@@ -9,9 +9,8 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use sqlx::PgPool;
+use serde::Deserialize;
+use serde_json::Value;
 use uuid::Uuid;
 
 use super::edit::writable_book;
@@ -19,7 +18,8 @@ use super::AppState;
 use crate::auth::AuthUser;
 use crate::cover;
 use crate::error::AppError;
-use crate::sources::{self, valid_isbn, Facts, Lookup, Record, Source};
+use crate::proposals::{answer, record, Extent};
+use crate::sources::{Lookup, Source};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -27,42 +27,12 @@ pub fn routes() -> Router<AppState> {
         .route("/books/:id/proposals/covers/:source/:cover", get(cover))
 }
 
-const MAX_SUMMARY_CHARS: usize = 5000;
-const MAX_NAME_CHARS: usize = 200;
-const MAX_TAGS: usize = 10;
-/// Descriptions are rarely that long; the start says what the book is about.
-const MAX_DESCRIPTION_CHARS: usize = 20_000;
-
 #[derive(Deserialize)]
 struct Request {
     /// One of the `sources` of the book.
     source: String,
     /// Language of what a model writes, as an ISO 639 code.
     language: String,
-}
-
-/// Values to choose from, under the names that `PATCH /books/{id}` takes. Those
-/// without a proposal are absent.
-#[derive(Default, Serialize)]
-#[serde(default)]
-struct Proposals {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    comments: Option<String>,
-    /// Only new ones.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    tags: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    series: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    series_index: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    publisher: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pubdate: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    languages: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    isbn: Option<String>,
 }
 
 async fn propose(
@@ -73,7 +43,7 @@ async fn propose(
 ) -> Result<Json<Value>, AppError> {
     let library_id = writable_book(&state, &user, book_id).await?;
     let code = request.language.trim();
-    if !matches!(code.len(), 2 | 3) || !code.bytes().all(|b| b.is_ascii_lowercase()) {
+    if !is_language(code) {
         return Err(AppError::BadRequest("langue invalide".to_string()));
     }
     let source = source(&state, &request.source).await?;
@@ -85,20 +55,18 @@ async fn propose(
         pace: &state.pace,
         record: &record,
         language: code,
+        extent: Extent::Changes,
     };
-    let Some(found) = source.find(&lookup).await? else {
-        return Ok(Json(
-            json!({ "matched": null, "cover": null, "proposals": {} }),
-        ));
-    };
-    // What the record says is only questioned by a source that has the same ISBN.
-    let sure = found.matched.as_ref().is_some_and(|m| m.by_isbn);
-    let proposals = check(&state.pool, library_id, &record, found.facts, sure).await?;
-    Ok(Json(json!({
-        "matched": found.matched,
-        "cover": found.cover,
-        "proposals": proposals,
-    })))
+    let found = source.find(&lookup).await?;
+    let extent = Extent::Changes;
+    answer(&state.pool, library_id, &record, found, extent)
+        .await
+        .map(Json)
+}
+
+/// Whether this can be an ISO 639 code.
+pub fn is_language(code: &str) -> bool {
+    matches!(code.len(), 2 | 3) && code.bytes().all(|b| b.is_ascii_lowercase())
 }
 
 async fn source(state: &AppState, id: &str) -> Result<Source, AppError> {
@@ -139,129 +107,14 @@ async fn cover(
     Ok((headers, image).into_response())
 }
 
-async fn record(pool: &PgPool, book_id: Uuid) -> Result<Record, AppError> {
-    let mut record: Record = sqlx::query_as(
-        "SELECT b.title, b.isbn, b.comments AS description, \
-         COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
-           JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id), '{}') AS authors, \
-         (SELECT name FROM series s WHERE s.id = b.series_id) AS series, \
-         (SELECT name FROM publishers p WHERE p.id = b.publisher_id) AS publisher, \
-         to_char(b.pubdate AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS published, \
-         COALESCE((SELECT array_agg(l.code ORDER BY bl.position) FROM book_languages bl \
-           JOIN languages l ON l.id = bl.language_id WHERE bl.book_id = b.id), '{}') AS languages, \
-         COALESCE((SELECT array_agg(t.name ORDER BY t.name) FROM book_tags bt \
-           JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = b.id), '{}') AS tags \
-         FROM books b WHERE b.id = $1",
-    )
-    .bind(book_id)
-    .fetch_one(pool)
-    .await?;
-    record.description = record
-        .description
-        .map(|text| text.chars().take(MAX_DESCRIPTION_CHARS).collect());
-    Ok(record)
-}
-
-/// Keeps what can be saved and would change something. Unless the source is
-/// `sure` of the book, it only fills in what is missing, besides the summary.
-async fn check(
-    pool: &PgPool,
-    library_id: Uuid,
-    record: &Record,
-    facts: Facts,
-    sure: bool,
-) -> Result<Proposals, AppError> {
-    let text = |text: Option<String>, max: usize| {
-        let text = text?.trim().to_string();
-        // Models may write that they do not know instead of giving nothing.
-        let nothing = ["", "null", "unknown", "n/a"].contains(&text.to_lowercase().as_str());
-        (!nothing && text.chars().count() <= max).then_some(text)
-    };
-    // Whether a value would be another one, and not just another spelling.
-    let new = |name: &str, current: &Option<String>| match current {
-        Some(current) => sure && sources::plain(current) != sources::plain(name),
-        None => true,
-    };
-
-    let mut proposals = Proposals {
-        comments: text(facts.summary, MAX_SUMMARY_CHARS)
-            .filter(|summary| record.description.as_ref() != Some(summary)),
-        pubdate: facts
-            .published
-            .and_then(|date| sources::date(&date))
-            .filter(|date| match &record.published {
-                // A year alone does not question a whole date in this year.
-                Some(current) => {
-                    let known = date.trim_end_matches("-01");
-                    sure && !current.starts_with(known)
-                }
-                None => true,
-            }),
-        languages: facts
-            .language
-            .and_then(|code| sources::language(&code))
-            .filter(|code| {
-                let mut current = record.languages.iter();
-                let same = |c: &String| sources::language(c).as_ref() == Some(code);
-                record.languages.is_empty() || sure && !current.any(same)
-            })
-            .into_iter()
-            .collect(),
-        isbn: facts
-            .isbn
-            .filter(|_| record.isbn.is_none())
-            .and_then(|isbn| valid_isbn(&isbn)),
-        ..Proposals::default()
-    };
-    let publisher = text(facts.publisher, MAX_NAME_CHARS);
-    if let Some(publisher) = publisher.filter(|name| new(name, &record.publisher)) {
-        proposals.publisher = Some(known(pool, "publishers", library_id, publisher).await?);
-    }
-    let series = text(facts.series, MAX_NAME_CHARS);
-    if let Some(series) = series.filter(|name| new(name, &record.series)) {
-        proposals.series = Some(known(pool, "series", library_id, series).await?);
-        proposals.series_index = facts.series_number.filter(|n| *n >= 0.0);
-    }
-    let mut seen: Vec<String> = record.tags.iter().map(|t| t.to_lowercase()).collect();
-    for tag in facts.tags {
-        let tag = tag.trim();
-        let length = tag.chars().count();
-        if length == 0 || length > 60 || seen.contains(&tag.to_lowercase()) {
-            continue;
-        }
-        seen.push(tag.to_lowercase());
-        let tag = known(pool, "tags", library_id, tag.to_string()).await?;
-        proposals.tags.push(tag);
-        if proposals.tags.len() == MAX_TAGS {
-            break;
-        }
-    }
-    Ok(proposals)
-}
-
-/// The spelling that the library already uses for a name, if there is one.
-async fn known(
-    pool: &PgPool,
-    table: &str,
-    library_id: Uuid,
-    name: String,
-) -> Result<String, AppError> {
-    let found: Option<String> = sqlx::query_scalar(&format!(
-        "SELECT name FROM {table} WHERE library_id = $1 AND lower(name) = lower($2) \
-         ORDER BY name = $2 DESC LIMIT 1"
-    ))
-    .bind(library_id)
-    .bind(&name)
-    .fetch_optional(pool)
-    .await?;
-    Ok(found.unwrap_or(name))
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
 
     use axum::http::{HeaderMap, StatusCode};
+
+    use serde_json::json;
+    use sqlx::PgPool;
 
     use super::*;
     use crate::settings::{self, Settings};
@@ -616,7 +469,7 @@ mod tests {
         // the language only say less of the same.
         assert_eq!(
             answer["proposals"],
-            json!({ "comments": "A second year.", "tags": ["Fantasy fiction"],
+            json!({ "authors": ["J. K. Rowling"], "comments": "A second year.", "tags": ["Fantasy fiction"],
                 "series": "Harry Potter", "series_index": 2.0,
                 "publisher": "Gallimard Jeunesse" })
         );
@@ -638,7 +491,7 @@ mod tests {
         assert!(answer["matched"]["url"].is_null() && answer["cover"].is_null());
         assert_eq!(
             answer["proposals"],
-            json!({ "publisher": "Gallimard", "tags": ["Juvenile Fiction"] })
+            json!({ "authors": ["J.K. Rowling"], "publisher": "Gallimard", "tags": ["Juvenile Fiction"] })
         );
         let kept: Vec<String> = sqlx::query_scalar("SELECT url FROM source_answers")
             .fetch_all(&app.pool)

@@ -94,6 +94,7 @@ fn read_volume(volume: &Value, by_isbn: bool) -> Found {
             url: page.and_then(link),
         }),
         cover: None,
+        usage: Usage::default(),
         facts: Facts {
             tags: categories
                 .filter(|category| *category != "General")

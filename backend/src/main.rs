@@ -5,6 +5,7 @@ mod ai;
 mod archive;
 mod audit;
 mod auth;
+mod batches;
 mod calibre;
 mod calibre_dir;
 mod comic;
@@ -22,7 +23,9 @@ mod looks;
 mod mailer;
 mod maintenance;
 mod metadata;
+mod names;
 mod poppler;
+mod proposals;
 mod ratelimit;
 mod routes;
 mod s3;
@@ -70,7 +73,8 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let settings = std::sync::Arc::new(settings::Settings::new(pool.clone(), config.master_key));
-    let work = worker::run(pool.clone(), store.clone(), settings.clone());
+    let pace = std::sync::Arc::new(sources::Pace::default());
+    let work = worker::run(pool.clone(), store.clone(), settings.clone(), pace.clone());
     if is_worker {
         anyhow::ensure!(
             std::env::var("RAYONNE_MASTER_KEY").is_ok(),
@@ -103,6 +107,7 @@ async fn main() -> anyhow::Result<()> {
         pool,
         store,
         settings,
+        pace,
         config.max_upload_bytes,
         config.calibre_dir,
     );
