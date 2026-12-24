@@ -9,6 +9,14 @@ x-rayonne: &rayonne
     DATABASE_URL: postgres://rayonne:rayonne@db:5432/rayonne
     RAYONNE_BIND: 0.0.0.0:8080
     RAYONNE_STORAGE_DIR: /data/objects
+    # S3 object storage (used as soon as RAYONNE_S3_BUCKET is set in `.env`;
+    # otherwise falls back to RAYONNE_STORAGE_DIR above). Encryption stays client-side.
+    RAYONNE_S3_BUCKET: ${RAYONNE_S3_BUCKET:-}
+    RAYONNE_S3_REGION: ${RAYONNE_S3_REGION:-}
+    RAYONNE_S3_ENDPOINT: ${RAYONNE_S3_ENDPOINT:-}
+    RAYONNE_S3_ACCESS_KEY_ID: ${RAYONNE_S3_ACCESS_KEY_ID:-}
+    RAYONNE_S3_SECRET_ACCESS_KEY: ${RAYONNE_S3_SECRET_ACCESS_KEY:-}
+    RAYONNE_S3_PATH_STYLE: ${RAYONNE_S3_PATH_STYLE:-}
     RAYONNE_MASTER_KEY: ${RAYONNE_MASTER_KEY:?set it to 32 bytes in hexadecimal}
     RAYONNE_RECOVERY_PUBLIC_KEY: ${RAYONNE_RECOVERY_PUBLIC_KEY:-}
     RAYONNE_AUDIT_RETENTION_DAYS: ${RAYONNE_AUDIT_RETENTION_DAYS:-}
