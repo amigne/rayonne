@@ -4,6 +4,7 @@ import type { Status } from './browse.svelte';
 
 export interface Book {
   id: string;
+  library_id: string;
   title: string;
   authors: string[];
   has_cover: boolean;
@@ -20,11 +21,11 @@ export class BookPages {
   error = $state.raw<unknown>(null);
   private pages = new SvelteMap<number, Book[]>();
   private asked = new Set<number>();
-  private library: string;
+  private libraries: string[];
   private params: [string, string][];
 
-  constructor(library: string, params: [string, string][]) {
-    this.library = library;
+  constructor(libraries: string[], params: [string, string][]) {
+    this.libraries = libraries;
     this.params = params;
   }
 
@@ -45,7 +46,7 @@ export class BookPages {
   private async loadPage(page: number): Promise<void> {
     this.asked.add(page);
     try {
-      const answer = await api.books(this.library, [
+      const answer = await api.books(this.libraries, [
         ...this.params,
         ['limit', `${PAGE}`],
         ['offset', `${page * PAGE}`],

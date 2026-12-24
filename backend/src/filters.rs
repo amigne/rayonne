@@ -1,11 +1,18 @@
 //! Which books to show, and in which order.
 
-use serde::Deserialize;
+use axum::extract::{FromRequestParts, RawPathParams};
+use axum::http::request::Parts;
+use axum_extra::extract::Query;
+use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
 
+use crate::auth::{self, AuthUser};
+use crate::error::AppError;
+use crate::routes::AppState;
+
 /// What a user has done with a book.
-#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     Unread,
@@ -42,11 +49,61 @@ pub struct Filters {
     added_before: Option<String>,
 }
 
-/// The books that a request is about.
+/// The books that a request is about, among those that the user can access.
+///
+/// The library is the one of the path. Without one, there may be several: those
+/// of the `library` parameters, or all of the user's.
 pub struct Scope {
-    pub library: Uuid,
+    pub libraries: Vec<Uuid>,
     pub user: Uuid,
-    pub filters: Filters,
+    filters: Filters,
+}
+
+#[derive(Deserialize)]
+struct Wanted {
+    #[serde(default)]
+    library: Vec<Uuid>,
+}
+
+#[axum::async_trait]
+impl FromRequestParts<AppState> for Scope {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
+        let user = AuthUser::from_request_parts(parts, state).await?;
+        let wrong = |e: &dyn std::fmt::Display| AppError::BadRequest(e.to_string());
+        let path = RawPathParams::from_request_parts(parts, state)
+            .await
+            .map_err(|e| wrong(&e))?;
+        let library = path.iter().find(|(name, _)| *name == "id");
+        let libraries = if let Some((_, id)) = library {
+            let id = id.parse().map_err(|e: uuid::Error| wrong(&e))?;
+            auth::library_access(&state.pool, &user, id).await?;
+            vec![id]
+        } else {
+            let Query(Wanted { library }) = Query::from_request_parts(parts, state)
+                .await
+                .map_err(|e| wrong(&e))?;
+            // Those that the user has no access to any more are left out, so that
+            // the others can still be browsed.
+            sqlx::query_scalar(
+                "SELECT library_id FROM library_members \
+                 WHERE user_id = $1 AND (library_id = ANY($2) OR $2 = '{}')",
+            )
+            .bind(user.id)
+            .bind(library)
+            .fetch_all(&state.pool)
+            .await?
+        };
+        let Query(filters) = Query::from_request_parts(parts, state)
+            .await
+            .map_err(|e| wrong(&e))?;
+        Ok(Self {
+            libraries,
+            user: user.id,
+            filters,
+        })
+    }
 }
 
 /// Books are sorted without their leading article. The indexes of migration
@@ -57,10 +114,15 @@ const AUTHOR: &str = "left(NULLIF(b.author_sort, ''), 200)";
 impl Scope {
     /// Adds the conditions on `books b`.
     pub fn push(&self, query: &mut QueryBuilder<'_, Postgres>) {
-        query
-            .push("b.library_id = ")
-            .push_bind(self.library)
-            .push(" AND b.deleted_at IS NULL");
+        match self.libraries[..] {
+            // Lets PostgreSQL read the books in the order of an index.
+            [library] => query.push("b.library_id = ").push_bind(library),
+            _ => {
+                query.push("b.library_id = ANY(");
+                query.push_bind(self.libraries.clone()).push(")")
+            }
+        };
+        query.push(" AND b.deleted_at IS NULL");
         let filters = &self.filters;
         for (values, condition) in [
             (
@@ -144,7 +206,7 @@ pub fn push_rating(query: &mut QueryBuilder<'_, Postgres>, user: Uuid) {
         );
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Sort {
     Title,
@@ -156,7 +218,7 @@ pub enum Sort {
     Status,
 }
 
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Order {
     #[default]

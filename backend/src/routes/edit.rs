@@ -16,6 +16,7 @@ use super::AppState;
 use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
+use crate::filters::Scope;
 use crate::import::{upsert_language, upsert_named};
 use crate::metadata::is_date;
 
@@ -26,6 +27,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/books/:id", patch(edit_book))
         .route("/libraries/:id/suggestions", get(suggestions))
+        .route("/suggestions", get(suggestions))
         .merge(
             Router::new()
                 .route("/books/:id/cover", put(replace_cover))
@@ -430,14 +432,12 @@ struct SuggestionQuery {
     q: String,
 }
 
-/// Values already used in the library that contain the given text.
+/// Values already used in the libraries that contain the given text.
 async fn suggestions(
     State(state): State<AppState>,
-    user: AuthUser,
-    Path(library_id): Path<Uuid>,
+    scope: Scope,
     Query(query): Query<SuggestionQuery>,
 ) -> Result<Json<Value>, AppError> {
-    auth::library_access(&state.pool, &user, library_id).await?;
     let (table, used) = match query.field.as_str() {
         "authors" => (
             "authors",
@@ -476,10 +476,10 @@ async fn suggestions(
     };
     let values: Vec<String> = sqlx::query_scalar(&format!(
         "SELECT name FROM {table} v \
-         WHERE library_id = $1 AND strpos(lower(name), lower($2)) > 0 AND EXISTS ({used}) \
-         ORDER BY strpos(lower(name), lower($2)), name LIMIT {limit}"
+         WHERE library_id = ANY($1) AND strpos(lower(name), lower($2)) > 0 AND EXISTS ({used}) \
+         GROUP BY name ORDER BY strpos(lower(name), lower($2)), name LIMIT {limit}"
     ))
-    .bind(library_id)
+    .bind(&scope.libraries)
     .bind(query.q.trim())
     .fetch_all(&state.pool)
     .await?;

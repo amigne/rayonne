@@ -8,6 +8,8 @@
     noFilters,
     place,
     sorts,
+    type Catalogue,
+    type Library,
     type ViewMode,
   } from '../lib/browse.svelte';
   import { BookPages } from '../lib/books.svelte';
@@ -16,6 +18,8 @@
   import BookFilters from './BookFilters.svelte';
   import BookList from './BookList.svelte';
   import Cover from './Cover.svelte';
+  import LibraryPicker from './LibraryPicker.svelte';
+  import ViewPicker from './ViewPicker.svelte';
   import SearchResults from './SearchResults.svelte';
   import NewLibraryDialog from './NewLibraryDialog.svelte';
   import ExportCalibreDialog from './ExportCalibreDialog.svelte';
@@ -38,7 +42,9 @@
   /** Books shown by a search, which only gives the best ones. */
   const BEST = 24;
 
-  let libraries = $state<any[]>([]);
+  let libraries = $state.raw<Library[]>([]);
+  let catalogues = $state.raw<Catalogue[]>([]);
+  let librariesLoaded = $state(false);
   let books = $state.raw<BookPages | null>(null);
   let results = $state<SearchResult[]>([]);
   let meaningFailed = $state(false);
@@ -56,44 +62,59 @@
   let showAudit = $state(false);
   let showMembers = $state(false);
 
-  // The user's role in the selected library: writers add books, admins import.
-  const currentRole = $derived(libraries.find((l) => l.id === browse.library)?.role);
+  /** The only library on screen, or '': what follows is about one at a time. */
+  const library = $derived(browse.libraries.length === 1 ? browse.libraries[0] : '');
+  // The user's role in this library: writers add books, admins import.
+  const currentRole = $derived(libraries.find((l) => l.id === library)?.role);
+  /** Where each book comes from, when several libraries are on screen. */
+  const origins = $derived(library ? null : new Map(libraries.map((l) => [l.id, l.name])));
   const canWrite = $derived(currentRole === 'read_write' || currentRole === 'admin');
 
   async function onLibraryCreated(lib: { id: string }): Promise<void> {
     showNewLibrary = false;
     await loadLibraries();
-    if (lib?.id) changeLibrary(lib.id);
+    if (lib?.id) chooseLibraries([lib.id], '');
   }
 
   async function onImported(): Promise<void> {
     await loadBooks();
-    await loadRecommendations(browse.library);
+    await loadRecommendations(library);
   }
 
   const modes: ViewMode[] = ['list', 'grid', 'shelves', 'carousel'];
 
-  async function loadLibraries(): Promise<void> {
+  /** Loads the libraries, then shows `catalogue` or what was on screen. */
+  async function loadLibraries(catalogue = browse.catalogue): Promise<void> {
     try {
-      const r = await api.libraries();
-      libraries = r.libraries ?? [];
-      serverPaths = r.server_paths ?? false;
-      // The first one, also when access to the current one was given up.
-      if (!libraries.some((l) => l.id === browse.library)) changeLibrary(libraries[0]?.id ?? '');
+      const [mine, saved] = await Promise.all([api.libraries(), api.catalogues()]);
+      libraries = mine.libraries ?? [];
+      serverPaths = mine.server_paths ?? false;
+      catalogues = saved.catalogues;
+      librariesLoaded = true;
     } catch (e) {
-      error = e instanceof Error ? e.message : 'erreur';
+      error = $explain(e);
+      return;
+    }
+    // Some may have been withdrawn or changed since.
+    const all = libraries.map((l) => l.id);
+    const known = catalogues.find((c) => c.id === catalogue);
+    if (known || catalogue === 'all') {
+      chooseLibraries(known?.libraries ?? all, catalogue);
+    } else {
+      const left = browse.libraries.filter((id) => all.includes(id));
+      chooseLibraries(left.length ? left : all.slice(0, 1), '');
     }
   }
 
-  /** The names to filter by are not the same in another library. */
-  function changeLibrary(id: string): void {
-    browse.library = id;
-    browse.filters = noFilters();
+  function chooseLibraries(ids: string[], catalogue: string): void {
+    browse.catalogue = catalogue;
+    const chosen = libraries.map((l) => l.id).filter((id) => ids.includes(id));
+    if (chosen.join() !== browse.libraries.join()) browse.libraries = chosen;
   }
 
   /** Everything that decides which books are shown, and in which order. */
   const request = $derived({
-    library: browse.library,
+    libraries: browse.libraries,
     query: browse.query,
     filters: filterParams(browse.filters),
     order: [
@@ -110,19 +131,22 @@
 
   /** Shows the books of a library, or those that match the search text. */
   async function loadBooks(): Promise<void> {
-    const { library, query, filters, order } = request;
-    if (!library) return;
+    const { libraries, query, filters, order } = request;
     const number = ++lastRequest;
+    if (!libraries.length) {
+      loading = false;
+      return;
+    }
     loading = true;
     error = '';
     try {
       if (query) {
-        const r = await api.search(library, query, filters, BEST);
+        const r = await api.search(libraries, query, filters, BEST);
         if (number !== lastRequest) return;
         results = r.results;
         meaningFailed = r.meaning === 'failed';
       } else {
-        const next = new BookPages(library, [...filters, ...order]);
+        const next = new BookPages(libraries, [...filters, ...order]);
         const start = place.current?.index ?? 0;
         await next.load(start, start);
         if (number !== lastRequest) return;
@@ -136,15 +160,13 @@
     if (number === lastRequest) loading = false;
   }
 
-  async function loadRecommendations(library: string): Promise<void> {
-    if (!library) return;
-    const found = await api.recommendations(library).catch(() => null);
-    if (library === browse.library) {
-      browse.recommended = { library, books: found?.results ?? [] };
-    }
+  async function loadRecommendations(id: string): Promise<void> {
+    if (!id) return;
+    const found = await api.recommendations(id).catch(() => null);
+    if (id === library) browse.recommended = { library, books: found?.results ?? [] };
   }
   const recommended = $derived(
-    browse.recommended.library === browse.library ? browse.recommended.books : [],
+    browse.recommended.library === library ? browse.recommended.books : [],
   );
 
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -155,7 +177,7 @@
   onDestroy(() => clearTimeout(searchTimer));
 
   $effect(() => {
-    loadLibraries();
+    untrack(loadLibraries);
   });
   // The place in the list is kept until something else is asked for.
   let asked = '';
@@ -167,7 +189,7 @@
     untrack(loadBooks);
   });
   $effect(() => {
-    loadRecommendations(browse.library);
+    loadRecommendations(library);
   });
 
   // The results of a search are few: scrolling the page is enough to go back.
@@ -206,11 +228,7 @@
 
 <section class="browse">
   <div class="toolbar">
-    <select bind:value={() => browse.library, changeLibrary} aria-label={$t('libraries')}>
-      {#each libraries as lib (lib.id)}
-        <option value={lib.id}>{lib.name}</option>
-      {/each}
-    </select>
+    <LibraryPicker {libraries} {catalogues} onChoose={chooseLibraries} onSaved={loadLibraries} />
     <button class="new-lib" onclick={() => (showNewLibrary = true)} title={$t('new_library')}>
       ＋ {$t('new_library')}
     </button>
@@ -242,6 +260,7 @@
     >
       {$t('filters')}{filterCount ? ` (${filterCount})` : ''}
     </button>
+    <ViewPicker onShow={() => (q = browse.query = '')} />
     {#if !q.trim()}
       <span class="sort">
         <select bind:value={browse.sort} onchange={changeSort} aria-label={$t('sort')}>
@@ -266,8 +285,8 @@
     {/if}
   </div>
 
-  {#if browse.showFilters && browse.library}
-    <BookFilters libraryId={browse.library} />
+  {#if browse.showFilters && browse.libraries.length}
+    <BookFilters libraries={browse.libraries} />
   {/if}
 
   {#if error}<p class="error">{error}</p>{/if}
@@ -287,7 +306,7 @@
     </div>
   {/if}
 
-  {#if books || shownQuery}
+  {#if browse.libraries.length && (books || shownQuery)}
     <p class="count muted">
       <span role="status">{counted}</span>
       {#if filterCount}
@@ -298,22 +317,22 @@
 
   <!-- Books stay on screen while others are being looked for. -->
   <div class={loading ? 'outdated' : ''} aria-busy={loading}>
-    {#if shownQuery}
+    {#if librariesLoaded && !browse.libraries.length}
+      <p class="muted">{$t(libraries.length ? 'catalogue_empty' : 'no_libraries')}</p>
+    {:else if shownQuery}
       {#if meaningFailed}<p class="muted">{$t('meaning_failed')}</p>{/if}
       {#if results.length === 0}
         {#if !loading}<p class="muted">{$t('no_results')}</p>{/if}
       {:else}
-        <SearchResults {results} {onOpen} {onRead} />
+        <SearchResults {results} {origins} {onOpen} {onRead} />
       {/if}
     {:else if books?.total}
       {#if books.error}<p class="error" role="alert">{$explain(books.error)}</p>{/if}
-      <BookList {books} {onOpen} />
+      <BookList {books} {origins} {onOpen} />
     {:else if books}
       <p class="muted">{$t(filterCount ? 'no_match' : 'no_books')}</p>
     {:else if loading}
       <p class="muted">{$t('loading')}</p>
-    {:else if libraries.length === 0 && !error}
-      <p class="muted">{$t('no_libraries')}</p>
     {/if}
   </div>
 </section>
@@ -322,46 +341,46 @@
   <NewLibraryDialog onClose={() => (showNewLibrary = false)} onCreated={onLibraryCreated} />
 {/if}
 
-{#if showImport && browse.library}
+{#if showImport && library}
   <ImportCalibreDialog
-    libraryId={browse.library}
+    libraryId={library}
     {serverPaths}
     onClose={() => (showImport = false)}
     onImported={onImported}
   />
 {/if}
 
-{#if showExport && browse.library}
-  <ExportCalibreDialog libraryId={browse.library} onClose={() => (showExport = false)} />
+{#if showExport && library}
+  <ExportCalibreDialog libraryId={library} onClose={() => (showExport = false)} />
 {/if}
 
-{#if showAddBook && browse.library}
+{#if showAddBook && library}
   <AddBookDialog
-    libraryId={browse.library}
+    libraryId={library}
     onClose={() => (showAddBook = false)}
     onUploaded={onImported}
   />
 {/if}
 
-{#if showIndex && browse.library}
-  <IndexDialog libraryId={browse.library} onClose={() => (showIndex = false)} />
+{#if showIndex && library}
+  <IndexDialog libraryId={library} onClose={() => (showIndex = false)} />
 {/if}
 
-{#if showAudit && browse.library}
+{#if showAudit && library}
   <Modal title={$t('audit')} onClose={() => (showAudit = false)} wide>
-    <AuditLog libraryId={browse.library} />
+    <AuditLog libraryId={library} />
   </Modal>
 {/if}
 
 {#if showMembers && currentRole === 'admin'}
   <Modal title={$t('share_library')} onClose={() => (showMembers = false)} wide>
-    <LibraryMembers libraryId={browse.library} onChanged={loadLibraries} />
+    <LibraryMembers libraryId={library} onChanged={() => loadLibraries()} />
   </Modal>
 {/if}
 
-{#if showTrash && browse.library}
+{#if showTrash && library}
   <TrashDialog
-    libraryId={browse.library}
+    libraryId={library}
     canPurge={currentRole === 'admin'}
     onClose={() => (showTrash = false)}
     onRestored={onImported}

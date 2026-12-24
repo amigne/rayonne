@@ -9,7 +9,6 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use axum_extra::extract::Query as MultiQuery;
 use futures_util::{stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -22,7 +21,7 @@ use crate::audit;
 use crate::auth::{self, AuthUser, ReaderUser};
 use crate::comic::blocking;
 use crate::error::AppError;
-use crate::filters::{self, Filters, Order, Scope, Sort, Status};
+use crate::filters::{self, Order, Scope, Sort, Status};
 use crate::sealed::Plain;
 use crate::words::{self, Words};
 use crate::{import, metadata};
@@ -35,6 +34,7 @@ pub fn routes(max_upload_bytes: usize) -> Router<AppState> {
         .layer(DefaultBodyLimit::max(max_upload_bytes));
 
     upload
+        .route("/books", get(list_books))
         .route("/books/:id", get(book_detail))
         .route("/books/:id/cover", get(book_cover))
         .route("/books/:id/formats/:format", get(download_format))
@@ -286,6 +286,7 @@ struct ListQuery {
 #[derive(Serialize, sqlx::FromRow)]
 struct BookSummary {
     id: Uuid,
+    library_id: Uuid,
     title: String,
     series: Option<String>,
     series_index: f64,
@@ -298,17 +299,9 @@ struct BookSummary {
 
 async fn list_books(
     State(state): State<AppState>,
-    user: AuthUser,
-    Path(library_id): Path<Uuid>,
+    scope: Scope,
     Query(q): Query<ListQuery>,
-    MultiQuery(filters): MultiQuery<Filters>,
 ) -> Result<Json<Value>, AppError> {
-    auth::library_access(&state.pool, &user, library_id).await?;
-    let scope = Scope {
-        library: library_id,
-        user: user.id,
-        filters,
-    };
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let offset = q.offset.unwrap_or(0).max(0);
     let search = q.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
@@ -319,7 +312,7 @@ async fn list_books(
         Some(text) => {
             let words = Words::new(&state.pool, text).await?;
             let query = words.select(
-                library_id,
+                &scope.libraries,
                 "SELECT b.id, count(*) OVER () FROM matches m \
                  JOIN books b ON b.id = m.book_id WHERE ",
             )?;
@@ -340,7 +333,7 @@ async fn list_books(
         }
         sort => sort
             .unwrap_or(Sort::Title)
-            .push(&mut query, q.order, user.id),
+            .push(&mut query, q.order, scope.user),
     }
     query.push(" LIMIT ").push_bind(limit);
     query.push(" OFFSET ").push_bind(offset);
@@ -359,16 +352,16 @@ async fn list_books(
     tx.commit().await?;
 
     let mut query = QueryBuilder::new(
-        "SELECT b.id, b.title, b.series_index, b.has_cover, \
+        "SELECT b.id, b.library_id, b.title, b.series_index, b.has_cover, \
          (SELECT name FROM series s WHERE s.id = b.series_id) AS series, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
            JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id), '{}') AS authors, \
          COALESCE((SELECT array_agg(bf.format ORDER BY bf.format) FROM book_formats bf \
            WHERE bf.book_id = b.id), '{}') AS formats, ",
     );
-    filters::push_status(&mut query, user.id);
+    filters::push_status(&mut query, scope.user);
     query.push(" AS status, ");
-    filters::push_rating(&mut query, user.id);
+    filters::push_rating(&mut query, scope.user);
     query.push(" AS rating FROM unnest(");
     query.push_bind(page.iter().map(|(id, _)| *id).collect::<Vec<_>>());
     query.push(") WITH ORDINALITY AS p (id, place) JOIN books b ON b.id = p.id ORDER BY p.place");
@@ -383,6 +376,7 @@ async fn list_books(
 struct BookDetailRow {
     id: Uuid,
     library_id: Uuid,
+    library: String,
     title: String,
     title_sort: Option<String>,
     author_sort: Option<String>,
@@ -406,7 +400,9 @@ async fn book_detail(
     Path(book_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     let row: Option<BookDetailRow> = sqlx::query_as(
-        "SELECT b.id, b.library_id, b.title, b.title_sort, b.author_sort, b.series_index, \
+        "SELECT b.id, b.library_id, \
+         (SELECT name FROM libraries l WHERE l.id = b.library_id) AS library, \
+         b.title, b.title_sort, b.author_sort, b.series_index, \
          b.pubdate::text AS pubdate, b.isbn, b.comments, b.has_cover, \
          NULLIF(b.calibre_rating, 0) AS calibre_rating, \
          COALESCE((SELECT r.status FROM reading_status r \
@@ -475,6 +471,7 @@ async fn book_detail(
         "can_write": role != "read",
         "custom_columns": columns,
         "library_id": row.library_id,
+        "library": row.library,
         "title": row.title,
         "title_sort": row.title_sort,
         "author_sort": row.author_sort,

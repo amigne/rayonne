@@ -5,10 +5,13 @@
 
   let {
     results,
+    origins,
     onOpen,
     onRead,
   }: {
     results: SearchResult[];
+    /** Names of the libraries, if they matter. */
+    origins: Map<string, string> | null;
     onOpen: (bookId: string) => void;
     onRead: (bookId: string, passage: Passage) => void;
   } = $props();
@@ -22,7 +25,10 @@
       </button>
       <div class="book">
         <button class="title" onclick={() => onOpen(book.id)}>{book.title}</button>
-        <span class="muted">{book.authors.join(', ')}</span>
+        <span class="muted">
+          {book.authors.join(', ')}
+          {#if origins}<span class="origin">{origins.get(book.library_id)}</span>{/if}
+        </span>
         {#each book.passages as passage}
           <button class="passage" title={$t('open_passage')} onclick={() => onRead(book.id, passage)}>
             {#if passage.location.page}

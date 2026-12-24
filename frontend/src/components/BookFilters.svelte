@@ -4,7 +4,7 @@
   import { languageName, locale, t } from '../lib/i18n';
   import ListInput from './ListInput.svelte';
 
-  let { libraryId }: { libraryId: string } = $props();
+  let { libraries }: { libraries: string[] } = $props();
 
   const id = $props.id();
   const statuses: Status[] = ['unread', 'reading', 'read'];
@@ -27,11 +27,11 @@
     Map.groupBy(languages, (code) => languageName(code, $locale)) as Map<string, string[]>,
   );
   $effect(() => {
-    const library = libraryId;
+    const asked = libraries;
     for (const field of ['languages', 'formats']) {
-      api.suggestions(library, field, '').then(
+      api.suggestions(asked, field, '').then(
         ({ values }) => {
-          if (library !== libraryId) return;
+          if (asked !== libraries) return;
           if (field === 'languages') languages = values;
           else formats = values;
         },
@@ -70,7 +70,7 @@
     <ListInput
       label={$t(field)}
       bind:values={browse.filters[filter]}
-      suggest={async (text) => (await api.suggestions(libraryId, field, text)).values}
+      suggest={async (text) => (await api.suggestions(libraries, field, text)).values}
       known
     />
   {/each}

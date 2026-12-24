@@ -12,6 +12,7 @@ export interface Passage {
 
 export interface SearchResult {
   id: string;
+  library_id: string;
   title: string;
   authors: string[];
   has_cover: boolean;

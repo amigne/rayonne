@@ -52,7 +52,7 @@
 
   function suggest(field: string) {
     return (text: string): Promise<string[]> =>
-      api.suggestions(original.library_id, field, text).then((r) => r.values);
+      api.suggestions([original.library_id], field, text).then((r) => r.values);
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;

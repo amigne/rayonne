@@ -109,6 +109,7 @@
       <div class="detail__info">
         <h2>{book.title}</h2>
         <p class="detail__authors">{(book.authors ?? []).join(', ')}</p>
+        <p><strong>{$t('library')}:</strong> {book.library}</p>
         {#if book.can_write}
           <p>
             <button class="ghost" onclick={() => (editing = true)}>✎ {$t('edit_metadata')}</button>
