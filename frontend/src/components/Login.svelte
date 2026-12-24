@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, setToken, type User } from '../lib/api';
+  import { api, ApiError, setToken, type User } from '../lib/api';
   import { t } from '../lib/i18n';
 
   let { onLogin }: { onLogin: (u: User) => void } = $props();
@@ -11,6 +11,7 @@
   let password = $state('');
   let totp = $state('');
   let needTotp = $state(false);
+  let lostApp = $state(false);
   let error = $state('');
   let busy = $state(false);
 
@@ -28,7 +29,9 @@
       setToken(res.token);
       onLogin(await api.me());
     } catch (err) {
-      error = err instanceof Error ? err.message : $t('error_generic');
+      const refused = needTotp && err instanceof ApiError && err.status === 401;
+      if (refused) error = $t('rejected_wrong_code');
+      else error = err instanceof Error ? err.message : $t('error_generic');
     }
     busy = false;
   }
@@ -135,11 +138,23 @@
       </label>
 
       {#if needTotp}
-        <p class="hint">{$t('totp_prompt')}</p>
+        <p class="hint">{lostApp ? $t('recovery_code_prompt') : $t('totp_prompt')}</p>
         <label>
-          {$t('totp_code')}
-          <input inputmode="numeric" bind:value={totp} autocomplete="one-time-code" />
+          {lostApp ? $t('recovery_code') : $t('totp_code')}
+          <input
+            inputmode={lostApp ? 'text' : 'numeric'}
+            bind:value={totp}
+            required
+            autocapitalize="off"
+            spellcheck="false"
+            autocomplete={lostApp ? 'off' : 'one-time-code'}
+          />
         </label>
+        <p class="switch">
+          <button type="button" class="link" onclick={() => { lostApp = !lostApp; totp = ''; error = ''; }}>
+            {lostApp ? $t('use_app') : $t('use_recovery_code')}
+          </button>
+        </p>
       {/if}
 
       {#if error}<p class="error">{error}</p>{/if}

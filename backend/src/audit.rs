@@ -32,6 +32,8 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("POST", "/auth/register") => "account.create",
         ("POST", "/auth/accept-invitation") => "account.join",
         ("POST", "/auth/totp/verify") => "account.second_factor",
+        ("POST", "/auth/totp/disable") => "account.second_factor_off",
+        ("POST", "/auth/totp/recovery-codes") => "account.recovery_codes",
         ("PATCH", "/me") => "account.rename",
         ("GET", "/me/export") => "account.export",
         ("POST", "/admin/users") => "account.create",

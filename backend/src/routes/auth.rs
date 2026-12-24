@@ -5,6 +5,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::second_factor::{use_code, Used};
 use super::AppState;
 use crate::audit;
 use crate::auth::{self, AuthUser};
@@ -19,8 +20,6 @@ pub fn routes() -> Router<AppState> {
         .route("/auth/invitations/:token", get(invitation_info))
         .route("/auth/accept-invitation", post(accept_invitation))
         .route("/auth/logout", post(logout))
-        .route("/auth/totp/setup", post(totp_setup))
-        .route("/auth/totp/verify", post(totp_verify))
         .route("/me", get(me).patch(update_me))
 }
 
@@ -299,9 +298,13 @@ async fn login(
             }
             Some(code) => {
                 audit::detail("reason", "second_factor");
-                if !auth::verify_totp(secret, &user.email, code) {
-                    state.limiter.record_failure(&key);
-                    return Err(AppError::Unauthorized);
+                match use_code(&state.pool, user.id, secret, code).await? {
+                    Some(Used::App) => {}
+                    Some(Used::RecoveryCode) => audit::detail("recovery_code", true),
+                    None => {
+                        state.limiter.record_failure(&key);
+                        return Err(AppError::Unauthorized);
+                    }
                 }
             }
         }
@@ -388,61 +391,6 @@ async fn update_me(
         .execute(&state.pool)
         .await?;
     me(State(state), user).await
-}
-
-/// Démarre l'enrôlement TOTP : génère un secret en attente et renvoie l'URL otpauth.
-async fn totp_setup(
-    State(state): State<AppState>,
-    user: AuthUser,
-) -> Result<Json<Value>, AppError> {
-    let secret = auth::new_totp_secret();
-    sqlx::query("UPDATE users SET totp_pending_secret = $1 WHERE id = $2")
-        .bind(&secret)
-        .bind(user.id)
-        .execute(&state.pool)
-        .await?;
-
-    let url = auth::totp_url(&secret, &user.email)?;
-    Ok(Json(json!({ "secret": secret, "otpauth_url": url })))
-}
-
-#[derive(Deserialize)]
-struct TotpVerifyRequest {
-    code: String,
-}
-
-#[derive(sqlx::FromRow)]
-struct PendingSecret {
-    totp_pending_secret: Option<String>,
-}
-
-/// Confirme l'enrôlement : valide un premier code, puis active le second facteur.
-async fn totp_verify(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Json(req): Json<TotpVerifyRequest>,
-) -> Result<Json<Value>, AppError> {
-    let row: Option<PendingSecret> =
-        sqlx::query_as("SELECT totp_pending_secret FROM users WHERE id = $1")
-            .bind(user.id)
-            .fetch_optional(&state.pool)
-            .await?;
-
-    let secret = row
-        .and_then(|r| r.totp_pending_secret)
-        .ok_or_else(|| AppError::BadRequest("aucun enrôlement TOTP en cours".to_string()))?;
-
-    if !auth::verify_totp(&secret, &user.email, &req.code) {
-        return Err(AppError::BadRequest("code TOTP invalide".to_string()));
-    }
-
-    sqlx::query("UPDATE users SET totp_secret = $1, totp_pending_secret = NULL WHERE id = $2")
-        .bind(&secret)
-        .bind(user.id)
-        .execute(&state.pool)
-        .await?;
-
-    Ok(Json(json!({ "status": "TOTP activé" })))
 }
 
 #[cfg(test)]

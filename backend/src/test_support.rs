@@ -27,7 +27,7 @@ pub struct TestApp {
     pub dir: std::path::PathBuf,
 }
 
-/// Session token of a test user.
+/// Session token of a test user. An empty one is not sent.
 pub struct Token(pub String);
 
 impl TestApp {
@@ -153,11 +153,17 @@ impl TestApp {
 
     /// Same as [`Self::post`], for the answer.
     pub async fn post_json(&self, who: &Token, path: &str, body: Value) -> Value {
+        let (status, answer) = self.post_any(who, path, body).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        answer
+    }
+
+    /// Same as [`Self::post`], for the status and the answer.
+    pub async fn post_any(&self, who: &Token, path: &str, body: Value) -> (StatusCode, Value) {
         let request =
             Request::post(format!("/api{path}")).header(header::CONTENT_TYPE, "application/json");
         let (status, answer) = self.send(who, request, Body::from(body.to_string())).await;
-        assert_eq!(status, StatusCode::OK, "{path}");
-        serde_json::from_slice(&answer).unwrap()
+        (status, serde_json::from_slice(&answer).unwrap())
     }
 
     /// Sends a JSON PATCH request to a path below `/api`.
@@ -228,10 +234,11 @@ impl TestApp {
         request: Builder,
         body: Body,
     ) -> (StatusCode, HeaderMap, Vec<u8>) {
-        let request = request
-            .header(header::AUTHORIZATION, format!("Bearer {}", who.0))
-            .body(body)
-            .unwrap();
+        let request = match who.0.as_str() {
+            "" => request,
+            token => request.header(header::AUTHORIZATION, format!("Bearer {token}")),
+        };
+        let request = request.body(body).unwrap();
         let response = self.router.clone().oneshot(request).await.unwrap();
         let (head, body) = response.into_parts();
         let body = body.collect().await.unwrap().to_bytes();

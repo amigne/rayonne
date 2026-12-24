@@ -19,7 +19,7 @@ and the outcome: `success`, `refused` (not allowed, or wrong credentials) or
 | Family | Actions |
 | --- | --- |
 | `session` | sign-in, password accepted with a second factor still to give, sign-out |
-| `account` | creation, invitation, invitation accepted, second factor turned on, new name, export of personal data |
+| `account` | creation, invitation, invitation accepted, second factor turned on or off, new recovery codes, new name, export of personal data |
 | `settings` | registration, AI, email |
 | `token` | creation and revocation of API tokens |
 | `library` | creation, import, export |

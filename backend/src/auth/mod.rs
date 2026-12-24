@@ -6,6 +6,8 @@ use argon2::password_hash::{
 use argon2::Argon2;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
+use axum::response::{IntoResponse, Response};
+use base64::Engine;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use totp_rs::{Algorithm, Secret, TOTP};
@@ -66,12 +68,25 @@ fn build_totp(secret_b32: &str, account: &str) -> Result<TOTP, AppError> {
     .map_err(|e| AppError::Internal(format!("initialisation TOTP : {e}")))
 }
 
-/// Vérifie un code TOTP (tolérance de ±1 pas de 30 s).
-pub fn verify_totp(secret_b32: &str, account: &str, code: &str) -> bool {
-    match build_totp(secret_b32, account) {
-        Ok(totp) => totp.check_current(code).unwrap_or(false),
-        Err(_) => false,
-    }
+/// The period of 30 seconds a code belongs to. The previous and the next ones
+/// are accepted too, since clocks differ.
+pub fn totp_step(secret_b32: &str, code: &str) -> Option<i64> {
+    let totp = build_totp(secret_b32, "").ok()?;
+    let now = totp_now();
+    let step = (now.saturating_sub(1)..=now + 1).find(|s| totp.generate(s * 30) == code)?;
+    i64::try_from(step).ok()
+}
+
+fn totp_now() -> u64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.map_or(0, |d| d.as_secs()) / 30
+}
+
+/// The code of the current period, or of a later one.
+#[cfg(test)]
+pub fn totp_code(secret_b32: &str, later: u64) -> String {
+    let totp = build_totp(secret_b32, "").unwrap();
+    totp.generate((totp_now() + later) * 30)
 }
 
 /// URL `otpauth://` pour l'enrôlement (présentée en QR code côté interface).
@@ -94,66 +109,141 @@ struct AuthRow {
     is_global_admin: bool,
 }
 
+/// Finds who a session token belongs to.
+async fn session_user(pool: &sqlx::PgPool, token: &str) -> Result<Option<AuthUser>, AppError> {
+    let row: Option<AuthRow> = sqlx::query_as(
+        "SELECT u.id, u.email::text AS email, u.is_global_admin \
+         FROM sessions s JOIN users u ON u.id = s.user_id \
+         WHERE s.token_hash = $1 AND s.expires_at > now()",
+    )
+    .bind(token_hash(token))
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(AuthRow::signed_in))
+}
+
+/// Finds who a personal API token belongs to, unless it is revoked.
+async fn api_token_user(pool: &sqlx::PgPool, token: &str) -> Result<Option<AuthUser>, AppError> {
+    let hash = token_hash(token);
+    let row: Option<AuthRow> = sqlx::query_as(
+        "SELECT u.id, u.email::text AS email, u.is_global_admin \
+         FROM api_tokens t JOIN users u ON u.id = t.user_id \
+         WHERE t.token_hash = $1 AND NOT t.revoked",
+    )
+    .bind(&hash)
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    audit::detail("api_token", true);
+    // To the minute: programs send many requests at once.
+    let _ = sqlx::query(
+        "UPDATE api_tokens SET last_used_at = now() WHERE token_hash = $1 \
+         AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
+    )
+    .bind(&hash)
+    .execute(pool)
+    .await;
+    Ok(Some(row.signed_in()))
+}
+
+impl AuthRow {
+    fn signed_in(self) -> AuthUser {
+        audit::actor(self.id, &self.email);
+        AuthUser {
+            id: self.id,
+            email: self.email,
+            is_global_admin: self.is_global_admin,
+        }
+    }
+}
+
+/// What follows the scheme in the `Authorization` header.
+fn authorization<'a>(parts: &'a Parts, scheme: &str) -> Option<&'a str> {
+    let header = parts.headers.get(axum::http::header::AUTHORIZATION)?;
+    let (found, value) = header.to_str().ok()?.split_once(' ')?;
+    found.eq_ignore_ascii_case(scheme).then_some(value.trim())
+}
+
 #[axum::async_trait]
 impl FromRequestParts<AppState> for AuthUser {
     type Rejection = AppError;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
-        let token = parts
-            .headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|h| h.strip_prefix("Bearer "))
-            .ok_or(AppError::Unauthorized)?;
-
-        let row: Option<AuthRow> = sqlx::query_as(
-            r#"
-            SELECT u.id, u.email::text AS email, u.is_global_admin
-            FROM sessions s
-            JOIN users u ON u.id = s.user_id
-            WHERE s.token_hash = $1 AND s.expires_at > now()
-            "#,
-        )
-        .bind(token_hash(token))
-        .fetch_optional(&state.pool)
-        .await?;
-
-        let row = match row {
-            Some(r) => r,
-            None => {
-                // Repli sur un jeton d'API personnel (révocable).
-                let hash = token_hash(token);
-                let api: Option<AuthRow> = sqlx::query_as(
-                    r#"
-                    SELECT u.id, u.email::text AS email, u.is_global_admin
-                    FROM api_tokens t
-                    JOIN users u ON u.id = t.user_id
-                    WHERE t.token_hash = $1 AND NOT t.revoked
-                    "#,
-                )
-                .bind(&hash)
-                .fetch_optional(&state.pool)
-                .await?;
-                let r = api.ok_or(AppError::Unauthorized)?;
-                audit::detail("api_token", true);
-                let _ =
-                    sqlx::query("UPDATE api_tokens SET last_used_at = now() WHERE token_hash = $1")
-                        .bind(&hash)
-                        .execute(&state.pool)
-                        .await;
-                r
-            }
-        };
-        audit::actor(row.id, &row.email);
-        Ok(AuthUser {
-            id: row.id,
-            email: row.email,
-            is_global_admin: row.is_global_admin,
-        })
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
+        let token = authorization(parts, "Bearer").ok_or(AppError::Unauthorized)?;
+        if let Some(user) = session_user(&state.pool, token).await? {
+            return Ok(user);
+        }
+        let user = api_token_user(&state.pool, token).await?;
+        user.ok_or(AppError::Unauthorized)
     }
+}
+
+/// Someone who signed in, not a program with an API token. Otherwise, whoever
+/// steals a token could make others, which would outlive it.
+pub struct SessionUser(pub AuthUser);
+
+#[axum::async_trait]
+impl FromRequestParts<AppState> for SessionUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
+        let token = authorization(parts, "Bearer").ok_or(AppError::Unauthorized)?;
+        if let Some(user) = session_user(&state.pool, token).await? {
+            return Ok(Self(user));
+        }
+        match api_token_user(&state.pool, token).await? {
+            Some(_) => Err(AppError::Forbidden),
+            None => Err(AppError::Unauthorized),
+        }
+    }
+}
+
+/// A user, or their reading application: these only know how to send a name and
+/// a password, which is then an API token.
+///
+/// Only for what such applications read. Browsers remember these passwords and
+/// send them by themselves, even when another site makes the request.
+pub struct ReaderUser(pub AuthUser);
+
+#[axum::async_trait]
+impl FromRequestParts<AppState> for ReaderUser {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        if let Some(basic) = authorization(parts, "Basic") {
+            let user = match basic_password(basic) {
+                Some(token) => api_token_user(&state.pool, &token).await,
+                None => Ok(None),
+            };
+            let user = user.map_err(IntoResponse::into_response)?;
+            return user.map(Self).ok_or_else(ask_password);
+        }
+        match AuthUser::from_request_parts(parts, state).await {
+            Ok(user) => Ok(Self(user)),
+            // The web interface sends its token. If it has expired, the browser
+            // must not ask for a password.
+            Err(AppError::Unauthorized) if authorization(parts, "Bearer").is_none() => {
+                Err(ask_password())
+            }
+            Err(e) => Err(e.into_response()),
+        }
+    }
+}
+
+fn basic_password(value: &str) -> Option<String> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(value)
+        .ok()?;
+    let text = String::from_utf8(bytes).ok()?;
+    Some(text.split_once(':')?.1.to_string())
+}
+
+fn ask_password() -> Response {
+    let ask = [(
+        axum::http::header::WWW_AUTHENTICATE,
+        "Basic realm=\"Rayonne\", charset=\"UTF-8\"",
+    )];
+    (ask, AppError::Unauthorized).into_response()
 }
 
 /// Vérifie que l'utilisateur est administrateur global.

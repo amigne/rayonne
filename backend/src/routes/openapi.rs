@@ -69,7 +69,7 @@ pub fn spec() -> Value {
                         "properties": {
                             "email": { "type": "string", "format": "email" },
                             "password": { "type": "string" },
-                            "totp_code": { "type": "string", "description": "Requis au 2e appel si TOTP activé" }
+                            "totp_code": { "type": "string", "description": "Needed the second time if a second factor is on: a code of the app, or a recovery code" }
                         }
                     }}}},
                     "responses": {
@@ -135,15 +135,33 @@ pub fn spec() -> Value {
                 "post": { "summary": "Révoque la session courante", "security": secured(),
                     "responses": { "200": obj("Session révoquée") } }
             },
+            "/auth/totp": {
+                "get": { "summary": "State of the second factor (not with an API token)", "security": secured(),
+                    "responses": { "200": obj("{ enabled, recovery_codes }: how many codes are left"), "403": obj("With an API token") } }
+            },
             "/auth/totp/setup": {
                 "post": { "summary": "Start setting up a second factor", "security": secured(),
-                    "responses": { "200": obj("{ secret, otpauth_url }") } }
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
+                        "required": ["password"], "properties": { "password": { "type": "string" } } } } } },
+                    "responses": { "200": obj("{ secret, otpauth_url, qr_svg }"), "400": obj("Codes wrong_password, already_on"), "403": obj("With an API token") } }
             },
             "/auth/totp/verify": {
                 "post": { "summary": "Turn the second factor on with a first code", "security": secured(),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
                         "required": ["code"], "properties": { "code": { "type": "string" } } } } } },
-                    "responses": { "200": obj("On"), "400": obj("Wrong code") } }
+                    "responses": { "200": obj("{ recovery_codes }, given only once"), "400": obj("Code wrong_code"), "403": obj("With an API token") } }
+            },
+            "/auth/totp/disable": {
+                "post": { "summary": "Turn the second factor off", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
+                        "required": ["password"], "properties": { "password": { "type": "string" } } } } } },
+                    "responses": { "200": obj("Off"), "400": obj("Code wrong_password"), "403": obj("With an API token") } }
+            },
+            "/auth/totp/recovery-codes": {
+                "post": { "summary": "Replace the recovery codes", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
+                        "required": ["password"], "properties": { "password": { "type": "string" } } } } } },
+                    "responses": { "200": obj("{ recovery_codes }, given only once"), "400": obj("Code wrong_password"), "403": obj("With an API token") } }
             },
             "/admin/audit": {
                 "get": { "summary": "Audit log, newest first (global admin)", "security": secured(),

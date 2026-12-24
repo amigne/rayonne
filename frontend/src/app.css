@@ -211,26 +211,6 @@ body {
   box-shadow: var(--shadow-lg);
   overflow: hidden;
 }
-.dialog__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--line);
-}
-.dialog__head h2 {
-  margin: 0;
-  font-size: var(--text-lg);
-  font-weight: var(--weight-bold);
-}
-.dialog__close {
-  padding: var(--space-1) var(--space-2);
-  line-height: 1;
-}
-.dialog__body {
-  padding: var(--space-4);
-}
 .field {
   display: flex;
   flex-direction: column;
