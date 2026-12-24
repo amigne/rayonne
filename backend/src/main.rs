@@ -2,6 +2,7 @@
 #![recursion_limit = "256"]
 
 mod ai;
+mod audit;
 mod auth;
 mod calibre;
 mod comic;
@@ -77,6 +78,9 @@ async fn main() -> anyhow::Result<()> {
     auth::bootstrap::ensure_admin(&pool)
         .await
         .context("création de l'administrateur initial")?;
+
+    let days = audit::retention_days().context("configuration invalide")?;
+    tokio::spawn(audit::keep_retention(pool.clone(), days));
 
     let app = routes::router(pool, store, settings, config.max_upload_bytes);
 

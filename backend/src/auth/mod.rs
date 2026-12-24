@@ -10,6 +10,7 @@ use rand::RngCore;
 use sha2::{Digest, Sha256};
 use totp_rs::{Algorithm, Secret, TOTP};
 
+use crate::audit;
 use crate::error::AppError;
 use crate::routes::AppState;
 
@@ -137,6 +138,7 @@ impl FromRequestParts<AppState> for AuthUser {
                 .fetch_optional(&state.pool)
                 .await?;
                 let r = api.ok_or(AppError::Unauthorized)?;
+                audit::detail("api_token", true);
                 let _ =
                     sqlx::query("UPDATE api_tokens SET last_used_at = now() WHERE token_hash = $1")
                         .bind(&hash)
@@ -145,6 +147,7 @@ impl FromRequestParts<AppState> for AuthUser {
                 r
             }
         };
+        audit::actor(row.id, &row.email);
         Ok(AuthUser {
             id: row.id,
             email: row.email,

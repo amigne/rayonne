@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type User } from '../lib/api';
   import { t } from '../lib/i18n';
+  import AuditLog from './AuditLog.svelte';
 
   let { user, onBack }: { user: User; onBack: () => void } = $props();
 
@@ -327,6 +328,9 @@
       <button type="submit" class="primary" disabled={smtpBusy}>{$t('save')}</button>
       {#if smtpSaved}<span class="ok">{$t('saved')}</span>{/if}
     </form>
+
+    <h3>{$t('audit')}</h3>
+    <AuditLog />
   {/if}
 </section>
 

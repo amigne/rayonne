@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::AppState;
+use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 
@@ -38,6 +39,7 @@ async fn create_token(
     .bind(&hash)
     .fetch_one(&state.pool)
     .await?;
+    audit::target("token", Some(id), &req.name);
     Ok(Json(json!({ "id": id, "name": req.name, "token": token })))
 }
 
@@ -78,13 +80,14 @@ async fn revoke_token(
     user: AuthUser,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
-    let res = sqlx::query("UPDATE api_tokens SET revoked = true WHERE id = $1 AND user_id = $2")
-        .bind(id)
-        .bind(user.id)
-        .execute(&state.pool)
-        .await?;
-    if res.rows_affected() == 0 {
-        return Err(AppError::BadRequest("jeton introuvable".to_string()));
-    }
+    let name: Option<String> = sqlx::query_scalar(
+        "UPDATE api_tokens SET revoked = true WHERE id = $1 AND user_id = $2 RETURNING name",
+    )
+    .bind(id)
+    .bind(user.id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let name = name.ok_or_else(|| AppError::BadRequest("jeton introuvable".to_string()))?;
+    audit::target("token", Some(id), &name);
     Ok(Json(json!({ "status": "révoqué" })))
 }

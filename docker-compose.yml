@@ -12,6 +12,7 @@ x-rayonne: &rayonne
     RAYONNE_STORAGE_DIR: /data/objects
     RAYONNE_MASTER_KEY: ${RAYONNE_MASTER_KEY:?set it to 32 bytes in hexadecimal}
     RAYONNE_RECOVERY_PUBLIC_KEY: ${RAYONNE_RECOVERY_PUBLIC_KEY:-}
+    RAYONNE_AUDIT_RETENTION_DAYS: ${RAYONNE_AUDIT_RETENTION_DAYS:-}
     RAYONNE_EMBEDDINGS_URL: http://embeddings:8080
     RAYONNE_WORKER: external
   volumes:

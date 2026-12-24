@@ -79,6 +79,11 @@ migrer un stockage local existant vers S3 :
 3. Définir les variables `RAYONNE_S3_*` puis redémarrer : les objets sont
    relus et déchiffrés à l'identique.
 
+## Audit log
+
+Sign-ins and changes to accounts, access, settings and books are recorded, and
+kept for a year by default. See [docs/audit.md](docs/audit.md).
+
 ## Internationalisation
 
 Interface en français et en anglais.

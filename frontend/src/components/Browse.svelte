@@ -8,7 +8,9 @@
   import NewLibraryDialog from './NewLibraryDialog.svelte';
   import ImportCalibreDialog from './ImportCalibreDialog.svelte';
   import AddBookDialog from './AddBookDialog.svelte';
+  import AuditLog from './AuditLog.svelte';
   import IndexDialog from './IndexDialog.svelte';
+  import Modal from './Modal.svelte';
   import TrashDialog from './TrashDialog.svelte';
 
   let {
@@ -37,6 +39,7 @@
   let showAddBook = $state(false);
   let showTrash = $state(false);
   let showIndex = $state(false);
+  let showAudit = $state(false);
 
   // The user's role in the selected library: writers add books, admins import.
   const currentRole = $derived(libraries.find((l) => l.id === currentLib)?.role);
@@ -159,6 +162,7 @@
         ⇪ {$t('import')}
       </button>
       <button onclick={() => (showIndex = true)}>{$t('index')}</button>
+      <button onclick={() => (showAudit = true)}>{$t('audit')}</button>
     {/if}
 
     <input class="search" type="search" placeholder={$t('search')} bind:value={q} oninput={onSearch} />
@@ -261,6 +265,12 @@
 
 {#if showIndex && currentLib}
   <IndexDialog libraryId={currentLib} onClose={() => (showIndex = false)} />
+{/if}
+
+{#if showAudit && currentLib}
+  <Modal title={$t('audit')} onClose={() => (showAudit = false)} wide>
+    <AuditLog libraryId={currentLib} />
+  </Modal>
 {/if}
 
 {#if showTrash && currentLib}

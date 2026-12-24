@@ -16,19 +16,21 @@ pub async fn ensure_admin(pool: &PgPool) -> anyhow::Result<()> {
 
     let hash = hash_password(&password).map_err(|e| anyhow::anyhow!("{e:?}"))?;
 
-    let result = sqlx::query(
+    let id: Option<uuid::Uuid> = sqlx::query_scalar(
         r#"
         INSERT INTO users (email, password_hash, is_global_admin)
         VALUES ($1, $2, true)
         ON CONFLICT (email) DO NOTHING
+        RETURNING id
         "#,
     )
     .bind(&email)
     .bind(&hash)
-    .execute(pool)
+    .fetch_optional(pool)
     .await?;
 
-    if result.rows_affected() > 0 {
+    if let Some(id) = id {
+        crate::audit::first_admin(pool, id, &email).await?;
         tracing::info!(%email, "administrateur initial créé");
     } else {
         tracing::info!(%email, "administrateur initial déjà présent");

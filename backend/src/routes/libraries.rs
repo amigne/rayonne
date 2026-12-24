@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::AppState;
+use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 
@@ -76,6 +77,8 @@ async fn create_library(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    audit::library(id);
+    audit::target("library", Some(id), &req.name);
     Ok(Json(json!({ "id": id, "name": req.name, "role": "admin" })))
 }
 
@@ -85,6 +88,16 @@ struct MemberInput {
     role: String,
     #[serde(default)]
     can_download: bool,
+}
+
+/// Names a user in the audit log.
+async fn audit_user(state: &AppState, id: uuid::Uuid) -> Result<(), AppError> {
+    let email: Option<String> = sqlx::query_scalar("SELECT email::text FROM users WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?;
+    audit::target("user", Some(id), email.as_deref().unwrap_or("?"));
+    Ok(())
 }
 
 /// Ajoute ou met à jour l'accès d'un utilisateur à une bibliothèque
@@ -99,6 +112,9 @@ async fn upsert_member(
     if !matches!(req.role.as_str(), "read" | "read_write" | "admin") {
         return Err(AppError::BadRequest("rôle invalide".to_string()));
     }
+    audit_user(&state, req.user_id).await?;
+    audit::detail("role", req.role.as_str());
+    audit::detail("can_download", req.can_download);
     sqlx::query(
         "INSERT INTO library_members (user_id, library_id, role, can_download) \
          VALUES ($1, $2, $3::library_role, $4) \
@@ -122,6 +138,7 @@ async fn remove_member(
     Path((library_id, user_id)): Path<(uuid::Uuid, uuid::Uuid)>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    audit_user(&state, user_id).await?;
     let mut tx = state.pool.begin().await?;
     // What they shared goes back to private: they could no longer undo it.
     for query in [
@@ -193,6 +210,17 @@ async fn import_library(
     Path(library_id): Path<uuid::Uuid>,
     Json(req): Json<ImportRequest>,
 ) -> Result<Json<Value>, AppError> {
+    if !req.commit {
+        // Only a report: nothing changes.
+        audit::skip();
+    }
+    // Not the address, which can hold a password.
+    let source = if req.webdav.is_some() {
+        "webdav"
+    } else {
+        "server"
+    };
+    audit::detail("source", source);
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
 
     match (req.path.as_deref(), req.webdav.as_ref()) {
@@ -214,6 +242,7 @@ async fn import_library(
                 .map_err(|e| AppError::BadRequest(format!("import WebDAV : {e:#}")))?;
             let outcome =
                 crate::import::import(&state.pool, &state.store, library_id, &lib).await?;
+            audit::detail("books", outcome.imported);
             Ok(Json(
                 json!({ "dry_run": false, "outcome": serde_json::to_value(outcome).unwrap() }),
             ))
@@ -232,6 +261,7 @@ async fn import_library(
 
             let outcome =
                 crate::import::import(&state.pool, &state.store, library_id, &lib).await?;
+            audit::detail("books", outcome.imported);
             Ok(Json(
                 json!({ "dry_run": false, "outcome": serde_json::to_value(outcome).unwrap() }),
             ))
@@ -263,6 +293,7 @@ async fn export_library(
         std::path::Path::new(&req.path),
     )
     .await?;
+    audit::detail("books", outcome.books);
     Ok(Json(
         json!({ "outcome": serde_json::to_value(outcome).unwrap() }),
     ))
