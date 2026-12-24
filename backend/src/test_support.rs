@@ -22,7 +22,7 @@ const MASTER_KEY: [u8; 32] = [7; 32];
 pub struct TestApp {
     pub pool: PgPool,
     router: Router,
-    store: Arc<EncryptedStore>,
+    pub store: Arc<EncryptedStore>,
     dir: std::path::PathBuf,
 }
 
@@ -129,6 +129,26 @@ impl TestApp {
         self.send(who, request, Body::from(body.to_string()))
             .await
             .0
+    }
+
+    /// Sends a JSON PATCH request to a path below `/api`.
+    pub async fn patch(&self, who: &Token, path: &str, body: Value) -> StatusCode {
+        let request =
+            Request::patch(format!("/api{path}")).header(header::CONTENT_TYPE, "application/json");
+        self.send(who, request, Body::from(body.to_string()))
+            .await
+            .0
+    }
+
+    /// Sends raw bytes in a PUT request to a path below `/api`.
+    pub async fn put_bytes(&self, who: &Token, path: &str, body: &[u8]) -> StatusCode {
+        let request = Request::put(format!("/api{path}"));
+        self.send(who, request, Body::from(body.to_vec())).await.0
+    }
+
+    /// Number of objects in storage.
+    pub fn stored_objects(&self) -> usize {
+        std::fs::read_dir(&self.dir).unwrap().count()
     }
 
     /// Uploads a file as a new book.

@@ -321,7 +321,7 @@ async fn book_detail(
     .await?;
 
     let row = row.ok_or_else(|| AppError::BadRequest("livre introuvable".to_string()))?;
-    let (_role, can_download) = auth::library_access(&state.pool, &user, row.library_id).await?;
+    let (role, can_download) = auth::library_access(&state.pool, &user, row.library_id).await?;
 
     let formats: Vec<(String, i64, String)> = sqlx::query_as(
         "SELECT format, file_size, original_name FROM book_formats WHERE book_id = $1 ORDER BY format",
@@ -342,8 +342,31 @@ async fn book_detail(
     .fetch_all(&state.pool)
     .await?;
 
+    let columns: Vec<(String, String, String, bool, String)> = sqlx::query_as(
+        "SELECT label, name, datatype, is_multiple, display::text FROM custom_columns \
+         WHERE library_id = $1 ORDER BY name",
+    )
+    .bind(row.library_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let columns: Vec<Value> = columns
+        .iter()
+        .map(|(label, name, datatype, is_multiple, display)| {
+            let display: Value = serde_json::from_str(display).unwrap_or_default();
+            json!({
+                "label": label,
+                "name": name,
+                "datatype": datatype,
+                "is_multiple": is_multiple,
+                "choices": display["enum_values"],
+            })
+        })
+        .collect();
+
     Ok(Json(json!({
         "id": row.id,
+        "can_write": role != "read",
+        "custom_columns": columns,
         "library_id": row.library_id,
         "title": row.title,
         "title_sort": row.title_sort,

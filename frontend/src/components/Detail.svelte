@@ -2,6 +2,7 @@
   import { api, authBlob } from '../lib/api';
   import { t } from '../lib/i18n';
   import Cover from './Cover.svelte';
+  import EditBookDialog from './EditBookDialog.svelte';
   import Appreciation from './Appreciation.svelte';
   import SimilarBooks from './SimilarBooks.svelte';
 
@@ -19,6 +20,8 @@
 
   let book = $state<any>(null);
   let error = $state('');
+  let editing = $state(false);
+  let coverVersion = $state(0);
 
   const readable = new Set(['EPUB', 'PDF', 'CBZ']);
 
@@ -29,6 +32,29 @@
       .then((b) => (book = b))
       .catch((e) => (error = e instanceof Error ? e.message : 'erreur'));
   });
+
+  async function onSaved(): Promise<void> {
+    editing = false;
+    book = await api.book(bookId);
+    coverVersion += 1;
+  }
+
+  /** Custom columns that have a value, ready to display. */
+  function customFields(b: any): { label: string; name: string; text: string }[] {
+    return (b.custom_columns ?? [])
+      .map((c: any) => {
+        const values = b.custom
+          .filter((v: any) => v.label === c.label)
+          .map(({ value }: { value: string }) => {
+            if (c.datatype === 'bool') return value === '1' ? $t('yes') : $t('no');
+            if (c.datatype === 'rating') return `${Number(value) / 2}/5`;
+            if (c.datatype === 'datetime') return value.slice(0, 10);
+            return value;
+          });
+        return { label: c.label, name: c.name, text: values.join(', ') };
+      })
+      .filter((f: { text: string }) => f.text);
+  }
 
   async function download(format: string): Promise<void> {
     try {
@@ -56,20 +82,27 @@
   {:else}
     <div class="detail__grid">
       <div class="detail__cover">
-        <Cover bookId={book.id} hasCover={book.has_cover} alt={book.title} />
+        {#key coverVersion}
+          <Cover bookId={book.id} hasCover={book.has_cover} alt={book.title} />
+        {/key}
       </div>
       <div class="detail__info">
         <h2>{book.title}</h2>
         <p class="detail__authors">{(book.authors ?? []).join(', ')}</p>
+        {#if book.can_write}
+          <p><button class="ghost" onclick={() => (editing = true)}>✎ {$t('edit_metadata')}</button></p>
+        {/if}
 
         {#if book.series}<p><strong>{$t('series')}:</strong> {book.series} #{book.series_index}</p>{/if}
         {#if book.publisher}<p><strong>{$t('publisher')}:</strong> {book.publisher}</p>{/if}
-        {#if book.pubdate}<p><strong>{$t('publisher')}:</strong> {book.pubdate.slice(0, 10)}</p>{/if}
+        {#if book.pubdate}<p><strong>{$t('published')}:</strong> {book.pubdate.slice(0, 10)}</p>{/if}
         {#if (book.languages ?? []).length}<p><strong>{$t('languages')}:</strong> {book.languages.join(', ')}</p>{/if}
         {#if (book.tags ?? []).length}<p><strong>{$t('tags')}:</strong> {book.tags.join(', ')}</p>{/if}
         {#if (book.identifiers ?? []).length}
           <p><strong>{$t('identifiers')}:</strong> {book.identifiers.map((i: any) => `${i.type}:${i.val}`).join(', ')}</p>
         {/if}
+
+        {#each customFields(book) as f (f.label)}<p><strong>{f.name}:</strong> {f.text}</p>{/each}
 
         <div class="formats">
           <h3>{$t('formats')}</h3>
@@ -100,3 +133,7 @@
     <SimilarBooks bookId={book.id} {onOpen} />
   {/if}
 </section>
+
+{#if editing}
+  <EditBookDialog {book} onClose={() => (editing = false)} {onSaved} />
+{/if}

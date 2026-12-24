@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
 use uuid::Uuid;
 
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
@@ -152,7 +152,12 @@ pub async fn import(
     Ok(out)
 }
 
-async fn upsert_named(pool: &PgPool, table: &str, library_id: Uuid, name: &str) -> Result<Uuid> {
+pub async fn upsert_named(
+    db: impl PgExecutor<'_>,
+    table: &str,
+    library_id: Uuid,
+    name: &str,
+) -> Result<Uuid> {
     // `table` provient d'une liste fixe interne, jamais d'une entrée utilisateur.
     let sql = format!(
         "INSERT INTO {table} (library_id, name) VALUES ($1, $2) \
@@ -161,18 +166,22 @@ async fn upsert_named(pool: &PgPool, table: &str, library_id: Uuid, name: &str) 
     Ok(sqlx::query_scalar(&sql)
         .bind(library_id)
         .bind(name)
-        .fetch_one(pool)
+        .fetch_one(db)
         .await?)
 }
 
-async fn upsert_language(pool: &PgPool, library_id: Uuid, code: &str) -> Result<Uuid> {
+pub async fn upsert_language(
+    db: impl PgExecutor<'_>,
+    library_id: Uuid,
+    code: &str,
+) -> Result<Uuid> {
     Ok(sqlx::query_scalar(
         "INSERT INTO languages (library_id, code) VALUES ($1, $2) \
          ON CONFLICT (library_id, code) DO UPDATE SET code = EXCLUDED.code RETURNING id",
     )
     .bind(library_id)
     .bind(code)
-    .fetch_one(pool)
+    .fetch_one(db)
     .await?)
 }
 

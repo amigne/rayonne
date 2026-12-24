@@ -1,0 +1,689 @@
+//! Editing of book metadata and covers.
+
+use std::collections::{BTreeMap, HashSet};
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::routing::{get, patch, put};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use super::AppState;
+use crate::auth::{self, AuthUser};
+use crate::error::AppError;
+use crate::import::{upsert_language, upsert_named};
+
+const MAX_COVER_BYTES: usize = 10 * 1024 * 1024;
+
+pub fn routes() -> Router<AppState> {
+    // Merged with the GET handlers declared on the same paths in `books`.
+    Router::new()
+        .route("/books/:id", patch(edit_book))
+        .route("/libraries/:id/suggestions", get(suggestions))
+        .merge(
+            Router::new()
+                .route("/books/:id/cover", put(replace_cover))
+                .layer(DefaultBodyLimit::max(MAX_COVER_BYTES)),
+        )
+}
+
+/// Fields to change; absent ones are left as they are. An empty text or list
+/// clears the field.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BookEdit {
+    title: Option<String>,
+    authors: Option<Vec<String>>,
+    series: Option<String>,
+    series_index: Option<f64>,
+    publisher: Option<String>,
+    /// `YYYY-MM-DD`
+    pubdate: Option<String>,
+    languages: Option<Vec<String>>,
+    tags: Option<Vec<String>>,
+    identifiers: Option<Vec<Identifier>>,
+    comments: Option<String>,
+    /// Values by custom column label.
+    custom: Option<BTreeMap<String, Vec<String>>>,
+}
+
+#[derive(Deserialize)]
+struct Identifier {
+    #[serde(rename = "type")]
+    kind: String,
+    val: String,
+}
+
+async fn writable_book(state: &AppState, user: &AuthUser, book_id: Uuid) -> Result<Uuid, AppError> {
+    let library_id: Uuid = sqlx::query_scalar("SELECT library_id FROM books WHERE id = $1")
+        .bind(book_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::BadRequest("livre introuvable".to_string()))?;
+    auth::ensure_library_write(&state.pool, user, library_id).await?;
+    Ok(library_id)
+}
+
+async fn edit_book(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(book_id): Path<Uuid>,
+    Json(edit): Json<BookEdit>,
+) -> Result<Json<Value>, AppError> {
+    let library_id = writable_book(&state, &user, book_id).await?;
+
+    let mut tx = state.pool.begin().await?;
+    // Locks the book, so that two edits cannot interleave.
+    sqlx::query("UPDATE books SET last_modified = now() WHERE id = $1")
+        .bind(book_id)
+        .execute(&mut *tx)
+        .await?;
+    apply(&mut tx, library_id, book_id, &edit).await?;
+
+    // These fields make up the text behind the vector, which is now outdated.
+    let reindex = (edit.title.is_some()
+        || edit.authors.is_some()
+        || edit.tags.is_some()
+        || edit.comments.is_some())
+        && sqlx::query("DELETE FROM book_embeddings WHERE book_id = $1")
+            .bind(book_id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+            > 0;
+    tx.commit().await?;
+
+    if reindex {
+        // The edit is saved: a slow or failing provider must not undo it. The
+        // book is then picked up by the next indexing of the library.
+        let index = super::search::index_books(&state, library_id, Some(book_id));
+        match tokio::time::timeout(Duration::from_secs(10), index).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => tracing::warn!(%book_id, error = ?e, "re-indexing failed after an edit"),
+            Err(_) => tracing::warn!(%book_id, "re-indexing timed out after an edit"),
+        }
+    }
+    Ok(Json(json!({ "id": book_id })))
+}
+
+async fn apply(
+    db: &mut PgConnection,
+    library_id: Uuid,
+    book_id: Uuid,
+    edit: &BookEdit,
+) -> Result<(), AppError> {
+    if let Some(title) = &edit.title {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(AppError::BadRequest("titre obligatoire".to_string()));
+        }
+        sqlx::query("UPDATE books SET title = $2, title_sort = $3 WHERE id = $1")
+            .bind(book_id)
+            .bind(title)
+            .bind(title_sort(title))
+            .execute(&mut *db)
+            .await?;
+    }
+
+    if let Some(authors) = &edit.authors {
+        let authors = clean_list(authors);
+        sqlx::query("DELETE FROM book_authors WHERE book_id = $1")
+            .bind(book_id)
+            .execute(&mut *db)
+            .await?;
+        for (position, name) in authors.iter().enumerate() {
+            let id = upsert_named(&mut *db, "authors", library_id, name).await?;
+            sqlx::query(
+                "INSERT INTO book_authors (book_id, author_id, position) VALUES ($1, $2, $3)",
+            )
+            .bind(book_id)
+            .bind(id)
+            .bind(position as i32)
+            .execute(&mut *db)
+            .await?;
+        }
+        let sort: Vec<String> = authors.iter().map(|a| author_sort(a)).collect();
+        sqlx::query("UPDATE books SET author_sort = NULLIF($2, '') WHERE id = $1")
+            .bind(book_id)
+            .bind(sort.join(" & "))
+            .execute(&mut *db)
+            .await?;
+    }
+
+    for (value, table, column) in [
+        (&edit.series, "series", "series_id"),
+        (&edit.publisher, "publishers", "publisher_id"),
+    ] {
+        let Some(name) = value else { continue };
+        let id = match name.trim() {
+            "" => None,
+            name => Some(upsert_named(&mut *db, table, library_id, name).await?),
+        };
+        sqlx::query(&format!("UPDATE books SET {column} = $2 WHERE id = $1"))
+            .bind(book_id)
+            .bind(id)
+            .execute(&mut *db)
+            .await?;
+    }
+
+    if let Some(index) = edit.series_index {
+        sqlx::query("UPDATE books SET series_index = $2 WHERE id = $1")
+            .bind(book_id)
+            .bind(index)
+            .execute(&mut *db)
+            .await?;
+    }
+
+    if let Some(date) = &edit.pubdate {
+        let date = date.trim();
+        if !date.is_empty() && !is_date(date) {
+            return Err(AppError::BadRequest(
+                "date invalide (AAAA-MM-JJ)".to_string(),
+            ));
+        }
+        sqlx::query(
+            "UPDATE books SET pubdate = NULLIF($2, '')::timestamp AT TIME ZONE 'UTC' WHERE id = $1",
+        )
+        .bind(book_id)
+        .bind(date)
+        .execute(&mut *db)
+        .await?;
+    }
+
+    if let Some(languages) = &edit.languages {
+        sqlx::query("DELETE FROM book_languages WHERE book_id = $1")
+            .bind(book_id)
+            .execute(&mut *db)
+            .await?;
+        for (position, code) in clean_list(languages).iter().enumerate() {
+            let id = upsert_language(&mut *db, library_id, code).await?;
+            sqlx::query(
+                "INSERT INTO book_languages (book_id, language_id, position) VALUES ($1, $2, $3)",
+            )
+            .bind(book_id)
+            .bind(id)
+            .bind(position as i32)
+            .execute(&mut *db)
+            .await?;
+        }
+    }
+
+    if let Some(tags) = &edit.tags {
+        sqlx::query("DELETE FROM book_tags WHERE book_id = $1")
+            .bind(book_id)
+            .execute(&mut *db)
+            .await?;
+        for name in clean_list(tags) {
+            let id = upsert_named(&mut *db, "tags", library_id, &name).await?;
+            sqlx::query("INSERT INTO book_tags (book_id, tag_id) VALUES ($1, $2)")
+                .bind(book_id)
+                .bind(id)
+                .execute(&mut *db)
+                .await?;
+        }
+    }
+
+    if let Some(identifiers) = &edit.identifiers {
+        // One value per type; the last one wins.
+        let identifiers: BTreeMap<String, &str> = identifiers
+            .iter()
+            .map(|i| (i.kind.trim().to_lowercase(), i.val.trim()))
+            .filter(|(kind, val)| !kind.is_empty() && !val.is_empty())
+            .collect();
+        sqlx::query("DELETE FROM book_identifiers WHERE book_id = $1")
+            .bind(book_id)
+            .execute(&mut *db)
+            .await?;
+        for (kind, val) in &identifiers {
+            sqlx::query("INSERT INTO book_identifiers (book_id, type, val) VALUES ($1, $2, $3)")
+                .bind(book_id)
+                .bind(kind)
+                .bind(val)
+                .execute(&mut *db)
+                .await?;
+        }
+        sqlx::query("UPDATE books SET isbn = $2 WHERE id = $1")
+            .bind(book_id)
+            .bind(identifiers.get("isbn"))
+            .execute(&mut *db)
+            .await?;
+    }
+
+    if let Some(comments) = &edit.comments {
+        sqlx::query("UPDATE books SET comments = NULLIF($2, '') WHERE id = $1")
+            .bind(book_id)
+            .bind(comments.trim())
+            .execute(&mut *db)
+            .await?;
+    }
+
+    for (label, values) in edit.custom.iter().flatten() {
+        set_custom(db, library_id, book_id, label, values).await?;
+    }
+    Ok(())
+}
+
+async fn set_custom(
+    db: &mut PgConnection,
+    library_id: Uuid,
+    book_id: Uuid,
+    label: &str,
+    values: &[String],
+) -> Result<(), AppError> {
+    let column: Option<(Uuid, String, bool, String)> = sqlx::query_as(
+        "SELECT id, datatype, is_multiple, display::text FROM custom_columns \
+         WHERE library_id = $1 AND label = $2",
+    )
+    .bind(library_id)
+    .bind(label)
+    .fetch_optional(&mut *db)
+    .await?;
+    let invalid = |why: &str| AppError::BadRequest(format!("colonne « {label} » : {why}"));
+    let (column_id, datatype, is_multiple, display) =
+        column.ok_or_else(|| invalid("introuvable"))?;
+
+    let values = clean_list(values);
+    if values.len() > 1 && !is_multiple {
+        return Err(invalid("une seule valeur possible"));
+    }
+    let display: Value = serde_json::from_str(&display).unwrap_or_default();
+    if !values.iter().all(|v| fits(&datatype, &display, v)) {
+        return Err(invalid("valeur invalide"));
+    }
+
+    sqlx::query("DELETE FROM custom_column_values WHERE column_id = $1 AND book_id = $2")
+        .bind(column_id)
+        .bind(book_id)
+        .execute(&mut *db)
+        .await?;
+    for value in values {
+        sqlx::query(
+            "INSERT INTO custom_column_values (column_id, book_id, value) VALUES ($1, $2, $3)",
+        )
+        .bind(column_id)
+        .bind(book_id)
+        .bind(value)
+        .execute(&mut *db)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Checks a value against a Calibre column type, as Calibre stores it.
+fn fits(datatype: &str, display: &Value, value: &str) -> bool {
+    match datatype {
+        "int" => value.parse::<i64>().is_ok(),
+        "float" => value.parse::<f64>().is_ok_and(f64::is_finite),
+        "bool" => matches!(value, "0" | "1"),
+        // Half stars: 10 is five stars.
+        "rating" => value.parse::<u8>().is_ok_and(|v| v <= 10),
+        "datetime" => value.get(..10).is_some_and(is_date),
+        "enumeration" => display["enum_values"]
+            .as_array()
+            .is_none_or(|allowed| allowed.iter().any(|a| a == value)),
+        // Computed by Calibre from a template.
+        "composite" => false,
+        _ => true,
+    }
+}
+
+/// Trims values, and drops blank and repeated ones.
+fn clean_list(values: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    values
+        .iter()
+        .map(|v| v.trim())
+        .filter(|v| !v.is_empty() && seen.insert(*v))
+        .map(str::to_string)
+        .collect()
+}
+
+fn is_date(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('-').collect();
+    let [year, month, day] = parts[..] else {
+        return false;
+    };
+    let number = |s: &str, len: usize| {
+        (s.len() == len && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<u32>().ok())
+            .flatten()
+    };
+    let (Some(year), Some(month), Some(day)) = (number(year, 4), number(month, 2), number(day, 2))
+    else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    year > 0 && (1..=days).contains(&day)
+}
+
+/// "Les Trois Mousquetaires" → "Trois Mousquetaires, Les", as Calibre does.
+fn title_sort(title: &str) -> String {
+    const ARTICLES: [&str; 9] = ["the", "a", "an", "le", "la", "les", "un", "une", "des"];
+    if let Some((article, rest)) = title.split_once(' ') {
+        if ARTICLES.contains(&article.to_lowercase().as_str()) && !rest.trim().is_empty() {
+            return format!("{}, {article}", rest.trim());
+        }
+    }
+    title.to_string()
+}
+
+/// "Alexandre Dumas" → "Dumas, Alexandre". Names with a comma are kept.
+fn author_sort(name: &str) -> String {
+    match name.rsplit_once(' ') {
+        Some((first, last)) if !name.contains(',') => format!("{last}, {first}"),
+        _ => name.to_string(),
+    }
+}
+
+/// Replaces the cover. Only JPEG is accepted: Calibre stores covers as
+/// `cover.jpg`, and the web interface converts other images.
+async fn replace_cover(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(book_id): Path<Uuid>,
+    image: Bytes,
+) -> Result<Json<Value>, AppError> {
+    writable_book(&state, &user, book_id).await?;
+    if !image.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Err(AppError::BadRequest(
+            "la couverture doit être une image JPEG".to_string(),
+        ));
+    }
+
+    let new_key = state.store.store(&image)?;
+    let mut tx = state.pool.begin().await?;
+    let old_key: Option<String> =
+        sqlx::query_scalar("SELECT cover_object_key FROM books WHERE id = $1 FOR UPDATE")
+            .bind(book_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    sqlx::query(
+        "UPDATE books SET cover_object_key = $2, has_cover = true, last_modified = now() \
+         WHERE id = $1",
+    )
+    .bind(book_id)
+    .bind(&new_key)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    if let Some(key) = old_key {
+        if let Err(e) = state.store.delete(&key) {
+            tracing::warn!(%book_id, error = %e, "previous cover not deleted");
+        }
+    }
+    Ok(Json(json!({ "id": book_id })))
+}
+
+#[derive(Deserialize)]
+struct SuggestionQuery {
+    field: String,
+    q: String,
+}
+
+/// Values already used in the library that contain the given text.
+async fn suggestions(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(library_id): Path<Uuid>,
+    Query(query): Query<SuggestionQuery>,
+) -> Result<Json<Value>, AppError> {
+    auth::library_access(&state.pool, &user, library_id).await?;
+    let (table, used) = match query.field.as_str() {
+        "authors" => (
+            "authors",
+            "SELECT 1 FROM book_authors WHERE author_id = v.id",
+        ),
+        "tags" => ("tags", "SELECT 1 FROM book_tags WHERE tag_id = v.id"),
+        "series" => ("series", "SELECT 1 FROM books WHERE series_id = v.id"),
+        "publishers" => (
+            "publishers",
+            "SELECT 1 FROM books WHERE publisher_id = v.id",
+        ),
+        _ => return Err(AppError::BadRequest("champ inconnu".to_string())),
+    };
+    let values: Vec<String> = sqlx::query_scalar(&format!(
+        "SELECT name FROM {table} v \
+         WHERE library_id = $1 AND strpos(lower(name), lower($2)) > 0 AND EXISTS ({used}) \
+         ORDER BY strpos(lower(name), lower($2)), name LIMIT 20"
+    ))
+    .bind(library_id)
+    .bind(query.q.trim())
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(json!({ "values": values })))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use sqlx::PgPool;
+
+    use super::*;
+    use crate::calibre::CalibreLibrary;
+    use crate::test_support::TestApp;
+
+    #[test]
+    fn dates() {
+        for ok in ["2024-02-29", "1844-01-01", "0101-01-01"] {
+            assert!(is_date(ok), "{ok}");
+        }
+        for bad in ["2023-02-29", "2024-13-01", "2024-1-1", "0000-01-01", "hier"] {
+            assert!(!is_date(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn sort_keys() {
+        assert_eq!(title_sort("Les Misérables"), "Misérables, Les");
+        assert_eq!(title_sort("Germinal"), "Germinal");
+        assert_eq!(author_sort("Victor Hugo"), "Hugo, Victor");
+        assert_eq!(author_sort("Hugo, Victor"), "Hugo, Victor");
+    }
+
+    async fn custom_column(pool: &PgPool, library: Uuid, label: &str, kind: &str, display: Value) {
+        sqlx::query(
+            "INSERT INTO custom_columns (library_id, label, name, datatype, display) \
+             VALUES ($1, $2, $2, $3, $4::jsonb)",
+        )
+        .bind(library)
+        .bind(label)
+        .bind(kind)
+        .bind(display.to_string())
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    fn full_edit() -> Value {
+        json!({
+            "title": " Les Misérables ",
+            "authors": ["Victor Hugo", " ", "Victor Hugo", "Jean Test"],
+            "series": "Classiques",
+            "series_index": 2.5,
+            "publisher": "Lacroix",
+            "pubdate": "1862-04-03",
+            "languages": ["fra", "eng"],
+            "tags": ["Roman", "Histoire"],
+            "identifiers": [{ "type": "ISBN", "val": "9780000000002" }],
+            "comments": "Jean Valjean.",
+            "custom": { "genre": ["Drame"], "pages": ["1900"] }
+        })
+    }
+
+    #[sqlx::test]
+    async fn edited_fields_are_visible_and_exported(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", b"content").await;
+        let choices = json!({ "enum_values": ["Drame", "Essai"] });
+        custom_column(&app.pool, library, "genre", "enumeration", choices).await;
+        custom_column(&app.pool, library, "pages", "int", json!({})).await;
+        let writer = app.member(library, "read_write", false).await;
+        let path = format!("/books/{book}");
+
+        assert_eq!(app.patch(&writer, &path, full_edit()).await, StatusCode::OK);
+        let cover = [&[0xFF, 0xD8, 0xFF][..], b"cover"].concat();
+        let cover_path = format!("{path}/cover");
+        for _ in 0..2 {
+            let status = app.put_bytes(&writer, &cover_path, &cover).await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        assert_eq!(app.get(&writer, &cover_path).await.1, cover);
+        // The book file and one cover: the replaced cover is gone.
+        assert_eq!(app.stored_objects(), 2);
+
+        let detail = app.get_json(&writer, &path).await;
+        assert_eq!(detail["title"], "Les Misérables");
+        assert_eq!(detail["authors"], json!(["Victor Hugo", "Jean Test"]));
+        assert_eq!(detail["isbn"], "9780000000002");
+        assert!(detail["pubdate"]
+            .as_str()
+            .unwrap()
+            .starts_with("1862-04-03"));
+
+        let out = std::env::temp_dir().join(format!("rayonne-edit-{}", Uuid::new_v4()));
+        crate::export::export(&app.pool, &app.store, library, &out)
+            .await
+            .unwrap();
+        let exported = CalibreLibrary::open(&out).unwrap();
+        std::fs::remove_dir_all(&out).ok();
+        let b = &exported.books[0];
+        assert_eq!(b.title, "Les Misérables");
+        assert_eq!(b.sort.as_deref(), Some("Misérables, Les"));
+        assert_eq!(b.authors, ["Victor Hugo", "Jean Test"]);
+        assert_eq!(b.author_sort.as_deref(), Some("Hugo, Victor & Test, Jean"));
+        assert_eq!(b.series.as_deref(), Some("Classiques"));
+        assert_eq!(b.series_index, 2.5);
+        assert_eq!(b.publisher.as_deref(), Some("Lacroix"));
+        assert!(b.pubdate.as_ref().unwrap().starts_with("1862-04-03"));
+        assert_eq!(b.languages, ["fra", "eng"]);
+        assert_eq!(b.tags, ["Histoire", "Roman"]);
+        assert_eq!(
+            b.identifiers,
+            [("isbn".to_string(), "9780000000002".to_string())]
+        );
+        assert_eq!(b.comments.as_deref(), Some("Jean Valjean."));
+        assert!(b.has_cover);
+        let mut custom: Vec<_> = b.custom.iter().map(|c| (&*c.label, &*c.value)).collect();
+        custom.sort();
+        assert_eq!(custom, [("genre", "Drame"), ("pages", "1900")]);
+    }
+
+    #[sqlx::test]
+    async fn partial_edits_keep_or_clear_fields(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", b"content").await;
+        custom_column(&app.pool, library, "genre", "text", json!({})).await;
+        custom_column(&app.pool, library, "pages", "int", json!({})).await;
+        let writer = app.member(library, "read_write", false).await;
+        let path = format!("/books/{book}");
+        app.patch(&writer, &path, full_edit()).await;
+
+        let edit = json!({ "series": "", "tags": [], "custom": { "pages": [] } });
+        assert_eq!(app.patch(&writer, &path, edit).await, StatusCode::OK);
+        let detail = app.get_json(&writer, &path).await;
+        assert_eq!(detail["series"], Value::Null);
+        assert_eq!(detail["tags"], json!([]));
+        assert_eq!(
+            detail["custom"],
+            json!([{ "label": "genre", "value": "Drame" }])
+        );
+        assert_eq!(detail["title"], "Les Misérables");
+        assert_eq!(detail["publisher"], "Lacroix");
+
+        // A refused edit changes nothing, even its valid fields.
+        for bad in [
+            json!({ "comments": "x", "title": " " }),
+            json!({ "title": "x", "pubdate": "2023-02-29" }),
+            json!({ "title": "x", "custom": { "pages": ["many"] } }),
+            json!({ "title": "x", "custom": { "genre": ["a", "b"] } }),
+            json!({ "title": "x", "custom": { "unknown": ["a"] } }),
+        ] {
+            let status = app.patch(&writer, &path, bad.clone()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+        }
+        assert_eq!(app.get_json(&writer, &path).await, detail);
+    }
+
+    #[sqlx::test]
+    async fn edits_need_write_access_to_that_library(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", b"content").await;
+        let reader = app.member(library, "read", true).await;
+        let other = app.member(app.library().await, "admin", true).await;
+        let detail = app.get_json(&reader, &format!("/books/{book}")).await;
+        assert_eq!(detail["can_write"], false);
+        let writer = app.member(library, "read_write", false).await;
+        let detail = app.get_json(&writer, &format!("/books/{book}")).await;
+        assert_eq!(detail["can_write"], true);
+        for who in [&reader, &other] {
+            let path = format!("/books/{book}");
+            let status = app.patch(who, &path, json!({ "title": "x" })).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            let status = app
+                .put_bytes(who, &format!("{path}/cover"), &[0xFF, 0xD8, 0xFF])
+                .await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+        }
+        let path = format!("/libraries/{library}/suggestions?field=tags&q=");
+        assert_eq!(app.get(&other, &path).await.0, StatusCode::FORBIDDEN);
+    }
+
+    #[sqlx::test]
+    async fn edits_refresh_an_existing_vector(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", b"content").await;
+        let admin = app.member(library, "admin", false).await;
+        let vector = || async {
+            sqlx::query_scalar::<_, String>("SELECT embedding::text FROM book_embeddings")
+                .fetch_optional(&app.pool)
+                .await
+                .unwrap()
+        };
+        let path = format!("/books/{book}");
+
+        // A library that was never indexed stays that way.
+        app.patch(&admin, &path, json!({ "title": "One" })).await;
+        assert_eq!(vector().await, None);
+
+        app.post(&admin, &format!("/libraries/{library}/index"), json!({}))
+            .await;
+        let before = vector().await;
+        assert!(before.is_some());
+        app.patch(&admin, &path, json!({ "title": "Two" })).await;
+        let after = vector().await;
+        assert!(after.is_some() && after != before);
+    }
+
+    #[sqlx::test]
+    async fn suggestions_come_from_values_in_use(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", b"content").await;
+        let writer = app.member(library, "read_write", false).await;
+        let path = format!("/books/{book}");
+        for tags in [json!(["Old romance"]), json!(["Roman", "Un roman 100%"])] {
+            app.patch(&writer, &path, json!({ "tags": tags })).await;
+        }
+        let base = format!("/libraries/{library}/suggestions?field=tags&q=");
+        let found = app.get_json(&writer, &format!("{base}ROM")).await;
+        assert_eq!(found["values"], json!(["Roman", "Un roman 100%"]));
+        let literal = app.get_json(&writer, &format!("{base}%25")).await;
+        assert_eq!(literal["values"], json!(["Un roman 100%"]));
+    }
+}
