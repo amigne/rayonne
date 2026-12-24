@@ -1,0 +1,476 @@
+//! Format of encrypted objects, specified in `docs/encryption.md`.
+//!
+//! Each object has its own random key. Version 1 wraps that key with the master
+//! key only and encrypts the content in one piece. Version 2 also wraps it for
+//! the offline recovery key, and encrypts the content in chunks.
+
+use std::io::{self, BufRead, BufReader, Cursor, Read};
+use std::ops::Range;
+
+use aes_gcm::aead::{Aead, Payload};
+use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use rand::RngCore;
+use sha2::{Digest, Sha256};
+use x_wing::{
+    Ciphertext, Decapsulate, DecapsulationKey, Decapsulator, Encapsulate, EncapsulationKey,
+    KeyExport,
+};
+
+pub type Key = [u8; 32];
+
+const V1: u8 = 1;
+const V2: u8 = 2;
+const NONCE_LEN: usize = 12;
+const TAG_LEN: usize = 16;
+const WRAPPED_LEN: usize = 32 + TAG_LEN;
+/// Nonce and object key wrapped with the master key.
+const MASTER_LEN: usize = NONCE_LEN + WRAPPED_LEN;
+const V1_HEADER_LEN: usize = 1 + MASTER_LEN + NONCE_LEN;
+
+const KEY_ID_LEN: usize = 8;
+/// Recovery key identifier, X-Wing ciphertext and wrapped object key.
+const RECOVERY_LEN: usize = KEY_ID_LEN + x_wing::CIPHERTEXT_SIZE + WRAPPED_LEN;
+const V2_HEADER_LEN: usize = 1 + RECOVERY_LEN + MASTER_LEN;
+const CHUNK_LEN: usize = 64 * 1024;
+
+const MASTER_LABEL: &[u8] = b"rayonne object v2 master";
+const RECOVERY_LABEL: &[u8] = b"rayonne object v2 recovery";
+
+pub fn random<const N: usize>() -> [u8; N] {
+    let mut bytes = [0; N];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    bytes
+}
+
+fn encrypt(key: &Key, nonce: &[u8; NONCE_LEN], aad: &[u8], msg: &[u8]) -> Result<Vec<u8>> {
+    Aes256Gcm::new(key.into())
+        .encrypt(Nonce::from_slice(nonce), Payload { msg, aad })
+        .map_err(|_| anyhow!("encryption failed"))
+}
+
+fn decrypt(key: &Key, nonce: &[u8], aad: &[u8], msg: &[u8]) -> Result<Vec<u8>> {
+    Aes256Gcm::new(key.into())
+        .decrypt(Nonce::from_slice(nonce), Payload { msg, aad })
+        .map_err(|_| anyhow!("wrong key or altered data"))
+}
+
+fn as_key(bytes: Vec<u8>) -> Result<Key> {
+    bytes.try_into().map_err(|_| anyhow!("unexpected key size"))
+}
+
+// ----- Recovery key -----------------------------------------------------
+
+/// The part of the recovery key the server knows: it can only encrypt.
+#[derive(Clone, Debug)]
+pub struct RecoveryPublicKey {
+    key: EncapsulationKey,
+    id: [u8; KEY_ID_LEN],
+}
+
+impl RecoveryPublicKey {
+    fn new(key: EncapsulationKey) -> Self {
+        let digest = Sha256::digest(key.to_bytes());
+        let id = digest[..KEY_ID_LEN].try_into().unwrap();
+        Self { key, id }
+    }
+
+    pub fn parse(text: &str) -> Result<Self> {
+        let bytes = BASE64.decode(text.trim()).context("not valid base64")?;
+        let key = EncapsulationKey::try_from(bytes.as_slice())
+            .map_err(|_| anyhow!("not a recovery public key"))?;
+        Ok(Self::new(key))
+    }
+
+    pub fn encode(&self) -> String {
+        BASE64.encode(self.key.to_bytes())
+    }
+
+    /// Short identifier, to tell recovery keys apart.
+    pub fn id(&self) -> String {
+        hex::encode(self.id)
+    }
+}
+
+/// The offline part of the recovery key. Never store it on the server.
+pub struct RecoveryPrivateKey(DecapsulationKey);
+
+impl RecoveryPrivateKey {
+    pub fn generate() -> Self {
+        Self(random::<32>().into())
+    }
+
+    /// Reads 64 hexadecimal characters; spaces and line breaks are ignored.
+    pub fn parse(text: &str) -> Result<Self> {
+        let digits: String = text.split_whitespace().collect();
+        let bytes = hex::decode(digits).context("not valid hexadecimal")?;
+        let bytes = as_key(bytes).context("64 hexadecimal characters expected")?;
+        Ok(Self(bytes.into()))
+    }
+
+    pub fn encode(&self) -> String {
+        hex::encode(self.0.as_bytes())
+    }
+
+    pub fn public(&self) -> RecoveryPublicKey {
+        RecoveryPublicKey::new(self.0.encapsulation_key().clone())
+    }
+}
+
+/// Wraps an object key for the recovery key. The shared secret is used once, so
+/// the nonce can be constant.
+fn recovery_section(recovery: &RecoveryPublicKey, name: &str, key: &Key) -> Result<Vec<u8>> {
+    let (ciphertext, secret) = recovery.key.encapsulate();
+    let aad = [RECOVERY_LABEL, name.as_bytes()].concat();
+    let wrapped = encrypt(&secret.into(), &[0; NONCE_LEN], &aad, key)?;
+    Ok([&recovery.id[..], &ciphertext[..], &wrapped].concat())
+}
+
+// ----- Object keys ------------------------------------------------------
+
+/// Where the master key section is, and what it authenticates besides the key:
+/// for version 2, the name of the object and its recovery section.
+fn master_section(object: &[u8], name: &str) -> Result<(Range<usize>, Vec<u8>)> {
+    match object.first() {
+        Some(&V1) if object.len() >= V1_HEADER_LEN => Ok((1..1 + MASTER_LEN, Vec::new())),
+        Some(&V2) if object.len() >= V2_HEADER_LEN => {
+            let recovery = &object[1..1 + RECOVERY_LEN];
+            Ok((
+                1 + RECOVERY_LEN..V2_HEADER_LEN,
+                [MASTER_LABEL, name.as_bytes(), recovery].concat(),
+            ))
+        }
+        _ => bail!("not an encrypted object"),
+    }
+}
+
+fn wrap_for_master(master: &Key, aad: &[u8], key: &Key) -> Result<Vec<u8>> {
+    let nonce = random();
+    let wrapped = encrypt(master, &nonce, aad, key)?;
+    Ok([&nonce[..], &wrapped].concat())
+}
+
+/// Returns the key of an object, from its header.
+pub fn key_from_master(master: &Key, name: &str, object: &[u8]) -> Result<Key> {
+    let (section, aad) = master_section(object, name)?;
+    let (nonce, wrapped) = object[section].split_at(NONCE_LEN);
+    as_key(decrypt(master, nonce, &aad, wrapped)?)
+}
+
+/// Same as [`key_from_master`], with the recovery key.
+pub fn key_from_recovery(recovery: &RecoveryPrivateKey, name: &str, object: &[u8]) -> Result<Key> {
+    ensure!(
+        version(object) != Some(1),
+        "stored before a recovery key was set up: only the lost master key opens it"
+    );
+    master_section(object, name)?;
+    let section = &object[1..1 + RECOVERY_LEN];
+    let (id, rest) = section.split_at(KEY_ID_LEN);
+    ensure!(
+        id == recovery.public().id,
+        "encrypted for another recovery key ({})",
+        hex::encode(id)
+    );
+    let (ciphertext, wrapped) = rest.split_at(x_wing::CIPHERTEXT_SIZE);
+    let ciphertext = Ciphertext::try_from(ciphertext).context("X-Wing ciphertext")?;
+    let secret = recovery.0.decapsulate(&ciphertext);
+    let aad = [RECOVERY_LABEL, name.as_bytes()].concat();
+    as_key(decrypt(&secret.into(), &[0; NONCE_LEN], &aad, wrapped)?)
+}
+
+/// Wraps the key of an object with another master key, in place.
+pub fn set_master(object: &mut [u8], name: &str, key: &Key, master: &Key) -> Result<()> {
+    let (section, aad) = master_section(object, name)?;
+    let wrapped = wrap_for_master(master, &aad, key)?;
+    object[section].copy_from_slice(&wrapped);
+    Ok(())
+}
+
+/// Replaces both envelopes of a version 2 object, in place.
+pub fn set_recovery(
+    object: &mut [u8],
+    name: &str,
+    key: &Key,
+    master: &Key,
+    recovery: &RecoveryPublicKey,
+) -> Result<()> {
+    ensure!(version(object) == Some(V2), "not a version 2 object");
+    master_section(object, name)?;
+    object[1..1 + RECOVERY_LEN].copy_from_slice(&recovery_section(recovery, name, key)?);
+    set_master(object, name, key, master)
+}
+
+pub fn version(object: &[u8]) -> Option<u8> {
+    object.first().copied()
+}
+
+/// Tells whether an object can be opened with this recovery key.
+pub fn is_for(object: &[u8], recovery: &RecoveryPublicKey) -> bool {
+    version(object) == Some(V2) && object.get(1..1 + KEY_ID_LEN) == Some(&recovery.id[..])
+}
+
+// ----- Content ----------------------------------------------------------
+
+/// Encrypts in version 1. Still used for short values kept in the database, and
+/// for files as long as no recovery key is set up.
+pub fn seal_v1(master: &Key, plaintext: &[u8]) -> Result<Vec<u8>> {
+    let key = random();
+    let nonce = random();
+    let wrapped = wrap_for_master(master, &[], &key)?;
+    let content = encrypt(&key, &nonce, &[], plaintext)?;
+    Ok([&[V1][..], &wrapped, &nonce, &content].concat())
+}
+
+pub fn seal_v2(
+    master: &Key,
+    recovery: &RecoveryPublicKey,
+    name: &str,
+    plaintext: &[u8],
+) -> Result<Vec<u8>> {
+    let key = random();
+    let chunks = plaintext.len().div_ceil(CHUNK_LEN).max(1);
+    let mut object = Vec::with_capacity(V2_HEADER_LEN + plaintext.len() + chunks * TAG_LEN);
+    object.push(V2);
+    object.resize(V2_HEADER_LEN, 0);
+    set_recovery(&mut object, name, &key, master, recovery)?;
+    for i in 0..chunks {
+        let start = i * CHUNK_LEN;
+        let end = plaintext.len().min(start + CHUNK_LEN);
+        let nonce = chunk_nonce(i as u64, i + 1 == chunks);
+        object.extend(encrypt(&key, &nonce, &[], &plaintext[start..end])?);
+    }
+    Ok(object)
+}
+
+/// The position makes reordered chunks fail, the last byte truncated objects.
+fn chunk_nonce(position: u64, last: bool) -> [u8; NONCE_LEN] {
+    let mut nonce = [0; NONCE_LEN];
+    nonce[3..11].copy_from_slice(&position.to_be_bytes());
+    nonce[11] = last.into();
+    nonce
+}
+
+/// Decrypted content, read as it is needed. An error while reading means that
+/// what was read so far must not be used as a complete file.
+pub struct Plain {
+    /// Size of the content, when the size of the object is known.
+    pub len: Option<u64>,
+    reader: Box<dyn Read + Send>,
+}
+
+impl Read for Plain {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.reader.read(buf)
+    }
+}
+
+/// Opens an object of `len` bytes. `unwrap` returns its key, given its header.
+pub fn open(
+    mut object: impl Read + Send + 'static,
+    len: Option<u64>,
+    unwrap: impl FnOnce(&[u8]) -> Result<Key>,
+) -> Result<Plain> {
+    let mut head = vec![0];
+    object.read_exact(&mut head).context("empty object")?;
+    match head[0] {
+        V1 => {
+            object.read_to_end(&mut head)?;
+            let key = unwrap(&head)?;
+            let (nonce, content) = head[1 + MASTER_LEN..].split_at(NONCE_LEN);
+            let plaintext = decrypt(&key, nonce, &[], content)?;
+            Ok(Plain {
+                len: Some(plaintext.len() as u64),
+                reader: Box::new(Cursor::new(plaintext)),
+            })
+        }
+        V2 => {
+            head.resize(V2_HEADER_LEN, 0);
+            object
+                .read_exact(&mut head[1..])
+                .context("truncated object")?;
+            let key = unwrap(&head)?;
+            let len = len.and_then(|len| {
+                let content = len.checked_sub(V2_HEADER_LEN as u64)?;
+                let chunks = content.div_ceil((CHUNK_LEN + TAG_LEN) as u64);
+                content.checked_sub(chunks * TAG_LEN as u64)
+            });
+            Ok(Plain {
+                len,
+                reader: Box::new(ChunkReader {
+                    object: BufReader::new(object),
+                    key,
+                    position: 0,
+                    chunk: Cursor::default(),
+                    finished: false,
+                }),
+            })
+        }
+        _ => bail!("not an encrypted object"),
+    }
+}
+
+struct ChunkReader<R> {
+    object: BufReader<R>,
+    key: Key,
+    position: u64,
+    chunk: Cursor<Vec<u8>>,
+    finished: bool,
+}
+
+impl<R: Read> Read for ChunkReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if !self.finished && self.chunk.position() == self.chunk.get_ref().len() as u64 {
+            let mut sealed = Vec::with_capacity(CHUNK_LEN + TAG_LEN);
+            (&mut self.object)
+                .take((CHUNK_LEN + TAG_LEN) as u64)
+                .read_to_end(&mut sealed)?;
+            let last = self.object.fill_buf()?.is_empty();
+            let nonce = chunk_nonce(self.position, last);
+            let chunk = decrypt(&self.key, &nonce, &[], &sealed).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "altered or truncated object")
+            })?;
+            self.position += 1;
+            self.finished = last;
+            self.chunk = Cursor::new(chunk);
+        }
+        self.chunk.read(buf)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MASTER: Key = [7; 32];
+    const NAME: &str = "0123456789abcdef";
+
+    fn recovery() -> RecoveryPrivateKey {
+        RecoveryPrivateKey([9; 32].into())
+    }
+
+    fn read(object: &[u8], unwrap: impl FnOnce(&[u8]) -> Result<Key>) -> Result<Vec<u8>> {
+        let len = object.len() as u64;
+        let mut plain = open(Cursor::new(object.to_vec()), Some(len), unwrap)?;
+        let mut out = Vec::new();
+        plain.read_to_end(&mut out)?;
+        assert_eq!(plain.len, Some(out.len() as u64));
+        Ok(out)
+    }
+
+    fn with_master(object: &[u8]) -> Result<Vec<u8>> {
+        read(object, |head| key_from_master(&MASTER, NAME, head))
+    }
+
+    fn with_recovery(object: &[u8]) -> Result<Vec<u8>> {
+        read(object, |head| key_from_recovery(&recovery(), NAME, head))
+    }
+
+    fn content(len: usize) -> Vec<u8> {
+        (0..len).map(|i| (i / 251) as u8 ^ i as u8).collect()
+    }
+
+    fn sealed(len: usize) -> Vec<u8> {
+        seal_v2(&MASTER, &recovery().public(), NAME, &content(len)).unwrap()
+    }
+
+    #[test]
+    fn both_keys_open_any_size() {
+        for len in [0, 1, CHUNK_LEN - 1, CHUNK_LEN, CHUNK_LEN + 1, 3 * CHUNK_LEN] {
+            let object = sealed(len);
+            assert_eq!(with_master(&object).unwrap(), content(len), "{len}");
+            assert_eq!(with_recovery(&object).unwrap(), content(len), "{len}");
+        }
+    }
+
+    /// These objects were made from the specification by another program, with
+    /// OpenSSL. If this test fails, files already stored can no longer be read.
+    #[test]
+    fn the_format_does_not_change() {
+        let text = b"The Count of Monte Cristo";
+        let v1 = include_bytes!("../testdata/object-v1.bin");
+        assert_eq!(with_master(v1).unwrap(), text);
+        let v2 = include_bytes!("../testdata/object-v2.bin");
+        assert_eq!(with_master(v2).unwrap(), text);
+        assert_eq!(with_recovery(v2).unwrap(), text);
+    }
+
+    #[test]
+    fn other_keys_and_names_are_refused() {
+        let object = sealed(10);
+        assert!(read(&object, |h| key_from_master(&[8; 32], NAME, h)).is_err());
+        assert!(read(&object, |h| key_from_master(&MASTER, "other", h)).is_err());
+        assert!(read(&object, |h| key_from_recovery(&recovery(), "other", h)).is_err());
+        let other = RecoveryPrivateKey::generate();
+        assert!(read(&object, |h| key_from_recovery(&other, NAME, h)).is_err());
+    }
+
+    #[test]
+    fn any_altered_byte_is_detected() {
+        let object = sealed(20);
+        for i in 0..object.len() {
+            let mut altered = object.clone();
+            altered[i] ^= 1;
+            assert!(with_master(&altered).is_err(), "byte {i}");
+        }
+    }
+
+    #[test]
+    fn truncated_reordered_or_extended_content_is_detected() {
+        let object = sealed(3 * CHUNK_LEN);
+        let (head, body) = object.split_at(V2_HEADER_LEN);
+        let chunks: Vec<&[u8]> = body.chunks(CHUNK_LEN + TAG_LEN).collect();
+        assert_eq!(chunks.len(), 3);
+        let build = |order: &[usize]| {
+            let mut out = head.to_vec();
+            order.iter().for_each(|&i| out.extend(chunks[i]));
+            out
+        };
+        assert!(with_master(&build(&[0, 1, 2])).is_ok());
+        for order in [
+            &[][..],
+            &[0],
+            &[0, 1],
+            &[2],
+            &[1, 0, 2],
+            &[0, 0, 2],
+            &[0, 1, 1, 2],
+            &[0, 1, 2, 2],
+        ] {
+            assert!(with_master(&build(order)).is_err(), "{order:?}");
+        }
+        for len in [0, 1, 100, V2_HEADER_LEN, object.len() - 1] {
+            assert!(with_master(&object[..len]).is_err(), "{len} bytes");
+        }
+        let mut longer = object.clone();
+        longer.push(0);
+        assert!(with_master(&longer).is_err());
+    }
+
+    #[test]
+    fn version_1_is_still_read() {
+        let object = seal_v1(&MASTER, b"old").unwrap();
+        assert_eq!(with_master(&object).unwrap(), b"old");
+        let error = with_recovery(&object).unwrap_err().to_string();
+        assert!(error.contains("before a recovery key"), "{error}");
+        for i in 0..object.len() {
+            let mut altered = object.clone();
+            altered[i] ^= 1;
+            assert!(with_master(&altered).is_err(), "byte {i}");
+            assert!(with_master(&object[..i]).is_err(), "{i} bytes");
+        }
+    }
+
+    #[test]
+    fn recovery_keys_can_be_written_down() {
+        let key = RecoveryPrivateKey::generate();
+        let spaced = format!(" {}\n{} ", &key.encode()[..20], &key.encode()[20..]);
+        let read = RecoveryPrivateKey::parse(&spaced).unwrap();
+        assert_eq!(read.public().id(), key.public().id());
+        let public = RecoveryPublicKey::parse(&key.public().encode()).unwrap();
+        assert_eq!(public.id(), key.public().id());
+        assert!(RecoveryPrivateKey::parse("abcd").is_err());
+        assert!(RecoveryPublicKey::parse(&key.encode()).is_err());
+    }
+}

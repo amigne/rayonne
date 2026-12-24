@@ -56,6 +56,9 @@ stockage. Deux dorsaux sont disponibles :
   est défini (voir `.env.example` pour les variables). Le bucket ne contient
   jamais que du chiffré, sous des noms d'objets neutres.
 
+See [docs/encryption.md](docs/encryption.md) for the offline recovery key, the
+change of master key, and the stored format.
+
 ### Migration du local vers S3
 
 Les objets portent les mêmes noms (neutres) quel que soit le dorsal et le

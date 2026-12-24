@@ -440,9 +440,9 @@ fn write_calibre(
         let bookdir = dest.join(&path);
         fs::create_dir_all(&bookdir)?;
         for f in &b.formats {
-            let bytes = store.load(&f.object_key)?;
             let fname = format!("{}.{}", f.name, f.format.to_lowercase());
-            fs::write(bookdir.join(&fname), &bytes)?;
+            let mut file = fs::File::create(bookdir.join(&fname))?;
+            std::io::copy(&mut store.open(&f.object_key)?, &mut file)?;
             conn.execute(
                 "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?1, ?2, ?3, ?4)",
                 params![bid, f.format, f.size, f.name],

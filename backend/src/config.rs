@@ -1,5 +1,9 @@
 use std::path::PathBuf;
 
+use anyhow::Context;
+
+use crate::sealed::RecoveryPublicKey;
+
 /// Configuration de l'application, lue depuis l'environnement.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -7,6 +11,8 @@ pub struct Config {
     pub bind_addr: String,
     pub storage_dir: PathBuf,
     pub master_key: [u8; 32],
+    /// Lets files be recovered offline if the master key is lost.
+    pub recovery_key: Option<RecoveryPublicKey>,
     /// Taille maximale du corps d'une requête d'upload de livre, en octets.
     pub max_upload_bytes: usize,
 }
@@ -38,6 +44,12 @@ impl Config {
                 .unwrap_or_else(|_| "./data/objects".to_string())
                 .into(),
             master_key,
+            recovery_key: match std::env::var("RAYONNE_RECOVERY_PUBLIC_KEY") {
+                Ok(text) if !text.trim().is_empty() => {
+                    Some(RecoveryPublicKey::parse(&text).context("RAYONNE_RECOVERY_PUBLIC_KEY")?)
+                }
+                _ => None,
+            },
             max_upload_bytes: match std::env::var("RAYONNE_MAX_UPLOAD_BYTES") {
                 Ok(v) => v
                     .parse()

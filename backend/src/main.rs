@@ -12,10 +12,12 @@ mod error;
 mod export;
 mod import;
 mod mailer;
+mod maintenance;
 mod metadata;
 mod ratelimit;
 mod routes;
 mod s3;
+mod sealed;
 mod settings;
 mod storage;
 #[cfg(test)]
@@ -30,6 +32,10 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if maintenance::run(&args).await? {
+        return Ok(());
+    }
     init_tracing();
 
     let config = config::Config::from_env().context("configuration invalide")?;
@@ -43,19 +49,13 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("création de l'administrateur initial")?;
 
-    // Dorsal de stockage : S3-compatible si configuré, sinon disque local.
-    // Le chiffrement reste côté client dans les deux cas (EncryptedStore).
-    let backend: Box<dyn storage::ObjectStore> = match s3::S3Config::from_env() {
-        Some(cfg) => {
-            tracing::info!(bucket = %cfg.bucket, endpoint = %cfg.endpoint, "stockage objet : S3");
-            Box::new(s3::S3Store::new(cfg).context("initialisation du dorsal S3")?)
-        }
-        None => {
-            tracing::info!(dir = %config.storage_dir.display(), "stockage objet : disque local");
-            Box::new(storage::LocalStore::new(&config.storage_dir).context("stockage objet")?)
-        }
-    };
-    let store = std::sync::Arc::new(storage::EncryptedStore::new(backend, config.master_key));
+    let store = std::sync::Arc::new(open_store(&config)?);
+    match &config.recovery_key {
+        Some(key) => tracing::info!(id = %key.id(), "recovery key set up"),
+        None => tracing::warn!(
+            "no RAYONNE_RECOVERY_PUBLIC_KEY: if the master key is lost, so are all files"
+        ),
+    }
 
     let settings = std::sync::Arc::new(settings::Settings::new(pool.clone(), config.master_key));
 
@@ -66,6 +66,25 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("Rayonne écoute sur http://{addr}");
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+/// Opens the storage backend: S3 if it is configured, local disk otherwise.
+fn open_store(config: &config::Config) -> anyhow::Result<storage::EncryptedStore> {
+    let backend: Box<dyn storage::ObjectStore> = match s3::S3Config::from_env() {
+        Some(cfg) => {
+            tracing::info!(bucket = %cfg.bucket, endpoint = %cfg.endpoint, "stockage objet : S3");
+            Box::new(s3::S3Store::new(cfg).context("initialisation du dorsal S3")?)
+        }
+        None => {
+            tracing::info!(dir = %config.storage_dir.display(), "stockage objet : disque local");
+            Box::new(storage::LocalStore::new(&config.storage_dir).context("stockage objet")?)
+        }
+    };
+    Ok(storage::EncryptedStore::new(
+        backend,
+        config.master_key,
+        config.recovery_key.clone(),
+    ))
 }
 
 fn init_tracing() {

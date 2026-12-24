@@ -19,7 +19,7 @@ use anyhow::{anyhow, Context, Result};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 
-use crate::storage::ObjectStore;
+use crate::storage::{Object, ObjectStore};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -181,7 +181,7 @@ impl ObjectStore for S3Store {
         check(resp, key, "PUT")
     }
 
-    fn get(&self, key: &str) -> Result<Vec<u8>> {
+    fn get(&self, key: &str) -> Result<Object> {
         let headers = self.signed_headers("GET", key, b"")?;
         let resp = self
             .client
@@ -190,7 +190,8 @@ impl ObjectStore for S3Store {
             .send()
             .with_context(|| format!("GET S3 de l'objet {key}"))?;
         let resp = ok_resp(resp, key, "GET")?;
-        Ok(resp.bytes().context("lecture du corps S3")?.to_vec())
+        let len = resp.content_length();
+        Ok((Box::new(resp), len))
     }
 
     fn delete(&self, key: &str) -> Result<()> {
