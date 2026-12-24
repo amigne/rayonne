@@ -137,6 +137,12 @@ export const api = {
       body: JSON.stringify({ token, name, password }),
     });
   },
+  adminGetRegistration(): Promise<any> {
+    return request('/admin/settings');
+  },
+  adminSetRegistration(change: Record<string, string | boolean>): Promise<any> {
+    return request('/admin/settings/registration', { method: 'PUT', body: JSON.stringify(change) });
+  },
   adminGetSmtp(): Promise<any> {
     return request('/admin/settings/smtp');
   },

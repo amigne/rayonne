@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type User } from '../lib/api';
   import { t } from '../lib/i18n';
+  import RegistrationSettings from './RegistrationSettings.svelte';
 
   let { user, onBack }: { user: User; onBack: () => void } = $props();
 
@@ -312,6 +313,8 @@
     {#if invResult}
       <p class="muted">{$t('invite_sent')} <code>{invResult}</code></p>
     {/if}
+
+    <RegistrationSettings />
 
     <h3>{$t('smtp_settings')}</h3>
     <form class="smtp" onsubmit={saveSmtp}>
