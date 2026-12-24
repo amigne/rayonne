@@ -76,14 +76,14 @@ async fn upload_book(
     let mut filename = String::new();
     let mut fmt_hint: Option<String> = None;
 
-    while let Some(field) = multipart.next_field().await.map_err(&map_mp)? {
+    while let Some(field) = multipart.next_field().await.map_err(map_mp)? {
         match field.name() {
             Some("file") => {
                 if let Some(fname) = field.file_name() {
                     filename = fname.to_string();
                     audit::target("book", None, &filename);
                 }
-                data = Some(field.bytes().await.map_err(&map_mp)?);
+                data = Some(field.bytes().await.map_err(map_mp)?);
             }
             Some("format") => {
                 fmt_hint = Some(
