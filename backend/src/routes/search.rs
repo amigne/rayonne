@@ -218,7 +218,8 @@ async fn recommendations(
            SELECT e.embedding::vector AS v FROM appreciations ap \
            JOIN book_embeddings e ON e.book_id = ap.book_id \
            JOIN books b ON b.id = ap.book_id \
-           WHERE ap.user_id = $1 AND ap.rating >= 4 AND b.library_id = $2 \
+           WHERE ap.user_id = $1 AND ap.rating >= 4 AND ap.criterion = 'overall' \
+             AND b.library_id = $2 \
              AND b.deleted_at IS NULL \
          ), centroid AS ( SELECT avg(v) AS c FROM liked ) \
          SELECT b.id, b.title, \
@@ -228,7 +229,8 @@ async fn recommendations(
          FROM centroid, book_embeddings e JOIN books b ON b.id = e.book_id \
          WHERE b.library_id = $2 AND b.deleted_at IS NULL AND centroid.c IS NOT NULL \
            AND NOT EXISTS (SELECT 1 FROM appreciations ap \
-                           WHERE ap.user_id = $1 AND ap.book_id = b.id) \
+                           WHERE ap.user_id = $1 AND ap.book_id = b.id \
+                             AND ap.criterion <> 'ebook') \
          ORDER BY e.embedding::vector <=> centroid.c LIMIT $3",
     )
     .bind(user.id)

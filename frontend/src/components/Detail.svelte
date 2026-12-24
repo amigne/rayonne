@@ -143,7 +143,7 @@
           </div>
         {/if}
 
-        <Appreciation bookId={book.id} />
+        <Appreciation bookId={book.id} formats={(book.formats ?? []).map((f: any) => f.format)} />
       </div>
     </div>
 

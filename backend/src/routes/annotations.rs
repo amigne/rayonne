@@ -1,4 +1,4 @@
-//! Lot 3 — annotations (surlignages + notes) et appréciations (note + critique).
+//! Highlights, notes and bookmarks.
 
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, put};
@@ -22,13 +22,6 @@ pub fn routes() -> Router<AppState> {
             "/annotations/:id",
             put(update_annotation).delete(delete_annotation),
         )
-        .route(
-            "/books/:id/appreciation",
-            get(my_appreciation)
-                .put(set_appreciation)
-                .delete(delete_appreciation),
-        )
-        .route("/books/:id/appreciations", get(book_appreciations))
 }
 
 /// Accès en lecture au livre (appartenance à la bibliothèque).
@@ -41,8 +34,6 @@ async fn ensure_access(state: &AppState, user: &AuthUser, book_id: Uuid) -> Resu
 fn parse_json(s: &str) -> Value {
     serde_json::from_str::<Value>(s).unwrap_or(Value::Null)
 }
-
-// ----- Annotations ------------------------------------------------------
 
 #[derive(Deserialize)]
 struct FormatFilter {
@@ -177,109 +168,4 @@ async fn delete_annotation(
         return Err(AppError::BadRequest("annotation introuvable".to_string()));
     }
     Ok(Json(json!({ "status": "supprimée" })))
-}
-
-// ----- Appréciations ----------------------------------------------------
-
-async fn my_appreciation(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(book_id): Path<Uuid>,
-) -> Result<Json<Value>, AppError> {
-    ensure_access(&state, &user, book_id).await?;
-    let row = sqlx::query_as::<_, (i16, Option<String>, String)>(
-        "SELECT rating, review, updated_at::text FROM appreciations \
-         WHERE user_id = $1 AND book_id = $2",
-    )
-    .bind(user.id)
-    .bind(book_id)
-    .fetch_optional(&state.pool)
-    .await?;
-    let appreciation = row.map(|(rating, review, updated)| {
-        json!({ "rating": rating, "review": review, "updated_at": updated })
-    });
-    Ok(Json(json!({ "appreciation": appreciation })))
-}
-
-#[derive(Deserialize)]
-struct SetAppreciation {
-    rating: i16,
-    review: Option<String>,
-}
-
-async fn set_appreciation(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(book_id): Path<Uuid>,
-    Json(body): Json<SetAppreciation>,
-) -> Result<Json<Value>, AppError> {
-    ensure_access(&state, &user, book_id).await?;
-    if !(1..=5).contains(&body.rating) {
-        return Err(AppError::BadRequest(
-            "la note doit être comprise entre 1 et 5".to_string(),
-        ));
-    }
-    sqlx::query(
-        "INSERT INTO appreciations (user_id, book_id, rating, review) VALUES ($1, $2, $3, $4) \
-         ON CONFLICT (user_id, book_id) \
-         DO UPDATE SET rating = EXCLUDED.rating, review = EXCLUDED.review, updated_at = now()",
-    )
-    .bind(user.id)
-    .bind(book_id)
-    .bind(body.rating)
-    .bind(body.review)
-    .execute(&state.pool)
-    .await?;
-    Ok(Json(json!({ "status": "enregistrée" })))
-}
-
-async fn delete_appreciation(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(book_id): Path<Uuid>,
-) -> Result<Json<Value>, AppError> {
-    sqlx::query("DELETE FROM appreciations WHERE user_id = $1 AND book_id = $2")
-        .bind(user.id)
-        .bind(book_id)
-        .execute(&state.pool)
-        .await?;
-    Ok(Json(json!({ "status": "supprimée" })))
-}
-
-/// Appréciations de tous les membres de la bibliothèque : moyenne, nombre, et
-/// critiques (avec l'e-mail de l'auteur, visible entre membres d'une même bibliothèque).
-async fn book_appreciations(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(book_id): Path<Uuid>,
-) -> Result<Json<Value>, AppError> {
-    ensure_access(&state, &user, book_id).await?;
-    let (count, average) = sqlx::query_as::<_, (i64, Option<f64>)>(
-        "SELECT count(*), avg(rating)::float8 FROM appreciations WHERE book_id = $1",
-    )
-    .bind(book_id)
-    .fetch_one(&state.pool)
-    .await?;
-
-    let rows = sqlx::query_as::<_, (String, i16, Option<String>, String)>(
-        "SELECT u.email, a.rating, a.review, a.updated_at::text FROM appreciations a \
-         JOIN users u ON u.id = a.user_id WHERE a.book_id = $1 \
-         ORDER BY a.updated_at DESC",
-    )
-    .bind(book_id)
-    .fetch_all(&state.pool)
-    .await?;
-
-    let reviews: Vec<Value> = rows
-        .into_iter()
-        .map(|(email, rating, review, updated)| {
-            json!({ "user": email, "rating": rating, "review": review, "updated_at": updated })
-        })
-        .collect();
-
-    Ok(Json(json!({
-        "count": count,
-        "average": average,
-        "reviews": reviews,
-    })))
 }
