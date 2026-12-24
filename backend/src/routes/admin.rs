@@ -11,6 +11,7 @@ use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 use crate::mailer::Mailer;
 use crate::settings;
+use crate::sources::Source;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -22,6 +23,7 @@ pub fn routes() -> Router<AppState> {
             "/admin/settings/ai",
             get(get_ai_settings).put(set_ai_settings),
         )
+        .route("/admin/settings/sources", get(get_sources).put(set_sources))
         .route(
             "/admin/settings/smtp",
             get(get_smtp_settings).put(set_smtp_settings),
@@ -137,6 +139,51 @@ async fn set_ai_settings(
         s.set_text(settings::ANTHROPIC_MODEL, opt(v)).await?;
     }
     Ok(Json(ai_settings(s).await?))
+}
+
+/// Which public sources of metadata can be asked.
+async fn get_sources(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    let s = &state.settings;
+    let sources = Source::all(s).await?;
+    Ok(Json(json!({
+        "open_library": s.get_bool(settings::OPEN_LIBRARY, true).await?,
+        "google_books_key_set": s.is_secret_set(settings::GOOGLE_BOOKS_KEY).await?,
+        // The key may also come from the environment.
+        "google_books": sources.iter().any(|source| source.id() == "google_books"),
+    })))
+}
+
+#[derive(Deserialize)]
+struct Sources {
+    #[serde(default)]
+    open_library: Option<bool>,
+    /// Empty to stop using Google Books.
+    #[serde(default)]
+    google_books_key: Option<String>,
+}
+
+async fn set_sources(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<Sources>,
+) -> Result<Json<Value>, AppError> {
+    audit::fields(&[
+        ("open_library", req.open_library.is_some()),
+        ("google_books_key", req.google_books_key.is_some()),
+    ]);
+    auth::ensure_global_admin(&user)?;
+    let s = &state.settings;
+    if let Some(on) = req.open_library {
+        s.set_bool(settings::OPEN_LIBRARY, on).await?;
+    }
+    if let Some(key) = req.google_books_key.as_deref() {
+        s.set_secret(settings::GOOGLE_BOOKS_KEY, opt(key)).await?;
+    }
+    get_sources(State(state), user).await
 }
 
 /// Renvoie les réglages d'inscription (administrateur global requis).

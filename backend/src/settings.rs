@@ -22,6 +22,12 @@ pub const ALLOW_SELF_REGISTRATION: &str = "allow_self_registration";
 pub const EMBEDDINGS_URL: &str = "embeddings_url";
 pub const VOYAGE_API_KEY: &str = "voyage_api_key";
 pub const VOYAGE_MODEL: &str = "voyage_model";
+/// Whether Open Library can be asked: "true" (default) or "false".
+pub const OPEN_LIBRARY: &str = "open_library";
+pub const OPEN_LIBRARY_URL: &str = "open_library_url";
+pub const GOOGLE_BOOKS_KEY: &str = "google_books_key";
+pub const GOOGLE_BOOKS_URL: &str = "google_books_url";
+
 /// Who answers questions about books: "anthropic" (default) or "openai".
 pub const AI_PROVIDER: &str = "ai_provider";
 /// Has no screen either: only of use behind a gateway.

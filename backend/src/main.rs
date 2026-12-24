@@ -28,6 +28,7 @@ mod routes;
 mod s3;
 mod sealed;
 mod settings;
+mod sources;
 mod storage;
 #[cfg(test)]
 mod test_support;

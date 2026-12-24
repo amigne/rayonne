@@ -1,0 +1,443 @@
+//! Where proposals of metadata come from: public bibliographic sources, and a
+//! language model.
+//!
+//! To add one: a variant of [`Source`], and a module that finds a book.
+
+mod google_books;
+mod model;
+mod open_library;
+
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use reqwest::header::{HeaderMap, RETRY_AFTER};
+use reqwest::StatusCode;
+use serde::Serialize;
+use serde_json::Value;
+use sqlx::PgPool;
+use tokio::sync::Mutex;
+use tokio::time::Instant;
+use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+
+use crate::ai::Model;
+use crate::error::AppError;
+use crate::metadata::is_date;
+use crate::settings::{self, Settings};
+
+/// Tells sources which application asks, as Open Library wants.
+const USER_AGENT: &str = concat!(
+    "Rayonne/",
+    env!("CARGO_PKG_VERSION"),
+    " (+https://github.com/amigne/rayonne)"
+);
+const MAX_ANSWER_BYTES: usize = 4 << 20;
+const MAX_COVER_BYTES: usize = 10 << 20;
+
+// Connections are not kept, since tests share this client between runtimes.
+static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::limited(5))
+        .pool_max_idle_per_host(0)
+        .build()
+        .expect("HTTP client")
+});
+
+/// A source that the administrator lets people use.
+pub enum Source {
+    OpenLibrary { url: String },
+    GoogleBooks { url: String, key: String },
+    Ai(Model),
+}
+
+/// What is known of a book. Its text is not part of it: it is never sent.
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Record {
+    pub title: String,
+    pub authors: Vec<String>,
+    pub series: Option<String>,
+    pub publisher: Option<String>,
+    pub published: Option<String>,
+    pub languages: Vec<String>,
+    pub tags: Vec<String>,
+    pub isbn: Option<String>,
+    pub description: Option<String>,
+}
+
+/// What a source says of a book, before any check.
+#[derive(Default)]
+pub struct Facts {
+    pub summary: Option<String>,
+    pub tags: Vec<String>,
+    pub series: Option<String>,
+    pub series_number: Option<f64>,
+    pub publisher: Option<String>,
+    pub published: Option<String>,
+    pub language: Option<String>,
+    pub isbn: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Found {
+    pub matched: Option<Matched>,
+    pub facts: Facts,
+    /// Path of a cover below `/books/{id}/proposals/covers/`.
+    pub cover: Option<String>,
+}
+
+/// The book that a bibliographic source took for the one asked for.
+#[derive(Serialize)]
+pub struct Matched {
+    /// Otherwise by title and author, and it can be another edition.
+    pub by_isbn: bool,
+    pub title: String,
+    pub authors: Vec<String>,
+    /// Its page in the source.
+    pub url: Option<String>,
+}
+
+pub struct Lookup<'a> {
+    pub pool: &'a PgPool,
+    pub pace: &'a Pace,
+    pub record: &'a Record,
+    /// Language of what a model writes.
+    pub language: &'a str,
+}
+
+impl Source {
+    /// Those that can be used now, the most reliable first.
+    pub async fn all(s: &Settings) -> Result<Vec<Self>, AppError> {
+        let mut all = Vec::new();
+        if s.get_bool(settings::OPEN_LIBRARY, true).await? {
+            let url = s
+                .text_or_env(settings::OPEN_LIBRARY_URL, "RAYONNE_OPEN_LIBRARY_URL")
+                .await?
+                .unwrap_or_else(|| open_library::URL.to_string());
+            all.push(Self::OpenLibrary { url });
+        }
+        let key = s
+            .secret_or_env(settings::GOOGLE_BOOKS_KEY, "RAYONNE_GOOGLE_BOOKS_KEY")
+            .await?;
+        if let Some(key) = key {
+            let url = s
+                .text_or_env(settings::GOOGLE_BOOKS_URL, "RAYONNE_GOOGLE_BOOKS_URL")
+                .await?
+                .unwrap_or_else(|| google_books::URL.to_string());
+            all.push(Self::GoogleBooks { url, key });
+        }
+        all.extend(Model::resolve(s).await?.map(Self::Ai));
+        Ok(all)
+    }
+
+    pub fn id(&self) -> &'static str {
+        match self {
+            Self::OpenLibrary { .. } => "open_library",
+            Self::GoogleBooks { .. } => "google_books",
+            Self::Ai(_) => "ai",
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Self::OpenLibrary { .. } => "Open Library",
+            Self::GoogleBooks { .. } => "Google Books",
+            Self::Ai(model) => &model.name,
+        }
+    }
+
+    /// Who receives the questions: the name of a server.
+    pub fn server(&self) -> String {
+        match self {
+            Self::OpenLibrary { url } | Self::GoogleBooks { url, .. } => {
+                let parsed = reqwest::Url::parse(url).ok();
+                let host = parsed.as_ref().and_then(|url| url.host_str());
+                host.unwrap_or(url).to_string()
+            }
+            Self::Ai(model) => model.recipient(),
+        }
+    }
+
+    pub async fn find(&self, lookup: &Lookup<'_>) -> Result<Option<Found>, AppError> {
+        let found = match self {
+            Self::OpenLibrary { url } => open_library::find(url, lookup).await,
+            Self::GoogleBooks { url, key } => google_books::find(url, key, lookup).await,
+            Self::Ai(model) => return Ok(Some(model::ask(model, lookup).await?)),
+        };
+        found.map_err(|failure| {
+            let (code, reason) = match failure {
+                Failure::Busy(reason) => ("source_busy", reason),
+                Failure::Key(reason) => ("source_key", reason),
+                Failure::Other(reason) => ("source_failed", reason),
+            };
+            tracing::warn!(reason, source = self.name(), "no answer from a source");
+            AppError::Rejected(code, format!("{} gave no answer", self.name()))
+        })
+    }
+
+    /// The image of a cover that this source proposed.
+    pub async fn cover(&self, id: &str) -> Option<Vec<u8>> {
+        let Self::OpenLibrary { url } = self else {
+            return None;
+        };
+        open_library::cover(url, id).await
+    }
+}
+
+#[derive(Debug)]
+pub enum Failure {
+    /// Too many requests, or the server is out of order.
+    Busy(String),
+    Key(String),
+    Other(String),
+}
+
+impl From<reqwest::Error> for Failure {
+    fn from(e: reqwest::Error) -> Self {
+        Failure::Busy(format!("{:#}", anyhow::Error::from(e.without_url())))
+    }
+}
+
+impl From<sqlx::Error> for Failure {
+    fn from(e: sqlx::Error) -> Self {
+        Failure::Other(e.to_string())
+    }
+}
+
+/// Spaces the requests to a source out, for the whole server.
+pub struct Pace(Mutex<Instant>);
+
+impl Default for Pace {
+    fn default() -> Self {
+        Self(Mutex::new(Instant::now()))
+    }
+}
+
+impl Pace {
+    const INTERVAL: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 1000 });
+    const PATIENCE: Duration = Duration::from_secs(15);
+
+    async fn turn(&self) -> Result<(), Failure> {
+        let turn = {
+            let mut next = self.0.lock().await;
+            let turn = (*next).max(Instant::now());
+            if turn - Instant::now() > Self::PATIENCE {
+                return Err(Failure::Busy("too many requests are waiting".to_string()));
+            }
+            *next = turn + Self::INTERVAL;
+            turn
+        };
+        tokio::time::sleep_until(turn).await;
+        Ok(())
+    }
+
+    /// Leaves a source alone after it said that it gets too many requests.
+    async fn pause(&self, headers: &HeaderMap) {
+        let asked = headers.get(RETRY_AFTER).and_then(|v| v.to_str().ok());
+        let seconds = asked.and_then(|v| v.parse().ok()).unwrap_or(60);
+        *self.0.lock().await = Instant::now() + Duration::from_secs(seconds.clamp(20, 3600));
+    }
+}
+
+async fn read(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, Failure> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > max {
+            return Err(Failure::Other("the answer is too long".to_string()));
+        }
+    }
+    Ok(bytes)
+}
+
+fn parse(answer: &[u8]) -> Result<Value, Failure> {
+    serde_json::from_slice(answer).map_err(|e| Failure::Other(e.to_string()))
+}
+
+/// A web address that a page can safely link to.
+fn link(url: &str) -> Option<String> {
+    let safe = url.starts_with("https://") || url.starts_with("http://");
+    safe.then(|| url.to_string())
+}
+
+/// The texts in a list.
+fn texts(list: &Value) -> impl Iterator<Item = &str> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+}
+
+/// A name for comparisons: without case, accents, spaces or punctuation.
+pub fn plain(name: &str) -> String {
+    name.nfd()
+        .filter(|c| c.is_alphanumeric() && !is_combining_mark(*c))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// A title without its subtitle.
+fn main_title(title: &str) -> &str {
+    let end = title.find([':', '(', '[', ';']).unwrap_or(title.len());
+    let main = title[..end].split(" - ").next().unwrap_or_default().trim();
+    if main.is_empty() {
+        title.trim()
+    } else {
+        main
+    }
+}
+
+fn same_title(a: &str, b: &str) -> bool {
+    let (a, b) = (plain(main_title(a)), plain(main_title(b)));
+    !a.is_empty() && a == b
+}
+
+/// The first author, unless the record says that nobody knows who it is.
+fn author(record: &Record) -> Option<&str> {
+    let author = record.authors.first()?.trim();
+    let unknown = ["", "unknown", "inconnu", "inconnue", "anonymous", "anonyme"];
+    (!unknown.contains(&plain(author).as_str())).then_some(author)
+}
+
+/// A date as `YYYY-MM-DD`. As in Calibre, what is not known is 01.
+pub fn date(text: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    let text = text.trim().to_lowercase();
+    for (length, rest) in [(10, ""), (7, "-01"), (4, "-01-01")] {
+        let date = format!("{text}{rest}");
+        if text.len() == length && is_date(&date) {
+            return Some(date);
+        }
+    }
+    let words = || text.split(|c: char| !c.is_alphanumeric());
+    let mut numbers = text.split(|c: char| !c.is_ascii_digit());
+    let year = numbers.find(|number| number.len() == 4)?;
+    let month = words().find_map(|w| MONTHS.iter().position(|m| w.starts_with(m)));
+    let day = words().find_map(|w| w.parse::<u32>().ok().filter(|d| (1..=31).contains(d)));
+    let date = match month {
+        Some(month) => format!("{year}-{:02}-{:02}", month + 1, day.unwrap_or(1)),
+        None => format!("{year}-01-01"),
+    };
+    is_date(&date).then_some(date)
+}
+
+/// ISO 639-1, 639-3 and, where it is another, 639-2/B as libraries use it.
+const LANGUAGES: &str = "ar ara,bg bul,ca cat,cs ces cze,cy cym wel,da dan,de deu ger,\
+    el ell gre,en eng,eo epo,es spa,et est,eu eus baq,fa fas per,fi fin,fr fra fre,ga gle,\
+    gl glg,he heb,hi hin,hr hrv,hu hun,hy hye arm,id ind,is isl ice,it ita,ja jpn,ka kat geo,\
+    ko kor,la lat,lt lit,lv lav,mk mkd mac,nb nob,nl nld dut,nn nno,no nor,pl pol,pt por,\
+    ro ron rum,ru rus,sk slk slo,sl slv,sq sqi alb,sr srp,sv swe,ta tam,th tha,tr tur,uk ukr,\
+    ur urd,vi vie,yi yid,zh zho chi";
+
+fn language_codes(code: &str) -> Option<Vec<&'static str>> {
+    LANGUAGES
+        .split(',')
+        .map(|codes| codes.split(' ').collect::<Vec<_>>())
+        .find(|codes| codes.contains(&code))
+}
+
+/// The ISO 639-3 code of a language, from any of its codes.
+pub fn language(code: &str) -> Option<String> {
+    let code = code.trim().to_lowercase();
+    let code = code.split(['-', '_']).next()?;
+    let valid = matches!(code.len(), 2 | 3) && code.bytes().all(|b| b.is_ascii_lowercase());
+    let known = language_codes(code).map(|codes| codes[1]);
+    valid.then(|| known.unwrap_or(code).to_string())
+}
+
+/// An ISBN without its hyphens, if its check digit is right.
+pub fn valid_isbn(isbn: &str) -> Option<String> {
+    let isbn: String = isbn
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect::<String>()
+        .to_uppercase();
+    let digits: Vec<u32> = isbn
+        .chars()
+        .enumerate()
+        .map(|(i, c)| match c {
+            'X' if i == 9 => Some(10),
+            _ => c.to_digit(10),
+        })
+        .collect::<Option<_>>()?;
+    let sum = |weight: fn(usize) -> u32| -> u32 {
+        let weighted = digits.iter().enumerate();
+        weighted.map(|(i, digit)| digit * weight(i)).sum()
+    };
+    let valid = match digits.len() {
+        10 => sum(|i| 10 - i as u32) % 11 == 0,
+        13 => !isbn.contains('X') && sum(|i| if i % 2 == 0 { 1 } else { 3 }) % 10 == 0,
+        _ => false,
+    };
+    valid.then_some(isbn)
+}
+
+/// Of the ISBNs of an edition, that of 13 digits if there is one.
+fn best_isbn<'a>(isbns: impl Iterator<Item = &'a str>) -> Option<String> {
+    isbns.filter_map(valid_isbn).max_by_key(String::len)
+}
+
+fn is_busy(status: StatusCode) -> bool {
+    status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_are_read_however_they_are_written() {
+        for (text, expected) in [
+            ("2003", "2003-01-01"),
+            ("1851-10", "1851-10-01"),
+            ("1851-10-18", "1851-10-18"),
+            ("Oct 01, 2020", "2020-10-01"),
+            ("January 5, 1975", "1975-01-05"),
+            ("12 March 1999", "1999-03-12"),
+            ("c1998.", "1998-01-01"),
+            ("cop. 1998", "1998-01-01"),
+            ("10/01/2020", "2020-01-01"),
+            ("Feb 31, 2020", ""),
+            ("", ""),
+        ] {
+            assert_eq!(date(text).unwrap_or_default(), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn languages_have_one_code() {
+        for code in ["fr", "fre", "FRA", "fr-CH"] {
+            assert_eq!(language(code).unwrap(), "fra");
+        }
+        assert_eq!(language("grc").unwrap(), "grc");
+        assert!(language("français").is_none() && language("").is_none());
+    }
+
+    #[test]
+    fn titles_are_the_same_without_their_subtitles() {
+        assert!(same_title("Moby-Dick", "Moby Dick: or, the Whale"));
+        assert!(same_title("L'Été", "L’ETE (roman)"));
+        assert!(!same_title("Dune", "Dune Messiah"));
+        assert!(!same_title("", ""));
+    }
+
+    #[test]
+    fn invented_isbns_are_found_out() {
+        for isbn in ["978-0-14-243724-7", "0-8044-2957-X", "080442957x"] {
+            assert!(valid_isbn(isbn).is_some(), "{isbn}");
+        }
+        for isbn in [
+            "978-0-14-243724-8",
+            "0804429570",
+            "X804429570",
+            "",
+            "12",
+            "é",
+        ] {
+            assert_eq!(valid_isbn(isbn), None, "{isbn}");
+        }
+    }
+}
