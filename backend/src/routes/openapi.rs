@@ -143,6 +143,16 @@ fn spec() -> Value {
                         "required": ["name"], "properties": { "name": { "type": "string", "maxLength": 100 } } } } } },
                     "responses": { "200": obj("Profile"), "400": obj("Name too long") } }
             },
+            "/me/export": {
+                "get": { "summary": "Export the user's own annotations, ratings and reviews", "security": secured(),
+                    "description": "Covers every book the user wrote about, even in the trash or in a library they have left. Pages are counted from 1, and dates are in UTC.",
+                    "parameters": [
+                        { "name": "format", "in": "query", "schema": { "type": "string", "enum": ["json", "markdown"], "default": "json" } },
+                        { "name": "lang", "in": "query", "description": "Language of the headings in Markdown", "schema": { "type": "string", "enum": ["en", "fr"], "default": "en" } },
+                        { "name": "book", "in": "query", "description": "Only this book", "schema": { "type": "string", "format": "uuid" } }
+                    ],
+                    "responses": { "200": obj("{ application, version, exported_at, books: [{ title, authors, series, series_index, publisher, identifiers, ratings, annotations }] }") } }
+            },
             "/libraries": {
                 "get": { "summary": "Bibliothèques accessibles", "security": secured(),
                     "responses": { "200": obj("Liste des bibliothèques") } },

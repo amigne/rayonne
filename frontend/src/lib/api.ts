@@ -59,6 +59,18 @@ export async function authBlob(path: string): Promise<Blob> {
   return res.blob();
 }
 
+/** Offers a file to save. */
+export function saveBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 /** What a member may do in a library. */
 export type Role = 'read' | 'read_write' | 'admin';
 

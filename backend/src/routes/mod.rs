@@ -9,6 +9,7 @@ mod health;
 mod libraries;
 mod opds;
 mod openapi;
+mod personal;
 mod reader;
 mod search;
 mod tokens;
@@ -68,6 +69,7 @@ pub fn router(
         .merge(reader::routes())
         .merge(annotations::routes())
         .merge(appreciations::routes())
+        .merge(personal::routes())
         .merge(tokens::routes())
         .merge(opds::routes())
         .merge(openapi::routes())

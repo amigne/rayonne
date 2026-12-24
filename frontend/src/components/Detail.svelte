@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { api, authBlob } from '../lib/api';
+  import { api, authBlob, saveBlob } from '../lib/api';
   import { t } from '../lib/i18n';
   import Cover from './Cover.svelte';
   import EditBookDialog from './EditBookDialog.svelte';
   import Appreciation from './Appreciation.svelte';
+  import PersonalExport from './PersonalExport.svelte';
   import SimilarBooks from './SimilarBooks.svelte';
 
   let {
@@ -71,14 +72,7 @@
   async function download(format: string): Promise<void> {
     try {
       const blob = await authBlob(`/books/${bookId}/formats/${format}`);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${book.title}.${format.toLowerCase()}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      saveBlob(blob, `${book.title}.${format.toLowerCase()}`);
     } catch (e) {
       error = e instanceof Error ? e.message : 'erreur';
     }
@@ -144,6 +138,7 @@
         {/if}
 
         <Appreciation bookId={book.id} formats={(book.formats ?? []).map((f: any) => f.format)} />
+        <PersonalExport bookId={book.id} name={book.title} />
       </div>
     </div>
 
