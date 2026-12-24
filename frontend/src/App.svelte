@@ -65,62 +65,70 @@
   }
 </script>
 
-<div class="app">
-  <header class="appbar">
-    <button class="brand" onclick={() => (view = { name: 'browse' })} aria-label="Rayonne">
-      <span class="brand__mark" aria-hidden="true">R</span>
-      <span class="brand__name">Rayonne</span>
-    </button>
-    <div class="spacer"></div>
-    <ThemeToggle />
-    {#if user}
-      {#if user.is_global_admin}
-        <button
-          class={view.name === 'admin' ? 'active' : ''}
-          onclick={() => (view = { name: 'admin' })}>{$t('admin')}</button>
+{#if ready && user && view.name === 'browse'}
+  <!-- La vue principale occupe tout l'écran avec son shell (barre latérale + top bar). -->
+  <Browse
+    {user}
+    isAdmin={user.is_global_admin}
+    onAdmin={() => (view = { name: 'admin' })}
+    onLogout={logout}
+    onPreferences={() => (prefsOpen = true)}
+    onOpen={(id) => (view = { name: 'detail', bookId: id })}
+    onRead={(id, passage) =>
+      (view = { name: 'reader', bookId: id, format: passage.format, passage })}
+  />
+{:else}
+  <div class="app">
+    <header class="appbar">
+      <button class="brand" onclick={() => (view = { name: 'browse' })} aria-label="Rayonne">
+        <span class="brand__mark" aria-hidden="true">R</span>
+        <span class="brand__name">Rayonne</span>
+      </button>
+      <div class="spacer"></div>
+      <ThemeToggle />
+      {#if user}
+        {#if user.is_global_admin}
+          <button
+            class={view.name === 'admin' ? 'active' : ''}
+            onclick={() => (view = { name: 'admin' })}>{$t('admin')}</button>
+        {/if}
+        <AccountMenu {user} onLogout={logout} onPreferences={() => (prefsOpen = true)} />
       {/if}
-      <AccountMenu {user} onLogout={logout} onPreferences={() => (prefsOpen = true)} />
-    {/if}
-  </header>
+    </header>
 
-  {#if prefsOpen && user}
-    <PreferencesDialog {user} onUser={(u) => (user = u)} onClose={() => (prefsOpen = false)} />
-  {/if}
+    <main class="content">
+      {#if !ready}
+        <p class="muted">{$t('loading')}</p>
+      {:else if inviteToken && !user}
+        <AcceptInvitation token={inviteToken} onDone={clearInvite} />
+      {:else if !user}
+        <Login {onLogin} />
+      {:else if view.name === 'detail'}
+        <Detail
+          bookId={view.bookId}
+          onRead={(id, format) => (view = { name: 'reader', bookId: id, format })}
+          onBack={() => (view = { name: 'browse' })}
+          onOpen={(id) => (view = { name: 'detail', bookId: id })}
+        />
+      {:else if view.name === 'reader'}
+        <Reader
+          bookId={view.bookId}
+          format={view.format}
+          passage={view.passage}
+          onBack={() => {
+            if (view.name !== 'reader') return;
+            view = view.passage ? { name: 'browse' } : { name: 'detail', bookId: view.bookId };
+          }}
+        />
+      {:else if view.name === 'admin'}
+        <AdminView {user} onBack={() => (view = { name: 'browse' })} />
+      {/if}
+    </main>
 
-  <main class="content">
-    {#if !ready}
-      <p class="muted">{$t('loading')}</p>
-    {:else if inviteToken && !user}
-      <AcceptInvitation token={inviteToken} onDone={clearInvite} />
-    {:else if !user}
-      <Login {onLogin} />
-    {:else if view.name === 'browse'}
-      <Browse
-        onOpen={(id) => (view = { name: 'detail', bookId: id })}
-        onRead={(id, passage) =>
-          (view = { name: 'reader', bookId: id, format: passage.format, passage })}
-      />
-    {:else if view.name === 'detail'}
-      <Detail
-        bookId={view.bookId}
-        onRead={(id, format) => (view = { name: 'reader', bookId: id, format })}
-        onBack={() => (view = { name: 'browse' })}
-        onOpen={(id) => (view = { name: 'detail', bookId: id })}
-      />
-    {:else if view.name === 'reader'}
-      <Reader
-        bookId={view.bookId}
-        format={view.format}
-        passage={view.passage}
-        onBack={() => {
-          if (view.name !== 'reader') return;
-          view = view.passage ? { name: 'browse' } : { name: 'detail', bookId: view.bookId };
-        }}
-      />
-    {:else if view.name === 'admin'}
-      <AdminView {user} onBack={() => (view = { name: 'browse' })} />
-    {/if}
-  </main>
+    <Footer />
+  </div>
+{/if}
 
-  <Footer />
-</div>
+{#if prefsOpen && user}
+  <PreferencesDialog {user} onUser={(u) => (user = u)} onClose={() => (prefsOpen = false)} />
+{/if}
