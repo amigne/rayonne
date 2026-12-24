@@ -6,6 +6,8 @@
   import NewLibraryDialog from './NewLibraryDialog.svelte';
   import ImportCalibreDialog from './ImportCalibreDialog.svelte';
   import AddBookDialog from './AddBookDialog.svelte';
+  import LibraryMembers from './LibraryMembers.svelte';
+  import Modal from './Modal.svelte';
   import TrashDialog from './TrashDialog.svelte';
 
   let { onOpen }: { onOpen: (bookId: string) => void } = $props();
@@ -28,6 +30,7 @@
   let serverPaths = $state(false);
   let showAddBook = $state(false);
   let showTrash = $state(false);
+  let showMembers = $state(false);
 
   // The user's role in the selected library: writers add books, admins import.
   const currentRole = $derived(libraries.find((l) => l.id === currentLib)?.role);
@@ -52,7 +55,8 @@
       const r = await api.libraries();
       libraries = r.libraries ?? [];
       serverPaths = r.server_paths ?? false;
-      if (libraries.length && !currentLib) currentLib = libraries[0].id;
+      // The first one, also when access to the current one was given up.
+      if (!libraries.some((l) => l.id === currentLib)) currentLib = libraries[0]?.id ?? '';
     } catch (e) {
       error = e instanceof Error ? e.message : 'erreur';
     }
@@ -160,6 +164,9 @@
       <button onclick={() => (showImport = true)} title={$t('import_calibre')}>
         ⇪ {$t('import')}
       </button>
+      <button onclick={() => (showMembers = true)} title={$t('share_library')}>
+        ⚇ {$t('share_access')}
+      </button>
     {/if}
 
     <input class="search" type="search" placeholder={$t('search')} bind:value={q} oninput={onSearch} />
@@ -266,6 +273,12 @@
     onClose={() => (showAddBook = false)}
     onUploaded={onImported}
   />
+{/if}
+
+{#if showMembers && currentRole === 'admin'}
+  <Modal title={$t('share_library')} onClose={() => (showMembers = false)} wide>
+    <LibraryMembers libraryId={currentLib} onChanged={loadLibraries} />
+  </Modal>
 {/if}
 
 {#if showTrash && currentLib}
