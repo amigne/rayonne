@@ -4,8 +4,9 @@ mod appreciations;
 mod audit;
 mod auth;
 mod books;
-mod edit;
+pub mod edit;
 mod enrich;
+mod export;
 mod health;
 mod libraries;
 mod opds;
@@ -35,9 +36,10 @@ pub struct AppState {
     pub store: Arc<EncryptedStore>,
     pub settings: Arc<Settings>,
     pub comics: Arc<ComicCache>,
+    pub exports: Arc<export::Exports>,
     /// Taille maximale d'un upload de livre, en octets (pour les messages d'erreur).
     pub max_upload_bytes: usize,
-    /// Folder allowed for Calibre imports and exports by server path, if enabled.
+    /// Folder allowed for Calibre imports by server path, if enabled.
     pub calibre_dir: Option<CalibreDir>,
 }
 
@@ -55,6 +57,7 @@ pub fn router(
         store,
         settings,
         comics: Arc::default(),
+        exports: Arc::default(),
         max_upload_bytes,
         calibre_dir,
     };
@@ -77,6 +80,7 @@ pub fn router(
         .merge(openapi::routes())
         .merge(search::routes())
         .merge(enrich::routes())
+        .merge(export::routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             crate::audit::record,

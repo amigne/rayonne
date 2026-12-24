@@ -35,6 +35,7 @@ mod web;
 mod webdav;
 mod words;
 mod worker;
+mod zip_stream;
 
 use anyhow::Context;
 use std::net::SocketAddr;
@@ -88,11 +89,11 @@ async fn main() -> anyhow::Result<()> {
 
     match &config.calibre_dir {
         Some(dir) => {
-            tracing::info!(dir = %dir.path().display(), "Calibre import/export by server path: enabled")
+            tracing::info!(dir = %dir.path().display(), "Calibre import by server path: enabled")
         }
-        None => tracing::info!(
-            "Calibre import/export by server path: disabled (RAYONNE_CALIBRE_DIR not set)"
-        ),
+        None => {
+            tracing::info!("Calibre import by server path: disabled (RAYONNE_CALIBRE_DIR not set)")
+        }
     }
 
     let app = routes::router(

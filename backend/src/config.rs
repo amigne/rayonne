@@ -17,7 +17,7 @@ pub struct Config {
     pub recovery_key: Option<RecoveryPublicKey>,
     /// Taille maximale du corps d'une requête d'upload de livre, en octets.
     pub max_upload_bytes: usize,
-    /// Only folder usable for Calibre imports and exports by server path.
+    /// Only folder usable for Calibre imports by server path.
     /// `None` disables them.
     pub calibre_dir: Option<CalibreDir>,
 }

@@ -315,13 +315,15 @@ async fn set_custom(
         .bind(book_id)
         .execute(&mut *db)
         .await?;
-    for value in values {
+    for (position, value) in values.into_iter().enumerate() {
         sqlx::query(
-            "INSERT INTO custom_column_values (column_id, book_id, value) VALUES ($1, $2, $3)",
+            "INSERT INTO custom_column_values (column_id, book_id, value, position) \
+             VALUES ($1, $2, $3, $4)",
         )
         .bind(column_id)
         .bind(book_id)
         .bind(value)
+        .bind(position as i32)
         .execute(&mut *db)
         .await?;
     }
@@ -358,7 +360,7 @@ fn clean_list(values: &[String]) -> Vec<String> {
 }
 
 /// "Les Trois Mousquetaires" → "Trois Mousquetaires, Les", as Calibre does.
-fn title_sort(title: &str) -> String {
+pub fn title_sort(title: &str) -> String {
     const ARTICLES: [&str; 9] = ["the", "a", "an", "le", "la", "les", "un", "une", "des"];
     if let Some((article, rest)) = title.split_once(' ') {
         if ARTICLES.contains(&article.to_lowercase().as_str()) && !rest.trim().is_empty() {
@@ -369,7 +371,7 @@ fn title_sort(title: &str) -> String {
 }
 
 /// "Alexandre Dumas" → "Dumas, Alexandre". Names with a comma are kept.
-fn author_sort(name: &str) -> String {
+pub fn author_sort(name: &str) -> String {
     match name.rsplit_once(' ') {
         Some((first, last)) if !name.contains(',') => format!("{last}, {first}"),
         _ => name.to_string(),

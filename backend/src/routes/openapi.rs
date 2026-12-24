@@ -479,9 +479,22 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("Rapport (dry-run) ou bilan d'import") } }
             },
             "/libraries/{id}/export": {
-                "post": { "summary": "Export to a new Calibre folder inside RAYONNE_CALIBRE_DIR, if enabled (library admin)", "security": secured(),
+                "post": { "summary": "Prepare the download of the library, as a ZIP archive with a Calibre library (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("Bilan d'export") } }
+                    "responses": { "200": obj("{ ticket, url, books, bytes }. The link works once, for five minutes"), "400": obj("Too many exports: code too_many_exports"), "403": obj("Not an admin") } }
+            },
+            "/libraries/{id}/export/{ticket}": {
+                "get": { "summary": "Progress of an export (library admin)", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "ticket", "in": "path", "required": true, "schema": { "type": "string" } }
+                    ],
+                    "responses": { "200": obj("{ state: ready|running|done|failed, books, total, bytes, missing_count, missing }") } }
+            },
+            "/exports/{ticket}": {
+                "get": { "summary": "Download an export. The ticket is enough, without a session",
+                    "parameters": [ { "name": "ticket", "in": "path", "required": true, "schema": { "type": "string" } } ],
+                    "responses": { "200": { "description": "ZIP archive", "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } } }, "400": obj("Unknown, expired or used link") } }
             },
             "/libraries/{id}/index": {
                 "get": { "summary": "Progress and failures of the search index (library admin)", "security": secured(),

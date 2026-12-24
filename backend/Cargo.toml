@@ -29,6 +29,8 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 base64 = "0.22"
 zip = "2"
+flate2 = "1"
+crc32fast = "1"
 rar-reader = "0.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 roxmltree = "0.20"

@@ -14,6 +14,16 @@ export function setToken(token: string | null): void {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+export interface ExportState {
+  state: 'ready' | 'running' | 'done' | 'failed';
+  books: number;
+  total: number;
+  bytes: number;
+  missing_count: number;
+  /** The first files that could not be read. */
+  missing: string[];
+}
+
 export class ApiError extends Error {
   status: number;
   /** Why a file was refused, for the interface to translate. */
@@ -244,6 +254,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ webdav, commit }),
     });
+  },
+  /** Gives a link that downloads the library once. */
+  exportCalibre(libraryId: string): Promise<{ ticket: string; url: string }> {
+    return request(`/libraries/${libraryId}/export`, { method: 'POST' });
+  },
+  exportState(libraryId: string, ticket: string): Promise<ExportState> {
+    return request(`/libraries/${libraryId}/export/${ticket}`);
   },
   books(libraryId: string, query: Record<string, string>): Promise<any> {
     const qs = new URLSearchParams(query).toString();

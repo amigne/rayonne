@@ -26,6 +26,8 @@ Prérequis : Rust (stable), Node 22 + pnpm, PostgreSQL (ou via Docker), et
 `poppler-utils` pour lire le texte, le titre et la couverture des PDF
 (see [docs/search.md](docs/search.md) and [docs/uploads.md](docs/uploads.md)).
 
+Imports and exports are described in [docs/calibre.md](docs/calibre.md).
+
 ```bash
 # 1. Configuration, avec une clé pour chiffrer les fichiers
 cp .env.example .env
@@ -86,18 +88,15 @@ kept for a year by default. See [docs/audit.md](docs/audit.md).
 
 ## Calibre folder on the server
 
-Calibre libraries can be imported over WebDAV (e.g. Nextcloud). Importing from,
-or exporting to, a folder of the server itself is disabled by default. To enable
-it, create a dedicated folder and set `RAYONNE_CALIBRE_DIR` to its path:
+Calibre libraries can be imported over WebDAV (e.g. Nextcloud). Importing from a
+folder of the server itself is disabled by default. To enable it, create a
+dedicated folder and set `RAYONNE_CALIBRE_DIR` to its path:
 
-- Imports and exports cannot leave this folder. Paths are relative to it.
-- An export always creates a new folder and never overwrites an existing one.
+- Imports cannot leave this folder. Paths are relative to it.
 - With Docker, mount the folder into the `app` container.
 
-Any user can create a library, and can therefore import from this folder.
-Exported books are **not encrypted**: once exported, they can be imported by any
-user who knows the folder's name. Only put in it what all users may read, and
-move exports elsewhere when needed.
+Any user can create a library, and can therefore import from this folder. Only
+put in it what all users may read.
 
 ## Internationalisation
 

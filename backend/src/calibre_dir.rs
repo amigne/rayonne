@@ -1,6 +1,6 @@
-//! Confines Calibre imports and exports by server path to one folder.
+//! Confines Calibre imports by server path to one folder.
 //!
-//! Any user can create a library and therefore call these operations, so a path
+//! Any user can create a library and therefore import into it, so a path
 //! received from a request must never reach the rest of the file system. The
 //! folder is chosen by the server's operator; without it, server paths are off.
 
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
 
-/// The only folder that server-path imports and exports may use.
+/// The only folder that imports by server path may use.
 #[derive(Clone, Debug)]
 pub struct CalibreDir {
     /// Canonical, so that containment checks cannot be fooled by symbolic links.
@@ -31,21 +31,6 @@ impl CalibreDir {
     /// Resolves an existing folder, given relative to the root or as an absolute path.
     pub fn existing(&self, requested: &str) -> Result<PathBuf> {
         self.contained(&self.root.join(requested))
-    }
-
-    /// Creates a new folder. An existing one is refused, so that an export can
-    /// never overwrite a library that is already there.
-    pub fn create(&self, requested: &str) -> Result<PathBuf> {
-        let target = self.root.join(requested);
-        let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
-            bail!("invalid folder name");
-        };
-        let folder = self.contained(parent)?.join(name);
-        std::fs::create_dir(&folder).map_err(|e| match e.kind() {
-            std::io::ErrorKind::AlreadyExists => anyhow::anyhow!("this folder already exists"),
-            _ => anyhow::anyhow!("cannot create this folder"),
-        })?;
-        Ok(folder)
     }
 
     /// Missing and forbidden paths give the same error: a distinct one would let
@@ -100,10 +85,6 @@ mod tests {
             library
         );
         assert_eq!(f.dir.existing("").unwrap(), f.dir.path());
-
-        let export = f.dir.create("library/export").unwrap();
-        assert_eq!(export, library.join("export"));
-        assert!(export.is_dir());
     }
 
     #[test]
@@ -119,13 +100,7 @@ mod tests {
             f.absolute("allowed-too"),
         ] {
             assert!(f.dir.existing(&path).is_err(), "import accepted: {path}");
-            let target = format!("{path}/new");
-            assert!(f.dir.create(&target).is_err(), "export accepted: {target}");
         }
-        assert!(f.dir.create("..").is_err());
-        assert!(f.dir.create("../new").is_err());
-        assert!(!f.tmp.join("new").exists());
-        assert!(!f.tmp.join("secret/new").exists());
     }
 
     #[test]
@@ -135,20 +110,11 @@ mod tests {
         assert_eq!(error("../secret"), error("../missing"));
     }
 
-    #[test]
-    fn never_reuses_an_existing_folder() {
-        let f = Fixture::new();
-        assert!(f.dir.create("library").is_err());
-        assert!(f.dir.create("").is_err());
-    }
-
     #[cfg(unix)]
     #[test]
     fn rejects_symbolic_links_leaving_the_root() {
         let f = Fixture::new();
         std::os::unix::fs::symlink(f.tmp.join("secret"), f.dir.path().join("link")).unwrap();
         assert!(f.dir.existing("link").is_err());
-        assert!(f.dir.create("link/new").is_err());
-        assert!(f.dir.create("link").is_err());
     }
 }

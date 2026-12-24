@@ -1,0 +1,404 @@
+//! Download of a whole library as a Calibre library.
+//!
+//! A browser saves a file of any size only if it opens a link by itself, without
+//! the session token. So an admin first asks for a ticket: a link that works
+//! once, for a few minutes. They then follow the progress with the same ticket.
+
+use std::collections::HashMap;
+use std::io::{self, Write};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::body::{Body, Bytes};
+use axum::extract::{Path, State};
+use axum::http::{header, Method};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use futures_util::stream;
+use serde_json::{json, Value};
+use tokio::runtime::Handle;
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use super::AppState;
+use crate::audit;
+use crate::auth::{self, AuthUser};
+use crate::error::AppError;
+use crate::export::{Library, Progress};
+
+/// Time left to follow the link.
+const TICKET: Duration = Duration::from_secs(300);
+/// How long the result can still be asked for.
+const KEPT: Duration = Duration::from_secs(3600);
+const MAX_RUNNING: usize = 3;
+/// A download that takes nothing for this long is over.
+const STALLED: Duration = Duration::from_secs(1800);
+const BLOCK: usize = 256 * 1024;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/libraries/:id/export", post(prepare))
+        .route("/libraries/:id/export/:ticket", get(progress))
+        .route("/exports/:ticket", get(download))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Ready,
+    Running,
+    Done,
+    Failed,
+}
+
+pub struct Export {
+    library: Uuid,
+    books: i64,
+    step: Mutex<(Step, Instant)>,
+    progress: Progress,
+}
+
+impl Export {
+    fn step(&self) -> Step {
+        self.step.lock().unwrap().0
+    }
+
+    fn set(&self, step: Step) {
+        *self.step.lock().unwrap() = (step, Instant::now());
+    }
+}
+
+/// Exports by ticket. They do not survive the server, and neither do downloads.
+#[derive(Default)]
+pub struct Exports(Mutex<HashMap<String, Arc<Export>>>);
+
+impl Exports {
+    fn add(&self, library: Uuid, books: i64) -> Result<String, AppError> {
+        let mut exports = self.0.lock().unwrap();
+        exports.retain(|_, export| {
+            let (step, since) = *export.step.lock().unwrap();
+            match step {
+                Step::Ready => since.elapsed() < TICKET,
+                Step::Running => true,
+                Step::Done | Step::Failed => since.elapsed() < KEPT,
+            }
+        });
+        let busy = |e: &&Arc<Export>| matches!(e.step(), Step::Ready | Step::Running);
+        if exports.values().filter(busy).count() >= MAX_RUNNING {
+            let message = "trop d'exports en cours, réessayez plus tard".to_string();
+            return Err(AppError::Rejected("too_many_exports", message));
+        }
+        let ticket = auth::generate_token();
+        let export = Export {
+            library,
+            books,
+            step: Mutex::new((Step::Ready, Instant::now())),
+            progress: Progress::default(),
+        };
+        exports.insert(ticket.clone(), Arc::new(export));
+        Ok(ticket)
+    }
+
+    fn find(&self, ticket: &str) -> Result<Arc<Export>, AppError> {
+        let export = self.0.lock().unwrap().get(ticket).cloned();
+        export.ok_or_else(expired)
+    }
+
+    /// Finds an export that did not start yet, and starts it.
+    fn start(&self, ticket: &str) -> Result<Arc<Export>, AppError> {
+        let export = self.find(ticket)?;
+        let mut step = export.step.lock().unwrap();
+        if step.0 != Step::Ready || step.1.elapsed() >= TICKET {
+            return Err(expired());
+        }
+        *step = (Step::Running, Instant::now());
+        drop(step);
+        Ok(export)
+    }
+}
+
+fn expired() -> AppError {
+    AppError::BadRequest("lien d'export expiré ou déjà utilisé".to_string())
+}
+
+async fn prepare(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(library_id): Path<Uuid>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    let (books, bytes): (i64, i64) = sqlx::query_as(
+        "SELECT count(DISTINCT b.id), COALESCE(sum(f.file_size), 0)::bigint \
+         FROM books b LEFT JOIN book_formats f ON f.book_id = b.id \
+         WHERE b.library_id = $1 AND b.deleted_at IS NULL",
+    )
+    .bind(library_id)
+    .fetch_one(&state.pool)
+    .await?;
+    let ticket = state.exports.add(library_id, books)?;
+    audit::detail("books", books);
+    Ok(Json(json!({
+        "ticket": ticket,
+        "url": format!("/api/exports/{ticket}"),
+        "books": books,
+        "bytes": bytes,
+    })))
+}
+
+async fn progress(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((library_id, ticket)): Path<(Uuid, String)>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    let export = state.exports.find(&ticket)?;
+    if export.library != library_id {
+        return Err(expired());
+    }
+    let state = match export.step() {
+        Step::Ready => "ready",
+        Step::Running => "running",
+        Step::Done => "done",
+        Step::Failed => "failed",
+    };
+    let missing = export.progress.missing.lock().unwrap();
+    Ok(Json(json!({
+        "state": state,
+        "books": export.progress.books.load(Ordering::Relaxed),
+        "total": export.books,
+        "bytes": export.progress.bytes.load(Ordering::Relaxed),
+        "missing_count": missing.len(),
+        "missing": missing.iter().take(100).collect::<Vec<_>>(),
+    })))
+}
+
+async fn download(
+    State(state): State<AppState>,
+    method: Method,
+    Path(ticket): Path<String>,
+) -> Result<Response, AppError> {
+    if method == Method::HEAD {
+        // Some programs look before they download, and the link works once.
+        state.exports.find(&ticket)?;
+        return Ok([(header::CONTENT_TYPE, "application/zip")].into_response());
+    }
+    let export = state.exports.start(&ticket)?;
+    let library = match Library::read(&state.pool, export.library).await {
+        Ok(library) => library,
+        Err(e) => {
+            export.set(Step::Failed);
+            return Err(e.into());
+        }
+    };
+    let name = format!("{} - Calibre.zip", library.name);
+
+    let (blocks, received) = mpsc::channel::<io::Result<Bytes>>(4);
+    let (store, handle) = (state.store.clone(), Handle::current());
+    tokio::task::spawn_blocking(move || {
+        // If this panics, the export is not left running.
+        let end = Ending(export);
+        let out = Blocks {
+            blocks: blocks.clone(),
+            handle: handle.clone(),
+            pending: Vec::new(),
+        };
+        match library.write(&store, out, &end.0.progress) {
+            Ok(()) => end.0.set(Step::Done),
+            Err(e) => {
+                tracing::warn!(error = %format!("{e:#}"), "export interrupted");
+                // The connection breaks off, so that nobody takes the archive for
+                // a whole one.
+                let error = Err(io::Error::other("export interrupted"));
+                let send = tokio::time::timeout(STALLED, blocks.send(error));
+                handle.block_on(send).ok();
+            }
+        }
+    });
+
+    let body = stream::unfold(received, |mut received| async {
+        Some((received.recv().await?, received))
+    });
+    let headers = [
+        (header::CONTENT_TYPE, "application/zip".to_string()),
+        (header::CONTENT_DISPOSITION, attachment(&name)),
+        (header::CACHE_CONTROL, "no-store".to_string()),
+    ];
+    Ok((headers, Body::from_stream(body)).into_response())
+}
+
+struct Ending(Arc<Export>);
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        if self.0.step() != Step::Done {
+            self.0.set(Step::Failed);
+        }
+    }
+}
+
+/// Sends what is written to it, and waits for the client to follow.
+struct Blocks {
+    blocks: mpsc::Sender<io::Result<Bytes>>,
+    handle: Handle,
+    pending: Vec<u8>,
+}
+
+impl Blocks {
+    fn send(&mut self) -> io::Result<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let block = Bytes::from(std::mem::take(&mut self.pending));
+        let send = async { tokio::time::timeout(STALLED, self.blocks.send(Ok(block))).await };
+        match self.handle.block_on(send) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(_)) => Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "the download was stopped",
+            )),
+            Err(_) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the download does not advance",
+            )),
+        }
+    }
+}
+
+impl Write for Blocks {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.pending.extend_from_slice(data);
+        if self.pending.len() >= BLOCK {
+            self.send()?;
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.send()
+    }
+}
+
+/// Names a download, with a simple name for old programs.
+fn attachment(name: &str) -> String {
+    let simple: String = name
+        .chars()
+        .map(|c| match c {
+            '"' | '\\' | '/' => '_',
+            c if c.is_ascii_graphic() || c == ' ' => c,
+            _ => '_',
+        })
+        .collect();
+    let encoded: String = name
+        .bytes()
+        .map(|b| match b {
+            b if b.is_ascii_alphanumeric() || b"-._".contains(&b) => char::from(b).to_string(),
+            b => format!("%{b:02X}"),
+        })
+        .collect();
+    format!("attachment; filename=\"{simple}\"; filename*=UTF-8''{encoded}")
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use sqlx::PgPool;
+
+    use super::*;
+    use crate::test_support::{TestApp, Token};
+
+    #[sqlx::test]
+    async fn an_admin_downloads_the_library_once(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        app.book(library, "EPUB", b"content").await;
+        let admin = app.member(library, "admin", false).await;
+        let writer = app.member(library, "read_write", true).await;
+        let nobody = Token(String::new());
+        let path = format!("/libraries/{library}/export");
+        let status = app.post(&writer, &path, json!({})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let ready = app.post_json(&admin, &path, json!({})).await;
+        assert_eq!(ready["books"], 1);
+        let ticket = ready["ticket"].as_str().unwrap();
+        let follow = format!("{path}/{ticket}");
+        assert_eq!(app.get_json(&admin, &follow).await["state"], "ready");
+        assert_eq!(app.get(&writer, &follow).await.0, StatusCode::FORBIDDEN);
+        let other = app.library().await;
+        let stranger = app.member(other, "admin", false).await;
+        let elsewhere = format!("/libraries/{other}/export/{ticket}");
+        let status = app.get(&stranger, &elsewhere).await.0;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let link = format!("/exports/{ticket}");
+        let (status, headers, data) = app.get_with(&nobody, &link, &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CONTENT_TYPE], "application/zip");
+        let zip = zip::ZipArchive::new(io::Cursor::new(data)).unwrap();
+        let mut names: Vec<_> = zip.file_names().collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["Test/Unknown/Test book (1)/test.epub", "Test/metadata.db"]
+        );
+        let end = app.get_json(&admin, &follow).await;
+        assert_eq!((&end["state"], &end["books"]), (&json!("done"), &json!(1)));
+        assert_eq!(app.get(&nobody, &link).await.0, StatusCode::BAD_REQUEST);
+    }
+
+    #[sqlx::test]
+    async fn files_that_cannot_be_read_are_reported(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        app.book(library, "EPUB", b"fine").await;
+        let lost = app.book(library, "PDF", b"lost").await;
+        let key: String =
+            sqlx::query_scalar("SELECT object_key FROM book_formats WHERE book_id = $1")
+                .bind(lost)
+                .fetch_one(&app.pool)
+                .await
+                .unwrap();
+        app.store.delete(&key).unwrap();
+        let admin = app.member(library, "admin", false).await;
+        let path = format!("/libraries/{library}/export");
+        let ready = app.post_json(&admin, &path, json!({})).await;
+        let ticket = ready["ticket"].as_str().unwrap();
+        let (_, data) = app.get(&admin, &format!("/exports/{ticket}")).await;
+        let mut zip = zip::ZipArchive::new(io::Cursor::new(data)).unwrap();
+        let note = io::read_to_string(zip.by_name("Test/missing-files.txt").unwrap()).unwrap();
+        assert!(note.contains("Test book - test.pdf"), "{note}");
+        let end = app.get_json(&admin, &format!("{path}/{ticket}")).await;
+        assert_eq!((&end["state"], &end["books"]), (&json!("done"), &json!(2)));
+        assert_eq!(end["missing"], json!(["Test book - test.pdf"]));
+    }
+
+    #[test]
+    fn tickets_are_few_and_expire() {
+        let exports = Exports::default();
+        let tickets: Vec<String> = (0..MAX_RUNNING)
+            .map(|_| exports.add(Uuid::nil(), 0).unwrap())
+            .collect();
+        assert!(exports.add(Uuid::nil(), 0).is_err());
+        let started = exports.start(&tickets[0]).unwrap();
+        assert!(exports.start(&tickets[0]).is_err());
+        assert!(exports.add(Uuid::nil(), 0).is_err());
+        started.set(Step::Failed);
+        assert!(exports.add(Uuid::nil(), 0).is_ok());
+        let Some(before) = Instant::now().checked_sub(TICKET) else {
+            return;
+        };
+        exports.find(&tickets[1]).unwrap().step.lock().unwrap().1 = before;
+        assert!(exports.start(&tickets[1]).is_err());
+        assert!(exports.add(Uuid::nil(), 0).is_ok());
+        assert!(exports.find(&tickets[1]).is_err());
+    }
+
+    #[test]
+    fn names_of_downloads() {
+        assert_eq!(
+            attachment("Été \"1\""),
+            "attachment; filename=\"_t_ _1_\"; filename*=UTF-8''%C3%89t%C3%A9%20%221%22"
+        );
+    }
+}

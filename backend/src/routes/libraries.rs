@@ -19,7 +19,6 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/libraries/:id/members/:user_id", delete(remove_member))
         .route("/libraries/:id/import", post(import_library))
-        .route("/libraries/:id/export", post(export_library))
 }
 
 #[derive(sqlx::FromRow)]
@@ -355,35 +354,6 @@ async fn import_library(
             "source d'import manquante : « path » ou « webdav »".to_string(),
         )),
     }
-}
-
-#[derive(Deserialize)]
-struct ExportRequest {
-    /// Folder to create, inside `RAYONNE_CALIBRE_DIR`. It must not exist yet.
-    path: String,
-}
-
-/// Exporte une bibliothèque Rayonne vers une arborescence Calibre.
-async fn export_library(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(library_id): Path<uuid::Uuid>,
-    Json(req): Json<ExportRequest>,
-) -> Result<Json<Value>, AppError> {
-    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
-    let folder = calibre_dir(&state)?
-        .create(&req.path)
-        .map_err(|e| AppError::BadRequest(e.to_string()))?;
-    let result = crate::export::export(&state.pool, &state.store, library_id, &folder).await;
-    if result.is_err() {
-        // The folder was created just above: do not leave a partial export behind.
-        let _ = std::fs::remove_dir_all(&folder);
-    }
-    let outcome = result?;
-    audit::detail("books", outcome.books);
-    Ok(Json(
-        json!({ "outcome": serde_json::to_value(outcome).unwrap() }),
-    ))
 }
 
 #[cfg(test)]
