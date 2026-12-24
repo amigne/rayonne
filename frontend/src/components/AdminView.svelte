@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type User } from '../lib/api';
-  import { t } from '../lib/i18n';
   import RegistrationSettings from './RegistrationSettings.svelte';
+  import { t } from '../lib/i18n';
 
   let { user, onBack }: { user: User; onBack: () => void } = $props();
 
