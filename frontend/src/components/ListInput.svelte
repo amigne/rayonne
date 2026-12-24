@@ -6,10 +6,13 @@
     label,
     values = $bindable(),
     suggest,
+    known = false,
   }: {
     label: string;
     values: string[];
     suggest?: (text: string) => Promise<string[]>;
+    /** Only takes values that are suggested. */
+    known?: boolean;
   } = $props();
 
   const id = $props.id();
@@ -19,7 +22,22 @@
 
   /** Adds the text being typed, if any. */
   export function commit(): void {
-    const value = text.trim();
+    if (!known || options.includes(text.trim())) add(text.trim());
+  }
+
+  /** Adds the suggestion that is the nearest to the text. */
+  async function choose(): Promise<void> {
+    const typed = text.trim();
+    if (!suggest || !typed) return;
+    const found = await suggest(typed).catch(() => []);
+    if (text.trim() !== typed) return;
+    const same = (v: string) => v.toLowerCase() === typed.toLowerCase();
+    const value = found.find(same) ?? found[0];
+    if (value) add(value);
+  }
+
+  function add(value: string): void {
+    clearTimeout(timer);
     if (value && !values.includes(value)) values = [...values, value];
     text = '';
     options = [];
@@ -43,7 +61,8 @@
     if (e.key === 'Enter') {
       // Never submits the form: picking a suggestion already empties the input.
       e.preventDefault();
-      commit();
+      if (known) void choose();
+      else commit();
     } else if (e.key === 'Backspace' && !text) {
       values = values.slice(0, -1);
     }

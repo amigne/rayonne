@@ -1,8 +1,20 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { api } from '../lib/api';
-  import { t } from '../lib/i18n';
-  import { lastSearch, type Passage, type SearchResult } from '../lib/search';
+  import {
+    browse,
+    countFilters,
+    filterParams,
+    noFilters,
+    place,
+    sorts,
+    type ViewMode,
+  } from '../lib/browse.svelte';
+  import { BookPages } from '../lib/books.svelte';
+  import { explain, locale, t } from '../lib/i18n';
+  import type { Passage, SearchResult } from '../lib/search';
+  import BookFilters from './BookFilters.svelte';
+  import BookList from './BookList.svelte';
   import Cover from './Cover.svelte';
   import SearchResults from './SearchResults.svelte';
   import NewLibraryDialog from './NewLibraryDialog.svelte';
@@ -22,17 +34,15 @@
     onRead: (bookId: string, passage: Passage) => void;
   } = $props();
 
-  type ViewMode = 'list' | 'grid' | 'shelves' | 'carousel';
+  /** Books shown by a search, which only gives the best ones. */
+  const BEST = 24;
 
   let libraries = $state<any[]>([]);
-  let currentLib = $state(lastSearch.library);
-  let books = $state<any[]>([]);
+  let books = $state.raw<BookPages | null>(null);
   let results = $state<SearchResult[]>([]);
   let meaningFailed = $state(false);
-  let recommended = $state<any[]>([]);
-  let q = $state(lastSearch.query);
-  let sort = $state('title');
-  let mode = $state<ViewMode>('grid');
+  /** Text in the search box, which is only looked for after a pause. */
+  let q = $state(browse.query);
   let loading = $state(false);
   let error = $state('');
   let showNewLibrary = $state(false);
@@ -44,34 +54,51 @@
   let showAudit = $state(false);
 
   // The user's role in the selected library: writers add books, admins import.
-  const currentRole = $derived(libraries.find((l) => l.id === currentLib)?.role);
+  const currentRole = $derived(libraries.find((l) => l.id === browse.library)?.role);
   const canWrite = $derived(currentRole === 'read_write' || currentRole === 'admin');
 
   async function onLibraryCreated(lib: { id: string }): Promise<void> {
     showNewLibrary = false;
     await loadLibraries();
-    if (lib?.id) currentLib = lib.id;
+    if (lib?.id) changeLibrary(lib.id);
   }
 
   async function onImported(): Promise<void> {
-    await loadBooks(currentLib, sort);
-    await loadRecommendations(currentLib);
+    await loadBooks();
+    await loadRecommendations(browse.library);
   }
 
-  const spineColors = ['#6d4c41', '#455a64', '#5d4037', '#37474f', '#4e342e', '#263238', '#795548'];
   const modes: ViewMode[] = ['list', 'grid', 'shelves', 'carousel'];
 
   async function loadLibraries(): Promise<void> {
     try {
       const r = await api.libraries();
       libraries = r.libraries ?? [];
-      if (libraries.length && !libraries.some((l) => l.id === currentLib)) {
-        currentLib = libraries[0].id;
+      if (libraries.length && !libraries.some((l) => l.id === browse.library)) {
+        changeLibrary(libraries[0].id);
       }
     } catch (e) {
       error = e instanceof Error ? e.message : 'erreur';
     }
   }
+
+  /** The names to filter by are not the same in another library. */
+  function changeLibrary(id: string): void {
+    browse.library = id;
+    browse.filters = noFilters();
+  }
+
+  /** Everything that decides which books are shown, and in which order. */
+  const request = $derived({
+    library: browse.library,
+    query: browse.query,
+    filters: filterParams(browse.filters),
+    order: [
+      ['sort', browse.sort],
+      ['order', browse.descending ? 'desc' : 'asc'],
+    ] as [string, string][],
+  });
+  const filterCount = $derived(countFilters(browse.filters));
 
   // Answers may arrive out of order while the user is typing.
   let lastRequest = 0;
@@ -79,63 +106,92 @@
   let shownQuery = $state('');
 
   /** Shows the books of a library, or those that match the search text. */
-  async function loadBooks(lib: string, s: string): Promise<void> {
-    if (!lib) return;
-    const query = q.trim();
-    lastSearch.library = lib;
-    lastSearch.query = query;
-    const request = ++lastRequest;
+  async function loadBooks(): Promise<void> {
+    const { library, query, filters, order } = request;
+    if (!library) return;
+    const number = ++lastRequest;
     loading = true;
     error = '';
     try {
       if (query) {
-        const r = await api.search(lib, query);
-        if (request === lastRequest) {
-          results = r.results;
-          meaningFailed = r.meaning === 'failed';
-          shownQuery = query;
-        }
+        const r = await api.search(library, query, filters, BEST);
+        if (number !== lastRequest) return;
+        results = r.results;
+        meaningFailed = r.meaning === 'failed';
       } else {
-        const r = await api.books(lib, { limit: '200', sort: s });
-        if (request === lastRequest) {
-          books = r.books ?? [];
-          shownQuery = '';
-        }
+        const next = new BookPages(library, [...filters, ...order]);
+        const start = place.current?.index ?? 0;
+        await next.load(start, start);
+        if (number !== lastRequest) return;
+        if (next.error) throw next.error;
+        books = next;
       }
+      shownQuery = query;
     } catch (e) {
-      if (request === lastRequest) error = e instanceof Error ? e.message : $t('error_generic');
+      if (number === lastRequest) error = $explain(e);
     }
-    if (request === lastRequest) loading = false;
+    if (number === lastRequest) loading = false;
   }
 
-  async function loadRecommendations(lib: string): Promise<void> {
-    recommended = [];
-    if (!lib) return;
-    try {
-      const r = await api.recommendations(lib);
-      recommended = r.results ?? [];
-    } catch {
-      recommended = [];
+  async function loadRecommendations(library: string): Promise<void> {
+    if (!library) return;
+    const found = await api.recommendations(library).catch(() => null);
+    if (library === browse.library) {
+      browse.recommended = { library, books: found?.results ?? [] };
     }
   }
+  const recommended = $derived(
+    browse.recommended.library === browse.library ? browse.recommended.books : [],
+  );
 
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   function onSearch(): void {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => loadBooks(currentLib, sort), 300);
+    searchTimer = setTimeout(() => (browse.query = q.trim()), 300);
   }
+  onDestroy(() => clearTimeout(searchTimer));
 
   $effect(() => {
     loadLibraries();
   });
+  // The place in the list is kept until something else is asked for.
+  let asked = '';
   $effect(() => {
-    const lib = currentLib;
-    const s = sort;
-    // Typing in the search box must not count as a change of library.
-    untrack(() => {
-      loadBooks(lib, s);
-      loadRecommendations(lib);
-    });
+    const now = JSON.stringify(request);
+    if (now === asked) return;
+    if (asked) place.current = null;
+    asked = now;
+    untrack(loadBooks);
+  });
+  $effect(() => {
+    loadRecommendations(browse.library);
+  });
+
+  // The results of a search are few: scrolling the page is enough to go back.
+  let resultsPlaced = !browse.query;
+  $effect(() => {
+    if (!shownQuery || resultsPlaced) return;
+    resultsPlaced = true;
+    window.scrollTo(0, place.current?.page ?? 0);
+  });
+  function onScroll(): void {
+    if (shownQuery && resultsPlaced) {
+      place.current = { index: 0, offset: 0, page: window.scrollY };
+    }
+  }
+
+  function changeSort(): void {
+    // The latest books and the best ones are what one looks for.
+    browse.descending = browse.sort === 'added' || browse.sort === 'rating';
+  }
+
+  /** "1 book", "50,000 books". */
+  const counted = $derived.by(() => {
+    const number = shownQuery ? results.length : (books?.total ?? 0);
+    const text = new Intl.NumberFormat($locale).format(number);
+    if (shownQuery && number === BEST) return `${text} ${$t('best_results')}`;
+    const one = new Intl.PluralRules($locale).select(number) === 'one';
+    return `${text} ${$t(one ? 'books_one' : 'books_other')}`;
   });
 
   function authorLine(b: any): string {
@@ -143,9 +199,11 @@
   }
 </script>
 
+<svelte:window onscroll={onScroll} />
+
 <section class="browse">
   <div class="toolbar">
-    <select bind:value={currentLib} aria-label={$t('libraries')}>
+    <select bind:value={() => browse.library, changeLibrary} aria-label={$t('libraries')}>
       {#each libraries as lib (lib.id)}
         <option value={lib.id}>{lib.name}</option>
       {/each}
@@ -171,25 +229,44 @@
     {/if}
 
     <input class="search" type="search" placeholder={$t('search')} bind:value={q} oninput={onSearch} />
+    <button
+      class={filterCount ? 'active' : ''}
+      onclick={() => (browse.showFilters = !browse.showFilters)}
+      aria-expanded={browse.showFilters}
+    >
+      {$t('filters')}{filterCount ? ` (${filterCount})` : ''}
+    </button>
     {#if !q.trim()}
-      <select bind:value={sort} aria-label={$t('sort')}>
-        <option value="title">{$t('sort_title')}</option>
-        <option value="recent">{$t('sort_recent')}</option>
-        <option value="series">{$t('sort_series')}</option>
-      </select>
+      <span class="sort">
+        <select bind:value={browse.sort} onchange={changeSort} aria-label={$t('sort')}>
+          {#each sorts as sort (sort)}<option value={sort}>{$t(`sort_${sort}`)}</option>{/each}
+        </select>
+        <button
+          onclick={() => (browse.descending = !browse.descending)}
+          title={$t(browse.descending ? 'descending' : 'ascending')}
+          aria-label={$t(browse.descending ? 'descending' : 'ascending')}
+        >
+          {browse.descending ? '↓' : '↑'}
+        </button>
+      </span>
 
       <div class="modes">
         {#each modes as m (m)}
-          <button class={mode === m ? 'active' : ''} onclick={() => (mode = m)}>{$t('view_' + m)}</button>
+          <button class={browse.mode === m ? 'active' : ''} onclick={() => (browse.mode = m)}>
+            {$t('view_' + m)}
+          </button>
         {/each}
       </div>
     {/if}
-
   </div>
+
+  {#if browse.showFilters && browse.library}
+    <BookFilters libraryId={browse.library} />
+  {/if}
 
   {#if error}<p class="error">{error}</p>{/if}
 
-  {#if !q.trim() && recommended.length > 0}
+  {#if !q.trim() && !filterCount && recommended.length > 0}
     <h3 class="section">{$t('for_you')}</h3>
     <div class="books books--carousel">
       {#each recommended as b (b.id)}
@@ -204,87 +281,74 @@
     </div>
   {/if}
 
-  {#if loading && !(q.trim() && shownQuery)}
-    <p class="muted">{$t('loading')}</p>
-  {:else if libraries.length === 0}
-    <p class="muted">{$t('no_libraries')}</p>
-  {:else if q.trim() && shownQuery}
-    <!-- Results stay on screen while others are being looked for. -->
-    <div class={loading ? 'outdated' : ''} aria-busy={loading}>
+  {#if books || shownQuery}
+    <p class="count muted">
+      <span role="status">{counted}</span>
+      {#if filterCount}
+        <button onclick={() => (browse.filters = noFilters())}>{$t('clear_filters')}</button>
+      {/if}
+    </p>
+  {/if}
+
+  <!-- Books stay on screen while others are being looked for. -->
+  <div class={loading ? 'outdated' : ''} aria-busy={loading}>
+    {#if shownQuery}
       {#if meaningFailed}<p class="muted">{$t('meaning_failed')}</p>{/if}
       {#if results.length === 0}
         {#if !loading}<p class="muted">{$t('no_results')}</p>{/if}
       {:else}
         <SearchResults {results} {onOpen} {onRead} />
       {/if}
-    </div>
-  {:else if books.length === 0}
-    <p class="muted">{$t('no_books')}</p>
-  {:else if mode === 'shelves'}
-    <div class="shelf">
-      {#each books as b, i (b.id)}
-        <button
-          class="spine"
-          style="background:{spineColors[i % spineColors.length]}; height:{150 + ((b.title.length * 7) % 90)}px"
-          onclick={() => onOpen(b.id)}
-          title={b.title}
-        >
-          <span>{b.title}</span>
-        </button>
-      {/each}
-    </div>
-  {:else}
-    <div class="books books--{mode}">
-      {#each books as b (b.id)}
-        <button class="card" onclick={() => onOpen(b.id)}>
-          <Cover bookId={b.id} hasCover={b.has_cover} alt={b.title} />
-          <div class="card__meta">
-            <span class="card__title">{b.title}</span>
-            <span class="card__authors">{authorLine(b)}</span>
-          </div>
-        </button>
-      {/each}
-    </div>
-  {/if}
+    {:else if books?.total}
+      {#if books.error}<p class="error" role="alert">{$explain(books.error)}</p>{/if}
+      <BookList {books} {onOpen} />
+    {:else if books}
+      <p class="muted">{$t(filterCount ? 'no_match' : 'no_books')}</p>
+    {:else if loading}
+      <p class="muted">{$t('loading')}</p>
+    {:else if libraries.length === 0 && !error}
+      <p class="muted">{$t('no_libraries')}</p>
+    {/if}
+  </div>
 </section>
 
 {#if showNewLibrary}
   <NewLibraryDialog onClose={() => (showNewLibrary = false)} onCreated={onLibraryCreated} />
 {/if}
 
-{#if showImport && currentLib}
+{#if showImport && browse.library}
   <ImportCalibreDialog
-    libraryId={currentLib}
+    libraryId={browse.library}
     onClose={() => (showImport = false)}
     onImported={onImported}
   />
 {/if}
 
-{#if showExport && currentLib}
-  <ExportCalibreDialog libraryId={currentLib} onClose={() => (showExport = false)} />
+{#if showExport && browse.library}
+  <ExportCalibreDialog libraryId={browse.library} onClose={() => (showExport = false)} />
 {/if}
 
-{#if showAddBook && currentLib}
+{#if showAddBook && browse.library}
   <AddBookDialog
-    libraryId={currentLib}
+    libraryId={browse.library}
     onClose={() => (showAddBook = false)}
     onUploaded={onImported}
   />
 {/if}
 
-{#if showIndex && currentLib}
-  <IndexDialog libraryId={currentLib} onClose={() => (showIndex = false)} />
+{#if showIndex && browse.library}
+  <IndexDialog libraryId={browse.library} onClose={() => (showIndex = false)} />
 {/if}
 
-{#if showAudit && currentLib}
+{#if showAudit && browse.library}
   <Modal title={$t('audit')} onClose={() => (showAudit = false)} wide>
-    <AuditLog libraryId={currentLib} />
+    <AuditLog libraryId={browse.library} />
   </Modal>
 {/if}
 
-{#if showTrash && currentLib}
+{#if showTrash && browse.library}
   <TrashDialog
-    libraryId={currentLib}
+    libraryId={browse.library}
     canPurge={currentRole === 'admin'}
     onClose={() => (showTrash = false)}
     onRestored={onImported}
@@ -294,5 +358,15 @@
 <style>
   .outdated {
     opacity: 0.6;
+  }
+  .sort {
+    display: inline-flex;
+    gap: var(--space-1);
+  }
+  .count {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin: 0 0 var(--space-3);
   }
 </style>

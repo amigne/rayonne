@@ -1,0 +1,56 @@
+# Browsing a library
+
+## Filters
+
+A book is shown if it meets every criterion that is set. Within a criterion, any
+of the values is enough: *author* Hugo or Dumas, **and** *format* EPUB.
+
+| Parameter | Meaning |
+| --- | --- |
+| `author`, `series`, `tag`, `publisher` | Exact names, as given by `/libraries/{id}/suggestions` |
+| `language`, `format` | Codes in use in the library, such as `fra` and `EPUB` |
+| `status` | The user's own reading status: `unread`, `reading` or `read` |
+| `rating` | Lowest rating, up to 5 |
+| `added_from`, `added_before` | Moments between which the book was added; the second is not included |
+
+They are repeated to give several values, and work for the list of books
+(`GET /libraries/{id}/books`) as for the search (`GET /libraries/{id}/search`):
+
+    /api/libraries/{id}/books?author=Victor+Hugo&author=Alexandre+Dumas&format=EPUB
+
+The **rating** of a book is the user's own overall rating. Without one, it is the
+average of those shared with the library, then the rating that came from Calibre.
+Private ratings of other people never count.
+
+## Sorting
+
+`sort` is `title`, `author`, `series`, `publisher`, `added`, `rating` or `status`,
+and `order` is `asc` or `desc`. Titles are sorted without their leading article,
+as in Calibre. Books without a value (no series, no rating) come last in both
+directions.
+
+## Reading status
+
+Each user has their own status for each book; nobody else sees it, and it is not
+in the audit log. Opening a book makes it *reading*, and turning its pages to the end makes
+it *read*. It then stays *read*, even when it is opened again, until the user
+changes it on the page of the book.
+
+Other applications tell that the end was reached with `finished` in
+`PUT /books/{id}/position`.
+
+## Large libraries
+
+The list is loaded by parts of 100 books, for what is on screen only, and the
+page only holds these books. The scroll bar still covers the whole library.
+
+Time taken by the database for a page of a library of 50,000 books, on a
+development machine:
+
+| Request | Time |
+| --- | --- |
+| First page, by title, author or date added | < 1 ms |
+| Last page, by title | 260 ms |
+| First page, by series, status or rating | 70 to 270 ms |
+| Number of books, without a filter | 20 ms |
+| Number of books, by status or rating | 130 to 230 ms |

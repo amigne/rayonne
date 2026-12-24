@@ -452,28 +452,7 @@ textarea::placeholder {
   border-right: none;
 }
 
-/* Grille / liste / carrousel */
-.books--grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: var(--space-4);
-}
-.books--list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-.books--list .card {
-  flex-direction: row;
-  align-items: center;
-  text-align: left;
-  gap: var(--space-3);
-}
-.books--list .cover {
-  width: 44px;
-  height: 64px;
-  flex: 0 0 auto;
-}
+/* Carousel of a few books */
 .books--carousel {
   display: flex;
   gap: var(--space-4);
@@ -554,17 +533,6 @@ textarea::placeholder {
 }
 
 /* Rayons (tranches) */
-.shelf {
-  display: flex;
-  align-items: flex-end;
-  gap: 3px;
-  flex-wrap: wrap;
-  padding: var(--space-5) var(--space-4) 0;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-sm);
-}
 .spine {
   width: 34px;
   border: none;

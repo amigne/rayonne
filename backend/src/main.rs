@@ -14,6 +14,7 @@ mod embed;
 mod error;
 mod excerpt;
 mod export;
+mod filters;
 mod import;
 mod indexer;
 mod mailer;

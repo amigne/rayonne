@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, authBlob, saveBlob } from '../lib/api';
-  import { t } from '../lib/i18n';
+  import type { Status } from '../lib/browse.svelte';
+  import { languageName, locale, t } from '../lib/i18n';
   import Cover from './Cover.svelte';
   import EditBookDialog from './EditBookDialog.svelte';
   import Appreciation from './Appreciation.svelte';
@@ -29,6 +30,7 @@
 
   $effect(() => {
     error = '';
+    window.scrollTo(0, 0);
     api
       .book(bookId)
       .then((b) => (book = b))
@@ -39,6 +41,18 @@
     editing = false;
     book = await api.book(bookId);
     coverVersion += 1;
+  }
+
+  async function setStatus(status: Status): Promise<void> {
+    error = '';
+    const before = book.status;
+    book.status = status;
+    try {
+      await api.setStatus(bookId, status);
+    } catch (e) {
+      book.status = before;
+      error = e instanceof Error ? e.message : $t('error_generic');
+    }
   }
 
   async function moveToTrash(): Promise<void> {
@@ -107,13 +121,27 @@
         {#if book.series}<p><strong>{$t('series')}:</strong> {book.series} #{book.series_index}</p>{/if}
         {#if book.publisher}<p><strong>{$t('publisher')}:</strong> {book.publisher}</p>{/if}
         {#if book.pubdate}<p><strong>{$t('published')}:</strong> {book.pubdate.slice(0, 10)}</p>{/if}
-        {#if (book.languages ?? []).length}<p><strong>{$t('languages')}:</strong> {book.languages.join(', ')}</p>{/if}
+        {#if (book.languages ?? []).length}<p><strong>{$t('languages')}:</strong> {book.languages.map((code: string) => languageName(code, $locale)).join(', ')}</p>{/if}
         {#if (book.tags ?? []).length}<p><strong>{$t('tags')}:</strong> {book.tags.join(', ')}</p>{/if}
+        {#if book.calibre_rating}
+          <p><strong>{$t('calibre_rating')}:</strong> {book.calibre_rating}/5</p>
+        {/if}
         {#if (book.identifiers ?? []).length}
           <p><strong>{$t('identifiers')}:</strong> {book.identifiers.map((i: any) => `${i.type}:${i.val}`).join(', ')}</p>
         {/if}
 
         {#each customFields(book) as f (f.label)}<p><strong>{f.name}:</strong> {f.text}</p>{/each}
+
+        <p>
+          <label>
+            <strong>{$t('reading_status')}:</strong>
+            <select bind:value={() => book.status, setStatus}>
+              {#each ['unread', 'reading', 'read'] as status (status)}
+                <option value={status}>{$t(`status_${status}`)}</option>
+              {/each}
+            </select>
+          </label>
+        </p>
 
         <div class="formats">
           <h3>{$t('formats')}</h3>

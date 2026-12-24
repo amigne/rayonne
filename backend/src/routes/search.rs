@@ -6,8 +6,10 @@ use std::time::{Duration, Instant};
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
+use axum_extra::extract::Query as MultiQuery;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sqlx::QueryBuilder;
 use uuid::Uuid;
 
 use super::books::book_library;
@@ -16,6 +18,7 @@ use crate::auth::{self, AuthUser};
 use crate::embed::{self, Embedder};
 use crate::error::AppError;
 use crate::excerpt;
+use crate::filters::{Filters, Scope};
 use crate::text::visible_chars;
 use crate::vectors;
 use crate::words::{self, Words};
@@ -212,8 +215,14 @@ async fn search(
     user: AuthUser,
     Path(library_id): Path<Uuid>,
     Query(sq): Query<SearchQuery>,
+    MultiQuery(filters): MultiQuery<Filters>,
 ) -> Result<Json<Value>, AppError> {
     auth::library_access(&state.pool, &user, library_id).await?;
+    let scope = Scope {
+        library: library_id,
+        user: user.id,
+        filters,
+    };
     let limit = sq.limit.unwrap_or(20).clamp(1, 100);
     let query = sq.q.trim();
     if query.is_empty() {
@@ -230,12 +239,12 @@ async fn search(
     let start = Instant::now();
     let (words, meaning) = tokio::join!(
         async {
-            let words = by_words(&state, library_id, query, limit).await;
+            let words = by_words(&state, &scope, query, limit).await;
             (words, start.elapsed())
         },
         async {
             let embedder = embedder.as_ref()?;
-            let search = by_meaning(&state, library_id, embedder, &topic, limit);
+            let search = by_meaning(&state, &scope, embedder, &topic, limit);
             let ranking = match tokio::time::timeout(MEANING_TIMEOUT, search).await {
                 Ok(Ok(ranking)) => Some(ranking),
                 Ok(Err(e)) => {
@@ -299,28 +308,24 @@ fn without_exclusions(query: &str) -> String {
 
 async fn by_words(
     state: &AppState,
-    library_id: Uuid,
+    scope: &Scope,
     query: &str,
     limit: i64,
 ) -> Result<Ranking, AppError> {
     let words = Words::new(&state.pool, query).await?;
     let mut tx = state.pool.begin().await?;
     words::set_limits(&mut tx).await?;
-    let sql = format!(
-        "{} SELECT m.book_id, s.names LIKE search_fold(lower($5)) \
+    let mut select = words.select(
+        scope.library,
+        "SELECT m.book_id, s.names LIKE search_fold(lower($3)) \
          FROM matches m JOIN books b ON b.id = m.book_id \
-         JOIN book_search s ON s.book_id = m.book_id \
-         WHERE b.library_id = $1 AND b.deleted_at IS NULL \
-         ORDER BY m.score DESC, b.title, b.id LIMIT $2 OFFSET $3",
-        words::MATCHES
-    );
-    let books: Vec<(Uuid, bool)> = sqlx::query_as(&sql)
-        .bind(library_id)
-        .bind(limit)
-        .bind(0i64)
-        .bind(&words.text)
-        .bind(&words.pattern)
-        .bind(&words.languages)
+         JOIN book_search s ON s.book_id = m.book_id WHERE ",
+    )?;
+    scope.push(&mut select);
+    select.push(" ORDER BY m.score DESC, b.title, b.id LIMIT ");
+    select.push_bind(limit);
+    let books: Vec<(Uuid, bool)> = select
+        .build_query_as()
         .fetch_all(&mut *tx)
         .await
         .map_err(words::error)?;
@@ -357,7 +362,7 @@ async fn by_words(
 
 async fn by_meaning(
     state: &AppState,
-    library_id: Uuid,
+    scope: &Scope,
     embedder: &Embedder,
     query: &str,
     limit: i64,
@@ -376,28 +381,27 @@ async fn by_meaning(
     )
     .execute(&mut *tx)
     .await?;
-    let mut near: Vec<(Uuid, f64)> = sqlx::query_as(
-        "SELECT e.book_id, e.embedding <=> $2::halfvec AS dist \
-         FROM book_embeddings e JOIN books b ON b.id = e.book_id \
-         WHERE b.library_id = $1 AND b.deleted_at IS NULL \
-         ORDER BY e.embedding <=> $2::halfvec LIMIT $3",
-    )
-    .bind(library_id)
-    .bind(&vector)
-    .bind(limit)
-    .fetch_all(&mut *tx)
-    .await?;
-    let positions: Vec<(Uuid, String, i32, f64)> = sqlx::query_as(
-        "SELECT e.book_id, e.format, e.position, e.embedding <=> $2::halfvec AS dist \
+    let mut query = QueryBuilder::new("SELECT e.book_id, e.embedding <=> ");
+    query.push_bind(&vector).push(
+        "::halfvec AS dist \
+         FROM book_embeddings e JOIN books b ON b.id = e.book_id WHERE ",
+    );
+    scope.push(&mut query);
+    query.push(" ORDER BY e.embedding <=> ").push_bind(&vector);
+    query.push("::halfvec LIMIT ").push_bind(limit);
+    let mut near: Vec<(Uuid, f64)> = query.build_query_as().fetch_all(&mut *tx).await?;
+
+    let mut query = QueryBuilder::new("SELECT e.book_id, e.format, e.position, e.embedding <=> ");
+    query.push_bind(&vector).push(
+        "::halfvec AS dist \
          FROM passage_embeddings e JOIN books b ON b.id = e.book_id \
-         WHERE b.library_id = $1 AND b.deleted_at IS NULL AND e.embedding IS NOT NULL \
-         ORDER BY e.embedding <=> $2::halfvec LIMIT $3",
-    )
-    .bind(library_id)
-    .bind(&vector)
-    .bind(NEAR_PASSAGES)
-    .fetch_all(&mut *tx)
-    .await?;
+         WHERE e.embedding IS NOT NULL AND ",
+    );
+    scope.push(&mut query);
+    query.push(" ORDER BY e.embedding <=> ").push_bind(&vector);
+    query.push("::halfvec LIMIT ").push_bind(NEAR_PASSAGES);
+    let positions: Vec<(Uuid, String, i32, f64)> =
+        query.build_query_as().fetch_all(&mut *tx).await?;
     let positions: Vec<_> = positions
         .into_iter()
         .filter(|p| 1.0 - p.3 >= MIN_SIMILARITY)

@@ -39,6 +39,38 @@ fn obj(description: &str) -> Value {
     json!({ "description": description })
 }
 
+/// Adds the parameters that choose books.
+fn filtered(mut parameters: Value) -> Value {
+    let list = |values: Value| json!({ "type": "array", "items": values });
+    let text = || list(json!({ "type": "string" }));
+    let moment = || json!({ "type": "string", "format": "date-time" });
+    for (name, schema, description) in [
+        ("author", text(), "Books by one of these authors"),
+        ("series", text(), "Books of one of these series"),
+        ("tag", text(), "Books with one of these tags"),
+        ("language", text(), "Books in one of these languages"),
+        ("publisher", text(), "Books of one of these publishers"),
+        ("format", text(), "Books that have one of these formats"),
+        (
+            "status",
+            list(json!({ "type": "string", "enum": ["unread", "reading", "read"] })),
+            "Books with one of these reading statuses of the user",
+        ),
+        (
+            "rating",
+            json!({ "type": "number" }),
+            "Lowest rating, up to 5: the user's own, else the average of the shared ones, else Calibre's",
+        ),
+        ("added_from", moment(), "Books added from this moment on"),
+        ("added_before", moment(), "Books added before this moment"),
+    ] {
+        parameters.as_array_mut().unwrap().push(json!({
+            "name": name, "in": "query", "schema": schema, "description": description
+        }));
+    }
+    parameters
+}
+
 /// Référence un schéma de sécurité Bearer sur une opération.
 fn secured() -> Value {
     json!([{ "bearerAuth": [] }])
@@ -210,16 +242,17 @@ pub fn spec() -> Value {
             },
             "/libraries/{id}/books": {
                 "get": {
-                    "summary": "Livres d'une bibliothèque",
+                    "summary": "Books of a library, filtered and sorted",
                     "security": secured(),
-                    "parameters": [
+                    "parameters": filtered(json!([
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
                         { "name": "q", "in": "query", "schema": { "type": "string" }, "description": "Words of the title, authors, series, tags, description or content. Without `sort`, the best matches come first" },
-                        { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["title", "recent", "series"] } },
-                        { "name": "limit", "in": "query", "schema": { "type": "integer" } },
+                        { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["title", "author", "series", "publisher", "added", "rating", "status"] } },
+                        { "name": "order", "in": "query", "schema": { "type": "string", "enum": ["asc", "desc"] } },
+                        { "name": "limit", "in": "query", "schema": { "type": "integer", "maximum": 200 } },
                         { "name": "offset", "in": "query", "schema": { "type": "integer" } }
-                    ],
-                    "responses": { "200": obj("Liste paginée"), "403": obj("Accès refusé") }
+                    ])),
+                    "responses": { "200": obj("{ total, limit, offset, books: [{id,title,series,series_index,has_cover,authors,formats,status,rating}] }"), "403": obj("Accès refusé") }
                 },
                 "post": {
                     "summary": "Upload a file as a new book (write access)",
@@ -288,7 +321,7 @@ pub fn spec() -> Value {
                 "get": { "summary": "Values already used in a library", "security": secured(),
                     "parameters": [
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
-                        { "name": "field", "in": "query", "required": true, "schema": { "type": "string", "enum": ["authors", "series", "tags", "publishers"] } },
+                        { "name": "field", "in": "query", "required": true, "schema": { "type": "string", "enum": ["authors", "series", "tags", "publishers", "languages", "formats"] } },
                         { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } }
                     ],
                     "responses": { "200": obj("{ values }") } }
@@ -359,9 +392,23 @@ pub fn spec() -> Value {
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
                         "required": ["format", "position"],
-                        "properties": { "format": { "type": "string" }, "position": {} }
+                        "properties": {
+                            "format": { "type": "string" },
+                            "position": {},
+                            "finished": { "type": "boolean", "description": "The end was reached: the book becomes read" }
+                        }
                     }}}},
                     "responses": { "200": obj("Enregistré") } }
+            },
+            "/books/{id}/status": {
+                "put": { "summary": "Change the user's own reading status of a book", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "required": ["status"],
+                        "properties": { "status": { "type": "string", "enum": ["unread", "reading", "read"] } }
+                    }}}},
+                    "responses": { "200": obj("{ status }") } }
             },
             "/tokens": {
                 "get": { "summary": "Jetons personnels", "security": secured(),
@@ -522,11 +569,11 @@ pub fn spec() -> Value {
             },
             "/libraries/{id}/search": {
                 "get": { "summary": "Search by words and by meaning, with excerpts of the books. Quotes search for exact words only", "security": secured(),
-                    "parameters": [
+                    "parameters": filtered(json!([
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
                         { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } },
                         { "name": "limit", "in": "query", "schema": { "type": "integer" } }
-                    ],
+                    ])),
                     "responses": { "200": obj("{ results: [{id,title,authors,has_cover,passages: [{format,location,length,text: [{text,found}],cut_start,cut_end}]}], meaning: 'on' | 'off' | 'failed' }") } }
             },
             "/libraries/{id}/recommendations": {
