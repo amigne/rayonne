@@ -1,4 +1,8 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+
+use crate::calibre_dir::CalibreDir;
 
 /// Configuration de l'application, lue depuis l'environnement.
 #[derive(Clone, Debug)]
@@ -9,6 +13,9 @@ pub struct Config {
     pub master_key: [u8; 32],
     /// Taille maximale du corps d'une requête d'upload de livre, en octets.
     pub max_upload_bytes: usize,
+    /// Only folder usable for Calibre imports and exports by server path.
+    /// `None` disables them.
+    pub calibre_dir: Option<CalibreDir>,
 }
 
 /// Valeur par défaut : 200 Mo (confortable pour EPUB/PDF et bandes dessinées CBZ/CBR).
@@ -43,6 +50,12 @@ impl Config {
                     .parse()
                     .map_err(|_| anyhow::anyhow!("RAYONNE_MAX_UPLOAD_BYTES invalide (octets)"))?,
                 Err(_) => DEFAULT_MAX_UPLOAD_BYTES,
+            },
+            calibre_dir: match std::env::var("RAYONNE_CALIBRE_DIR") {
+                Ok(dir) if !dir.trim().is_empty() => {
+                    Some(CalibreDir::new(Path::new(dir.trim())).context("RAYONNE_CALIBRE_DIR")?)
+                }
+                _ => None,
             },
         })
     }

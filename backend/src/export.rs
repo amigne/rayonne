@@ -221,15 +221,28 @@ async fn read_library(pool: &PgPool, library_id: Uuid) -> Result<(Vec<ExBook>, V
     Ok((books, columns))
 }
 
+/// Turns user-supplied text into a single, harmless file or folder name.
 fn sanitize(s: &str) -> String {
-    s.chars()
+    let name: String = s
+        .chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
             other => other,
         })
-        .collect::<String>()
-        .trim()
-        .to_string()
+        .collect();
+    match name.trim() {
+        // An empty name, `.` and `..` would designate another folder.
+        "" | "." | ".." => "_".to_string(),
+        name => name.to_string(),
+    }
+}
+
+/// Same for a format, which becomes the file extension.
+fn sanitize_format(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
 }
 
 const SCHEMA: &str = r#"
@@ -280,9 +293,6 @@ fn write_calibre(
 ) -> Result<ExportOutcome> {
     fs::create_dir_all(dest).with_context(|| format!("création de {}", dest.display()))?;
     let dbp = dest.join("metadata.db");
-    if dbp.exists() {
-        fs::remove_file(&dbp)?;
-    }
     let conn = Connection::open(&dbp)?;
     conn.execute_batch(SCHEMA)?;
 
@@ -440,11 +450,14 @@ fn write_calibre(
         fs::create_dir_all(&bookdir)?;
         for f in &b.formats {
             let bytes = store.load(&f.object_key)?;
-            let fname = format!("{}.{}", f.name, f.format.to_lowercase());
+            // Both come from the uploaded file and are not trusted.
+            let name = sanitize(&f.name);
+            let format = sanitize_format(&f.format);
+            let fname = format!("{name}.{}", format.to_lowercase());
             fs::write(bookdir.join(&fname), &bytes)?;
             conn.execute(
                 "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?1, ?2, ?3, ?4)",
-                params![bid, f.format, f.size, f.name],
+                params![bid, format, f.size, name],
             )?;
             out.formats += 1;
         }
@@ -457,4 +470,83 @@ fn write_calibre(
     }
 
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::LocalStore;
+
+    fn book(author: &str, file: &str, format: &str, object_key: String) -> ExBook {
+        ExBook {
+            calibre_uuid: None,
+            title: "Title".into(),
+            title_sort: None,
+            author_sort: None,
+            series: None,
+            series_index: 1.0,
+            publisher: None,
+            pubdate: None,
+            added_at: None,
+            last_modified: None,
+            isbn: None,
+            comments: None,
+            authors: vec![author.into()],
+            tags: vec![],
+            languages: vec![],
+            identifiers: vec![],
+            custom: vec![],
+            formats: vec![ExFormat {
+                format: format.into(),
+                name: file.into(),
+                size: 4,
+                object_key,
+            }],
+            cover_object_key: None,
+        }
+    }
+
+    #[test]
+    fn untrusted_names_stay_in_the_export_folder() {
+        let tmp = std::env::temp_dir().join(format!("rayonne-export-{}", Uuid::new_v4()));
+        let dest = tmp.join("export");
+        fs::create_dir_all(&dest).unwrap();
+        let store = EncryptedStore::new(
+            Box::new(LocalStore::new(tmp.join("objects")).unwrap()),
+            [7u8; 32],
+        );
+        let key = store.store(b"book").unwrap();
+        let absolute = tmp.join("absolute").to_str().unwrap().to_string();
+        let books = [
+            book("Author", "../../../escape", "EPUB", key.clone()),
+            book("Author", &absolute, "EPUB", key.clone()),
+            book("Author", "file", "x/../../../../escape", key.clone()),
+            book("..", "file", "EPUB", key.clone()),
+            book("Jane Doe", "Title - Jane Doe", "EPUB", key),
+        ];
+
+        let outcome = write_calibre(&dest, &books, &[], &store).unwrap();
+        assert_eq!(outcome.formats, books.len());
+
+        let mut outside: Vec<_> = fs::read_dir(&tmp)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        outside.sort();
+        assert_eq!(outside, ["export", "objects"]);
+
+        // The exported database points to the files actually written.
+        let lib = crate::calibre::CalibreLibrary::open(&dest).unwrap();
+        assert_eq!(lib.books.len(), books.len());
+        for b in &lib.books {
+            let file = b.format_path(&dest, &b.formats[0]);
+            assert_eq!(fs::read(&file).unwrap(), b"book", "{}", file.display());
+        }
+        // Ordinary names are kept as they are.
+        assert!(dest
+            .join("Jane Doe/Title (5)/Title - Jane Doe.epub")
+            .is_file());
+
+        fs::remove_dir_all(&tmp).ok();
+    }
 }

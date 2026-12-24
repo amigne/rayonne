@@ -23,6 +23,7 @@
   let error = $state('');
   let showNewLibrary = $state(false);
   let showImport = $state(false);
+  let serverPaths = $state(false);
   let showAddBook = $state(false);
 
   // Rôle de l'utilisateur sur la bibliothèque sélectionnée (import réservé aux admins).
@@ -46,6 +47,7 @@
     try {
       const r = await api.libraries();
       libraries = r.libraries ?? [];
+      serverPaths = r.server_paths ?? false;
       if (libraries.length && !currentLib) currentLib = libraries[0].id;
     } catch (e) {
       error = e instanceof Error ? e.message : 'erreur';
@@ -236,6 +238,7 @@
 {#if showImport && currentLib}
   <ImportCalibreDialog
     libraryId={currentLib}
+    {serverPaths}
     onClose={() => (showImport = false)}
     onImported={onImported}
   />

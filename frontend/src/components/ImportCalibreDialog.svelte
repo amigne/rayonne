@@ -5,12 +5,19 @@
 
   let {
     libraryId,
+    serverPaths,
     onClose,
     onImported,
-  }: { libraryId: string; onClose: () => void; onImported: () => void } = $props();
+  }: {
+    libraryId: string;
+    // False when the server does not allow imports from its own folders.
+    serverPaths: boolean;
+    onClose: () => void;
+    onImported: () => void;
+  } = $props();
 
   type Source = 'path' | 'webdav';
-  let source = $state<Source>('path');
+  let source = $state<Source>('webdav');
 
   let path = $state('');
   let wdUrl = $state('');
@@ -102,31 +109,33 @@
     </div>
   {:else}
     <form class="form" onsubmit={analyze}>
-      <div class="sources" role="tablist" aria-label={$t('import_source')}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={source === 'path'}
-          class={source === 'path' ? 'active' : ''}
-          onclick={() => selectSource('path')}
-        >
-          {$t('import_source_path')}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={source === 'webdav'}
-          class={source === 'webdav' ? 'active' : ''}
-          onclick={() => selectSource('webdav')}
-        >
-          {$t('import_source_webdav')}
-        </button>
-      </div>
+      {#if serverPaths}
+        <div class="sources" role="tablist" aria-label={$t('import_source')}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={source === 'path'}
+            class={source === 'path' ? 'active' : ''}
+            onclick={() => selectSource('path')}
+          >
+            {$t('import_source_path')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={source === 'webdav'}
+            class={source === 'webdav' ? 'active' : ''}
+            onclick={() => selectSource('webdav')}
+          >
+            {$t('import_source_webdav')}
+          </button>
+        </div>
+      {/if}
 
       {#if source === 'path'}
         <label class="field">
           <span>{$t('calibre_path')}</span>
-          <input bind:value={path} placeholder="/data/calibre" autocomplete="off" />
+          <input bind:value={path} placeholder="my-library" autocomplete="off" />
           <small>{$t('calibre_path_hint')}</small>
         </label>
       {:else}

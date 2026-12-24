@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use super::AppState;
 use crate::auth::{self, AuthUser};
+use crate::calibre_dir::CalibreDir;
 use crate::error::AppError;
 
 pub fn routes() -> Router<AppState> {
@@ -46,7 +47,10 @@ async fn list_my_libraries(
         .into_iter()
         .map(|r| json!({ "id": r.id, "name": r.name, "role": r.role, "can_download": r.can_download }))
         .collect();
-    Ok(Json(json!({ "libraries": libraries })))
+    Ok(Json(json!({
+        "libraries": libraries,
+        "server_paths": state.calibre_dir.is_some(),
+    })))
 }
 
 #[derive(Deserialize)]
@@ -160,9 +164,17 @@ async fn list_members(
     Ok(Json(json!({ "members": members })))
 }
 
+/// Folder allowed for server paths, or an error if the operator did not set one.
+fn calibre_dir(state: &AppState) -> Result<&CalibreDir, AppError> {
+    state
+        .calibre_dir
+        .as_ref()
+        .ok_or_else(|| AppError::BadRequest("server paths are disabled on this server".to_string()))
+}
+
 #[derive(Deserialize)]
 struct ImportRequest {
-    /// Chemin, côté serveur, du dossier de la bibliothèque Calibre (contenant metadata.db).
+    /// Folder of the Calibre library (containing metadata.db), inside `RAYONNE_CALIBRE_DIR`.
     /// Réservé à une source locale ; mutuellement exclusif avec `webdav`.
     #[serde(default)]
     path: Option<String>,
@@ -209,7 +221,10 @@ async fn import_library(
         }
         // Source locale : chemin serveur.
         (Some(path), None) => {
-            let lib = crate::calibre::CalibreLibrary::open(path)
+            let folder = calibre_dir(&state)?
+                .existing(path)
+                .map_err(|e| AppError::BadRequest(e.to_string()))?;
+            let lib = crate::calibre::CalibreLibrary::open(folder)
                 .map_err(|e| AppError::BadRequest(format!("lecture Calibre : {e}")))?;
 
             if !req.commit {
@@ -233,7 +248,7 @@ async fn import_library(
 
 #[derive(Deserialize)]
 struct ExportRequest {
-    /// Dossier de destination, côté serveur, où écrire l'arborescence Calibre.
+    /// Folder to create, inside `RAYONNE_CALIBRE_DIR`. It must not exist yet.
     path: String,
 }
 
@@ -245,13 +260,15 @@ async fn export_library(
     Json(req): Json<ExportRequest>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
-    let outcome = crate::export::export(
-        &state.pool,
-        &state.store,
-        library_id,
-        std::path::Path::new(&req.path),
-    )
-    .await?;
+    let folder = calibre_dir(&state)?
+        .create(&req.path)
+        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    let result = crate::export::export(&state.pool, &state.store, library_id, &folder).await;
+    if result.is_err() {
+        // The folder was created just above: do not leave a partial export behind.
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+    let outcome = result?;
     Ok(Json(
         json!({ "outcome": serde_json::to_value(outcome).unwrap() }),
     ))
