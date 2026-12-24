@@ -37,8 +37,11 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          # Version épinglée plutôt que le canal « stable » flottant, pour une CI
+          # reproductible (en phase avec rust-toolchain.toml et le Dockerfile).
+          toolchain: 1.100.1
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
