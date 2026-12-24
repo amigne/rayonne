@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use reqwest::StatusCode;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::AppError;
@@ -107,6 +108,61 @@ impl From<reqwest::Error> for Failure {
     }
 }
 
+/// Tokens that questions and answers took.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Usage {
+    pub input: i64,
+    pub output: i64,
+}
+
+/// In US dollars, for a million tokens.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Price {
+    pub input: f64,
+    pub output: f64,
+}
+
+impl Price {
+    pub fn of(self, usage: Usage) -> f64 {
+        (usage.input as f64 * self.input + usage.output as f64 * self.output) / 1e6
+    }
+}
+
+/// Prices of Anthropic in December 2026. The administrator can give others.
+const PRICES: [(&str, f64, f64); 4] = [
+    ("claude-haiku-5-5", 0.1, 0.5),
+    ("claude-haiku-4-5", 1.0, 5.0),
+    ("claude-sonnet-5-6", 2.0, 10.0),
+    ("claude-opus-5-6", 4.0, 20.0),
+];
+
+/// The price that the administrator gave, which is only that of one model.
+#[derive(Serialize, Deserialize)]
+struct GivenPrice {
+    model: String,
+    price: Price,
+}
+
+/// Remembers the price of a model, or forgets it.
+pub async fn set_price(s: &Settings, model: &str, price: Option<Price>) -> Result<(), AppError> {
+    let given = price.map(|price| {
+        let model = model.to_string();
+        json!(GivenPrice { model, price }).to_string()
+    });
+    s.set_text(settings::AI_PRICE, given.as_deref()).await
+}
+
+/// What a model costs, if it is known.
+pub async fn price(s: &Settings, model: &str) -> Result<Option<Price>, AppError> {
+    let given = s.get_text(settings::AI_PRICE).await?;
+    let given: Option<GivenPrice> = given.and_then(|text| serde_json::from_str(&text).ok());
+    if let Some(given) = given.filter(|given| given.model == model) {
+        return Ok(Some(given.price));
+    }
+    let known = PRICES.iter().find(|(name, ..)| *name == model);
+    Ok(known.map(|&(_, input, output)| Price { input, output }))
+}
+
 impl Model {
     /// Returns None if the chosen provider is not set up.
     pub async fn resolve(s: &Settings) -> Result<Option<Self>, AppError> {
@@ -161,7 +217,7 @@ impl Model {
         instructions: &str,
         question: &str,
         schema: &Value,
-    ) -> Result<Value, Failure> {
+    ) -> Result<(Value, Usage), Failure> {
         // Models may fail to follow a schema; asking again often works.
         match self.ask_once(instructions, question, schema).await {
             Err(Failure::Other(reason)) => {
@@ -172,12 +228,24 @@ impl Model {
         }
     }
 
+    fn usage(&self, answer: &Value) -> Usage {
+        let (input, output) = match self.provider {
+            Provider::Anthropic => ("input_tokens", "output_tokens"),
+            Provider::OpenAi => ("prompt_tokens", "completion_tokens"),
+        };
+        let count = |name: &str| answer["usage"][name].as_i64().unwrap_or(0).max(0);
+        Usage {
+            input: count(input),
+            output: count(output),
+        }
+    }
+
     async fn ask_once(
         &self,
         instructions: &str,
         question: &str,
         schema: &Value,
-    ) -> Result<Value, Failure> {
+    ) -> Result<(Value, Usage), Failure> {
         let request = match self.provider {
             Provider::Anthropic => CLIENT
                 .post(format!("{}/v1/messages", self.url))
@@ -230,7 +298,9 @@ impl Model {
             Provider::Anthropic => anthropic_text(&answer),
             Provider::OpenAi => openai_text(&answer),
         }?;
-        parse(text).ok_or_else(|| Failure::Other("the answer is not a JSON object".to_string()))
+        let value = parse(text)
+            .ok_or_else(|| Failure::Other("the answer is not a JSON object".to_string()))?;
+        Ok((value, self.usage(&answer)))
     }
 }
 

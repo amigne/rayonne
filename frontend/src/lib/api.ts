@@ -168,6 +168,7 @@ let positionSaved: Promise<unknown> = Promise.resolve();
 
 /** Metadata proposed for a book: only the fields that have a proposal. */
 export interface Proposals {
+  authors?: string[];
   comments?: string;
   /** Those to add. */
   tags?: string[];
@@ -185,7 +186,47 @@ export interface Answer {
   matched: { by_isbn: boolean; title: string; authors: string[]; url: string | null } | null;
   cover: string | null;
   proposals: Proposals;
+  /** Code of what went wrong, instead of the rest. Only in answers that were kept. */
+  error?: string;
 }
+
+/** Books that sources are asked about in the background. */
+export interface Batch {
+  id: string;
+  started_by: string | null;
+  created_at: string;
+  sources: string[];
+  model: string | null;
+  books: number;
+  waiting: number;
+  ready: number;
+  failed: number;
+  nothing: number;
+  stopped: boolean;
+  /** Code of the reason why it waits. */
+  problem: string | null;
+  tokens: number;
+  dollars: number | null;
+}
+
+/** What to ask about which books. */
+export interface BatchRequest {
+  sources: string[];
+  language: string;
+  lacking?: string;
+  books?: string[];
+}
+
+export interface BatchEstimate {
+  books: number;
+  /** Left out, since they already wait for an answer or a review. */
+  queued: number;
+  max: number;
+  cost: { model: string; tokens: number; dollars: number | null; measured: boolean } | null;
+}
+
+export type NameField = 'authors' | 'series' | 'publishers' | 'tags';
+export type SameNames = { name: string; books: number }[];
 
 export const api = {
   login(email: string, password: string, totpCode?: string): Promise<any> {
@@ -319,7 +360,7 @@ export const api = {
   adminSetSources(change: Record<string, unknown>): Promise<any> {
     return request('/admin/settings/sources', { method: 'PUT', body: JSON.stringify(change) });
   },
-  adminSetAi(change: Record<string, string>): Promise<any> {
+  adminSetAi(change: Record<string, unknown>): Promise<any> {
     return request('/admin/settings/ai', { method: 'PUT', body: JSON.stringify(change) });
   },
   removeMember(libraryId: string, userId: string): Promise<any> {
@@ -496,6 +537,72 @@ export const api = {
     return request(`/libraries/${libraryId}/index`, {
       method: 'POST',
       body: JSON.stringify({ all }),
+    });
+  },
+  estimateBatch(
+    library: string,
+    filters: [string, string][],
+    batch: BatchRequest,
+  ): Promise<BatchEstimate> {
+    return request(`/libraries/${library}/batches/estimate?${new URLSearchParams(filters)}`, {
+      method: 'POST',
+      body: JSON.stringify(batch),
+    });
+  },
+  startBatch(library: string, filters: [string, string][], batch: BatchRequest): Promise<any> {
+    return request(`/libraries/${library}/batches?${new URLSearchParams(filters)}`, {
+      method: 'POST',
+      body: JSON.stringify(batch),
+    });
+  },
+  /** The latest batches, how many books to review, and the sources that can be asked. */
+  batches(library: string): Promise<{
+    batches: Batch[];
+    ready: number;
+    sources: { id: string; name: string; server: string }[];
+  }> {
+    return request(`/libraries/${library}/batches`);
+  },
+  stopBatch(id: string): Promise<any> {
+    return request(`/batches/${id}/stop`, { method: 'POST' });
+  },
+  retryBatch(id: string): Promise<any> {
+    return request(`/batches/${id}/retry`, { method: 'POST' });
+  },
+  discardBatch(id: string): Promise<any> {
+    return request(`/batches/${id}`, { method: 'DELETE' });
+  },
+  /** Books with proposals of a batch to review. */
+  reviewQueue(library: string): Promise<{ books: { id: string; title: string }[] }> {
+    return request(`/libraries/${library}/review`);
+  },
+  keptProposals(id: string): Promise<{ model: string | null; answers: Record<string, Answer> }> {
+    return request(`/books/${id}/proposals`);
+  },
+  reviewed(id: string): Promise<any> {
+    return request(`/books/${id}/proposals`, { method: 'DELETE' });
+  },
+  duplicates(
+    library: string,
+  ): Promise<Record<NameField, { total: number; groups: SameNames[] }>> {
+    return request(`/libraries/${library}/names/duplicates`);
+  },
+  mergeNames(
+    library: string,
+    field: NameField,
+    names: string[],
+    into: string,
+  ): Promise<{ books: number }> {
+    return request(`/libraries/${library}/names/merge`, {
+      method: 'POST',
+      body: JSON.stringify({ field, names, into }),
+    });
+  },
+  /** These names are not the same, though they look alike. */
+  distinctNames(library: string, field: NameField, names: string[]): Promise<any> {
+    return request(`/libraries/${library}/names/distinct`, {
+      method: 'POST',
+      body: JSON.stringify({ field, names }),
     });
   },
   /** Asks a source, which can take a minute. Nothing is saved. */

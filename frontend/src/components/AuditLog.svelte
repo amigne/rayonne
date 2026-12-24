@@ -6,7 +6,7 @@
   // Without a library, shows the whole log.
   let { libraryId }: { libraryId?: string } = $props();
 
-  const FAMILIES = ['session', 'account', 'settings', 'token', 'library', 'member', 'book'];
+  const FAMILIES = ['session', 'account', 'settings', 'token', 'library', 'member', 'book', 'batch'];
   const OUTCOMES = ['success', 'refused', 'failed'];
 
   let entries = $state<AuditEntry[] | null>(null);
@@ -60,7 +60,7 @@
           const text = $t(name);
           return text === name ? String(v) : text;
         });
-        return `${label} ${values.join(', ')}`;
+        return `${label} ${values.join(key === 'names' ? ' ; ' : ', ')}`;
       })
       .join(' · ');
   }

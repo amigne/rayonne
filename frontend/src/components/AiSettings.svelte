@@ -7,6 +7,8 @@
   let url = $state('');
   let model = $state('');
   let key = $state('');
+  /** In US dollars for a million tokens. */
+  let price = $state<{ input: number | null; output: number | null }>({ input: null, output: null });
   let busy = $state(false);
   let saved = $state(false);
   let error = $state('');
@@ -23,7 +25,15 @@
   /** Each provider has its own key and model. */
   function pick(): void {
     model = settings[`${provider}_model`] ?? '';
+    showPrice();
     key = '';
+  }
+
+  /** The price is only that of the model in use. */
+  function showPrice(): void {
+    const same =
+      provider === settings.provider && model.trim() === (settings[`${provider}_model`] ?? '');
+    price = { input: null, output: null, ...(same && settings.price) };
   }
 
   $effect(() => {
@@ -39,8 +49,9 @@
     saved = false;
     error = '';
     try {
-      const change: Record<string, string> = { provider, [`${provider}_model`]: model };
+      const change: Record<string, unknown> = { provider, [`${provider}_model`]: model };
       if (provider === 'openai') change.openai_url = url;
+      if (price.input != null && price.output != null) change.price = { ...price };
       if (key) change[`${provider}_api_key`] = key;
       show(await api.adminSetAi(change));
       saved = true;
@@ -84,6 +95,7 @@
       <span>{$t('ai_model')}</span>
       <input
         bind:value={model}
+        oninput={showPrice}
         placeholder={provider === 'anthropic' ? 'claude-haiku-5-5' : ''}
         autocomplete="off"
       />
@@ -97,6 +109,17 @@
         autocomplete="new-password"
       />
     </label>
+    <fieldset>
+      <legend>{$t('ai_price')}</legend>
+      <label>
+        <span>{$t('ai_price_input')}</span>
+        <input type="number" min="0" step="any" bind:value={price.input} />
+      </label>
+      <label>
+        <span>{$t('ai_price_output')}</span>
+        <input type="number" min="0" step="any" bind:value={price.output} />
+      </label>
+    </fieldset>
     <div class="actions">
       <button type="submit" class="primary" disabled={busy}>{$t('save')}</button>
       {#if keySet}
@@ -131,6 +154,25 @@
     margin: 0;
     font-size: 0.82rem;
     color: var(--muted);
+  }
+  fieldset {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: none;
+  }
+  legend {
+    padding: 0 0 0.25rem;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  fieldset input {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
   }
   .actions {
     display: flex;

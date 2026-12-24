@@ -20,11 +20,14 @@
   let {
     books,
     origins,
+    selected = null,
     onOpen,
   }: {
     books: BookPages;
     /** Names of the libraries, if they matter. */
     origins: Map<string, string> | null;
+    /** The books chosen so far, while the user chooses some. */
+    selected?: ReadonlySet<string> | null;
     onOpen: (bookId: string) => void;
   } = $props();
 
@@ -228,11 +231,19 @@
 {#snippet table()}
   {#each places as index (index)}
     {const book = $derived(books.get(index))}
-    <div class="row" role="row" aria-rowindex={index + 2} style:grid-template-columns={template}>
+    <div
+      class={['row', book && selected?.has(book.id) && 'selected']}
+      role="row"
+      aria-rowindex={index + 2}
+      style:grid-template-columns={template}>
       {#if book}
         <div class="name" role="cell">
           <Cover bookId={book.id} hasCover={book.has_cover} alt="" />
-          <button class="card__title" onclick={() => onOpen(book.id)}>{book.title}</button>
+          <button
+            class="card__title"
+            aria-pressed={selected?.has(book.id)}
+            onclick={() => onOpen(book.id)}>{book.title}</button
+          >
         </div>
         {#each shownColumns as column (column)}
           <div role="cell" class="cell-{column}">
@@ -254,7 +265,8 @@
         {const look = $derived(spine(book))}
         {const by = $derived(book.authors.join(', '))}
         <button
-          class="spine"
+          class={['spine', selected?.has(book.id) && 'selected']}
+          aria-pressed={selected?.has(book.id)}
           style:background-color={look.color}
           style:color={look.ink}
           style:height="{look.height}px"
@@ -318,7 +330,11 @@
         {#each places as index (index)}
           {const book = $derived(books.get(index))}
           {#if book}
-            <button class="card" onclick={() => onOpen(book.id)}>
+            <button
+              class={['card', selected?.has(book.id) && 'selected']}
+              aria-pressed={selected?.has(book.id)}
+              onclick={() => onOpen(book.id)}
+            >
               <Cover bookId={book.id} hasCover={book.has_cover} alt={book.title} />
               <div class="card__meta">
                 <span class="card__title">{book.title}</span>
@@ -337,6 +353,14 @@
 </div>
 
 <style>
+  .selected {
+    outline: 3px solid var(--accent);
+    outline-offset: -3px;
+  }
+  .row.selected {
+    background: var(--accent-weak);
+  }
+
   .all {
     position: relative;
     /* The place is kept here, not by the browser. */

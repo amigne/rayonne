@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
 use crate::metadata::ExtractedMeta;
+use crate::names::{Field, Spellings};
 use crate::routes::edit::{author_sort, title_sort};
 use crate::storage::EncryptedStore;
 
@@ -66,15 +67,24 @@ async fn insert_upload(
     cover: Option<&str>,
 ) -> Result<Uuid> {
     let mut linked = [None, None];
-    for (id, (table, name)) in linked
-        .iter_mut()
-        .zip([("publishers", &meta.publisher), ("series", &meta.series)])
-    {
+    for (id, (field, name)) in linked.iter_mut().zip([
+        (Field::Publishers, &meta.publisher),
+        (Field::Series, &meta.series),
+    ]) {
         if let Some(name) = name {
-            *id = Some(upsert_named(&mut *db, table, library_id, name).await?);
+            let known = Spellings::load(&mut *db, field, library_id).await?;
+            let name = known.same(name);
+            *id = Some(upsert_named(&mut *db, field.name(), library_id, &name).await?);
         }
     }
-    let authors: Vec<String> = meta.authors.iter().map(|a| author_sort(a)).collect();
+    let spell = |known: Spellings, names: &[String]| -> Vec<String> {
+        names.iter().map(|name| known.same(name)).collect()
+    };
+    let known = Spellings::load(&mut *db, Field::Authors, library_id).await?;
+    let author_names = spell(known, &meta.authors);
+    let known = Spellings::load(&mut *db, Field::Tags, library_id).await?;
+    let tags = spell(known, &meta.tags);
+    let authors: Vec<String> = author_names.iter().map(|a| author_sort(a)).collect();
     let book_id: Uuid = sqlx::query_scalar(
         "INSERT INTO books (library_id, title, title_sort, author_sort, publisher_id, series_id, series_index, pubdate, \
          comments, cover_object_key, has_cover, added_at, last_modified) \
@@ -94,7 +104,7 @@ async fn insert_upload(
     .fetch_one(&mut *db)
     .await?;
 
-    for (position, name) in meta.authors.iter().enumerate() {
+    for (position, name) in author_names.iter().enumerate() {
         let id = upsert_named(&mut *db, "authors", library_id, name).await?;
         sqlx::query(
             "INSERT INTO book_authors (book_id, author_id, position) VALUES ($1, $2, $3) \
@@ -106,7 +116,7 @@ async fn insert_upload(
         .execute(&mut *db)
         .await?;
     }
-    for name in &meta.tags {
+    for name in &tags {
         let id = upsert_named(&mut *db, "tags", library_id, name).await?;
         sqlx::query(
             "INSERT INTO book_tags (book_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",

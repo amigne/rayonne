@@ -9,6 +9,7 @@ saved, as an ordinary edit that appears as such in the audit log.
 | Field | Open Library | Google Books | AI |
 | --- | --- | --- | --- |
 | Cover | yes | no | no |
+| Authors, if there are none | yes | yes | yes |
 | Description | yes | no | written for the occasion |
 | Tags to add | yes | yes | yes |
 | Series and number | yes | no | yes |
@@ -24,6 +25,59 @@ filled in. The dialog names the book that was found.
 
 Each source is asked separately: one that is out of order does not block the
 others.
+
+## Many books at once
+
+"Complete", above the books of a library, asks about all the books shown by the
+current filters, or about those picked with "Choose books". It can be limited to
+books that lack something, such as a description.
+
+- Before starting, it shows the number of books and an estimate of what the AI
+  will cost. Nothing is sent until then.
+- The work goes on in the background, even with the browser closed. It can be
+  stopped; what was found by then stays. If a source is out of order, the batch
+  waits, and tries again by itself.
+- Only what a record lacks is asked for, and new tags. The books that got an
+  answer wait in a queue, to be reviewed one after the other.
+- **A batch never writes to a book.** What sources found is kept apart, and
+  compared again with the book and the library when someone reviews it. Only what
+  they accept is saved.
+- Anyone who can edit the books of a library can start batches there, and review
+  or stop those of others. A batch has 10,000 books at most, and a book is only in
+  one batch at a time.
+
+Google Books is not part of this, because its answers may not be kept until the
+review.
+
+Open Library gets one request per second, and up to three requests for a book, so
+1,000 books take up to an hour. With `RAYONNE_WORKER=external`, the worker and the
+server each keep to this pace on their own, and need the same variables.
+
+### Cost of the AI
+
+The estimate comes from the tokens that earlier batches used with the same model.
+For a model that has not been used yet, it is an order of magnitude: 2,000 tokens
+for each book. The tokens really used are shown with the progress.
+
+Prices of the usual Anthropic models are those of December 2026. For others, or
+when they change, the administrator gives the price of the model in the
+administration screen (0 for a server of one's own). The invoice of the provider is
+the only reference.
+
+## One spelling for each name
+
+What sources propose is written as the library already does, whatever the case,
+accents, punctuation or order ("Verne, Jules"). If it has several spellings, the
+most used one wins. The same goes for the authors, series, publisher and tags of
+uploaded files, but only when they differ by no more than this. Imports from Calibre
+are kept as they are.
+
+"Harmonise", above the books of a library, lists the names that seem to be the same
+and merges them: every book concerned gets the name to keep, including those in the
+trash. Other names can be replaced by hand, which is also how to rename one.
+
+A merge cannot be undone. The audit log tells which names were replaced, and by
+which one, but not which book had which.
 
 ## What is sent
 

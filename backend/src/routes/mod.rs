@@ -3,12 +3,14 @@ mod annotations;
 mod appreciations;
 mod audit;
 mod auth;
+mod batches;
 mod books;
 mod catalogues;
 pub mod edit;
 mod export;
 mod health;
 mod libraries;
+mod names;
 mod opds;
 pub mod openapi;
 mod personal;
@@ -50,6 +52,7 @@ pub fn router(
     pool: PgPool,
     store: Arc<EncryptedStore>,
     settings: Arc<Settings>,
+    pace: Arc<Pace>,
     max_upload_bytes: usize,
 ) -> Router {
     let state = AppState {
@@ -59,7 +62,7 @@ pub fn router(
         settings,
         comics: Arc::default(),
         exports: Arc::default(),
-        pace: Arc::default(),
+        pace,
         max_upload_bytes,
     };
 
@@ -83,6 +86,8 @@ pub fn router(
         .merge(search::routes())
         .merge(second_factor::routes())
         .merge(proposals::routes())
+        .merge(batches::routes())
+        .merge(names::routes())
         .merge(export::routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

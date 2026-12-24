@@ -5,6 +5,7 @@ mod ai;
 mod archive;
 mod audit;
 mod auth;
+mod batches;
 mod calibre;
 mod comic;
 mod config;
@@ -21,7 +22,9 @@ mod looks;
 mod mailer;
 mod maintenance;
 mod metadata;
+mod names;
 mod poppler;
+mod proposals;
 mod ratelimit;
 mod routes;
 mod s3;
@@ -69,7 +72,8 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let settings = std::sync::Arc::new(settings::Settings::new(pool.clone(), config.master_key));
-    let work = worker::run(pool.clone(), store.clone(), settings.clone());
+    let pace = std::sync::Arc::new(sources::Pace::default());
+    let work = worker::run(pool.clone(), store.clone(), settings.clone(), pace.clone());
     if is_worker {
         anyhow::ensure!(
             std::env::var("RAYONNE_MASTER_KEY").is_ok(),
@@ -89,7 +93,7 @@ async fn main() -> anyhow::Result<()> {
     let days = audit::retention_days().context("configuration invalide")?;
     tokio::spawn(audit::keep_retention(pool.clone(), days));
 
-    let app = routes::router(pool, store, settings, config.max_upload_bytes);
+    let app = routes::router(pool, store, settings, pace, config.max_upload_bytes);
 
     let addr: SocketAddr = config.bind_addr.parse().context("RAYONNE_BIND invalide")?;
     let listener = tokio::net::TcpListener::bind(addr).await?;

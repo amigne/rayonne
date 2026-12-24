@@ -12,16 +12,17 @@ use std::time::Duration;
 
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use reqwest::StatusCode;
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use sqlx::PgPool;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
-use crate::ai::Model;
+use crate::ai::{Model, Usage};
 use crate::error::AppError;
 use crate::metadata::is_date;
+use crate::proposals::Extent;
 use crate::settings::{self, Settings};
 
 /// Tells sources which application asks, as Open Library wants.
@@ -67,8 +68,11 @@ pub struct Record {
 }
 
 /// What a source says of a book, before any check.
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Facts {
+    /// Given by a model. Bibliographic sources have them in [`Matched`].
+    pub authors: Vec<String>,
     pub summary: Option<String>,
     pub tags: Vec<String>,
     pub series: Option<String>,
@@ -79,16 +83,19 @@ pub struct Facts {
     pub isbn: Option<String>,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Found {
     pub matched: Option<Matched>,
     pub facts: Facts,
     /// Path of a cover below `/books/{id}/proposals/covers/`.
     pub cover: Option<String>,
+    /// What asking a model took.
+    #[serde(skip)]
+    pub usage: Usage,
 }
 
 /// The book that a bibliographic source took for the one asked for.
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Matched {
     /// Otherwise by title and author, and it can be another edition.
     pub by_isbn: bool,
@@ -104,6 +111,7 @@ pub struct Lookup<'a> {
     pub record: &'a Record,
     /// Language of what a model writes.
     pub language: &'a str,
+    pub extent: Extent,
 }
 
 impl Source {
@@ -139,12 +147,22 @@ impl Source {
         }
     }
 
+    /// Whether its terms allow keeping its answers until someone reviews them.
+    pub fn can_be_kept(&self) -> bool {
+        !matches!(self, Self::GoogleBooks { .. })
+    }
+
     pub fn name(&self) -> &str {
         match self {
             Self::OpenLibrary { .. } => "Open Library",
             Self::GoogleBooks { .. } => "Google Books",
             Self::Ai(model) => &model.name,
         }
+    }
+
+    /// As the interface shows it.
+    pub fn describe(&self) -> Value {
+        json!({ "id": self.id(), "name": self.name(), "server": self.server() })
     }
 
     /// Who receives the questions: the name of a server.
@@ -269,10 +287,14 @@ fn texts(list: &Value) -> impl Iterator<Item = &str> {
         .filter_map(Value::as_str)
 }
 
-/// A name for comparisons: without case, accents, spaces or punctuation.
+/// A name for comparisons: without case, accents, spaces or punctuation, except
+/// what tells C, C++ and C# apart.
 pub fn plain(name: &str) -> String {
+    // Marks other than accents change the letters of many scripts.
+    let accent = |c: char| ('\u{300}'..='\u{36f}').contains(&c);
     name.nfd()
-        .filter(|c| c.is_alphanumeric() && !is_combining_mark(*c))
+        .filter(|c| !accent(*c))
+        .filter(|c| c.is_alphanumeric() || is_combining_mark(*c) || "+#".contains(*c))
         .flat_map(char::to_lowercase)
         .collect()
 }
@@ -294,7 +316,7 @@ fn same_title(a: &str, b: &str) -> bool {
 }
 
 /// The first author, unless the record says that nobody knows who it is.
-fn author(record: &Record) -> Option<&str> {
+pub fn author(record: &Record) -> Option<&str> {
     let author = record.authors.first()?.trim();
     let unknown = ["", "unknown", "inconnu", "inconnue", "anonymous", "anonyme"];
     (!unknown.contains(&plain(author).as_str())).then_some(author)

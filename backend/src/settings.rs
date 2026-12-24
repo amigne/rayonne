@@ -22,6 +22,9 @@ pub const ALLOW_SELF_REGISTRATION: &str = "allow_self_registration";
 pub const EMBEDDINGS_URL: &str = "embeddings_url";
 pub const VOYAGE_API_KEY: &str = "voyage_api_key";
 pub const VOYAGE_MODEL: &str = "voyage_model";
+/// What the model costs, as JSON.
+pub const AI_PRICE: &str = "ai_price";
+
 /// Whether Open Library can be asked: "true" (default) or "false".
 pub const OPEN_LIBRARY: &str = "open_library";
 pub const OPEN_LIBRARY_URL: &str = "open_library_url";

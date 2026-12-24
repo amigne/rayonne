@@ -1,4 +1,5 @@
-//! Background work: text of the books, then vectors, colours and lengths.
+//! Background work: text of the books, then vectors, colours and lengths, and
+//! questions about many books.
 //!
 //! It runs in the server, or in a process of its own (`rayonne worker`) if the
 //! server has `RAYONNE_WORKER=external`.
@@ -8,9 +9,11 @@ use std::time::Duration;
 
 use sqlx::{PgConnection, PgPool};
 
+use crate::batches::Batches;
 use crate::indexer::Indexer;
 use crate::looks::Looks;
 use crate::settings::Settings;
+use crate::sources::Pace;
 use crate::storage::EncryptedStore;
 use crate::vectors::VectorIndexer;
 
@@ -18,7 +21,12 @@ use crate::vectors::VectorIndexer;
 const LOCK: i64 = 0x0072_6179_6f6e_6e65;
 
 /// Works for as long as the process, once no other process does.
-pub async fn run(pool: PgPool, store: Arc<EncryptedStore>, settings: Arc<Settings>) {
+pub async fn run(
+    pool: PgPool,
+    store: Arc<EncryptedStore>,
+    settings: Arc<Settings>,
+    pace: Arc<Pace>,
+) {
     let mut waiting = false;
     let _lock = loop {
         match lock(&pool).await {
@@ -36,7 +44,8 @@ pub async fn run(pool: PgPool, store: Arc<EncryptedStore>, settings: Arc<Setting
     tokio::join!(
         Indexer::new(pool.clone(), store.clone()).run(),
         Looks::new(pool.clone(), store).run(),
-        VectorIndexer::new(pool, settings).run()
+        VectorIndexer::new(pool.clone(), settings.clone()).run(),
+        Batches::new(pool, settings, pace).run()
     );
 }
 

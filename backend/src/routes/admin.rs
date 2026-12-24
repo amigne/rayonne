@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::AppState;
-use crate::ai::{Model, Provider};
+use crate::ai::{self, Model, Price, Provider};
 use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
@@ -50,10 +50,17 @@ async fn get_ai_settings(
 }
 
 async fn ai_settings(s: &settings::Settings) -> Result<Value, AppError> {
+    let model = Model::resolve(s).await?;
+    let price = match &model {
+        Some(model) => ai::price(s, &model.name).await?,
+        None => None,
+    };
     Ok(json!({
         "provider": Provider::chosen(s).await?.name(),
         // Keys and models may also come from the environment.
-        "ready": Model::resolve(s).await?.is_some(),
+        "ready": model.is_some(),
+        // Of the model in use, in US dollars for a million tokens.
+        "price": price,
         "voyage_key_set": s.is_secret_set(settings::VOYAGE_API_KEY).await?,
         "voyage_model": s.get_text(settings::VOYAGE_MODEL).await?,
         "anthropic_key_set": s.is_secret_set(settings::ANTHROPIC_API_KEY).await?,
@@ -83,6 +90,9 @@ struct AiSettings {
     anthropic_api_key: Option<String>,
     #[serde(default)]
     anthropic_model: Option<String>,
+    /// Of the model in use once the rest is changed.
+    #[serde(default)]
+    price: Option<Price>,
 }
 
 /// Définit ou fait tourner les crédentials IA (admin global). Un champ absent
@@ -102,6 +112,7 @@ async fn set_ai_settings(
         ("openai_url", req.openai_url.is_some()),
         ("openai_api_key", req.openai_api_key.is_some()),
         ("openai_model", req.openai_model.is_some()),
+        ("price", req.price.is_some()),
     ]);
     auth::ensure_global_admin(&user)?;
     let s = &state.settings;
@@ -137,6 +148,15 @@ async fn set_ai_settings(
     }
     if let Some(v) = req.anthropic_model.as_deref() {
         s.set_text(settings::ANTHROPIC_MODEL, opt(v)).await?;
+    }
+    if let Some(price) = req.price {
+        let valid = |amount: f64| (0.0..=100_000.0).contains(&amount);
+        if !valid(price.input) || !valid(price.output) {
+            return Err(AppError::BadRequest("prix invalide".to_string()));
+        }
+        if let Some(model) = Model::resolve(s).await? {
+            ai::set_price(s, &model.name, Some(price)).await?;
+        }
     }
     Ok(Json(ai_settings(s).await?))
 }
