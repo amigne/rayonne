@@ -638,7 +638,7 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("Accès retiré"), "403": obj("Réservé à l'admin de la bibliothèque") } }
             },
             "/libraries/{id}/import": {
-                "post": { "summary": "Importer une bibliothèque Calibre (chemin serveur, admin de la bibliothèque)", "security": secured(),
+                "post": { "summary": "Import a Calibre library from WebDAV, or from RAYONNE_CALIBRE_DIR if enabled (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Rapport (dry-run) ou bilan d'import") } }
             },
