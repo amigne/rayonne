@@ -82,6 +82,8 @@ which one, but not which book had which.
 ## What is sent
 
 - To public sources: the ISBN, or the title, the first author and the language.
+  Recommendations also ask Open Library about authors and tags, see
+  [recommendations.md](recommendations.md#what-is-sent).
 - To the AI: the title, authors, series, publisher, date, languages, tags, ISBN
   and description.
 

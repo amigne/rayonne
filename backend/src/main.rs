@@ -1,6 +1,7 @@
 // La spec OpenAPI est construite avec un gros json! ; on relève la limite.
 #![recursion_limit = "512"]
 
+mod absent;
 mod ai;
 mod archive;
 mod audit;
@@ -31,6 +32,7 @@ mod routes;
 mod s3;
 mod sealed;
 mod settings;
+mod shops;
 mod sources;
 mod storage;
 mod taste;

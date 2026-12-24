@@ -1,11 +1,12 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { api, type Suggestion } from '../lib/api';
+  import { api, type AbsentBook, type Suggestion } from '../lib/api';
   import { browse } from '../lib/browse.svelte';
   import { explain, locale, t } from '../lib/i18n';
   import Cover from './Cover.svelte';
 
-  // Books of all libraries that the user may like, each with the reason.
+  // Books that the user may like, each with the reason: those of all libraries,
+  // then some that they lack.
   let {
     libraries,
     onOpen,
@@ -15,7 +16,9 @@
     onOpen: (id: string) => void;
   } = $props();
 
-  let dismissed = $state.raw<Suggestion | null>(null);
+  type Book = Suggestion | AbsentBook;
+
+  let dismissed = $state.raw<Book | null>(null);
   let undo = $state<HTMLButtonElement>();
   let error = $state('');
 
@@ -27,19 +30,38 @@
   export async function load(): Promise<void> {
     const request = ++latest;
     const answer = await api.recommendations().catch(() => null);
+    if (!answer || request !== latest) return;
+    browse.recommended = answer;
+    if (answer.incomplete) void lookOutside();
+  }
+
+  // Sources answer slowly, and are not asked again until the next visit if they
+  // are out of order.
+  let looking = false;
+  async function lookOutside(): Promise<void> {
+    if (looking) return;
+    looking = true;
+    try {
+      await api.findAbsent();
+      looking = false;
+    } catch {
+      /* The other suggestions are there. */
+    }
+    const request = ++latest;
+    const answer = await api.recommendations().catch(() => null);
     if (answer && request === latest) browse.recommended = answer;
   }
   $effect(() => void load());
 
-  function link({ reason }: Suggestion): string {
+  function link({ reason }: Book): string {
     if (reason.kind === 'tags') return `${reason.names.join(', ')}${$t('reason_tags')}`;
     return $t(`reason_${reason.kind}`);
   }
 
-  async function dismiss(suggestion: Suggestion): Promise<void> {
+  async function dismiss(suggestion: Book): Promise<void> {
     error = '';
     try {
-      await api.dismiss(suggestion.id);
+      await ('id' in suggestion ? api.dismiss(suggestion.id) : api.dismissAbsent(suggestion));
     } catch (e) {
       error = $explain(e);
       return;
@@ -50,10 +72,12 @@
     undo?.focus();
   }
 
-  async function restore(suggestion: Suggestion): Promise<void> {
+  async function restore(suggestion: Book): Promise<void> {
     error = '';
     try {
-      await api.undismiss(suggestion.id);
+      await ('id' in suggestion
+        ? api.undismiss(suggestion.id)
+        : api.undismissAbsent(suggestion));
       dismissed = null;
       await load();
     } catch (e) {
@@ -65,10 +89,27 @@
     if (!found) return '';
     if (!found.rated) return 'advice_rate';
     if (!found.liked) return 'advice_like';
-    if (!found.results.length) return 'advice_nothing';
+    if (!found.results.length && !found.absent.length) return 'advice_nothing';
     return found.liked < 3 ? 'advice_more' : '';
   });
 </script>
+
+{#snippet reason(s: Book)}
+  <span class="reason">
+    {link(s)}
+    {$t('quote_open')}{s.because.title}{$t('quote_close')}{$t('reason_rated')}
+    {number.format(s.because.rating)}/5
+  </span>
+{/snippet}
+
+{#snippet cross(s: Book)}
+  <button
+    class="ghost dismiss"
+    aria-label="{$t('dismiss')} {s.title}"
+    title={$t('dismiss')}
+    onclick={() => dismiss(s)}>×</button
+  >
+{/snippet}
 
 {#if found}
   <section aria-labelledby="for-you">
@@ -95,19 +136,54 @@
                 <span class="title">{s.title}</span>
                 {#if s.authors.length}<span class="muted">{s.authors.join(', ')}</span>{/if}
                 {#if libraries}<span class="muted">{libraries.get(s.library_id)}</span>{/if}
-                <span class="reason">
-                  {link(s)}
-                  {$t('quote_open')}{s.because.title}{$t('quote_close')}{$t('reason_rated')}
-                  {number.format(s.because.rating)}/5
-                </span>
+                {@render reason(s)}
               </span>
             </button>
-            <button
-              class="ghost dismiss"
-              aria-label="{$t('dismiss')} {s.title}"
-              title={$t('dismiss')}
-              onclick={() => dismiss(s)}>×</button
-            >
+            {@render cross(s)}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if found.absent.length}
+      <h4 id="absent">{$t('absent_title')}</h4>
+      <ul aria-labelledby="absent">
+        {#each found.absent as s (s.source + s.source_id)}
+          <li>
+            <div class="card absent">
+              <span class="cover">
+                <Cover
+                  path="/recommendations/covers/{s.source}/{s.cover}"
+                  hasCover={s.cover !== null}
+                  alt=""
+                />
+                <span class="badge">{$t('absent')}</span>
+              </span>
+              <div class="text">
+                <span class="title">{s.title}</span>
+                {#if s.authors.length}<span class="muted">{s.authors.join(', ')}</span>{/if}
+                {@render reason(s)}
+                <p class="links">
+                  {#each s.offers as { name, url } (name + url)}
+                    <a
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="{name}{$t('absent_link')} {s.title}">{name}</a
+                    >
+                  {/each}
+                  {#if s.url}
+                    <a
+                      href={s.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="{$t('absent_page')}{$t('absent_about')} {s.title}"
+                      >{$t('absent_page')}</a
+                    >
+                  {/if}
+                </p>
+              </div>
+            </div>
+            {@render cross(s)}
           </li>
         {/each}
       </ul>
@@ -167,6 +243,43 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
+  }
+  h4 {
+    margin: 0 0 var(--space-1);
+    font-size: var(--text-base);
+  }
+  .absent {
+    border-style: dashed;
+    cursor: default;
+  }
+  .absent .cover {
+    position: relative;
+  }
+  /* In colour, but faded. */
+  .absent .cover > :global(.cover) {
+    opacity: 0.5;
+  }
+  .badge {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    padding: 0.1rem;
+    background: var(--ink);
+    color: var(--surface);
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-align: center;
+  }
+  .text > .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    margin: 0;
+  }
+  .links a {
+    padding: 0.25rem 0;
+    color: var(--accent);
   }
   .title {
     font-size: var(--text-base);

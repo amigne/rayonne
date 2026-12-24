@@ -1,22 +1,31 @@
 //! Books that a user may like, among all their libraries.
 
 use axum::extract::{Path, Query, State};
-use axum::routing::{get, put};
+use axum::response::Response;
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::books::book_library;
-use super::AppState;
+use super::{proposals, AppState};
+use crate::absent::Outside;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 use crate::filters::Scope;
+use crate::shops;
 use crate::taste::{self, Suggestions};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/recommendations", get(recommendations))
+        .route("/recommendations/absent", post(look_outside))
+        .route(
+            "/recommendations/absent/:source/:id/dismissal",
+            put(dismiss_absent).delete(allow_absent),
+        )
+        .route("/recommendations/covers/:source/:cover", get(cover))
         .route("/books/:id/dismissal", put(dismiss).delete(allow))
 }
 
@@ -25,15 +34,105 @@ struct Limit {
     limit: Option<usize>,
 }
 
-/// From one or several libraries if asked, else from all of them.
+/// From one or several libraries if asked, else from all of them. Sources are not
+/// asked here, so that it never waits for them.
 async fn recommendations(
     State(state): State<AppState>,
     scope: Scope,
     Query(query): Query<Limit>,
 ) -> Result<Json<Suggestions>, AppError> {
     let limit = query.limit.unwrap_or(12).clamp(1, 50);
-    let found = taste::suggest(&state.pool, scope.user, &scope.libraries, limit).await?;
+    let outside = Outside::new(&state.settings).await?;
+    let (user, libraries) = (scope.user, &scope.libraries);
+    let mut found = taste::suggest(&state.pool, user, libraries, limit, outside.as_ref()).await?;
+    let shops = shops::all(&state.settings).await?;
+    for suggestion in &mut found.absent {
+        suggestion.book.offer(&shops);
+    }
     Ok(Json(found))
+}
+
+/// Asks sources for books that the libraries lack, for the next recommendations.
+async fn look_outside(
+    State(state): State<AppState>,
+    scope: Scope,
+) -> Result<Json<Value>, AppError> {
+    if let Some(outside) = Outside::new(&state.settings).await? {
+        let questions = taste::questions(&state.pool, scope.user, &scope.libraries).await?;
+        outside.ask(&state.pool, &state.pace, &questions).await?;
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// The cover of an absent book. It comes through the server, so that its source
+/// does not see who looks at it.
+async fn cover(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    Path((source, cover)): Path<(String, String)>,
+) -> Result<Response, AppError> {
+    let outside = Outside::new(&state.settings).await?;
+    let outside = outside.filter(|outside| outside.source.id() == source);
+    let Some(Outside { source, .. }) = outside else {
+        return Err(AppError::Rejected(
+            "source_not_configured",
+            format!("{source} is not used"),
+        ));
+    };
+    proposals::image(&source, &cover).await
+}
+
+/// What tells an absent book from others, since the server does not keep it.
+#[derive(Deserialize)]
+struct Refused {
+    title: String,
+    #[serde(default)]
+    authors: Vec<String>,
+    #[serde(default)]
+    series: Option<String>,
+}
+
+/// Never recommends an absent book again to this user, even once a library has it.
+async fn dismiss_absent(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((source, id)): Path<(String, String)>,
+    Json(book): Json<Refused>,
+) -> Result<Json<Value>, AppError> {
+    let texts = book.authors.iter().chain(&book.series).chain([&book.title]);
+    let too_long = |text: &String| text.chars().count() > 1000;
+    if source.len() > 40 || id.len() > 40 || book.authors.len() > 100 || { texts }.any(too_long) {
+        return Err(AppError::BadRequest("this is not a book".to_string()));
+    }
+    sqlx::query(
+        "INSERT INTO absent_dismissals (user_id, source, source_id, title, authors, series) \
+         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+    )
+    .bind(user.id)
+    .bind(source)
+    .bind(id)
+    .bind(book.title)
+    .bind(book.authors)
+    .bind(book.series)
+    .execute(&state.pool)
+    .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn allow_absent(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((source, id)): Path<(String, String)>,
+) -> Result<Json<Value>, AppError> {
+    sqlx::query(
+        "DELETE FROM absent_dismissals WHERE user_id = $1 AND source = $2 AND source_id = $3",
+    )
+    .bind(user.id)
+    .bind(source)
+    .bind(id)
+    .execute(&state.pool)
+    .await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// Never recommends a book again to this user.
@@ -67,11 +166,16 @@ async fn allow(
 
 #[cfg(test)]
 mod tests {
-    use axum::http::StatusCode;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use axum::http::{HeaderMap, StatusCode, Uri};
+    use axum::response::IntoResponse;
     use sqlx::PgPool;
 
     use super::*;
-    use crate::test_support::{embeddings_server, index, TestApp, Token};
+    use crate::settings::{self, Settings};
+    use crate::test_support::{embeddings_server, index, TestApp, Token, MASTER_KEY};
 
     /// Adds a book with these details.
     async fn book(app: &TestApp, library: Uuid, details: Value) -> Uuid {
@@ -142,7 +246,9 @@ mod tests {
         index(&app).await.unwrap();
 
         let answer = app.get_json(&reader, "/recommendations").await;
-        assert_eq!(answer, json!({ "results": [], "rated": 0, "liked": 0 }));
+        let nothing = json!({ "results": [], "absent": [], "incomplete": false,
+            "rated": 0, "liked": 0 });
+        assert_eq!(answer, nothing);
 
         for id in &liked {
             rate(&app, &reader, *id, 5).await;
@@ -247,5 +353,201 @@ mod tests {
         assert_eq!(found(&app, &reader).await, []);
         let status = app.put_json(&reader, &path, json!({})).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    /// Works that Open Library knows, and the questions that it got.
+    #[derive(Default)]
+    struct Public {
+        asked: Mutex<Vec<String>>,
+        out_of_order: AtomicBool,
+    }
+
+    async fn answer(State(public): State<Arc<Public>>, uri: Uri, headers: HeaderMap) -> Response {
+        if uri.path().starts_with("/b/id/") {
+            return crate::test_support::image(image::ImageFormat::Png, 40, 60).into_response();
+        }
+        let url = reqwest::Url::parse(&format!("http://x{uri}")).unwrap();
+        let query = url.query_pairs().find(|(name, _)| name == "q").unwrap().1;
+        assert!(!headers.contains_key("authorization") && !headers.contains_key("cookie"));
+        public.asked.lock().unwrap().push(query.to_string());
+        if public.out_of_order.load(Ordering::Relaxed) {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        let work = |id: u32, title: &str, french: &str, author: &str, volume: Option<&str>| {
+            let mut work = json!({ "key": format!("/works/OL{id}W"), "title": title,
+                "author_name": [author], "cover_i": id, "ratings_average": 4.5, "ratings_count": 90,
+                "isbn": [format!("978000000{id:03}0")],
+                "editions": { "docs": [{ "key": format!("/books/OL{id}M"), "title": french }] } });
+            if let Some(volume) = volume {
+                work["series_name"] = json!(["Saga"]);
+                work["series_position"] = json!([volume]);
+            }
+            work
+        };
+        let docs = match query.as_ref() {
+            "author:\"Ann Lee\" language:fre" => vec![
+                work(1, "Beginning", "Le Début", "Ann Lee", Some("1")),
+                work(2, "Middle", "Le Milieu", "Ann Lee", Some("2")),
+                work(3, "End", "La Fin", "Ann Lee", Some("3")),
+                work(4, "Alone", "Seule", "Ann Lee", None),
+                work(5, "Owned", "À moi", "Ann Lee", None),
+            ],
+            "subject:\"sea\" language:fre" => vec![
+                work(6, "Waves", "Vagues", "Cy Fox", None),
+                work(4, "Alone", "Seule", "Ann Lee", None),
+            ],
+            _ => vec![],
+        };
+        Json(json!({ "numFound": docs.len(), "docs": docs })).into_response()
+    }
+
+    async fn public_source(app: &TestApp) -> Arc<Public> {
+        let public = Arc::new(Public::default());
+        let router = Router::new().fallback(answer).with_state(public.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let s = Settings::new(app.pool.clone(), MASTER_KEY);
+        s.set_text(settings::OPEN_LIBRARY_URL, Some(&url))
+            .await
+            .unwrap();
+        public
+    }
+
+    async fn absent(app: &TestApp, who: &Token) -> Vec<String> {
+        let answer = app.get_json(who, "/recommendations").await;
+        let list = |name: &str| answer[name].as_array().unwrap().clone();
+        let titles = list("absent");
+        let titles = titles.iter().map(|b| b["title"].as_str().unwrap().into());
+        titles.collect()
+    }
+
+    #[sqlx::test]
+    async fn absent_books_are_found_outside(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let public = public_source(&app).await;
+        let library = app.library().await;
+        let reader = app.member(library, "read", false).await;
+        let admin = app.member(library, "admin", false).await;
+        sqlx::query(
+            "UPDATE users SET is_global_admin = TRUE WHERE id = (SELECT user_id \
+             FROM library_members WHERE library_id = $1 AND role = 'admin')",
+        )
+        .bind(library)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let share = |share: u32| json!({ "share": share });
+        let settings = "/admin/settings/absent";
+        let first = json!({ "title": "Le Début", "authors": ["Lee, Ann"], "series": "Saga",
+            "series_index": 1, "languages": ["fra"], "tags": ["Sea"] });
+        let first = book(&app, library, first).await;
+        for n in 0..6 {
+            let details = json!({ "title": format!("Other {n}"), "tags": ["Sea"] });
+            book(&app, library, details).await;
+        }
+        for n in 0..20 {
+            book(&app, library, json!({ "title": format!("Filler {n}") })).await;
+        }
+        let own = json!({ "title": "OWNED (new edition)", "authors": ["Ann LEE"] });
+        book(&app, library, own).await;
+
+        // Nothing is asked before there is something to ask about, nor by the list.
+        app.post_json(&reader, "/recommendations/absent", json!({}))
+            .await;
+        rate(&app, &reader, first, 5).await;
+        let answer = app.get_json(&reader, "/recommendations").await;
+        assert_eq!(answer["incomplete"], true);
+        assert_eq!(answer["absent"], json!([]));
+        assert_eq!(*public.asked.lock().unwrap(), [""; 0]);
+
+        // Each question fails on its own, and will be asked again.
+        public.out_of_order.store(true, Ordering::Relaxed);
+        let path = "/recommendations/absent";
+        let (_, refused) = app.post_any(&reader, path, json!({})).await;
+        assert_eq!(refused["code"], "source_busy");
+        public.out_of_order.store(false, Ordering::Relaxed);
+        for _ in 0..2 {
+            app.post_json(&reader, path, json!({})).await;
+        }
+        // The answers are kept. Nobody is named, and no rating.
+        let questions = [
+            "author:\"Ann Lee\" language:fre",
+            "subject:\"sea\" language:fre",
+        ];
+        assert_eq!(
+            *public.asked.lock().unwrap(),
+            [questions, questions].concat()
+        );
+
+        // One in four at most, although there are three.
+        let answer = app.get_json(&reader, "/recommendations").await;
+        assert_eq!(answer["incomplete"], false);
+        let present = answer["results"].as_array().unwrap().len();
+        let titles = absent(&app, &reader).await;
+        assert!(titles.len() * 4 <= titles.len() + present, "{answer}");
+        assert_eq!(titles.len(), 2);
+        app.put_json(&admin, settings, share(100)).await;
+        let mut titles = absent(&app, &reader).await;
+        titles.sort();
+        // Neither the volume after the next one, nor what the library has.
+        assert_eq!(titles, ["Le Milieu", "Seule", "Vagues"]);
+        let answer = app.get_json(&reader, "/recommendations").await;
+        let saga = answer["absent"].as_array().unwrap().iter();
+        let saga = saga
+            .into_iter()
+            .find(|b| b["title"] == "Le Milieu")
+            .unwrap();
+        assert_eq!(saga["reason"], json!({ "kind": "series", "name": "Saga" }));
+        assert_eq!(saga["because"]["id"], json!(first));
+        let offers = json!([
+            { "name": "Kobo", "url": "https://www.kobo.com/search?query=Le%20Milieu%20Ann%20Lee" },
+            { "name": "Amazon", "url": "https://www.amazon.com/s?k=Le%20Milieu%20Ann%20Lee" } ]);
+        assert_eq!(saga["offers"], offers);
+        let cover = format!(
+            "/recommendations/covers/open_library/{}",
+            saga["cover"].as_str().unwrap()
+        );
+        assert_eq!(app.get(&reader, &cover).await.0, StatusCode::OK);
+        let wrong = "/recommendations/covers/open_library/1a";
+        assert_eq!(app.get(&reader, wrong).await.0, StatusCode::BAD_REQUEST);
+
+        // Once a library that the user can open has it, it is not absent.
+        let volume = json!({ "title": "Tome deux", "authors": ["Ann Lee"], "series": "Saga",
+            "series_index": 2 });
+        let closed = app.library().await;
+        book(&app, closed, volume.clone()).await;
+        assert!(absent(&app, &reader).await.contains(&"Le Milieu".into()));
+        book(&app, library, volume).await;
+        let mut titles = absent(&app, &reader).await;
+        titles.sort();
+        assert_eq!(titles, ["La Fin", "Seule", "Vagues"]);
+
+        // Refused for good, unless the user changes their mind.
+        let path = "/recommendations/absent/open_library/OL4W/dismissal";
+        let refused = json!({ "title": "Seule", "authors": ["Ann Lee"], "series": null });
+        app.put_json(&reader, path, refused).await;
+        assert!(!absent(&app, &reader).await.contains(&"Seule".into()));
+        assert_eq!(app.delete(&reader, path).await, StatusCode::OK);
+        assert!(absent(&app, &reader).await.contains(&"Seule".into()));
+
+        // The administrator can choose the shops, or do without all this.
+        let shops = json!({ "shops": [{ "name": "Mine", "url": "https://x.org/{title}", "enabled": true }] });
+        assert_eq!(
+            app.put_json(&reader, settings, shops.clone()).await,
+            StatusCode::FORBIDDEN
+        );
+        app.put_json(&admin, settings, shops).await;
+        let answer = app.get_json(&reader, "/recommendations").await;
+        let offers = answer["absent"][0]["offers"].as_array().unwrap();
+        assert_eq!((offers.len(), &offers[0]["name"]), (1, &json!("Mine")));
+        let wrong =
+            json!({ "shops": [{ "name": "X", "url": "javascript:{title}", "enabled": true }] });
+        let status = app.put_json(&admin, settings, wrong).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        app.put_json(&admin, settings, share(0)).await;
+        let answer = app.get_json(&reader, "/recommendations").await;
+        assert_eq!(answer["absent"], json!([]));
+        assert_eq!(answer["incomplete"], false);
     }
 }

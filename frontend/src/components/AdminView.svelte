@@ -3,6 +3,7 @@
   import { t } from '../lib/i18n';
   import AiSettings from './AiSettings.svelte';
   import AuditLog from './AuditLog.svelte';
+  import AbsentSettings from './AbsentSettings.svelte';
   import SourceSettings from './SourceSettings.svelte';
 
   let { user, onBack }: { user: User; onBack: () => void } = $props();
@@ -332,6 +333,8 @@
     </form>
 
     <SourceSettings />
+
+    <AbsentSettings />
 
     <AiSettings />
 

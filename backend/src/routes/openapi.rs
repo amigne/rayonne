@@ -794,13 +794,54 @@ pub fn spec() -> Value {
                     ])),
                     "responses": { "200": obj("{ results: [{id,library_id,title,authors,has_cover,passages: [{format,location,length,text: [{text,found}],cut_start,cut_end}]}], meaning: 'on' | 'off' | 'failed' }") } }
             },
+            "/admin/settings/absent": {
+                "get": { "summary": "Recommendations of books that no library has: most of them, as a percentage, and where to find them (global admin)", "security": secured(),
+                    "responses": { "200": obj("{ share, shops: [{name,url,enabled}], source }"), "403": obj("Global admin only") } },
+                "put": { "summary": "Choose how many absent books are recommended, and the shops (global admin)", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "properties": {
+                            "share": { "type": "integer", "minimum": 0, "maximum": 100, "description": "0 for none: sources are then not asked" },
+                            "shops": { "type": "array", "items": { "type": "object", "properties": {
+                                "name": { "type": "string" },
+                                "url": { "type": "string", "description": "Address of a search, with {query}, {title}, {author} or {isbn}" },
+                                "enabled": { "type": "boolean" } } } }
+                        }
+                    }}}},
+                    "responses": { "200": obj("{ share, shops, source }"), "403": obj("Global admin only") } }
+            },
+            "/recommendations/absent": {
+                "post": { "summary": "Ask public sources for books that the libraries of the user lack, for the next recommendations. Takes up to a minute", "security": secured(),
+                    "responses": { "200": obj("Done"), "400": obj("A source gave no answer") } }
+            },
+            "/recommendations/absent/{source}/{id}/dismissal": {
+                "put": { "summary": "Never recommend this absent book again to the user", "security": secured(),
+                    "parameters": [ { "name": "source", "in": "path", "required": true, "schema": { "type": "string" } }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["title"],
+                        "properties": {
+                            "title": { "type": "string" },
+                            "authors": { "type": "array", "items": { "type": "string" } },
+                            "series": { "type": "string", "nullable": true }
+                        }
+                    }}}},
+                    "responses": { "200": obj("Done") } },
+                "delete": { "summary": "Allow this absent book to be recommended again", "security": secured(),
+                    "parameters": [ { "name": "source", "in": "path", "required": true, "schema": { "type": "string" } }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+                    "responses": { "200": obj("Done") } }
+            },
+            "/recommendations/covers/{source}/{cover}": {
+                "get": { "summary": "Cover of an absent book", "security": secured(),
+                    "parameters": [ { "name": "source", "in": "path", "required": true, "schema": { "type": "string" } }, { "name": "cover", "in": "path", "required": true, "schema": { "type": "string" } } ],
+                    "responses": { "200": obj("JPEG image") } }
+            },
             "/recommendations": {
                 "get": { "summary": "Books that the user may like, among those that they do not know, with the reason: a book that they rated", "security": secured(),
                     "parameters": [
                         { "name": "library", "in": "query", "description": "Repeat for several libraries. All of the user's if missing", "schema": { "type": "string", "format": "uuid" } },
                         { "name": "limit", "in": "query", "schema": { "type": "integer" } }
                     ],
-                    "responses": { "200": obj("{ results: [{id,library_id,title,authors,has_cover, reason: {kind: 'series' | 'author', name} | {kind: 'tags', names} | {kind: 'similar'}, because: {id,title,rating}}], rated, liked }") } }
+                    "responses": { "200": obj("{ results: [{id,library_id,title,authors,has_cover, reason: {kind: 'series' | 'author', name} | {kind: 'tags', names} | {kind: 'similar'}, because: {id,title,rating}}], absent: [{source,source_id,title,authors,series,cover,isbn,url,offers: [{name,url}],reason,because}], incomplete, rated, liked }") } }
             },
             "/books/{id}/dismissal": {
                 "put": { "summary": "Never recommend this book again to the user", "security": secured(),
