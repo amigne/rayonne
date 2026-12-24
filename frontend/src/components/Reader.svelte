@@ -215,7 +215,7 @@
     (async () => {
       if (kind === 'other') return;
       try {
-        const blob = await authBlob(`/books/${bookId}/formats/${fmt}`);
+        const blob = await authBlob(`/books/${bookId}/formats/${fmt}/read`);
         const saved = await api
           .getPosition(bookId, fmt)
           .then((r) => r.position)

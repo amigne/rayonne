@@ -79,7 +79,9 @@
               {#if readable.has(f.format.toUpperCase())}
                 <button onclick={() => onRead(book.id, f.format)}>{$t('read')}</button>
               {/if}
-              <button class="ghost" onclick={() => download(f.format)}>{$t('download')}</button>
+              {#if book.can_download}
+                <button class="ghost" onclick={() => download(f.format)}>{$t('download')}</button>
+              {/if}
             </div>
           {/each}
         </div>

@@ -194,6 +194,14 @@ fn spec() -> Value {
                     ],
                     "responses": { "200": obj("Flux du fichier"), "403": obj("Téléchargement non autorisé") } }
             },
+            "/books/{id}/formats/{format}/read": {
+                "get": { "summary": "Read a format online (no download right needed)", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "format", "in": "path", "required": true, "schema": { "type": "string" } }
+                    ],
+                    "responses": { "200": obj("File content"), "403": obj("No access to the library") } }
+            },
             "/books/{id}/position": {
                 "get": { "summary": "Position de lecture", "security": secured(),
                     "parameters": [

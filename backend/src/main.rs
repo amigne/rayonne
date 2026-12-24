@@ -17,6 +17,8 @@ mod routes;
 mod s3;
 mod settings;
 mod storage;
+#[cfg(test)]
+mod test_support;
 mod web;
 mod webdav;
 
