@@ -1,124 +1,310 @@
-//! Enrichissement de métadonnées par IA (Lot 4) via l'API Messages d'Anthropic.
+//! Questions to a language model, whichever company or server runs it.
 //!
-//! Activé seulement si `RAYONNE_ANTHROPIC_API_KEY` est défini ; sinon les
-//! endpoints renvoient une erreur « IA non configurée ».
-#![allow(dead_code)]
+//! The administrator chooses the provider, its key and the model. They are read
+//! for each question, so a change applies at once.
 
-use anyhow::{anyhow, Result};
-use serde_json::json;
+use std::sync::LazyLock;
+use std::time::Duration;
 
+use reqwest::StatusCode;
+use serde_json::{json, Value};
+
+use crate::error::AppError;
 use crate::settings::{self, Settings};
 
-const MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
+const ANTHROPIC_URL: &str = "https://api.anthropic.com";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
+const ANTHROPIC_MODEL: &str = "claude-haiku-5-5";
+/// What the model may write, including what it thinks before answering.
+const MAX_TOKENS: u32 = 16_000;
+pub const OPENAI_URL: &str = "https://api.openai.com/v1";
 
-pub struct AiConfig {
-    pub key: String,
-    pub model: String,
+const TIMEOUT: Duration = Duration::from_secs(120);
+
+// Connections are not kept, since tests share this client between runtimes.
+// Redirections are not followed: they could take the key elsewhere.
+static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .pool_max_idle_per_host(0)
+        .build()
+        .expect("HTTP client")
+});
+
+pub struct Model {
+    provider: Provider,
+    /// Address of the API, without a slash at the end.
+    url: String,
+    key: Option<String>,
+    pub name: String,
 }
 
-impl AiConfig {
-    pub fn from_env() -> Option<Self> {
-        match std::env::var("RAYONNE_ANTHROPIC_API_KEY") {
-            Ok(k) if !k.trim().is_empty() => Some(AiConfig {
-                key: k,
-                model: std::env::var("RAYONNE_ANTHROPIC_MODEL")
-                    .unwrap_or_else(|_| "claude-haiku-5-5".to_string()),
-            }),
+#[derive(Clone, Copy, PartialEq)]
+pub enum Provider {
+    /// The Messages API of Anthropic.
+    Anthropic,
+    /// Chat completions, as OpenAI made them and many others offer them: Mistral,
+    /// OpenRouter, or a server of one's own such as llama.cpp.
+    OpenAi,
+}
+
+impl Provider {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "anthropic" => Some(Self::Anthropic),
+            "openai" => Some(Self::OpenAi),
             _ => None,
         }
     }
 
-    /// Construit la configuration depuis les réglages applicatifs (clé/modèle
-    /// Anthropic), avec repli sur les variables d'environnement. Renvoie `None`
-    /// si aucune clé n'est configurée. Résolu à chaque appel (changement pris
-    /// en compte sans redémarrage).
-    pub async fn resolve(s: &Settings) -> Option<Self> {
-        let key = s
-            .secret_or_env(settings::ANTHROPIC_API_KEY, "RAYONNE_ANTHROPIC_API_KEY")
-            .await
-            .ok()
-            .flatten()?;
-        if key.trim().is_empty() {
-            return None;
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Anthropic => "anthropic",
+            Self::OpenAi => "openai",
         }
-        let model = s
-            .text_or_env(settings::ANTHROPIC_MODEL, "RAYONNE_ANTHROPIC_MODEL")
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| "claude-haiku-5-5".to_string());
-        Some(AiConfig { key, model })
+    }
+
+    /// The one that the administrator chose.
+    pub async fn chosen(s: &Settings) -> Result<Self, AppError> {
+        let name = s
+            .text_or_env(settings::AI_PROVIDER, "RAYONNE_AI_PROVIDER")
+            .await?;
+        let provider = name.as_deref().and_then(|name| Self::parse(name.trim()));
+        Ok(provider.unwrap_or(Self::Anthropic))
     }
 }
 
-pub struct Enrichment {
-    pub summary: Option<String>,
-    pub tags: Vec<String>,
+#[derive(Debug)]
+pub enum Failure {
+    /// The key is wrong or has no right to use the model.
+    Key(String),
+    /// Too many requests, or no credit left.
+    Busy(String),
+    Refused(String),
+    Other(String),
 }
 
-/// Demande à Claude un court résumé et des étiquettes thématiques (en français).
-pub async fn suggest(
-    cfg: &AiConfig,
-    title: &str,
-    authors: &[String],
-    comments: Option<&str>,
-) -> Result<Enrichment> {
-    let prompt = format!(
-        "Tu es bibliothécaire. Pour le livre ci-dessous, propose un court résumé \
-         (2 à 3 phrases, en français) et 3 à 6 étiquettes thématiques. Réponds \
-         UNIQUEMENT en JSON, sans texte autour : \
-         {{\"summary\": \"...\", \"tags\": [\"...\"]}}.\n\n\
-         Titre : {title}\nAuteur(s) : {authors}\nDescription existante : {desc}",
-        authors = authors.join(", "),
-        desc = comments.unwrap_or("(aucune)")
-    );
+impl From<Failure> for AppError {
+    fn from(failure: Failure) -> Self {
+        // The answers of providers are for the administrator, not for everyone.
+        let (code, message, reason) = match failure {
+            Failure::Key(reason) => ("ai_key", "the AI provider refuses the key", reason),
+            Failure::Busy(reason) => ("ai_busy", "the AI provider is not available", reason),
+            Failure::Refused(reason) => ("ai_refused", "the AI declined to answer", reason),
+            Failure::Other(reason) => ("ai_failed", "the AI gave no usable answer", reason),
+        };
+        tracing::warn!(reason, "{message}");
+        AppError::Rejected(code, message.to_string())
+    }
+}
 
-    let body = json!({
-        "model": cfg.model,
-        "max_tokens": 1024,
-        "messages": [{ "role": "user", "content": prompt }],
-    });
+impl From<reqwest::Error> for Failure {
+    fn from(e: reqwest::Error) -> Self {
+        let reason = format!("{:#}", anyhow::Error::from(e));
+        Failure::Busy(reason)
+    }
+}
 
-    let resp = reqwest::Client::new()
-        .post(MESSAGES_URL)
-        .header("x-api-key", &cfg.key)
-        .header("anthropic-version", ANTHROPIC_VERSION)
-        .json(&body)
-        .send()
-        .await?;
-    if !resp.status().is_success() {
-        let code = resp.status();
-        let b = resp.text().await.unwrap_or_default();
-        return Err(anyhow!("Anthropic {code}: {b}"));
+impl Model {
+    /// Returns None if the chosen provider is not set up.
+    pub async fn resolve(s: &Settings) -> Result<Option<Self>, AppError> {
+        let provider = Provider::chosen(s).await?;
+        let (url, key, name) = match provider {
+            Provider::Anthropic => (
+                s.text_or_env(settings::ANTHROPIC_URL, "RAYONNE_ANTHROPIC_URL")
+                    .await?,
+                s.secret_or_env(settings::ANTHROPIC_API_KEY, "RAYONNE_ANTHROPIC_API_KEY")
+                    .await?,
+                s.text_or_env(settings::ANTHROPIC_MODEL, "RAYONNE_ANTHROPIC_MODEL")
+                    .await?
+                    .or_else(|| Some(ANTHROPIC_MODEL.to_string())),
+            ),
+            Provider::OpenAi => (
+                s.text_or_env(settings::OPENAI_URL, "RAYONNE_OPENAI_URL")
+                    .await?,
+                s.secret_or_env(settings::OPENAI_API_KEY, "RAYONNE_OPENAI_API_KEY")
+                    .await?,
+                s.text_or_env(settings::OPENAI_MODEL, "RAYONNE_OPENAI_MODEL")
+                    .await?,
+            ),
+        };
+        // Only a server of one's own may do without a key.
+        if key.is_none() && (provider == Provider::Anthropic || url.is_none()) {
+            return Ok(None);
+        }
+        let default = match provider {
+            Provider::Anthropic => ANTHROPIC_URL,
+            Provider::OpenAi => OPENAI_URL,
+        };
+        let url = url.unwrap_or_else(|| default.to_string());
+        Ok(name.map(|name| Self {
+            provider,
+            url: url.trim().trim_end_matches('/').to_string(),
+            key: key.map(|key| key.trim().to_string()),
+            name: name.trim().to_string(),
+        }))
     }
 
-    let v: serde_json::Value = resp.json().await?;
-    let text = v["content"][0]["text"].as_str().unwrap_or("").to_string();
-    let json_str = extract_json(&text).ok_or_else(|| anyhow!("réponse IA non JSON"))?;
-    let parsed: serde_json::Value = serde_json::from_str(&json_str)?;
+    /// Who receives the questions: the name of a server.
+    pub fn recipient(&self) -> String {
+        let url = reqwest::Url::parse(&self.url).ok();
+        let host = url.as_ref().and_then(|url| url.host_str());
+        host.unwrap_or(&self.url).to_string()
+    }
 
-    let summary = parsed["summary"]
+    /// Asks for an answer in the shape of a JSON schema. Every object in it must
+    /// list all its properties as required and allow no others.
+    pub async fn ask(
+        &self,
+        instructions: &str,
+        question: &str,
+        schema: &Value,
+    ) -> Result<Value, Failure> {
+        // Models may fail to follow a schema; asking again often works.
+        match self.ask_once(instructions, question, schema).await {
+            Err(Failure::Other(reason)) => {
+                tracing::debug!(reason, "asking the AI again");
+                self.ask_once(instructions, question, schema).await
+            }
+            answer => answer,
+        }
+    }
+
+    async fn ask_once(
+        &self,
+        instructions: &str,
+        question: &str,
+        schema: &Value,
+    ) -> Result<Value, Failure> {
+        let request = match self.provider {
+            Provider::Anthropic => CLIENT
+                .post(format!("{}/v1/messages", self.url))
+                .header("x-api-key", self.key.as_deref().unwrap_or_default())
+                .header("anthropic-version", ANTHROPIC_VERSION)
+                .json(&json!({
+                    "model": self.name,
+                    "max_tokens": MAX_TOKENS,
+                    "system": instructions,
+                    "messages": [{ "role": "user", "content": question }],
+                    "output_config": { "format": { "type": "json_schema", "schema": schema } },
+                })),
+            Provider::OpenAi => {
+                let request = CLIENT.post(format!("{}/chat/completions", self.url));
+                let request = match &self.key {
+                    Some(key) => request.bearer_auth(key),
+                    None => request,
+                };
+                request.json(&json!({
+                    "model": self.name,
+                    "messages": [
+                        { "role": "system", "content": instructions },
+                        { "role": "user", "content": question },
+                    ],
+                    "response_format": {
+                        "type": "json_schema",
+                        "json_schema": { "name": "answer", "strict": true, "schema": schema },
+                    },
+                }))
+            }
+        };
+        let response = request.send().await?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            let body: String = body.chars().take(500).collect();
+            let reason = format!("{} {status}: {body}", self.recipient());
+            return Err(match status {
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Failure::Key(reason),
+                StatusCode::PAYMENT_REQUIRED | StatusCode::TOO_MANY_REQUESTS => {
+                    Failure::Busy(reason)
+                }
+                _ if status.is_server_error() => Failure::Busy(reason),
+                // Asking the same again would not help.
+                _ => Failure::Refused(reason),
+            });
+        }
+        let answer: Value = response.json().await?;
+        let text = match self.provider {
+            Provider::Anthropic => anthropic_text(&answer),
+            Provider::OpenAi => openai_text(&answer),
+        }?;
+        parse(text).ok_or_else(|| Failure::Other("the answer is not a JSON object".to_string()))
+    }
+}
+
+/// The answer in a message, if it is whole.
+fn anthropic_text(message: &Value) -> Result<&str, Failure> {
+    match message["stop_reason"].as_str() {
+        Some("end_turn") => {}
+        Some("refusal") => {
+            let details = message["stop_details"].to_string();
+            return Err(Failure::Refused(format!("refusal: {details}")));
+        }
+        reason => return Err(Failure::Other(format!("stopped: {reason:?}"))),
+    }
+    let blocks = message["content"].as_array().into_iter().flatten();
+    blocks
+        .rev()
+        .find(|block| block["type"] == "text")
+        .and_then(|block| block["text"].as_str())
+        .ok_or_else(|| Failure::Other("no text in the answer".to_string()))
+}
+
+fn openai_text(completion: &Value) -> Result<&str, Failure> {
+    let choice = &completion["choices"][0];
+    if let Some(refusal) = choice["message"]["refusal"].as_str() {
+        return Err(Failure::Refused(refusal.to_string()));
+    }
+    match choice["finish_reason"].as_str() {
+        Some("content_filter") => return Err(Failure::Refused("content filter".to_string())),
+        Some("length") => return Err(Failure::Other("the answer is too long".to_string())),
+        _ => {}
+    }
+    choice["message"]["content"]
         .as_str()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let tags = parsed["tags"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|t| t.as_str())
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
-
-    Ok(Enrichment { summary, tags })
+        .ok_or_else(|| Failure::Other("no text in the answer".to_string()))
 }
 
-/// Extrait le premier objet JSON d'un texte (robustesse si le modèle ajoute du texte).
-fn extract_json(text: &str) -> Option<String> {
-    let start = text.find('{')?;
-    let end = text.rfind('}')?;
-    (end > start).then(|| text[start..=end].to_string())
+/// Reads an object. Servers that ignore the schema may write something around it.
+fn parse(text: &str) -> Option<Value> {
+    let object = text.get(text.find('{')?..=text.rfind('}')?)?;
+    serde_json::from_str(object).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answers_are_read_only_when_they_are_whole() {
+        let message = |stop: &str| {
+            json!({ "stop_reason": stop, "content": [
+                { "type": "thinking", "thinking": "" }, { "type": "text", "text": "{}" }] })
+        };
+        assert_eq!(anthropic_text(&message("end_turn")).unwrap(), "{}");
+        for stop in ["max_tokens", "schema_enforcement_failed"] {
+            let answer = message(stop);
+            assert!(matches!(anthropic_text(&answer), Err(Failure::Other(_))));
+        }
+        let refusal = message("refusal");
+        assert!(matches!(anthropic_text(&refusal), Err(Failure::Refused(_))));
+
+        let choice = |finish: &str| json!({ "choices": [{ "finish_reason": finish, "message": { "content": "{}" } }] });
+        assert_eq!(openai_text(&choice("stop")).unwrap(), "{}");
+        assert!(matches!(
+            openai_text(&choice("length")),
+            Err(Failure::Other(_))
+        ));
+        assert!(openai_text(&json!({})).is_err());
+    }
+
+    #[test]
+    fn an_object_is_found_in_a_text() {
+        assert_eq!(parse("```json\n{\"a\": 1}\n```"), Some(json!({ "a": 1 })));
+        for text in ["", "}{", "{", "no", "{a}"] {
+            assert_eq!(parse(text), None, "{text}");
+        }
+    }
 }

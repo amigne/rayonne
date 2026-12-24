@@ -22,8 +22,16 @@ pub const ALLOW_SELF_REGISTRATION: &str = "allow_self_registration";
 pub const EMBEDDINGS_URL: &str = "embeddings_url";
 pub const VOYAGE_API_KEY: &str = "voyage_api_key";
 pub const VOYAGE_MODEL: &str = "voyage_model";
+/// Who answers questions about books: "anthropic" (default) or "openai".
+pub const AI_PROVIDER: &str = "ai_provider";
+/// Has no screen either: only of use behind a gateway.
+pub const ANTHROPIC_URL: &str = "anthropic_url";
 pub const ANTHROPIC_API_KEY: &str = "anthropic_api_key";
 pub const ANTHROPIC_MODEL: &str = "anthropic_model";
+// Any server with the chat completions of OpenAI.
+pub const OPENAI_URL: &str = "openai_url";
+pub const OPENAI_API_KEY: &str = "openai_api_key";
+pub const OPENAI_MODEL: &str = "openai_model";
 // Envoi d'e-mails (invitations). Sans hôte configuré, le courriel est journalisé
 // (repli de développement) au lieu d'être envoyé.
 pub const SMTP_HOST: &str = "smtp_host";

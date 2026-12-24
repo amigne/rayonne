@@ -617,7 +617,7 @@ pub fn spec() -> Value {
             },
             "/admin/settings/ai": {
                 "get": { "summary": "État des crédentials IA (admin global ; clés jamais renvoyées)", "security": secured(),
-                    "responses": { "200": obj("{ voyage_key_set, voyage_model, anthropic_key_set, anthropic_model }"), "403": obj("Réservé à l'admin global") } },
+                    "responses": { "200": obj("{ provider, ready, anthropic_key_set, anthropic_model, openai_url, openai_key_set, openai_model, voyage_key_set, voyage_model }"), "403": obj("Réservé à l'admin global") } },
                 "put": {
                     "summary": "Définir/faire tourner les crédentials IA (admin global)",
                     "security": secured(),
@@ -627,7 +627,11 @@ pub fn spec() -> Value {
                             "voyage_api_key": { "type": "string", "description": "Vide pour effacer ; absent pour laisser inchangé" },
                             "voyage_model": { "type": "string" },
                             "anthropic_api_key": { "type": "string", "description": "Vide pour effacer ; absent pour laisser inchangé" },
-                            "anthropic_model": { "type": "string" }
+                            "anthropic_model": { "type": "string" },
+                            "provider": { "type": "string", "enum": ["anthropic", "openai"], "description": "`openai` is any server with the chat completions of OpenAI" },
+                            "openai_url": { "type": "string", "description": "https://api.openai.com/v1 if empty" },
+                            "openai_api_key": { "type": "string", "description": "Empty to delete it, absent to leave it" },
+                            "openai_model": { "type": "string" }
                         }
                     }}}},
                     "responses": { "200": obj("État mis à jour (clés jamais renvoyées en clair)"), "403": obj("Réservé à l'admin global") }
@@ -710,10 +714,14 @@ pub fn spec() -> Value {
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("{ results }") } }
             },
-            "/books/{id}/enrich": {
-                "post": { "summary": "Enrichissement IA : résumé + étiquettes (admin de la bibliothèque)", "security": secured(),
+            "/books/{id}/proposals": {
+                "post": { "summary": "Ask the AI for a summary, tags and missing metadata, without saving anything (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ summary, tags, applied }"), "400": obj("IA non configurée") } }
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["language"],
+                        "properties": { "language": { "type": "string", "description": "Of the summary and tags, as an ISO 639 code" } }
+                    }}}},
+                    "responses": { "200": obj("{ model, proposals: {comments,tags,series,series_index,publisher,pubdate,languages,isbn} }, with only the fields that have a proposal"), "400": obj("Code ai_not_configured, ai_key, ai_busy, ai_refused or ai_failed"), "403": obj("Write access required") } }
             },
             "/books/{id}/annotations": {
                 "get": { "summary": "The user's annotations of this book, and those other members share", "security": secured(),

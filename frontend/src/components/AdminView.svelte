@@ -2,6 +2,7 @@
   import { api, type User } from '../lib/api';
   import RegistrationSettings from './RegistrationSettings.svelte';
   import { t } from '../lib/i18n';
+  import AiSettings from './AiSettings.svelte';
   import AuditLog from './AuditLog.svelte';
   import LibraryMembers from './LibraryMembers.svelte';
 
@@ -223,6 +224,8 @@
       <button type="submit" class="primary" disabled={smtpBusy}>{$t('save')}</button>
       {#if smtpSaved}<span class="ok">{$t('saved')}</span>{/if}
     </form>
+
+    <AiSettings />
 
     <h3>{$t('audit')}</h3>
     <AuditLog />

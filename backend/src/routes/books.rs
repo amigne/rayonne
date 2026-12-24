@@ -17,6 +17,7 @@ use sqlx::QueryBuilder;
 use uuid::Uuid;
 
 use super::AppState;
+use crate::ai::Model;
 use crate::audit;
 use crate::auth::{self, AuthUser, ReaderUser};
 use crate::comic::blocking;
@@ -486,8 +487,15 @@ async fn book_detail(
         })
         .collect();
 
+    // Those who can ask the AI are told where the record of the book would go.
+    let ai = match role.as_str() {
+        "read" => None,
+        _ => Model::resolve(&state.settings).await?,
+    };
+
     Ok(Json(json!({
         "id": row.id,
+        "ai": ai.map(|model| model.recipient()),
         "can_write": role != "read",
         "custom_columns": columns,
         "library_id": row.library_id,
@@ -787,11 +795,15 @@ mod tests {
                 .await;
             assert_eq!(upload, if writes { StatusCode::OK } else { refused });
             // Without an AI key, an authorised request stops at the configuration.
-            let enrich = app
-                .post(&member, &format!("/books/{book}/enrich"), json!({}))
+            let proposals = app
+                .post(
+                    &member,
+                    &format!("/books/{book}/proposals"),
+                    json!({ "language": "fr" }),
+                )
                 .await;
             let unconfigured = StatusCode::BAD_REQUEST;
-            assert_eq!(enrich, if writes { unconfigured } else { refused });
+            assert_eq!(proposals, if writes { unconfigured } else { refused });
 
             // Managing the library
             let base = format!("/libraries/{library}");
