@@ -6,6 +6,7 @@
   import Cover from './Cover.svelte';
   import SearchResults from './SearchResults.svelte';
   import NewLibraryDialog from './NewLibraryDialog.svelte';
+  import ExportCalibreDialog from './ExportCalibreDialog.svelte';
   import ImportCalibreDialog from './ImportCalibreDialog.svelte';
   import AddBookDialog from './AddBookDialog.svelte';
   import AuditLog from './AuditLog.svelte';
@@ -36,6 +37,7 @@
   let error = $state('');
   let showNewLibrary = $state(false);
   let showImport = $state(false);
+  let showExport = $state(false);
   let showAddBook = $state(false);
   let showTrash = $state(false);
   let showIndex = $state(false);
@@ -161,6 +163,9 @@
       <button onclick={() => (showImport = true)} title={$t('import_calibre')}>
         ⇪ {$t('import')}
       </button>
+      <button onclick={() => (showExport = true)} title={$t('export_calibre')}>
+        ⇩ {$t('export')}
+      </button>
       <button onclick={() => (showIndex = true)}>{$t('index')}</button>
       <button onclick={() => (showAudit = true)}>{$t('audit')}</button>
     {/if}
@@ -253,6 +258,10 @@
     onClose={() => (showImport = false)}
     onImported={onImported}
   />
+{/if}
+
+{#if showExport && currentLib}
+  <ExportCalibreDialog libraryId={currentLib} onClose={() => (showExport = false)} />
 {/if}
 
 {#if showAddBook && currentLib}

@@ -1,0 +1,117 @@
+<script lang="ts">
+  import { api, type ExportState } from '../lib/api';
+  import { explain, t } from '../lib/i18n';
+  import Modal from './Modal.svelte';
+
+  // The browser downloads by itself, so the dialog only shows how far the server is.
+  let { libraryId, onClose }: { libraryId: string; onClose: () => void } = $props();
+
+  let ticket = $state('');
+  let progress = $state<ExportState | null>(null);
+  let busy = $state(false);
+  let error = $state('');
+
+  const running = $derived(
+    ticket !== '' && progress?.state !== 'done' && progress?.state !== 'failed',
+  );
+
+  async function start(): Promise<void> {
+    busy = true;
+    error = '';
+    progress = null;
+    ticket = '';
+    try {
+      const ready = await api.exportCalibre(libraryId);
+      const link = document.createElement('a');
+      link.href = ready.url;
+      // Without this, an error would replace the application.
+      link.download = '';
+      link.click();
+      ticket = ready.ticket;
+    } catch (e) {
+      error = $explain(e);
+    }
+    busy = false;
+  }
+
+  $effect(() => {
+    if (!running) return;
+    const timer = setInterval(async () => {
+      try {
+        progress = await api.exportState(libraryId, ticket);
+        error = '';
+      } catch (e) {
+        error = $explain(e);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  });
+
+  const size = (bytes: number): string =>
+    `${(bytes / 1e6).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${$t('megabytes')}`;
+</script>
+
+<Modal title={$t('export_calibre')} {onClose}>
+  <p>{$t('export_calibre_hint')}</p>
+
+  {#if progress && progress.state !== 'ready'}
+    <label class="bar">
+      <span>{$t('export_books')}</span>
+      <span class="muted">
+        {progress.books.toLocaleString()} / {progress.total.toLocaleString()} · {size(progress.bytes)}
+      </span>
+      <progress value={progress.total ? progress.books : 1} max={progress.total || 1}></progress>
+    </label>
+  {/if}
+  <div role="status">
+    {#if running}
+      <p class="muted">{$t('export_running')}</p>
+    {:else if progress?.state === 'done'}
+      <p>{$t('export_done')}</p>
+    {/if}
+  </div>
+  {#if progress?.state === 'failed'}
+    <p class="error" role="alert">{$t('export_failed')}</p>
+  {/if}
+  {#if progress?.missing_count}
+    <details>
+      <summary class="error">{$t('export_missing')} ({progress.missing_count})</summary>
+      <ul>
+        {#each progress.missing as file, i (i)}<li>{file}</li>{/each}
+        {#if progress.missing_count > progress.missing.length}<li>…</li>{/if}
+      </ul>
+    </details>
+  {/if}
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+
+  <div class="actions">
+    <button type="button" onclick={onClose}>{$t('close')}</button>
+    <button type="button" class="primary" onclick={start} disabled={busy || running}>
+      {$t('export_download')}
+    </button>
+  </div>
+</Modal>
+
+<style>
+  .bar {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: var(--space-2);
+  }
+  progress {
+    grid-column: 1 / -1;
+    width: 100%;
+    accent-color: var(--accent);
+  }
+  ul {
+    max-height: 9rem;
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: var(--space-4);
+  }
+</style>

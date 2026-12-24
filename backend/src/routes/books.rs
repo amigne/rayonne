@@ -369,7 +369,8 @@ async fn book_detail(
             .await?;
     let customs: Vec<(String, String)> = sqlx::query_as(
         "SELECT cc.label, ccv.value FROM custom_column_values ccv \
-         JOIN custom_columns cc ON cc.id = ccv.column_id WHERE ccv.book_id = $1 ORDER BY cc.label",
+         JOIN custom_columns cc ON cc.id = ccv.column_id WHERE ccv.book_id = $1 \
+         ORDER BY cc.label, ccv.position",
     )
     .bind(book_id)
     .fetch_all(&state.pool)

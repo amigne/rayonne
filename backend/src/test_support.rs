@@ -150,6 +150,15 @@ impl TestApp {
             .0
     }
 
+    /// Same as [`Self::post`], for the answer.
+    pub async fn post_json(&self, who: &Token, path: &str, body: Value) -> Value {
+        let request =
+            Request::post(format!("/api{path}")).header(header::CONTENT_TYPE, "application/json");
+        let (status, answer) = self.send(who, request, Body::from(body.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        serde_json::from_slice(&answer).unwrap()
+    }
+
     /// Sends a JSON PATCH request to a path below `/api`.
     pub async fn patch(&self, who: &Token, path: &str, body: Value) -> StatusCode {
         let request =

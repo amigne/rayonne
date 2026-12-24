@@ -26,6 +26,8 @@ Prérequis : Rust (stable), Node 22 + pnpm, PostgreSQL (ou via Docker), et
 `poppler-utils` pour lire le texte, le titre et la couverture des PDF
 (see [docs/search.md](docs/search.md) and [docs/uploads.md](docs/uploads.md)).
 
+Imports and exports are described in [docs/calibre.md](docs/calibre.md).
+
 ```bash
 # 1. Configuration, avec une clé pour chiffrer les fichiers
 cp .env.example .env

@@ -165,7 +165,7 @@ mod tests {
             len(&similar["results"]),
             len(&suggested["values"]),
             feed.matches("<entry>").count(),
-            exported.books,
+            exported,
         ]
     }
 

@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
+use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 #[derive(Debug, Clone)]
@@ -28,12 +29,15 @@ pub struct CalibreCustomColumn {
     pub is_multiple: bool,
     pub display: String, // JSON brut
     pub normalized: bool,
+    pub editable: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct CalibreCustomValue {
     pub label: String,
     pub value: String,
+    /// Number in the series, for a series column.
+    pub extra: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -46,6 +50,8 @@ pub struct CalibreBook {
     pub authors: Vec<String>,
     pub series: Option<String>,
     pub series_index: f64,
+    /// In half stars.
+    pub rating: Option<i64>,
     pub publisher: Option<String>,
     pub pubdate: Option<String>,
     pub timestamp: Option<String>,
@@ -76,8 +82,19 @@ impl CalibreBook {
     }
 }
 
+/// How an author, a series, a publisher or a tag is sorted, and its web page.
+#[derive(Debug, Clone)]
+pub struct CalibreName {
+    /// Table, also in Rayonne.
+    pub table: &'static str,
+    pub name: String,
+    pub sort: Option<String>,
+    pub link: String,
+}
+
 pub struct CalibreLibrary {
     pub root: PathBuf,
+    pub names: Vec<CalibreName>,
     pub books: Vec<CalibreBook>,
     pub custom_columns: Vec<CalibreCustomColumn>,
 }
@@ -128,6 +145,18 @@ fn check_locations(book: &CalibreBook) -> Result<()> {
     Ok(())
 }
 
+/// Calibre writes the commas of author names as `|`.
+fn author_name(name: String) -> String {
+    name.replace('|', ",")
+}
+
+/// Whether a table has a column, which depends on the version of Calibre.
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    let sql = "SELECT count(*) FROM pragma_table_info(?1) WHERE name = ?2";
+    let mut stmt = conn.prepare_cached(sql)?;
+    Ok(stmt.query_row([table, column], |r| r.get::<_, i64>(0))? > 0)
+}
+
 fn collect_strings(conn: &Connection, sql: &str, book_id: i64) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([book_id], |r| r.get::<_, String>(0))?;
@@ -144,20 +173,52 @@ impl CalibreLibrary {
 
         let custom_columns = Self::read_custom_columns(&conn)?;
         let books = Self::read_books(&conn, &custom_columns)?;
+        let names = Self::read_names(&conn)?;
         books.iter().try_for_each(check_locations)?;
 
         Ok(Self {
             root,
+            names,
             books,
             custom_columns,
         })
     }
 
+    fn read_names(conn: &Connection) -> Result<Vec<CalibreName>> {
+        let mut names = Vec::new();
+        for table in ["authors", "series", "publishers", "tags"] {
+            let column = |name, missing| match has_column(conn, table, name) {
+                Ok(true) => Ok(name),
+                Ok(false) => Ok(missing),
+                Err(e) => Err(e),
+            };
+            let (sort, link) = (column("sort", "NULL")?, column("link", "''")?);
+            let mut stmt = conn.prepare(&format!("SELECT name, {sort}, {link} FROM {table}"))?;
+            let rows = stmt.query_map([], |r| {
+                Ok(CalibreName {
+                    table,
+                    name: match table {
+                        "authors" => author_name(r.get(0)?),
+                        _ => r.get(0)?,
+                    },
+                    sort: r.get(1)?,
+                    link: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                })
+            })?;
+            names.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
+        }
+        Ok(names)
+    }
+
     fn read_custom_columns(conn: &Connection) -> Result<Vec<CalibreCustomColumn>> {
-        let mut stmt = conn.prepare(
-            "SELECT id, label, name, datatype, is_multiple, display, normalized \
+        let editable = match has_column(conn, "custom_columns", "editable")? {
+            true => "editable",
+            false => "1",
+        };
+        let mut stmt = conn.prepare(&format!(
+            "SELECT id, label, name, datatype, is_multiple, display, normalized, {editable} \
              FROM custom_columns ORDER BY id",
-        )?;
+        ))?;
         let rows = stmt.query_map([], |r| {
             Ok(CalibreCustomColumn {
                 id: r.get(0)?,
@@ -167,6 +228,7 @@ impl CalibreLibrary {
                 is_multiple: r.get::<_, i64>(4)? != 0,
                 display: r.get(5)?,
                 normalized: r.get::<_, i64>(6)? != 0,
+                editable: r.get::<_, i64>(7)? != 0,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -196,6 +258,7 @@ impl CalibreLibrary {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
+        let has_ratings = has_column(conn, "books_ratings_link", "rating")?;
         let mut books = Vec::with_capacity(cores.len());
         for c in cores {
             let (
@@ -219,6 +282,7 @@ impl CalibreLibrary {
                  WHERE l.book = ?1 ORDER BY l.id",
                 id,
             )?;
+            let authors = authors.into_iter().map(author_name).collect();
             let tags = collect_strings(
                 conn,
                 "SELECT t.name FROM books_tags_link l JOIN tags t ON t.id = l.tag \
@@ -247,6 +311,18 @@ impl CalibreLibrary {
                     |r| r.get::<_, String>(0),
                 )
                 .optional()?;
+            let rating = match has_ratings {
+                true => conn
+                    .query_row(
+                        "SELECT r.rating FROM books_ratings_link l \
+                         JOIN ratings r ON r.id = l.rating WHERE l.book = ?1",
+                        [id],
+                        |r| r.get::<_, Option<i64>>(0),
+                    )
+                    .optional()?
+                    .flatten(),
+                false => None,
+            };
             let comments = conn
                 .query_row("SELECT text FROM comments WHERE book = ?1", [id], |r| {
                     r.get::<_, String>(0)
@@ -276,10 +352,11 @@ impl CalibreLibrary {
 
             let mut custom = Vec::new();
             for col in columns {
-                for value in Self::read_custom_values(conn, col, id)? {
+                for (value, extra) in Self::read_custom_values(conn, col, id)? {
                     custom.push(CalibreCustomValue {
                         label: col.label.clone(),
                         value,
+                        extra,
                     });
                 }
             }
@@ -293,8 +370,10 @@ impl CalibreLibrary {
                 authors,
                 series,
                 series_index: series_index.unwrap_or(1.0),
+                rating,
                 publisher,
-                pubdate,
+                // Year 101 means that the date is unknown.
+                pubdate: pubdate.filter(|date| !date.starts_with("0101-01-01")),
                 timestamp,
                 last_modified,
                 isbn,
@@ -315,18 +394,37 @@ impl CalibreLibrary {
         conn: &Connection,
         col: &CalibreCustomColumn,
         book_id: i64,
-    ) -> Result<Vec<String>> {
+    ) -> Result<Vec<(String, Option<f64>)>> {
         let table = format!("custom_column_{}", col.id);
         let sql = if col.normalized {
             let link = format!("books_custom_column_{}_link", col.id);
+            let extra = match has_column(conn, &link, "extra")? {
+                true => "l.extra",
+                false => "NULL",
+            };
             format!(
-                "SELECT CAST(c.value AS TEXT) FROM {link} l JOIN {table} c ON c.id = l.value \
-                 WHERE l.book = ?1"
+                "SELECT c.value, {extra} FROM {link} l JOIN {table} c ON c.id = l.value \
+                 WHERE l.book = ?1 ORDER BY l.id"
             )
         } else {
-            format!("SELECT CAST(value AS TEXT) FROM {table} WHERE book = ?1")
+            format!("SELECT value, NULL FROM {table} WHERE book = ?1")
         };
-        collect_strings(conn, &sql, book_id)
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let mut rows = stmt.query([book_id])?;
+        let mut values = Vec::new();
+        while let Some(row) = rows.next()? {
+            let value = match row.get_ref(0)? {
+                ValueRef::Null => continue,
+                ValueRef::Integer(n) => n.to_string(),
+                // The shortest text that gives the same number back.
+                ValueRef::Real(n) => format!("{n:?}"),
+                ValueRef::Text(text) | ValueRef::Blob(text) => {
+                    String::from_utf8_lossy(text).into_owned()
+                }
+            };
+            values.push((value, row.get(1)?));
+        }
+        Ok(values)
     }
 
     /// Produit le rapport avant écriture : volumes et doublons par rapport aux

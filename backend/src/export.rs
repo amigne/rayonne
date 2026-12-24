@@ -1,461 +1,954 @@
-//! Export d'une bibliothèque Rayonne vers une arborescence Calibre
-//! (metadata.db + dossiers de livres + fichiers déchiffrés + couvertures).
+//! Export of a library as a ZIP archive that contains a Calibre library.
 //!
-//! On lit d'abord toutes les données depuis PostgreSQL (asynchrone), puis on
-//! écrit la base SQLite et les fichiers (synchrone, en déchiffrant à la volée).
+//! The archive is written as it is sent. Each file is decrypted on the way, and
+//! `metadata.db` comes last: it only names the files that could be read.
 
-use std::collections::HashMap;
-use std::fs;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use anyhow::{Context, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
+use sqlx::types::Json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::routes::edit::{author_sort, title_sort};
 use crate::storage::EncryptedStore;
+use crate::zip_stream::{Added, ZipStream};
 
-#[derive(Debug, Default, serde::Serialize)]
-pub struct ExportOutcome {
-    pub books: usize,
-    pub formats: usize,
-    pub covers: usize,
+const SCHEMA: &str = include_str!("calibre_schema.sql");
+const CUSTOM_COLUMN: &str = include_str!("calibre_custom_column.sql");
+/// The date Calibre gives to books without one.
+pub const NO_DATE: &str = "0101-01-01 00:00:00+00:00";
+/// Longest folder and file names, in characters. Windows has trouble with paths
+/// of more than 260.
+const MAX_FOLDER: usize = 60;
+const MAX_FILE: usize = 120;
+
+/// Where an export stands. Read by others while it is being written.
+#[derive(Default)]
+pub struct Progress {
+    pub books: AtomicUsize,
+    pub bytes: AtomicU64,
+    /// Files that could not be read, and are not in the archive.
+    pub missing: Mutex<Vec<String>>,
 }
 
-struct ExFormat {
+impl Progress {
+    fn miss(&self, book: &Book, file: &str, why: impl std::fmt::Display) {
+        tracing::warn!(book = %book.id, file, "not exported: {why}");
+        let mut missing = self.missing.lock().unwrap();
+        missing.push(format!("{} - {file}", book.title));
+    }
+}
+
+/// An author, a series, a publisher or a tag.
+#[derive(Clone, serde::Deserialize)]
+struct Named {
+    name: String,
+    sort: Option<String>,
+    link: String,
+}
+
+struct Format {
     format: String,
     name: String,
-    size: i64,
-    object_key: String,
-}
-
-struct ExBook {
-    calibre_uuid: Option<String>,
-    title: String,
-    title_sort: Option<String>,
-    author_sort: Option<String>,
-    series: Option<String>,
-    series_index: f64,
-    publisher: Option<String>,
-    pubdate: Option<String>,
-    added_at: Option<String>,
-    last_modified: Option<String>,
-    isbn: Option<String>,
-    comments: Option<String>,
-    authors: Vec<String>,
-    tags: Vec<String>,
-    languages: Vec<String>,
-    identifiers: Vec<(String, String)>,
-    custom: Vec<(String, String)>,
-    formats: Vec<ExFormat>,
-    cover_object_key: Option<String>,
-}
-
-struct ColMeta {
-    label: String,
-    name: String,
-    datatype: String,
-    is_multiple: bool,
-    display: String,
-    normalized: bool,
-}
-
-#[derive(sqlx::FromRow)]
-struct BookRow {
-    id: Uuid,
-    calibre_uuid: Option<String>,
-    title: String,
-    title_sort: Option<String>,
-    author_sort: Option<String>,
-    series_index: f64,
-    pubdate: Option<String>,
-    added_at: Option<String>,
-    last_modified: Option<String>,
-    isbn: Option<String>,
-    comments: Option<String>,
-    cover_object_key: Option<String>,
-    series_name: Option<String>,
-    publisher_name: Option<String>,
-}
-
-#[derive(sqlx::FromRow)]
-struct FmtRow {
-    format: String,
-    original_name: String,
-    file_size: i64,
     object_key: Option<String>,
 }
 
+struct CustomValue {
+    column: Uuid,
+    value: String,
+    extra: Option<f64>,
+}
+
 #[derive(sqlx::FromRow)]
-struct ColRow {
+struct Book {
+    id: Uuid,
+    calibre_id: Option<i64>,
+    calibre_uuid: Option<String>,
+    title: String,
+    title_sort: Option<String>,
+    author_sort: Option<String>,
+    series_index: f64,
+    rating: Option<i16>,
+    pubdate: Option<String>,
+    added_at: String,
+    last_modified: String,
+    isbn: Option<String>,
+    comments: Option<String>,
+    cover: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct Column {
+    id: Uuid,
     label: String,
     name: String,
     datatype: String,
     is_multiple: bool,
     display: String,
     normalized: bool,
+    editable: bool,
 }
 
-/// Exporte la bibliothèque `library_id` dans le dossier `dest`.
-pub async fn export(
-    pool: &PgPool,
-    store: &EncryptedStore,
-    library_id: Uuid,
-    dest: &Path,
-) -> Result<ExportOutcome> {
-    let (books, columns) = read_library(pool, library_id).await?;
-    write_calibre(dest, &books, &columns, store)
+type PerBook<T> = HashMap<Uuid, Vec<T>>;
+
+/// Everything about a library but the content of its files.
+pub struct Library {
+    id: Uuid,
+    pub name: String,
+    columns: Vec<Column>,
+    books: Vec<Book>,
+    authors: PerBook<Named>,
+    series: PerBook<Named>,
+    publishers: PerBook<Named>,
+    tags: PerBook<Named>,
+    languages: PerBook<String>,
+    identifiers: PerBook<(String, String)>,
+    custom: PerBook<CustomValue>,
+    formats: PerBook<Format>,
 }
 
-async fn read_library(pool: &PgPool, library_id: Uuid) -> Result<(Vec<ExBook>, Vec<ColMeta>)> {
-    let col_rows: Vec<ColRow> = sqlx::query_as(
-        "SELECT label, name, datatype, is_multiple, display::text AS display, normalized \
-         FROM custom_columns WHERE library_id = $1 ORDER BY label",
-    )
-    .bind(library_id)
-    .fetch_all(pool)
-    .await?;
-    let columns: Vec<ColMeta> = col_rows
-        .into_iter()
-        .map(|c| ColMeta {
-            label: c.label,
-            name: c.name,
-            datatype: c.datatype,
-            is_multiple: c.is_multiple,
-            display: c.display,
-            normalized: c.normalized,
-        })
-        .collect();
+fn per_book<T>(rows: impl IntoIterator<Item = (Uuid, T)>) -> PerBook<T> {
+    let mut map = PerBook::new();
+    for (book, value) in rows {
+        map.entry(book).or_default().push(value);
+    }
+    map
+}
 
-    let book_rows: Vec<BookRow> = sqlx::query_as(
-        "SELECT b.id, b.calibre_uuid, b.title, b.title_sort, b.author_sort, b.series_index, \
-         b.pubdate::text AS pubdate, b.added_at::text AS added_at, \
-         b.last_modified::text AS last_modified, b.isbn, b.comments, b.cover_object_key, \
-         (SELECT name FROM series s WHERE s.id = b.series_id) AS series_name, \
-         (SELECT name FROM publishers p WHERE p.id = b.publisher_id) AS publisher_name \
-         FROM books b WHERE b.library_id = $1 AND b.deleted_at IS NULL \
-         ORDER BY b.added_at, b.title",
-    )
-    .bind(library_id)
-    .fetch_all(pool)
-    .await?;
+impl Library {
+    pub async fn read(pool: &PgPool, id: Uuid) -> Result<Self> {
+        // All queries see the library at the same moment.
+        let mut tx = pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        let name = sqlx::query_scalar("SELECT name FROM libraries WHERE id = $1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let columns = sqlx::query_as(
+            "SELECT id, label, name, datatype, is_multiple, display::text AS display, \
+             normalized, editable FROM custom_columns WHERE library_id = $1 ORDER BY label",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        // As Calibre writes dates.
+        let date = |column: &str| {
+            format!(
+                "replace(to_char({column} AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US'), \
+                 '.000000', '') || '+00:00'"
+            )
+        };
+        let books = sqlx::query_as(&format!(
+            "SELECT id, calibre_id, calibre_uuid, title, title_sort, author_sort, series_index, \
+             calibre_rating AS rating, {} AS pubdate, {} AS added_at, {} AS last_modified, isbn, \
+             comments, cover_object_key AS cover \
+             FROM books WHERE library_id = $1 AND deleted_at IS NULL ORDER BY added_at, title, id",
+            date("pubdate"),
+            date("added_at"),
+            date("last_modified"),
+        ))
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
 
-    let mut books = Vec::with_capacity(book_rows.len());
-    for r in book_rows {
-        let authors: Vec<String> = sqlx::query_scalar(
-            "SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
-             WHERE ba.book_id = $1 ORDER BY ba.position",
-        )
-        .bind(r.id)
-        .fetch_all(pool)
-        .await?;
-        let tags: Vec<String> = sqlx::query_scalar(
-            "SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id \
-             WHERE bt.book_id = $1 ORDER BY t.name",
-        )
-        .bind(r.id)
-        .fetch_all(pool)
-        .await?;
-        let languages: Vec<String> = sqlx::query_scalar(
-            "SELECT l.code FROM book_languages bl JOIN languages l ON l.id = bl.language_id \
-             WHERE bl.book_id = $1 ORDER BY bl.position",
-        )
-        .bind(r.id)
-        .fetch_all(pool)
-        .await?;
-        let identifiers: Vec<(String, String)> = sqlx::query_as(
-            "SELECT type, val FROM book_identifiers WHERE book_id = $1 ORDER BY type",
-        )
-        .bind(r.id)
-        .fetch_all(pool)
-        .await?;
-        let custom: Vec<(String, String)> = sqlx::query_as(
-            "SELECT cc.label, ccv.value FROM custom_column_values ccv \
-             JOIN custom_columns cc ON cc.id = ccv.column_id WHERE ccv.book_id = $1 \
-             ORDER BY cc.label",
-        )
-        .bind(r.id)
-        .fetch_all(pool)
-        .await?;
-        let fmt_rows: Vec<FmtRow> = sqlx::query_as(
-            "SELECT format, original_name, file_size, object_key FROM book_formats \
-             WHERE book_id = $1 ORDER BY format",
-        )
-        .bind(r.id)
-        .fetch_all(pool)
-        .await?;
-        let formats = fmt_rows
-            .into_iter()
-            .filter_map(|f| {
-                f.object_key.map(|k| ExFormat {
-                    format: f.format,
-                    name: f.original_name,
-                    size: f.file_size,
-                    object_key: k,
-                })
-            })
-            .collect();
+        let mut named = Vec::new();
+        for query in [
+            "SELECT l.book_id, jsonb_build_object('name', n.name, 'sort', n.sort, 'link', n.link) \
+             FROM book_authors l JOIN authors n ON n.id = l.author_id \
+             WHERE n.library_id = $1 ORDER BY l.book_id, l.position",
+            "SELECT b.id, jsonb_build_object('name', n.name, 'sort', n.sort, 'link', n.link) \
+             FROM books b JOIN series n ON n.id = b.series_id WHERE b.library_id = $1",
+            "SELECT b.id, jsonb_build_object('name', n.name, 'sort', n.sort, 'link', n.link) \
+             FROM books b JOIN publishers n ON n.id = b.publisher_id WHERE b.library_id = $1",
+            "SELECT l.book_id, jsonb_build_object('name', n.name, 'sort', NULL, 'link', n.link) \
+             FROM book_tags l JOIN tags n ON n.id = l.tag_id \
+             WHERE n.library_id = $1 ORDER BY l.book_id, n.name",
+        ] {
+            let rows: Vec<(Uuid, Json<Named>)> =
+                sqlx::query_as(query).bind(id).fetch_all(&mut *tx).await?;
+            named.push(per_book(rows.into_iter().map(|(book, n)| (book, n.0))));
+        }
+        let mut named = named.into_iter();
+        let mut next = || named.next().unwrap_or_default();
+        let (authors, series, publishers, tags) = (next(), next(), next(), next());
 
-        books.push(ExBook {
-            calibre_uuid: r.calibre_uuid,
-            title: r.title,
-            title_sort: r.title_sort,
-            author_sort: r.author_sort,
-            series: r.series_name,
-            series_index: r.series_index,
-            publisher: r.publisher_name,
-            pubdate: r.pubdate,
-            added_at: r.added_at,
-            last_modified: r.last_modified,
-            isbn: r.isbn,
-            comments: r.comments,
+        let languages: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT l.book_id, n.code FROM book_languages l JOIN languages n \
+             ON n.id = l.language_id WHERE n.library_id = $1 ORDER BY l.book_id, l.position",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let identifiers: Vec<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT i.book_id, i.type, i.val FROM book_identifiers i \
+             JOIN books b ON b.id = i.book_id WHERE b.library_id = $1 ORDER BY i.type",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let custom: Vec<(Uuid, Uuid, String, Option<f64>)> = sqlx::query_as(
+            "SELECT v.book_id, v.column_id, v.value, v.extra FROM custom_column_values v \
+             JOIN custom_columns c ON c.id = v.column_id WHERE c.library_id = $1 \
+             ORDER BY v.book_id, v.position",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let formats: Vec<(Uuid, String, String, Option<String>)> = sqlx::query_as(
+            "SELECT f.book_id, f.format, f.original_name, f.object_key FROM book_formats f \
+             JOIN books b ON b.id = f.book_id WHERE b.library_id = $1 ORDER BY f.format",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        Ok(Self {
+            id,
+            name,
+            columns,
+            books,
             authors,
+            series,
+            publishers,
             tags,
-            languages,
-            identifiers,
-            custom,
-            formats,
-            cover_object_key: r.cover_object_key,
-        });
+            languages: per_book(languages),
+            identifiers: per_book(identifiers.into_iter().map(|(b, t, v)| (b, (t, v)))),
+            custom: per_book(custom.into_iter().map(|(book, column, value, extra)| {
+                let value = CustomValue {
+                    column,
+                    value,
+                    extra,
+                };
+                (book, value)
+            })),
+            formats: per_book(formats.into_iter().map(|(book, format, name, object_key)| {
+                let format = Format {
+                    format,
+                    name,
+                    object_key,
+                };
+                (book, format)
+            })),
+        })
     }
 
-    Ok((books, columns))
+    /// Writes the archive. Blocks for as long as it takes to receive it.
+    pub fn write(
+        &self,
+        store: &EncryptedStore,
+        out: impl Write,
+        progress: &Progress,
+    ) -> Result<()> {
+        let root = safe_name(&self.name, MAX_FOLDER);
+        let file = TempFile::new();
+        let mut db = Database::create(&file.0, self)?;
+        let mut zip = ZipStream::new(out);
+
+        for (book, number) in self.books.iter().zip(numbers(&self.books)) {
+            let author = self.authors.get(&book.id).and_then(|a| a.first());
+            let path = format!(
+                "{}/{} ({number})",
+                safe_name(author.map_or("Unknown", |a| &a.name), MAX_FOLDER),
+                safe_name(&book.title, MAX_FOLDER)
+            );
+            // Adds a stored file. Returns its size, or nothing if it is unreadable.
+            let mut add = |key: Option<&str>, name: &str| -> io::Result<Option<u64>> {
+                let Some(key) = key else {
+                    progress.miss(book, name, "never received");
+                    return Ok(None);
+                };
+                let content = match store.open(key) {
+                    Ok(content) => content,
+                    Err(e) => {
+                        progress.miss(book, name, e);
+                        return Ok(None);
+                    }
+                };
+                let size = content.len;
+                match zip.add(&format!("{root}/{path}/{name}"), content, size)? {
+                    Added::Whole(size) => {
+                        progress.bytes.fetch_add(size, Ordering::Relaxed);
+                        Ok(Some(size))
+                    }
+                    Added::Unreadable(e) => {
+                        progress.miss(book, name, e);
+                        Ok(None)
+                    }
+                }
+            };
+
+            let cover = match &book.cover {
+                Some(key) => add(Some(key), "cover.jpg")?.is_some(),
+                None => false,
+            };
+            let mut files = Vec::new();
+            for f in self.formats.get(&book.id).into_iter().flatten() {
+                let name = safe_name(&f.name, MAX_FILE);
+                let file = format!("{name}.{}", f.format.to_lowercase());
+                if let Some(size) = add(f.object_key.as_deref(), &file)? {
+                    files.push((f.format.as_str(), size, name));
+                }
+            }
+            db.add(self, book, number, &path, cover, &files)?;
+            progress.books.fetch_add(1, Ordering::Relaxed);
+        }
+
+        db.finish()?;
+        let database = std::fs::File::open(&file.0)?;
+        let size = database.metadata()?.len();
+        zip.add(&format!("{root}/metadata.db"), database, Some(size))?;
+        let missing = progress.missing.lock().unwrap().join("\n");
+        if !missing.is_empty() {
+            let text = format!("These files could not be read:\n\n{missing}\n");
+            let size = Some(text.len() as u64);
+            zip.add(&format!("{root}/missing-files.txt"), text.as_bytes(), size)?;
+        }
+        zip.finish()?;
+        Ok(())
+    }
 }
 
-fn sanitize(s: &str) -> String {
-    s.chars()
+/// Numbers of the books in Calibre: the ones they had, if there are any.
+fn numbers(books: &[Book]) -> Vec<i64> {
+    let mut used = HashSet::new();
+    let kept: Vec<Option<i64>> = books
+        .iter()
+        .map(|b| b.calibre_id.filter(|&id| id > 0 && used.insert(id)))
+        .collect();
+    let mut free = used.iter().max().map_or(1, |last| last + 1)..;
+    kept.into_iter()
+        .map(|id| id.unwrap_or_else(|| free.next().unwrap_or_default()))
+        .collect()
+}
+
+/// A folder or file name that all systems accept.
+fn safe_name(name: &str, max: usize) -> String {
+    let name: String = name
+        .chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
-            other => other,
+            c if c.is_control() => '_',
+            c => c,
         })
-        .collect::<String>()
-        .trim()
-        .to_string()
+        .take(max)
+        .collect();
+    match name.trim().trim_end_matches(['.', ' ']) {
+        "" => "_".to_string(),
+        name => name.to_string(),
+    }
 }
 
-const SCHEMA: &str = r#"
-    CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, sort TEXT, author_sort TEXT,
-        series_index REAL, isbn TEXT, path TEXT, uuid TEXT, has_cover INTEGER,
-        pubdate TEXT, timestamp TEXT, last_modified TEXT);
-    CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT, sort TEXT);
-    CREATE TABLE books_authors_link (id INTEGER PRIMARY KEY, book INTEGER, author INTEGER);
-    CREATE TABLE series (id INTEGER PRIMARY KEY, name TEXT);
-    CREATE TABLE books_series_link (id INTEGER PRIMARY KEY, book INTEGER, series INTEGER);
-    CREATE TABLE publishers (id INTEGER PRIMARY KEY, name TEXT);
-    CREATE TABLE books_publishers_link (id INTEGER PRIMARY KEY, book INTEGER, publisher INTEGER);
-    CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT);
-    CREATE TABLE books_tags_link (id INTEGER PRIMARY KEY, book INTEGER, tag INTEGER);
-    CREATE TABLE languages (id INTEGER PRIMARY KEY, lang_code TEXT);
-    CREATE TABLE books_languages_link (id INTEGER PRIMARY KEY, book INTEGER, lang_code INTEGER, item_order INTEGER);
-    CREATE TABLE identifiers (id INTEGER PRIMARY KEY, book INTEGER, type TEXT, val TEXT);
-    CREATE TABLE comments (id INTEGER PRIMARY KEY, book INTEGER, text TEXT);
-    CREATE TABLE data (id INTEGER PRIMARY KEY, book INTEGER, format TEXT, uncompressed_size INTEGER, name TEXT);
-    CREATE TABLE custom_columns (id INTEGER PRIMARY KEY, label TEXT, name TEXT, datatype TEXT,
-        is_multiple BOOL, display TEXT, normalized BOOL);
-"#;
+/// Removed when dropped.
+struct TempFile(PathBuf);
 
-fn intern(
-    map: &mut HashMap<String, i64>,
-    conn: &Connection,
-    table: &str,
-    col: &str,
-    name: &str,
-) -> Result<i64> {
-    if let Some(id) = map.get(name) {
-        return Ok(*id);
+impl TempFile {
+    fn new() -> Self {
+        Self(std::env::temp_dir().join(format!("rayonne-export-{}.db", Uuid::new_v4())))
     }
-    conn.execute(
-        &format!("INSERT INTO {table} ({col}) VALUES (?1)"),
-        params![name],
-    )?;
-    let id = conn.last_insert_rowid();
-    map.insert(name.to_string(), id);
-    Ok(id)
 }
 
-fn write_calibre(
-    dest: &Path,
-    books: &[ExBook],
-    columns: &[ColMeta],
-    store: &EncryptedStore,
-) -> Result<ExportOutcome> {
-    fs::create_dir_all(dest).with_context(|| format!("création de {}", dest.display()))?;
-    let dbp = dest.join("metadata.db");
-    if dbp.exists() {
-        fs::remove_file(&dbp)?;
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        std::fs::remove_file(&self.0).ok();
     }
-    let conn = Connection::open(&dbp)?;
-    conn.execute_batch(SCHEMA)?;
+}
 
-    for (i, c) in columns.iter().enumerate() {
-        let cid = (i + 1) as i64;
-        conn.execute(
-            "INSERT INTO custom_columns (id, label, name, datatype, is_multiple, display, normalized) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![cid, c.label, c.name, c.datatype, c.is_multiple as i64, c.display, c.normalized as i64],
-        )?;
-        if c.normalized {
-            conn.execute(
-                &format!("CREATE TABLE custom_column_{cid} (id INTEGER PRIMARY KEY, value TEXT)"),
-                [],
+/// `metadata.db`
+struct Database {
+    db: Connection,
+    /// Triggers that call functions only Calibre has. They come back at the end.
+    triggers: Vec<String>,
+    /// Numbers of authors, tags and so on, by table and name.
+    numbers: HashMap<(String, String), i64>,
+}
+
+/// The SQL that creates the tables of the `n`th custom column.
+fn custom_tables(n: usize, datatype: &str, normalized: bool) -> String {
+    let (head, simple) = CUSTOM_COLUMN
+        .split_once("-- not normalized\n")
+        .expect("both parts");
+    let sql = match normalized {
+        true => head.split_once("-- normalized\n").expect("marked").1,
+        false => simple,
+    };
+    let kind = match datatype {
+        "rating" | "int" => "INT",
+        "float" => "REAL",
+        "datetime" => "timestamp",
+        "bool" => "BOOL",
+        _ => "TEXT",
+    };
+    let collate = if kind == "TEXT" { "COLLATE NOCASE" } else { "" };
+    let extra = if datatype == "series" {
+        "extra REAL,"
+    } else {
+        ""
+    };
+    sql.replace("{n}", &n.to_string())
+        .replace("{type}", kind)
+        .replace("{collate}", collate)
+        .replace("{extra}", extra)
+}
+
+impl Database {
+    fn create(path: &std::path::Path, library: &Library) -> Result<Self> {
+        let db = Connection::open(path).context("creating metadata.db")?;
+        // It can be made again: no need to survive a crash.
+        db.execute_batch("PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; BEGIN;")?;
+        db.execute_batch(SCHEMA)?;
+        for (i, c) in library.columns.iter().enumerate() {
+            db.execute(
+                "INSERT INTO custom_columns \
+                 (id, label, name, datatype, is_multiple, display, normalized, editable) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    i as i64 + 1,
+                    c.label,
+                    c.name,
+                    c.datatype,
+                    c.is_multiple,
+                    c.display,
+                    c.normalized,
+                    c.editable
+                ],
             )?;
-            conn.execute(
-                &format!(
-                    "CREATE TABLE books_custom_column_{cid}_link \
-                     (id INTEGER PRIMARY KEY, book INTEGER, value INTEGER)"
-                ),
-                [],
-            )?;
-        } else {
-            conn.execute(
-                &format!(
-                    "CREATE TABLE custom_column_{cid} \
-                     (id INTEGER PRIMARY KEY, book INTEGER, value TEXT)"
-                ),
-                [],
-            )?;
+            db.execute_batch(&custom_tables(i + 1, &c.datatype, c.normalized))?;
         }
+        let mut triggers = Vec::new();
+        for name in ["books_insert_trg", "series_insert_trg"] {
+            triggers.push(db.query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?1",
+                [name],
+                |row| row.get(0),
+            )?);
+            db.execute_batch(&format!("DROP TRIGGER {name}"))?;
+        }
+        db.execute(
+            "INSERT INTO library_id (uuid) VALUES (?1)",
+            [library.id.to_string()],
+        )?;
+        Ok(Self {
+            db,
+            triggers,
+            numbers: HashMap::new(),
+        })
     }
 
-    let mut authors = HashMap::new();
-    let mut series = HashMap::new();
-    let mut publishers = HashMap::new();
-    let mut tags = HashMap::new();
-    let mut languages = HashMap::new();
-    let mut out = ExportOutcome::default();
+    /// Runs an INSERT and returns the number of the new row.
+    fn insert(&self, sql: &str, values: impl rusqlite::Params) -> Result<i64> {
+        self.db.prepare_cached(sql)?.execute(values)?;
+        Ok(self.db.last_insert_rowid())
+    }
 
-    for (bi, b) in books.iter().enumerate() {
-        let bid = (bi + 1) as i64;
-        let author0 = b
-            .authors
-            .first()
-            .cloned()
-            .unwrap_or_else(|| "Unknown".into());
-        let path = format!("{}/{} ({})", sanitize(&author0), sanitize(&b.title), bid);
+    /// Number of a value in a table, where it is added if needed. Calibre does not
+    /// tell capitals from small letters there.
+    fn number(
+        &mut self,
+        table: &str,
+        value: &str,
+        add: impl FnOnce(&Self) -> Result<i64>,
+    ) -> Result<i64> {
+        let key = (table.to_string(), value.to_ascii_lowercase());
+        if let Some(number) = self.numbers.get(&key) {
+            return Ok(*number);
+        }
+        let number = add(self)?;
+        self.numbers.insert(key, number);
+        Ok(number)
+    }
 
-        conn.execute(
+    fn add(
+        &mut self,
+        library: &Library,
+        book: &Book,
+        number: i64,
+        path: &str,
+        cover: bool,
+        files: &[(&str, u64, String)],
+    ) -> Result<()> {
+        let authors = library.authors.get(&book.id);
+        let sorted = |a: &Named| a.sort.clone().unwrap_or_else(|| author_sort(&a.name));
+        let sort = book.author_sort.clone().unwrap_or_else(|| {
+            let names: Vec<String> = authors.into_iter().flatten().map(sorted).collect();
+            names.join(" & ")
+        });
+        let title = book.title_sort.clone();
+        self.insert(
             "INSERT INTO books (id, title, sort, author_sort, series_index, isbn, path, uuid, \
              has_cover, pubdate, timestamp, last_modified) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
-                bid,
-                b.title,
-                b.title_sort,
-                b.author_sort,
-                b.series_index,
-                b.isbn,
+                number,
+                book.title,
+                title.unwrap_or_else(|| title_sort(&book.title)),
+                sort,
+                book.series_index,
+                book.isbn.as_deref().unwrap_or_default(),
                 path,
-                b.calibre_uuid,
-                b.cover_object_key.is_some() as i64,
-                b.pubdate,
-                b.added_at,
-                b.last_modified,
+                // Stable, to recognise the book if it comes back.
+                book.calibre_uuid.clone().unwrap_or(book.id.to_string()),
+                cover,
+                book.pubdate.as_deref().unwrap_or(NO_DATE),
+                book.added_at,
+                book.last_modified,
             ],
         )?;
 
-        for name in &b.authors {
-            let aid = intern(&mut authors, &conn, "authors", "name", name)?;
-            conn.execute(
-                "INSERT INTO books_authors_link (book, author) VALUES (?1, ?2)",
-                params![bid, aid],
+        for (table, link, column, names) in [
+            ("authors", "books_authors_link", "author", authors),
+            (
+                "series",
+                "books_series_link",
+                "series",
+                library.series.get(&book.id),
+            ),
+            (
+                "publishers",
+                "books_publishers_link",
+                "publisher",
+                library.publishers.get(&book.id),
+            ),
+            ("tags", "books_tags_link", "tag", library.tags.get(&book.id)),
+        ] {
+            for n in names.into_iter().flatten() {
+                let id = self.number(table, &n.name, |db| match table {
+                    "tags" => db.insert(
+                        "INSERT INTO tags (name, link) VALUES (?1, ?2)",
+                        params![n.name, n.link],
+                    ),
+                    _ => {
+                        let (name, sort) = match table {
+                            "authors" => (n.name.replace(',', "|"), Some(sorted(n))),
+                            "series" => {
+                                let sort = n.sort.clone();
+                                (n.name.clone(), sort.or_else(|| Some(title_sort(&n.name))))
+                            }
+                            _ => (n.name.clone(), n.sort.clone()),
+                        };
+                        let sql =
+                            format!("INSERT INTO {table} (name, sort, link) VALUES (?1, ?2, ?3)");
+                        db.insert(&sql, params![name, sort, n.link])
+                    }
+                })?;
+                // Two names can be the same for Calibre.
+                self.insert(
+                    &format!("INSERT OR IGNORE INTO {link} (book, {column}) VALUES (?1, ?2)"),
+                    params![number, id],
+                )?;
+            }
+        }
+        if let Some(rating) = book.rating {
+            let id = self.number("ratings", &rating.to_string(), |db| {
+                db.insert("INSERT INTO ratings (rating) VALUES (?1)", [rating])
+            })?;
+            self.insert(
+                "INSERT INTO books_ratings_link (book, rating) VALUES (?1, ?2)",
+                [number, id],
             )?;
         }
-        if let Some(s) = &b.series {
-            let sid = intern(&mut series, &conn, "series", "name", s)?;
-            conn.execute(
-                "INSERT INTO books_series_link (book, series) VALUES (?1, ?2)",
-                params![bid, sid],
+        let languages = library.languages.get(&book.id).into_iter().flatten();
+        for (order, code) in languages.enumerate() {
+            let id = self.number("languages", code, |db| {
+                db.insert("INSERT INTO languages (lang_code) VALUES (?1)", [code])
+            })?;
+            self.insert(
+                "INSERT OR IGNORE INTO books_languages_link (book, lang_code, item_order) \
+                 VALUES (?1, ?2, ?3)",
+                [number, id, order as i64],
             )?;
         }
-        if let Some(p) = &b.publisher {
-            let pid = intern(&mut publishers, &conn, "publishers", "name", p)?;
-            conn.execute(
-                "INSERT INTO books_publishers_link (book, publisher) VALUES (?1, ?2)",
-                params![bid, pid],
+        for (kind, val) in library.identifiers.get(&book.id).into_iter().flatten() {
+            self.insert(
+                "INSERT OR IGNORE INTO identifiers (book, type, val) VALUES (?1, ?2, ?3)",
+                params![number, kind, val],
             )?;
         }
-        for t in &b.tags {
-            let tid = intern(&mut tags, &conn, "tags", "name", t)?;
-            conn.execute(
-                "INSERT INTO books_tags_link (book, tag) VALUES (?1, ?2)",
-                params![bid, tid],
-            )?;
-        }
-        for (ord, code) in b.languages.iter().enumerate() {
-            let lid = intern(&mut languages, &conn, "languages", "lang_code", code)?;
-            conn.execute(
-                "INSERT INTO books_languages_link (book, lang_code, item_order) VALUES (?1, ?2, ?3)",
-                params![bid, lid, ord as i64],
-            )?;
-        }
-        for (ty, val) in &b.identifiers {
-            conn.execute(
-                "INSERT INTO identifiers (book, type, val) VALUES (?1, ?2, ?3)",
-                params![bid, ty, val],
-            )?;
-        }
-        if let Some(cm) = &b.comments {
-            conn.execute(
+        if let Some(comments) = &book.comments {
+            self.insert(
                 "INSERT INTO comments (book, text) VALUES (?1, ?2)",
-                params![bid, cm],
+                params![number, comments],
             )?;
         }
-        for (label, value) in &b.custom {
-            if let Some((i, c)) = columns.iter().enumerate().find(|(_, c)| &c.label == label) {
-                let cid = (i + 1) as i64;
-                if c.normalized {
-                    let existing: Option<i64> = conn
-                        .query_row(
-                            &format!("SELECT id FROM custom_column_{cid} WHERE value = ?1"),
-                            params![value],
-                            |r| r.get(0),
-                        )
-                        .optional()?;
-                    let vid = match existing {
-                        Some(v) => v,
-                        None => {
-                            conn.execute(
-                                &format!("INSERT INTO custom_column_{cid} (value) VALUES (?1)"),
-                                params![value],
-                            )?;
-                            conn.last_insert_rowid()
-                        }
-                    };
-                    conn.execute(
-                        &format!(
-                            "INSERT INTO books_custom_column_{cid}_link (book, value) \
-                             VALUES (?1, ?2)"
-                        ),
-                        params![bid, vid],
-                    )?;
-                } else {
-                    conn.execute(
-                        &format!("INSERT INTO custom_column_{cid} (book, value) VALUES (?1, ?2)"),
-                        params![bid, value],
-                    )?;
+        for value in library.custom.get(&book.id).into_iter().flatten() {
+            self.add_custom(library, number, value)?;
+        }
+        for (format, size, name) in files {
+            self.insert(
+                "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?1, ?2, ?3, ?4)",
+                params![number, format, *size as i64, name],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn add_custom(&mut self, library: &Library, book: i64, custom: &CustomValue) -> Result<()> {
+        let Some(i) = library.columns.iter().position(|c| c.id == custom.column) else {
+            return Ok(());
+        };
+        let (n, column) = (i + 1, &library.columns[i]);
+        // SQLite turns texts into numbers according to the type of the column.
+        let mut value = custom.value.clone();
+        if column.datatype == "datetime" && value.len() == 10 {
+            value += " 00:00:00+00:00";
+        }
+        let table = format!("custom_column_{n}");
+        if !column.normalized {
+            self.insert(
+                &format!("INSERT OR IGNORE INTO {table} (book, value) VALUES (?1, ?2)"),
+                params![book, value],
+            )?;
+            return Ok(());
+        }
+        let id = self.number(&table, &value, |db| {
+            db.insert(
+                &format!("INSERT INTO {table} (value) VALUES (?1)"),
+                [&value],
+            )
+        })?;
+        match column.datatype.as_str() {
+            "series" => self.insert(
+                &format!(
+                    "INSERT OR IGNORE INTO books_{table}_link (book, value, extra) \
+                     VALUES (?1, ?2, ?3)"
+                ),
+                params![book, id, custom.extra.unwrap_or(1.0)],
+            )?,
+            _ => self.insert(
+                &format!("INSERT OR IGNORE INTO books_{table}_link (book, value) VALUES (?1, ?2)"),
+                [book, id],
+            )?,
+        };
+        Ok(())
+    }
+
+    fn finish(self) -> Result<()> {
+        for trigger in &self.triggers {
+            self.db.execute_batch(trigger)?;
+        }
+        // Calibre will write the `metadata.opf` of each book, its own backup.
+        self.db
+            .execute_batch("INSERT INTO metadata_dirtied (book) SELECT id FROM books; COMMIT;")?;
+        self.db.close().map_err(|(_, e)| e)?;
+        Ok(())
+    }
+}
+
+/// Exports a library to a folder and returns the number of books.
+#[cfg(test)]
+pub async fn export(
+    pool: &PgPool,
+    store: &EncryptedStore,
+    library_id: Uuid,
+    folder: &std::path::Path,
+) -> Result<usize> {
+    let library = Library::read(pool, library_id).await?;
+    let (mut data, progress) = (Vec::new(), Progress::default());
+    library.write(store, &mut data, &progress)?;
+    let mut zip = zip::ZipArchive::new(io::Cursor::new(data))?;
+    for i in 0..zip.len() {
+        let mut file = zip.by_index(i)?;
+        let path = file.enclosed_name().context("unsafe name")?;
+        let path = folder.join(path.components().skip(1).collect::<PathBuf>());
+        std::fs::create_dir_all(path.parent().context("a folder")?)?;
+        io::copy(&mut file, &mut std::fs::File::create(path)?)?;
+    }
+    Ok(progress.books.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use rusqlite::types::ValueRef;
+
+    use super::*;
+    use crate::calibre::CalibreLibrary;
+    use crate::test_support::TestApp;
+
+    /// A library as Calibre makes them, with everything that is kept.
+    fn calibre_library(root: &Path) {
+        std::fs::create_dir_all(root).unwrap();
+        let db = Connection::open(root.join("metadata.db")).unwrap();
+        db.execute_batch(SCHEMA).unwrap();
+        db.execute_batch("DROP TRIGGER books_insert_trg; DROP TRIGGER series_insert_trg;")
+            .unwrap();
+        for (i, (label, datatype, multiple, normalized)) in [
+            ("cycle", "series", 0, true),
+            ("etat", "enumeration", 0, true),
+            ("lu", "bool", 0, false),
+            ("mots", "text", 1, true),
+            ("note", "rating", 0, true),
+            ("pages", "int", 0, false),
+            ("prix", "float", 0, false),
+            ("quand", "datetime", 0, false),
+            ("resume", "comments", 0, false),
+            ("tout", "composite", 0, true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let display = match datatype {
+                "enumeration" => r#"{"enum_values": ["Neuf", "Usé"], "description": "État"}"#,
+                "composite" => r#"{"composite_template": "{title}"}"#,
+                _ => "{}",
+            };
+            db.execute(
+                "INSERT INTO custom_columns \
+                 (id, label, name, datatype, is_multiple, display, normalized, editable) \
+                 VALUES (?1, ?2, upper(?2), ?3, ?4, ?5, ?6, ?1 <> 2)",
+                params![i as i64 + 1, label, datatype, multiple, display, normalized],
+            )
+            .unwrap();
+            db.execute_batch(&custom_tables(i + 1, datatype, normalized))
+                .unwrap();
+        }
+        db.execute_batch(
+            r#"
+            INSERT INTO books (id, title, sort, timestamp, pubdate, series_index, author_sort,
+                isbn, path, uuid, has_cover, last_modified) VALUES
+                (3, 'Les Trois Mousquetaires', 'Trois Mousquetaires, Les',
+                 '2020-01-02 03:04:05.678901+00:00', '1844-03-14 00:00:00+00:00', 1.5,
+                 'Dumas, Alexandre & Maquet, A.', '', 'Alexandre Dumas/Les Trois (3)',
+                 'uuid-3', 1, '2021-01-02 03:04:05+00:00'),
+                (7, 'Sans rien: "a/b" ?', 'Tri à part', '2019-01-01 00:00:00+00:00',
+                 '0101-01-01 00:00:00+00:00', 1.0, 'Quelqu''un', '', 'X/Sans rien (7)',
+                 'uuid-7', 0, '2019-01-01 00:00:00.500000+00:00');
+            INSERT INTO authors VALUES (1, 'Zoé| comtesse', 'Zoé, comtesse', 'https://z.example'),
+                (2, 'Alexandre Dumas', 'Dumas, Alexandre', ''), (3, 'Auguste Maquet', 'Maquet, A.', '');
+            INSERT INTO books_authors_link (book, author) VALUES (3, 2), (3, 3), (3, 1), (7, 1);
+            INSERT INTO series VALUES (1, 'Les Mousquetaires', 'Mousquetaires', 'https://s.example');
+            INSERT INTO books_series_link VALUES (1, 3, 1);
+            INSERT INTO publishers VALUES (1, 'Éditeur', NULL, 'https://p.example');
+            INSERT INTO books_publishers_link VALUES (1, 3, 1);
+            INSERT INTO tags VALUES (1, 'Roman', ''), (2, 'Aventure', 'https://t.example');
+            INSERT INTO books_tags_link VALUES (1, 3, 1), (2, 3, 2), (3, 7, 1);
+            INSERT INTO ratings (id, rating) VALUES (1, 9);
+            INSERT INTO books_ratings_link VALUES (1, 3, 1);
+            INSERT INTO languages (id, lang_code) VALUES (1, 'lat'), (2, 'fra');
+            INSERT INTO books_languages_link VALUES (1, 3, 2, 0), (2, 3, 1, 1);
+            INSERT INTO identifiers VALUES (1, 3, 'isbn', '9782070000000'), (2, 3, 'url', 'https://a.example/?q=1');
+            INSERT INTO comments VALUES (1, 3, '<p>Un pour tous,
+tous pour un.</p>');
+            INSERT INTO data VALUES (1, 3, 'EPUB', 6, 'Les Trois - Alexandre Dumas'),
+                (2, 3, 'AZW3', 6, 'Les Trois - Alexandre Dumas'), (3, 7, 'PDF', 3, 'a'' é');
+            INSERT INTO custom_column_1 (id, value) VALUES (1, 'Saga');
+            INSERT INTO books_custom_column_1_link VALUES (1, 3, 1, 2.25), (2, 7, 1, 3);
+            INSERT INTO custom_column_2 (id, value) VALUES (1, 'Usé');
+            INSERT INTO books_custom_column_2_link VALUES (1, 3, 1);
+            INSERT INTO custom_column_3 VALUES (1, 3, 1), (2, 7, 0);
+            INSERT INTO custom_column_4 (id, value) VALUES (1, 'b'), (2, 'a'), (3, 'c');
+            INSERT INTO books_custom_column_4_link VALUES (1, 3, 1), (2, 3, 3), (3, 3, 2);
+            INSERT INTO custom_column_5 (id, value) VALUES (1, 7);
+            INSERT INTO books_custom_column_5_link VALUES (1, 7, 1);
+            INSERT INTO custom_column_6 VALUES (1, 3, 1234567890123);
+            INSERT INTO custom_column_7 VALUES (1, 3, 0.30000000000000004), (2, 7, 5);
+            INSERT INTO custom_column_8 VALUES (1, 3, '2020-02-03 04:05:06+00:00');
+            INSERT INTO custom_column_9 VALUES (1, 3, '<div>Long</div>');
+            "#,
+        )
+        .unwrap();
+        for (path, content) in [
+            ("Alexandre Dumas/Les Trois (3)/cover.jpg", "jpeg"),
+            (
+                "Alexandre Dumas/Les Trois (3)/Les Trois - Alexandre Dumas.epub",
+                "epub 1",
+            ),
+            (
+                "Alexandre Dumas/Les Trois (3)/Les Trois - Alexandre Dumas.azw3",
+                "azw3 1",
+            ),
+            ("X/Sans rien (7)/a' é.pdf", "pdf"),
+        ] {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+    }
+
+    /// Everything Calibre knows about a library, one line for each fact. Reads the
+    /// database directly: what the import ignores must be seen as lost.
+    fn facts(root: &Path) -> Vec<String> {
+        let db = Connection::open(root.join("metadata.db")).unwrap();
+        let mut queries = vec![
+            "SELECT id, title, sort, timestamp, pubdate, series_index, author_sort, isbn, lccn, \
+             flags, uuid, has_cover, last_modified FROM books"
+                .to_string(),
+            "SELECT book, (SELECT count(*) FROM books_authors_link b WHERE b.book = l.book \
+             AND b.id < l.id), name, sort, link FROM books_authors_link l \
+             JOIN authors a ON a.id = author"
+                .to_string(),
+            "SELECT book, lang_code_, link, item_order FROM books_languages_link l \
+             JOIN (SELECT id AS i, lang_code AS lang_code_, link FROM languages) ON i = lang_code"
+                .to_string(),
+            "SELECT book, rating_, link FROM books_ratings_link \
+             JOIN (SELECT id AS i, rating AS rating_, link FROM ratings) ON i = rating"
+                .to_string(),
+            "SELECT book, name, link FROM books_tags_link JOIN tags t ON t.id = tag".to_string(),
+            "SELECT book, type, val FROM identifiers".to_string(),
+            "SELECT book, text FROM comments".to_string(),
+            "SELECT book, format, uncompressed_size, name FROM data".to_string(),
+            "SELECT label, name, datatype, is_multiple, normalized, editable, mark_for_delete, \
+             json(display) FROM custom_columns"
+                .to_string(),
+        ];
+        for (table, column) in [("series", "series"), ("publishers", "publisher")] {
+            queries.push(format!(
+                "SELECT book, name, sort, link FROM books_{table}_link \
+                 JOIN (SELECT id AS i, name, sort, link FROM {table}) ON i = {column}"
+            ));
+        }
+        let mut columns = db
+            .prepare("SELECT id, label, datatype, normalized FROM custom_columns")
+            .unwrap();
+        let mut rows = columns.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            let (id, label): (i64, String) = (row.get(0).unwrap(), row.get(1).unwrap());
+            let (datatype, normalized): (String, bool) = (row.get(2).unwrap(), row.get(3).unwrap());
+            let extra = if datatype == "series" { "extra" } else { "0" };
+            let link = format!("books_custom_column_{id}_link");
+            queries.push(match normalized {
+                true => format!(
+                    "SELECT '{label}', book, typeof(v), v, {extra}, (SELECT count(*) FROM {link} b \
+                     WHERE b.book = l.book AND b.id < l.id) FROM {link} l \
+                     JOIN (SELECT id AS i, value AS v FROM custom_column_{id}) ON i = value"
+                ),
+                false => {
+                    format!("SELECT '{label}', book, typeof(value), value FROM custom_column_{id}")
                 }
+            });
+        }
+
+        let mut facts = Vec::new();
+        for query in queries {
+            let mut statement = db.prepare(&query).unwrap();
+            let count = statement.column_count();
+            let mut rows = statement.query([]).unwrap();
+            while let Some(row) = rows.next().unwrap() {
+                let values = (0..count).map(|i| match row.get_ref(i).unwrap() {
+                    ValueRef::Text(text) => {
+                        let text = String::from_utf8_lossy(text).into_owned();
+                        // The order of keys does not matter in JSON.
+                        match serde_json::from_str::<serde_json::Value>(&text) {
+                            Ok(json) if text.starts_with('{') => format!("{json:?}"),
+                            _ => format!("{text:?}"),
+                        }
+                    }
+                    value => format!("{value:?}"),
+                });
+                let values: Vec<String> = values.collect();
+                let table = query.split(" FROM ").last().unwrap().split(' ').next();
+                facts.push(format!("{} {}", table.unwrap(), values.join(", ")));
             }
         }
 
-        let bookdir = dest.join(&path);
-        fs::create_dir_all(&bookdir)?;
-        for f in &b.formats {
-            let fname = format!("{}.{}", f.name, f.format.to_lowercase());
-            let mut file = fs::File::create(bookdir.join(&fname))?;
-            std::io::copy(&mut store.open(&f.object_key)?, &mut file)?;
-            conn.execute(
-                "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?1, ?2, ?3, ?4)",
-                params![bid, f.format, f.size, f.name],
-            )?;
-            out.formats += 1;
+        let library = CalibreLibrary::open(root).unwrap();
+        for book in &library.books {
+            for f in &book.formats {
+                let content = std::fs::read(book.format_path(root, f)).unwrap();
+                facts.push(format!("content {} {} {content:?}", book.id, f.format));
+            }
+            if let Some(cover) = book.cover_path(root) {
+                facts.push(format!(
+                    "cover {} {:?}",
+                    book.id,
+                    std::fs::read(cover).unwrap()
+                ));
+            }
         }
-        if let Some(ck) = &b.cover_object_key {
-            let bytes = store.load(ck)?;
-            fs::write(bookdir.join("cover.jpg"), &bytes)?;
-            out.covers += 1;
-        }
-        out.books += 1;
+        facts.sort();
+        facts
     }
 
-    Ok(out)
+    #[sqlx::test]
+    async fn nothing_is_lost_between_calibre_and_calibre(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let base = std::env::temp_dir().join(format!("rayonne-trip-{}", Uuid::new_v4()));
+        let folder = |n: usize| base.join(n.to_string());
+        calibre_library(&folder(0));
+        let original = facts(&folder(0));
+        // Every query found something.
+        assert_eq!(original.len(), 48, "{original:#?}");
+
+        // Import, export, and once more.
+        for n in 0..2 {
+            let library = app.library().await;
+            let source = CalibreLibrary::open(folder(n)).unwrap();
+            let outcome = crate::import::import(&app.pool, &app.store, library, &source)
+                .await
+                .unwrap();
+            assert_eq!(outcome.imported, 2);
+            let books = export(&app.pool, &app.store, library, &folder(n + 1)).await;
+            assert_eq!(books.unwrap(), 2);
+            let exported = facts(&folder(n + 1));
+            let lost: Vec<_> = original.iter().filter(|f| !exported.contains(f)).collect();
+            let added: Vec<_> = exported.iter().filter(|f| !original.contains(f)).collect();
+            assert!(
+                lost.is_empty() && added.is_empty(),
+                "lost: {lost:#?}\nadded: {added:#?}"
+            );
+            assert_eq!(exported.len(), original.len());
+
+            // Books are recognised when they come back.
+            let back = CalibreLibrary::open(folder(n + 1)).unwrap();
+            let report = crate::import::report(&app.pool, library, &back)
+                .await
+                .unwrap();
+            assert_eq!((report.new_books, report.duplicate_books), (0, 2));
+        }
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[sqlx::test]
+    async fn books_made_in_rayonne_suit_calibre(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        let long = "é".repeat(400);
+        for (title, author) in [("Le Test", "Ada Lovelace"), (&long, "ada lovelace")] {
+            let book = app.book(library, "EPUB", b"x").await;
+            let edit =
+                serde_json::json!({ "title": title, "authors": [author], "tags": ["t", "T"] });
+            app.patch(&writer, &format!("/books/{book}"), edit).await;
+        }
+        let folder = std::env::temp_dir().join(format!("rayonne-new-{}", Uuid::new_v4()));
+        export(&app.pool, &app.store, library, &folder)
+            .await
+            .unwrap();
+        let exported = CalibreLibrary::open(&folder).unwrap();
+        // Calibre does not tell capitals from small letters.
+        assert_eq!(exported.books[0].authors, exported.books[1].authors);
+        assert!(exported.books.iter().all(|b| b.tags.len() == 1));
+        let first = exported
+            .books
+            .iter()
+            .find(|b| b.title == "Le Test")
+            .unwrap();
+        assert_eq!(first.sort.as_deref(), Some("Test, Le"));
+        assert!(!first.uuid.is_empty());
+        assert!(exported.books.iter().all(|b| b.path.len() < 255));
+        let report = crate::import::report(&app.pool, library, &exported).await;
+        std::fs::remove_dir_all(&folder).ok();
+        assert_eq!(report.unwrap().duplicate_books, 2);
+    }
+
+    #[test]
+    fn names_suit_all_systems() {
+        for (name, expected) in [
+            ("a/b\\c:d?", "a_b_c_d_"),
+            ("Etc. ", "Etc"),
+            ("...", "_"),
+            ("", "_"),
+            ("a\nb", "a_b"),
+        ] {
+            assert_eq!(safe_name(name, 60), expected);
+        }
+    }
 }

@@ -3,7 +3,7 @@
 //! Les doublons (même uuid Calibre déjà présent dans la bibliothèque cible) sont
 //! ignorés. Chaque fichier est chiffré puis stocké sous un nom d'objet neutre.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use sha2::{Digest, Sha256};
@@ -147,11 +147,11 @@ pub struct ImportOutcome {
     pub covers_stored: usize,
 }
 
-/// Calibre identifiers of the library's books, and whether each is in the trash.
+/// Calibre identifiers of the library's books, as an export gives them, and whether each is in the trash.
 async fn existing_uuids(pool: &PgPool, library_id: Uuid) -> Result<HashMap<String, bool>> {
     let rows: Vec<(String, bool)> = sqlx::query_as(
-        "SELECT calibre_uuid, deleted_at IS NOT NULL FROM books \
-         WHERE library_id = $1 AND calibre_uuid IS NOT NULL",
+        "SELECT COALESCE(calibre_uuid, id::text), deleted_at IS NOT NULL FROM books \
+         WHERE library_id = $1",
     )
     .bind(library_id)
     .fetch_all(pool)
@@ -180,6 +180,45 @@ pub async fn import(
 ) -> Result<ImportOutcome> {
     let existing = existing_uuids(pool, library_id).await?;
     let columns = upsert_custom_columns(pool, library_id, lib).await?;
+
+    // Before the books, so that nothing has to be compared with what they add.
+    // What is already known is kept.
+    let mut tx = pool.begin().await?;
+    let mut used = HashSet::new();
+    for book in &lib.books {
+        used.extend(book.authors.iter().map(|name| ("authors", name)));
+        used.extend(book.series.iter().map(|name| ("series", name)));
+        used.extend(book.publisher.iter().map(|name| ("publishers", name)));
+        used.extend(book.tags.iter().map(|name| ("tags", name)));
+    }
+    for n in lib
+        .names
+        .iter()
+        .filter(|n| used.contains(&(n.table, &n.name)))
+    {
+        let sort = if n.table == "tags" { "" } else { "sort, " };
+        let value = if n.table == "tags" { "" } else { "$4, " };
+        let update = match n.table {
+            "tags" => String::new(),
+            table => format!("sort = COALESCE({table}.sort, EXCLUDED.sort), "),
+        };
+        let sql = format!(
+            "INSERT INTO {table} (library_id, name, {sort}link) VALUES ($1, $2, {value}$3) \
+             ON CONFLICT (library_id, name) DO UPDATE SET {update}\
+             link = CASE WHEN {table}.link = '' THEN EXCLUDED.link ELSE {table}.link END",
+            table = n.table
+        );
+        let query = sqlx::query(&sql)
+            .bind(library_id)
+            .bind(&n.name)
+            .bind(&n.link);
+        let query = match n.table {
+            "tags" => query,
+            _ => query.bind(&n.sort),
+        };
+        query.execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
 
     let mut out = ImportOutcome::default();
     for book in &lib.books {
@@ -239,10 +278,11 @@ async fn upsert_custom_columns(
     for col in &lib.custom_columns {
         let id: Uuid = sqlx::query_scalar(
             "INSERT INTO custom_columns (library_id, label, name, datatype, is_multiple, display, \
-             normalized) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7) \
+             normalized, editable) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8) \
              ON CONFLICT (library_id, label) DO UPDATE SET name = EXCLUDED.name, \
              datatype = EXCLUDED.datatype, is_multiple = EXCLUDED.is_multiple, \
-             display = EXCLUDED.display, normalized = EXCLUDED.normalized RETURNING id",
+             display = EXCLUDED.display, normalized = EXCLUDED.normalized, \
+             editable = EXCLUDED.editable RETURNING id",
         )
         .bind(library_id)
         .bind(&col.label)
@@ -251,6 +291,7 @@ async fn upsert_custom_columns(
         .bind(col.is_multiple)
         .bind(&col.display)
         .bind(col.normalized)
+        .bind(col.editable)
         .fetch_one(pool)
         .await?;
         map.insert(col.label.clone(), id);
@@ -281,9 +322,9 @@ async fn import_book(
     let book_id: Uuid = sqlx::query_scalar(
         "INSERT INTO books (library_id, calibre_id, calibre_uuid, title, title_sort, author_sort, \
          series_id, series_index, publisher_id, pubdate, added_at, last_modified, isbn, comments, \
-         has_cover) \
+         calibre_rating, has_cover) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, \
-         COALESCE($11::timestamptz, now()), COALESCE($12::timestamptz, now()), $13, $14, false) \
+         COALESCE($11::timestamptz, now()), COALESCE($12::timestamptz, now()), $13, $14, $15, false) \
          RETURNING id",
     )
     .bind(library_id)
@@ -300,6 +341,7 @@ async fn import_book(
     .bind(book.last_modified.as_deref())
     .bind(book.isbn.as_deref())
     .bind(book.comments.as_deref())
+    .bind(book.rating.map(|rating| rating as i16))
     .fetch_one(pool)
     .await?;
 
@@ -352,14 +394,17 @@ async fn import_book(
         .await?;
     }
 
-    for cv in &book.custom {
+    for (position, cv) in book.custom.iter().enumerate() {
         if let Some(column_id) = columns.get(&cv.label) {
             sqlx::query(
-                "INSERT INTO custom_column_values (column_id, book_id, value) VALUES ($1, $2, $3)",
+                "INSERT INTO custom_column_values (column_id, book_id, value, position, extra) \
+                 VALUES ($1, $2, $3, $4, $5)",
             )
             .bind(column_id)
             .bind(book_id)
             .bind(&cv.value)
+            .bind(position as i32)
+            .bind(cv.extra)
             .execute(pool)
             .await?;
         }

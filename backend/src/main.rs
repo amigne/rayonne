@@ -34,6 +34,7 @@ mod web;
 mod webdav;
 mod words;
 mod worker;
+mod zip_stream;
 
 use anyhow::Context;
 use std::net::SocketAddr;

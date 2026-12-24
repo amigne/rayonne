@@ -18,7 +18,6 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/libraries/:id/members/:user_id", delete(remove_member))
         .route("/libraries/:id/import", post(import_library))
-        .route("/libraries/:id/export", post(export_library))
 }
 
 #[derive(sqlx::FromRow)]
@@ -270,31 +269,4 @@ async fn import_library(
             "source d'import manquante : « path » ou « webdav »".to_string(),
         )),
     }
-}
-
-#[derive(Deserialize)]
-struct ExportRequest {
-    /// Dossier de destination, côté serveur, où écrire l'arborescence Calibre.
-    path: String,
-}
-
-/// Exporte une bibliothèque Rayonne vers une arborescence Calibre.
-async fn export_library(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(library_id): Path<uuid::Uuid>,
-    Json(req): Json<ExportRequest>,
-) -> Result<Json<Value>, AppError> {
-    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
-    let outcome = crate::export::export(
-        &state.pool,
-        &state.store,
-        library_id,
-        std::path::Path::new(&req.path),
-    )
-    .await?;
-    audit::detail("books", outcome.books);
-    Ok(Json(
-        json!({ "outcome": serde_json::to_value(outcome).unwrap() }),
-    ))
 }
