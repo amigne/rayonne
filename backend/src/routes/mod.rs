@@ -10,6 +10,7 @@ mod opds;
 mod openapi;
 mod search;
 mod tokens;
+mod trash;
 
 use axum::Router;
 use sqlx::PgPool;
@@ -53,6 +54,7 @@ pub fn router(
         .merge(libraries::routes())
         .merge(books::routes(max_upload_bytes))
         .merge(edit::routes())
+        .merge(trash::routes())
         .merge(annotations::routes())
         .merge(tokens::routes())
         .merge(opds::routes())

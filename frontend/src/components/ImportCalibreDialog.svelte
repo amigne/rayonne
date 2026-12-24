@@ -93,6 +93,9 @@
       <ul>
         <li>{$t('import_imported')} : <strong>{outcome.imported}</strong></li>
         <li>{$t('import_skipped')} : <strong>{outcome.skipped_duplicates}</strong></li>
+        {#if outcome.skipped_trashed}
+          <li>{$t('import_trashed')} : <strong>{outcome.skipped_trashed}</strong></li>
+        {/if}
         <li>{$t('import_formats_stored')} : <strong>{outcome.formats_stored}</strong></li>
         <li>{$t('import_covers_stored')} : <strong>{outcome.covers_stored}</strong></li>
       </ul>
@@ -165,6 +168,9 @@
             <li>{$t('import_books')} : <strong>{report.books}</strong></li>
             <li>{$t('import_new')} : <strong>{report.new_books}</strong></li>
             <li>{$t('import_duplicates')} : <strong>{report.duplicate_books}</strong></li>
+            {#if report.trashed_books}
+              <li>{$t('import_trashed')} : <strong>{report.trashed_books}</strong></li>
+            {/if}
             <li>{$t('import_authors')} : <strong>{report.distinct_authors}</strong></li>
             <li>{$t('import_series')} : <strong>{report.distinct_series}</strong></li>
             <li>{$t('import_formats')} : <strong>{report.formats}</strong></li>

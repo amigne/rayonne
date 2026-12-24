@@ -9,7 +9,7 @@
     onUploaded,
   }: { libraryId: string; onClose: () => void; onUploaded: () => void } = $props();
 
-  type ItemState = 'pending' | 'uploading' | 'imported' | 'duplicate' | 'error';
+  type ItemState = 'pending' | 'uploading' | 'imported' | 'restored' | 'duplicate' | 'error';
   interface Item {
     name: string;
     state: ItemState;
@@ -38,6 +38,8 @@
         const next: Item =
           r?.status === 'doublon'
             ? { ...item, state: 'duplicate' }
+            : r?.status === 'restauré'
+              ? { ...item, state: 'restored', title: r.title }
             : { ...item, state: 'imported', title: r?.title ?? file.name };
         items = items.map((it, i) => (i === idx ? next : it));
         didUpload = true;
@@ -115,6 +117,7 @@
             <span class="status">
               {#if it.state === 'uploading'}{$t('uploading')}
               {:else if it.state === 'imported'}{$t('upload_ok')} · {it.title}
+              {:else if it.state === 'restored'}{$t('upload_restored')} · {it.title}
               {:else if it.state === 'duplicate'}{$t('upload_duplicate')}
               {:else if it.state === 'error'}{$t('upload_error')} · {it.message}
               {/if}

@@ -23,7 +23,7 @@ async fn enrich_book(
     Path(book_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     let (library_id, title, comments) = sqlx::query_as::<_, (Uuid, String, Option<String>)>(
-        "SELECT library_id, title, comments FROM books WHERE id = $1",
+        "SELECT library_id, title, comments FROM books WHERE id = $1 AND deleted_at IS NULL",
     )
     .bind(book_id)
     .fetch_optional(&state.pool)

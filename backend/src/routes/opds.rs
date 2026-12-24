@@ -194,7 +194,7 @@ async fn library_feed(
          to_char(b.last_modified AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS updated, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
            JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id), '{}') AS authors \
-         FROM books b WHERE b.library_id = $1 ORDER BY b.title",
+         FROM books b WHERE b.library_id = $1 AND b.deleted_at IS NULL ORDER BY b.title",
     )
     .bind(library_id)
     .fetch_all(&state.pool)

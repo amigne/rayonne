@@ -5,6 +5,7 @@
   import NewLibraryDialog from './NewLibraryDialog.svelte';
   import ImportCalibreDialog from './ImportCalibreDialog.svelte';
   import AddBookDialog from './AddBookDialog.svelte';
+  import TrashDialog from './TrashDialog.svelte';
 
   let { onOpen }: { onOpen: (bookId: string) => void } = $props();
 
@@ -24,6 +25,7 @@
   let showNewLibrary = $state(false);
   let showImport = $state(false);
   let showAddBook = $state(false);
+  let showTrash = $state(false);
 
   // The user's role in the selected library: writers add books, admins import.
   const currentRole = $derived(libraries.find((l) => l.id === currentLib)?.role);
@@ -140,6 +142,7 @@
       <button onclick={() => (showAddBook = true)} title={$t('add_book')}>
         ＋ {$t('add_book')}
       </button>
+      <button onclick={() => (showTrash = true)}>🗑 {$t('trash')}</button>
     {/if}
     {#if currentRole === 'admin'}
       <button onclick={() => (showImport = true)} title={$t('import_calibre')}>
@@ -249,5 +252,14 @@
     libraryId={currentLib}
     onClose={() => (showAddBook = false)}
     onUploaded={onImported}
+  />
+{/if}
+
+{#if showTrash && currentLib}
+  <TrashDialog
+    libraryId={currentLib}
+    canPurge={currentRole === 'admin'}
+    onClose={() => (showTrash = false)}
+    onRestored={onImported}
   />
 {/if}

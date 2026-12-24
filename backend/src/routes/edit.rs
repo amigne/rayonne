@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::books::book_library;
 use super::AppState;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
@@ -59,11 +60,7 @@ struct Identifier {
 }
 
 async fn writable_book(state: &AppState, user: &AuthUser, book_id: Uuid) -> Result<Uuid, AppError> {
-    let library_id: Uuid = sqlx::query_scalar("SELECT library_id FROM books WHERE id = $1")
-        .bind(book_id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or_else(|| AppError::BadRequest("livre introuvable".to_string()))?;
+    let library_id = book_library(&state.pool, book_id).await?;
     auth::ensure_library_write(&state.pool, user, library_id).await?;
     Ok(library_id)
 }
@@ -403,11 +400,17 @@ async fn replace_cover(
 
     let new_key = state.store.store(&image)?;
     let mut tx = state.pool.begin().await?;
-    let old_key: Option<String> =
-        sqlx::query_scalar("SELECT cover_object_key FROM books WHERE id = $1 FOR UPDATE")
-            .bind(book_id)
-            .fetch_one(&mut *tx)
-            .await?;
+    let old_key: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT cover_object_key FROM books WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(book_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(old_key) = old_key else {
+        // Trashed or purged in the meantime: do not leave the new file behind.
+        state.store.delete(&new_key)?;
+        return Err(AppError::BadRequest("livre introuvable".to_string()));
+    };
     sqlx::query(
         "UPDATE books SET cover_object_key = $2, has_cover = true, last_modified = now() \
          WHERE id = $1",
@@ -443,13 +446,21 @@ async fn suggestions(
     let (table, used) = match query.field.as_str() {
         "authors" => (
             "authors",
-            "SELECT 1 FROM book_authors WHERE author_id = v.id",
+            "SELECT 1 FROM book_authors l JOIN books b ON b.id = l.book_id \
+             WHERE l.author_id = v.id AND b.deleted_at IS NULL",
         ),
-        "tags" => ("tags", "SELECT 1 FROM book_tags WHERE tag_id = v.id"),
-        "series" => ("series", "SELECT 1 FROM books WHERE series_id = v.id"),
+        "tags" => (
+            "tags",
+            "SELECT 1 FROM book_tags l JOIN books b ON b.id = l.book_id \
+             WHERE l.tag_id = v.id AND b.deleted_at IS NULL",
+        ),
+        "series" => (
+            "series",
+            "SELECT 1 FROM books WHERE series_id = v.id AND deleted_at IS NULL",
+        ),
         "publishers" => (
             "publishers",
-            "SELECT 1 FROM books WHERE publisher_id = v.id",
+            "SELECT 1 FROM books WHERE publisher_id = v.id AND deleted_at IS NULL",
         ),
         _ => return Err(AppError::BadRequest("champ inconnu".to_string())),
     };

@@ -21,6 +21,7 @@
   let book = $state<any>(null);
   let error = $state('');
   let editing = $state(false);
+  let trashing = $state(false);
   let coverVersion = $state(0);
 
   const readable = new Set(['EPUB', 'PDF', 'CBZ']);
@@ -37,6 +38,17 @@
     editing = false;
     book = await api.book(bookId);
     coverVersion += 1;
+  }
+
+  async function moveToTrash(): Promise<void> {
+    trashing = true;
+    try {
+      await api.trashBook(bookId);
+      onBack();
+    } catch (e) {
+      error = e instanceof Error ? e.message : $t('error_generic');
+      trashing = false;
+    }
   }
 
   /** Custom columns that have a value, ready to display. */
@@ -90,7 +102,12 @@
         <h2>{book.title}</h2>
         <p class="detail__authors">{(book.authors ?? []).join(', ')}</p>
         {#if book.can_write}
-          <p><button class="ghost" onclick={() => (editing = true)}>✎ {$t('edit_metadata')}</button></p>
+          <p>
+            <button class="ghost" onclick={() => (editing = true)}>✎ {$t('edit_metadata')}</button>
+            <button class="ghost" onclick={moveToTrash} disabled={trashing}>
+              🗑 {$t('move_to_trash')}
+            </button>
+          </p>
         {/if}
 
         {#if book.series}<p><strong>{$t('series')}:</strong> {book.series} #{book.series_index}</p>{/if}

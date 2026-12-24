@@ -146,6 +146,21 @@ impl TestApp {
         self.send(who, request, Body::from(body.to_vec())).await.0
     }
 
+    /// Sends a JSON PUT request to a path below `/api`.
+    pub async fn put_json(&self, who: &Token, path: &str, body: Value) -> StatusCode {
+        let request =
+            Request::put(format!("/api{path}")).header(header::CONTENT_TYPE, "application/json");
+        self.send(who, request, Body::from(body.to_string()))
+            .await
+            .0
+    }
+
+    /// Sends a DELETE request to a path below `/api`.
+    pub async fn delete(&self, who: &Token, path: &str) -> StatusCode {
+        let request = Request::delete(format!("/api{path}"));
+        self.send(who, request, Body::empty()).await.0
+    }
+
     /// Number of objects in storage.
     pub fn stored_objects(&self) -> usize {
         std::fs::read_dir(&self.dir).unwrap().count()

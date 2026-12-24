@@ -133,7 +133,8 @@ async fn read_library(pool: &PgPool, library_id: Uuid) -> Result<(Vec<ExBook>, V
          b.last_modified::text AS last_modified, b.isbn, b.comments, b.cover_object_key, \
          (SELECT name FROM series s WHERE s.id = b.series_id) AS series_name, \
          (SELECT name FROM publishers p WHERE p.id = b.publisher_id) AS publisher_name \
-         FROM books b WHERE b.library_id = $1 ORDER BY b.added_at, b.title",
+         FROM books b WHERE b.library_id = $1 AND b.deleted_at IS NULL \
+         ORDER BY b.added_at, b.title",
     )
     .bind(library_id)
     .fetch_all(pool)

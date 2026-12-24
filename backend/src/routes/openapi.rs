@@ -180,6 +180,9 @@ fn spec() -> Value {
                 "get": { "summary": "Détail d'un livre", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Métadonnées complètes"), "403": obj("Accès refusé") } },
+                "delete": { "summary": "Permanently delete a trashed book and its files (library admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Deleted"), "400": obj("Not in the trash"), "403": obj("Library admin required") } },
                 "patch": { "summary": "Edit metadata (write access); absent fields are kept, empty ones cleared", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
@@ -201,6 +204,21 @@ fn spec() -> Value {
                         }
                     }}}},
                     "responses": { "200": obj("Saved"), "400": obj("Invalid value"), "403": obj("Write access required") } }
+            },
+            "/books/{id}/trash": {
+                "post": { "summary": "Move a book to the trash (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Moved"), "403": obj("Write access required") } }
+            },
+            "/books/{id}/restore": {
+                "post": { "summary": "Take a book out of the trash (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Restored"), "403": obj("Write access required") } }
+            },
+            "/libraries/{id}/trash": {
+                "get": { "summary": "Trashed books (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ books }"), "403": obj("Write access required") } }
             },
             "/libraries/{id}/suggestions": {
                 "get": { "summary": "Values already used in a library", "security": secured(),

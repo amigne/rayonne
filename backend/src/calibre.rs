@@ -87,6 +87,7 @@ pub struct ImportReport {
     pub books: usize,
     pub new_books: usize,
     pub duplicate_books: usize,
+    pub trashed_books: usize, // duplicates that are in the trash
     pub distinct_authors: usize,
     pub distinct_series: usize,
     pub formats: usize,
@@ -353,6 +354,7 @@ impl CalibreLibrary {
             books: self.books.len(),
             new_books: self.books.len() - duplicates.len(),
             duplicate_books: duplicates.len(),
+            trashed_books: 0,
             distinct_authors: authors.len(),
             distinct_series: series.len(),
             formats,
