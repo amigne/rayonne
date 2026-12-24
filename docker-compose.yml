@@ -27,7 +27,9 @@ services:
       POSTGRES_PASSWORD: rayonne
       POSTGRES_DB: rayonne
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # Not `pgdata`, which may hold data of PostgreSQL 17: this version cannot
+      # read it.
+      - pgdata19:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U rayonne"]
       interval: 5s
@@ -75,6 +77,6 @@ services:
     restart: unless-stopped
 
 volumes:
-  pgdata:
+  pgdata19:
   objects:
   models:
