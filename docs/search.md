@@ -1,17 +1,20 @@
 # Search
 
+The search box looks for the words of the query and for its meaning at the same time. Results are grouped by book, with up to three excerpts. Click one to open the book at that place; the place where you were reading is kept until you turn a page.
+
 - [Search by words](#search-by-words)
 - [Search by meaning](#search-by-meaning)
+- [How results are combined](#how-results-are-combined)
 
 ## Search by words
 
-The search box of a library looks for:
+Rayonne looks for:
 
 1. Part of a **title, author or series**, even misspelt.
 2. Words of the whole **description**, tags included.
 3. Words **inside the book**, for EPUB and PDF files. They must all be in the same passage, except small ones such as "the".
 
-Results come in that order. Quotes search for an exact phrase, and a minus sign excludes a word: `"nom de la rose" -film`.
+The search by words ranks them in that order. Quotes search for an exact phrase, and a minus sign excludes a word: `"nom de la rose" -film`. With quotes, only the words are searched, not the meaning.
 
 ### How it works
 
@@ -35,7 +38,7 @@ Words are stemmed in the language of the book, then lose their accents, so `chev
 ### Decisions
 
 - **The extracted text is stored unencrypted in the database**, unlike the files. PostgreSQL cannot search encrypted text. Whoever can read the database can read the books, so protect it and its backups accordingly, for example with disk encryption.
-- Only the first 20,000 matching passages are ranked in each language. For words found nearly everywhere, some books may be missing from the results.
+- Only the first 10,000 matching passages are ranked in each language. For words found nearly everywhere, some books may be missing from the results.
 - A search is stopped after 15 seconds.
 
 ### Size and speed
@@ -44,16 +47,18 @@ Measured with 40,000 books and 160,000 passages of generated text, on the develo
 
 | Search | Time |
 |---|---|
-| Rare word, or misspelt title | 10 to 50 ms |
-| Word found in 4% of the books | 0.5 s |
-| Word found in nearly all books | 1 s |
-| Phrase made only of very common words | 3 s |
+| Rare word, or misspelt title | 0.1 to 0.5 s |
+| Word found in many books | 0.5 to 0.6 s |
+| Word found in nearly all books | 0.6 to 0.9 s |
+| Phrase made only of the most common words | 1.7 s |
+
+These times include the search by meaning among 40,000 passages. The first search for a word can take longer, up to 8 s for the last line, because the data has to be read from the disk. Searches of more than one second are reported in the log of the server with the time of each part, but without the query.
 
 Passages took about 7 KB each, index included. Plan for 50 to 75 GB for a library of 10 million passages. Speed at that size has not been measured.
 
 ## Search by meaning
 
-The "Semantic" button finds books by what they are about, whatever the words and even in another language: "un grand cétacé en mer" finds a passage about a whale. It compares vectors, lists of numbers that stand for the meaning of a text. There is one per book, from its title, authors, tags and description, and one per [passage](#how-it-works).
+The search also finds books by what they are about, whatever the words and even in another language: "un grand cétacé en mer" finds a passage about a whale. It compares vectors, lists of numbers that stand for the meaning of a text. There is one per book, from its title, authors, tags and description, and one per [passage](#how-it-works).
 
 ### Set up
 
@@ -95,3 +100,12 @@ Measured on 6 virtual cores of an Intel Haswell processor (2013), without a grap
 **A processor like this one is enough for a few hundred books, not for tens of thousands**: 10 million passages would take about 5 months. Use a graphics card for these, or a remote machine that has one.
 
 1024 dimensions take half the space of 2048. On a small test of 16 questions about 69 passages, they gave 89% of the same first ten results, against 76% with 512.
+
+## How results are combined
+
+1. Books whose title, authors or series contain the whole query come first.
+2. The others are sorted by reciprocal rank fusion: each search gives a book `1 / (60 + rank)` points. A book found by both comes before a book found by one.
+
+There is always a nearest text, even for a query about nothing in the library, so texts with a similarity below 0.30 are left out. In a test with 39 queries, this kept 17 of the 19 that had an answer and rejected 19 of the 20 that had none. The limit is only valid for voyage-4-nano.
+
+If the search by meaning does not answer within 3 seconds, the results by words are shown alone, with a message.

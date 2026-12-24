@@ -2,7 +2,9 @@
   import { untrack } from 'svelte';
   import { api } from '../lib/api';
   import { t } from '../lib/i18n';
+  import { lastSearch, type Passage, type SearchResult } from '../lib/search';
   import Cover from './Cover.svelte';
+  import SearchResults from './SearchResults.svelte';
   import NewLibraryDialog from './NewLibraryDialog.svelte';
   import ImportCalibreDialog from './ImportCalibreDialog.svelte';
   import AddBookDialog from './AddBookDialog.svelte';
@@ -11,19 +13,25 @@
   import Modal from './Modal.svelte';
   import TrashDialog from './TrashDialog.svelte';
 
-  let { onOpen }: { onOpen: (bookId: string) => void } = $props();
+  let {
+    onOpen,
+    onRead,
+  }: {
+    onOpen: (bookId: string) => void;
+    onRead: (bookId: string, passage: Passage) => void;
+  } = $props();
 
   type ViewMode = 'list' | 'grid' | 'shelves' | 'carousel';
 
   let libraries = $state<any[]>([]);
-  let currentLib = $state('');
+  let currentLib = $state(lastSearch.library);
   let books = $state<any[]>([]);
-  let results = $state<any[]>([]);
+  let results = $state<SearchResult[]>([]);
+  let meaningFailed = $state(false);
   let recommended = $state<any[]>([]);
-  let q = $state('');
+  let q = $state(lastSearch.query);
   let sort = $state('title');
   let mode = $state<ViewMode>('grid');
-  let semantic = $state(false);
   let loading = $state(false);
   let error = $state('');
   let showNewLibrary = $state(false);
@@ -32,8 +40,6 @@
   let showAddBook = $state(false);
   let showTrash = $state(false);
   let showIndex = $state(false);
-  /** Whether the server can search by meaning. */
-  let canSearchMeaning = $state(false);
   let showMembers = $state(false);
 
   // The user's role in the selected library: writers add books, admins import.
@@ -58,7 +64,6 @@
     try {
       const r = await api.libraries();
       libraries = r.libraries ?? [];
-      canSearchMeaning = !!r.semantic;
       serverPaths = r.server_paths ?? false;
       // The first one, also when access to the current one was given up.
       if (!libraries.some((l) => l.id === currentLib)) currentLib = libraries[0]?.id ?? '';
@@ -69,37 +74,37 @@
 
   // Answers may arrive out of order while the user is typing.
   let lastRequest = 0;
+  /** Search text of the results on screen. */
+  let shownQuery = $state('');
 
+  /** Shows the books of a library, or those that match the search text. */
   async function loadBooks(lib: string, s: string): Promise<void> {
     if (!lib) return;
+    const query = q.trim();
+    lastSearch.library = lib;
+    lastSearch.query = query;
     const request = ++lastRequest;
     loading = true;
     error = '';
     try {
-      // Without a sort, a search returns the best matches first.
-      const query = q.trim();
-      const r = await api.books(lib, { limit: '200', ...(query ? { q: query } : { sort: s }) });
-      if (request === lastRequest) books = r.books ?? [];
+      if (query) {
+        const r = await api.search(lib, query);
+        if (request === lastRequest) {
+          results = r.results;
+          meaningFailed = r.meaning === 'failed';
+          shownQuery = query;
+        }
+      } else {
+        const r = await api.books(lib, { limit: '200', sort: s });
+        if (request === lastRequest) {
+          books = r.books ?? [];
+          shownQuery = '';
+        }
+      }
     } catch (e) {
       if (request === lastRequest) error = e instanceof Error ? e.message : $t('error_generic');
     }
     if (request === lastRequest) loading = false;
-  }
-
-  async function runSearch(): Promise<void> {
-    if (!currentLib || !q.trim()) {
-      results = [];
-      return;
-    }
-    loading = true;
-    error = '';
-    try {
-      const r = await api.search(currentLib, q);
-      results = r.results ?? [];
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'erreur';
-    }
-    loading = false;
   }
 
   async function loadRecommendations(lib: string): Promise<void> {
@@ -116,17 +121,7 @@
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   function onSearch(): void {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => {
-      if (semantic) runSearch();
-      else loadBooks(currentLib, sort);
-    }, 250);
-  }
-
-  function toggleSemantic(): void {
-    semantic = !semantic;
-    results = [];
-    if (semantic) runSearch();
-    else loadBooks(currentLib, sort);
+    searchTimer = setTimeout(() => loadBooks(currentLib, sort), 300);
   }
 
   $effect(() => {
@@ -145,8 +140,6 @@
   function authorLine(b: any): string {
     return (b.authors ?? []).join(', ');
   }
-
-  const showResults = $derived(semantic && q.trim().length > 0);
 </script>
 
 <section class="browse">
@@ -176,23 +169,20 @@
     {/if}
 
     <input class="search" type="search" placeholder={$t('search')} bind:value={q} oninput={onSearch} />
-    {#if canSearchMeaning}
-      <button class={semantic ? 'active' : ''} onclick={toggleSemantic} title={$t('semantic')}>⌕ {$t('semantic')}</button>
-    {/if}
-
-    {#if !semantic && !q.trim()}
+    {#if !q.trim()}
       <select bind:value={sort} aria-label={$t('sort')}>
         <option value="title">{$t('sort_title')}</option>
         <option value="recent">{$t('sort_recent')}</option>
         <option value="series">{$t('sort_series')}</option>
       </select>
+
+      <div class="modes">
+        {#each modes as m (m)}
+          <button class={mode === m ? 'active' : ''} onclick={() => (mode = m)}>{$t('view_' + m)}</button>
+        {/each}
+      </div>
     {/if}
 
-    <div class="modes">
-      {#each modes as m (m)}
-        <button class={mode === m ? 'active' : ''} onclick={() => (mode = m)}>{$t('view_' + m)}</button>
-      {/each}
-    </div>
   </div>
 
   {#if error}<p class="error">{error}</p>{/if}
@@ -212,28 +202,22 @@
     </div>
   {/if}
 
-  {#if loading}
+  {#if loading && !(q.trim() && shownQuery)}
     <p class="muted">{$t('loading')}</p>
   {:else if libraries.length === 0}
     <p class="muted">{$t('no_libraries')}</p>
-  {:else if showResults}
-    {#if results.length === 0}
-      <p class="muted">{$t('no_results')}</p>
-    {:else}
-      <div class="books books--grid">
-        {#each results as b (b.id)}
-          <button class="card" onclick={() => onOpen(b.id)}>
-            <Cover bookId={b.id} hasCover={b.has_cover} alt={b.title} />
-            <div class="card__meta">
-              <span class="card__title">{b.title}</span>
-              <span class="card__authors">{authorLine(b)}</span>
-            </div>
-          </button>
-        {/each}
-      </div>
-    {/if}
+  {:else if q.trim() && shownQuery}
+    <!-- Results stay on screen while others are being looked for. -->
+    <div class={loading ? 'outdated' : ''} aria-busy={loading}>
+      {#if meaningFailed}<p class="muted">{$t('meaning_failed')}</p>{/if}
+      {#if results.length === 0}
+        {#if !loading}<p class="muted">{$t('no_results')}</p>{/if}
+      {:else}
+        <SearchResults {results} {onOpen} {onRead} />
+      {/if}
+    </div>
   {:else if books.length === 0}
-    <p class="muted">{q.trim() ? $t('no_results') : $t('no_books')}</p>
+    <p class="muted">{$t('no_books')}</p>
   {:else if mode === 'shelves'}
     <div class="shelf">
       {#each books as b, i (b.id)}
@@ -301,3 +285,9 @@
     onRestored={onImported}
   />
 {/if}
+
+<style>
+  .outdated {
+    opacity: 0.6;
+  }
+</style>

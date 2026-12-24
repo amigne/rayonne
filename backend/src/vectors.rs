@@ -349,9 +349,9 @@ mod tests {
         index(&app).await.unwrap();
 
         let found = search(&app, &admin, library, "whale%20swimming").await;
-        assert_eq!(found, [json!(whale), json!(city)]);
+        assert_eq!(found, [json!(whale)]);
         let found = search(&app, &admin, library, "city%20streets").await;
-        assert_eq!(found, [json!(city), json!(whale)]);
+        assert_eq!(found, [json!(city)]);
 
         // A change of description replaces the vector of the book.
         let edit = json!({ "comments": "<p>distant <b>galaxies</b></p>" });
@@ -359,12 +359,12 @@ mod tests {
         assert_eq!(state(&app, &admin, library).await["books"]["done"], 1);
         index(&app).await.unwrap();
         let found = search(&app, &admin, library, "distant%20galaxies").await;
-        assert_eq!(found[0], json!(city));
+        assert_eq!(found, [json!(city)]);
 
         app.post(&admin, &format!("/books/{city}/trash"), json!({}))
             .await;
         let found = search(&app, &admin, library, "city%20streets").await;
-        assert_eq!(found, [json!(whale)]);
+        assert!(found.is_empty());
     }
 
     #[sqlx::test]
@@ -386,9 +386,15 @@ mod tests {
         ] {
             sqlx::query(sql).execute(&app.pool).await.unwrap();
         }
-        assert!(search(&app, &admin, library, "whale").await.is_empty());
+        // "ocean" is not in the book: only the vectors can find it.
+        assert!(search(&app, &admin, library, "whale%20ocean")
+            .await
+            .is_empty());
         index(&app).await.unwrap();
-        assert_eq!(search(&app, &admin, library, "whale").await, [json!(book)]);
+        assert_eq!(
+            search(&app, &admin, library, "whale%20ocean").await,
+            [json!(book)]
+        );
         let size: i32 = sqlx::query_scalar("SELECT vector_dims(embedding) FROM passage_embeddings")
             .fetch_one(&app.pool)
             .await
@@ -404,10 +410,7 @@ mod tests {
         let book = app.book(library, "EPUB", &epub(&["blue whale"])).await;
         // Nothing is configured.
         index(&app).await.unwrap();
-        let path = format!("/libraries/{library}/search?q=whale");
-        assert_eq!(app.get(&admin, &path).await.0, StatusCode::BAD_REQUEST);
         assert_eq!(state(&app, &admin, library).await["model"], Value::Null);
-        assert_eq!(app.get_json(&admin, "/libraries").await["semantic"], false);
 
         let server = embeddings_server(&app).await;
         server.abort();
@@ -425,7 +428,6 @@ mod tests {
         assert_eq!(now["error"], Value::Null);
         assert_eq!(now["vectors"], json!({ "done": 1, "total": 1 }));
         assert_eq!(search(&app, &admin, library, "whale").await, [json!(book)]);
-        assert_eq!(app.get_json(&admin, "/libraries").await["semantic"], true);
     }
 
     #[sqlx::test]

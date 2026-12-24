@@ -1,4 +1,7 @@
-//! Semantic search, state of the index, similar books and recommendations.
+//! Search by words and by meaning, state of the index, similar books and recommendations.
+
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
@@ -12,7 +15,10 @@ use super::AppState;
 use crate::auth::{self, AuthUser};
 use crate::embed::{self, Embedder};
 use crate::error::AppError;
+use crate::excerpt;
+use crate::text::visible_chars;
 use crate::vectors;
+use crate::words::{self, Words};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -160,7 +166,47 @@ struct SearchQuery {
     limit: Option<i64>,
 }
 
-/// Books whose description or passages are closest to the meaning of the query.
+/// Excerpts per book.
+const EXCERPTS: usize = 3;
+/// Passages compared by meaning.
+const NEAR_PASSAGES: i64 = 100;
+/// Cosine similarity from which a text has something to do with the query. There
+/// is always a nearest text, even for a query about nothing in the library.
+/// Measured with voyage-4-nano: see docs/search.md.
+const MIN_SIMILARITY: f64 = 0.3;
+/// How long to wait for the search by meaning before doing without.
+const MEANING_TIMEOUT: Duration = Duration::from_secs(3);
+/// Searches that take longer are reported in the log.
+const SLOW: Duration = Duration::from_secs(1);
+
+/// Results of one way of searching, best first.
+#[derive(Default)]
+struct Ranking {
+    books: Vec<Uuid>,
+    /// Books whose title, authors or series contain the whole query.
+    named: HashSet<Uuid>,
+    passages: Vec<Hit>,
+}
+
+#[derive(Clone, sqlx::FromRow)]
+struct Hit {
+    book_id: Uuid,
+    format: String,
+    position: i32,
+    location: String,
+    content: String,
+    /// Search language of the book.
+    language: String,
+}
+
+/// Points of the result at `rank`: the first ones of each ranking matter most
+/// (reciprocal rank fusion).
+fn points(rank: usize) -> f64 {
+    1.0 / (60 + rank) as f64
+}
+
+/// Books that contain the words of the query or something of the same meaning,
+/// with the passages that show it.
 async fn search(
     State(state): State<AppState>,
     user: AuthUser,
@@ -171,55 +217,322 @@ async fn search(
     let limit = sq.limit.unwrap_or(20).clamp(1, 100);
     let query = sq.q.trim();
     if query.is_empty() {
-        return Ok(Json(json!({ "results": [] })));
+        return Ok(Json(json!({ "results": [], "meaning": "off" })));
     }
-    let embedder = Embedder::resolve(&state.settings)
-        .await?
-        .ok_or_else(|| AppError::BadRequest("recherche par le sens non configurée".to_string()))?;
-    let vector = embed::to_pg(&embedder.query(query).await?);
+    let topic = without_exclusions(query);
+    // Quotes ask for these very words.
+    let embedder = if query.contains('"') || topic.is_empty() {
+        None
+    } else {
+        Embedder::resolve(&state.settings).await?
+    };
 
+    let start = Instant::now();
+    let (words, meaning) = tokio::join!(
+        async {
+            let words = by_words(&state, library_id, query, limit).await;
+            (words, start.elapsed())
+        },
+        async {
+            let embedder = embedder.as_ref()?;
+            let search = by_meaning(&state, library_id, embedder, &topic, limit);
+            let ranking = match tokio::time::timeout(MEANING_TIMEOUT, search).await {
+                Ok(Ok(ranking)) => Some(ranking),
+                Ok(Err(e)) => {
+                    tracing::warn!(error = ?e, "search by meaning");
+                    None
+                }
+                Err(_) => {
+                    tracing::warn!("search by meaning: no answer in time");
+                    None
+                }
+            };
+            Some((ranking, start.elapsed()))
+        }
+    );
+    let (words, words_time) = words;
+    let words = words?;
+    let meaning_time = meaning.as_ref().map(|(_, time)| time.as_millis() as u64);
+    let (meaning, state_of_meaning) = match meaning {
+        None => (Ranking::default(), "off"),
+        Some((None, _)) => (Ranking::default(), "failed"),
+        Some((Some(ranking), _)) => (ranking, "on"),
+    };
+
+    let mut scores: HashMap<Uuid, f64> = HashMap::new();
+    for ranking in [&words, &meaning] {
+        for (rank, book) in ranking.books.iter().enumerate() {
+            *scores.entry(*book).or_default() += points(rank);
+        }
+    }
+    let mut books: Vec<Uuid> = scores.keys().copied().collect();
+    books.sort_by(|a, b| {
+        let named = |book| words.named.contains(book);
+        let by_name = named(b).cmp(&named(a));
+        by_name.then(scores[b].total_cmp(&scores[a])).then(a.cmp(b))
+    });
+    books.truncate(limit as usize);
+    let results = present(&state, &books, &topic, &words, &meaning).await?;
+
+    // The query itself is private and stays out of the log.
+    let total = start.elapsed();
+    let (words_ms, total_ms) = (words_time.as_millis() as u64, total.as_millis() as u64);
+    let meaning_ms = meaning_time;
+    if total >= SLOW {
+        tracing::warn!(%library_id, words_ms, meaning_ms, total_ms, "slow search");
+    } else {
+        tracing::debug!(%library_id, words_ms, meaning_ms, total_ms, "search");
+    }
+    Ok(Json(
+        json!({ "results": results, "meaning": state_of_meaning }),
+    ))
+}
+
+/// The query without the words that the results must not have (`-word`).
+fn without_exclusions(query: &str) -> String {
+    let words: Vec<&str> = query
+        .split_whitespace()
+        .filter(|word| !word.starts_with('-'))
+        .collect();
+    words.join(" ")
+}
+
+async fn by_words(
+    state: &AppState,
+    library_id: Uuid,
+    query: &str,
+    limit: i64,
+) -> Result<Ranking, AppError> {
+    let words = Words::new(&state.pool, query).await?;
     let mut tx = state.pool.begin().await?;
-    if !vectors::hold_space(&mut tx, &embedder).await? {
+    words::set_limits(&mut tx).await?;
+    let sql = format!(
+        "{} SELECT m.book_id, s.names LIKE search_fold(lower($5)) \
+         FROM matches m JOIN books b ON b.id = m.book_id \
+         JOIN book_search s ON s.book_id = m.book_id \
+         WHERE b.library_id = $1 AND b.deleted_at IS NULL \
+         ORDER BY m.score DESC, b.title, b.id LIMIT $2 OFFSET $3",
+        words::MATCHES
+    );
+    let books: Vec<(Uuid, bool)> = sqlx::query_as(&sql)
+        .bind(library_id)
+        .bind(limit)
+        .bind(0i64)
+        .bind(&words.text)
+        .bind(&words.pattern)
+        .bind(&words.languages)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(words::error)?;
+    let ids: Vec<Uuid> = books.iter().map(|(id, _)| *id).collect();
+    let passages = sqlx::query_as(
+        // OFFSET 0 makes PostgreSQL read the passages of each book, instead of
+        // going through all those of the index that have the words.
+        "SELECT x.book_id, x.format, x.position, x.location, x.content, x.language \
+         FROM unnest($1::uuid[]) AS b (id) CROSS JOIN LATERAL ( \
+           SELECT p.*, ts_rank(p.tsv, p.query) \
+             + (p.tsv @@ search_query(p.language, $2))::int AS rank \
+           FROM ( \
+             SELECT p.book_id, p.format, p.position, p.location::text AS location, p.content, \
+               p.tsv, f.text_language AS language, search_query_main(f.text_language, $2) AS query \
+             FROM book_formats f \
+             JOIN passages p ON p.book_id = f.book_id AND p.format = f.format \
+             WHERE f.book_id = b.id AND f.text_language IS NOT NULL OFFSET 0 \
+           ) p WHERE p.tsv @@ p.query ORDER BY rank DESC, p.format, p.position LIMIT $3) x",
+    )
+    .bind(&ids)
+    .bind(&words.text)
+    .bind(EXCERPTS as i64)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(words::error)?;
+    tx.commit().await?;
+    let named = books.iter().filter(|(_, named)| *named);
+    Ok(Ranking {
+        named: named.map(|(id, _)| *id).collect(),
+        books: ids,
+        passages,
+    })
+}
+
+async fn by_meaning(
+    state: &AppState,
+    library_id: Uuid,
+    embedder: &Embedder,
+    query: &str,
+    limit: i64,
+) -> Result<Ranking, AppError> {
+    let vector = embed::to_pg(&embedder.query(query).await?);
+    let mut tx = state.pool.begin().await?;
+    if !vectors::hold_space(&mut tx, embedder).await? {
         // The model was just changed: there are no vectors to compare with yet.
-        return Ok(Json(json!({ "results": [], "model": embedder.model })));
+        return Ok(Ranking::default());
     }
     // Go on through the index until enough passages of this library are found.
     sqlx::query(
         "SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true), \
-         set_config('hnsw.ef_search', '200', true)",
+         set_config('hnsw.ef_search', '200', true), \
+         set_config('statement_timeout', '5s', true)",
     )
     .execute(&mut *tx)
     .await?;
-    let rows = sqlx::query_as::<_, (Uuid, String, Vec<String>, bool, f64)>(
-        "WITH near_books AS MATERIALIZED ( \
-           SELECT e.book_id, e.embedding <=> $2::halfvec AS dist \
-           FROM book_embeddings e JOIN books b ON b.id = e.book_id \
-           WHERE b.library_id = $1 AND b.deleted_at IS NULL \
-           ORDER BY e.embedding <=> $2::halfvec LIMIT $3 \
-         ), near_passages AS MATERIALIZED ( \
-           SELECT e.book_id, e.embedding <=> $2::halfvec AS dist \
-           FROM passage_embeddings e JOIN books b ON b.id = e.book_id \
-           WHERE b.library_id = $1 AND b.deleted_at IS NULL AND e.embedding IS NOT NULL \
-           ORDER BY e.embedding <=> $2::halfvec LIMIT 200 \
-         ), best AS ( \
-           SELECT book_id, min(dist) AS dist \
-           FROM (TABLE near_books UNION ALL TABLE near_passages) n GROUP BY book_id \
-         ) SELECT b.id, b.title, \
-         ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
-               WHERE ba.book_id = b.id ORDER BY ba.position), \
-         b.has_cover, best.dist \
-         FROM best JOIN books b ON b.id = best.book_id ORDER BY best.dist, b.id LIMIT $3",
+    let mut near: Vec<(Uuid, f64)> = sqlx::query_as(
+        "SELECT e.book_id, e.embedding <=> $2::halfvec AS dist \
+         FROM book_embeddings e JOIN books b ON b.id = e.book_id \
+         WHERE b.library_id = $1 AND b.deleted_at IS NULL \
+         ORDER BY e.embedding <=> $2::halfvec LIMIT $3",
     )
     .bind(library_id)
-    .bind(vector)
+    .bind(&vector)
     .bind(limit)
+    .fetch_all(&mut *tx)
+    .await?;
+    let positions: Vec<(Uuid, String, i32, f64)> = sqlx::query_as(
+        "SELECT e.book_id, e.format, e.position, e.embedding <=> $2::halfvec AS dist \
+         FROM passage_embeddings e JOIN books b ON b.id = e.book_id \
+         WHERE b.library_id = $1 AND b.deleted_at IS NULL AND e.embedding IS NOT NULL \
+         ORDER BY e.embedding <=> $2::halfvec LIMIT $3",
+    )
+    .bind(library_id)
+    .bind(&vector)
+    .bind(NEAR_PASSAGES)
+    .fetch_all(&mut *tx)
+    .await?;
+    let positions: Vec<_> = positions
+        .into_iter()
+        .filter(|p| 1.0 - p.3 >= MIN_SIMILARITY)
+        .collect();
+    let passages = sqlx::query_as(
+        "SELECT p.book_id, p.format, p.position, p.location::text AS location, p.content, \
+           COALESCE(f.text_language, 'simple') AS language \
+         FROM unnest($1::uuid[], $2::text[], $3::int[], $4::float8[]) \
+           AS n (book_id, format, position, dist) \
+         JOIN passages p USING (book_id, format, position) \
+         JOIN book_formats f USING (book_id, format) ORDER BY n.dist",
+    )
+    .bind(positions.iter().map(|p| p.0).collect::<Vec<_>>())
+    .bind(positions.iter().map(|p| p.1.clone()).collect::<Vec<_>>())
+    .bind(positions.iter().map(|p| p.2).collect::<Vec<_>>())
+    .bind(positions.iter().map(|p| p.3).collect::<Vec<_>>())
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
 
-    Ok(Json(
-        json!({ "results": to_results(rows), "model": embedder.model }),
-    ))
+    // A book is as close as its closest text.
+    near.retain(|(_, distance)| 1.0 - distance >= MIN_SIMILARITY);
+    near.extend(positions.iter().map(|p| (p.0, p.3)));
+    near.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut seen = HashSet::new();
+    let mut books: Vec<Uuid> = near.into_iter().map(|(book, _)| book).collect();
+    books.retain(|book| seen.insert(*book));
+    books.truncate(limit as usize);
+    Ok(Ranking {
+        books,
+        named: HashSet::new(),
+        passages,
+    })
+}
+
+/// Best passages of a book according to both rankings. They all come from the
+/// same file, since a book in two formats would show everything twice.
+fn best_passages(book: Uuid, rankings: [&Ranking; 2]) -> Vec<&Hit> {
+    let mut hits: Vec<(&Hit, f64)> = Vec::new();
+    for ranking in rankings {
+        let passages = ranking.passages.iter().filter(|hit| hit.book_id == book);
+        for (rank, hit) in passages.enumerate() {
+            let same =
+                |(h, _): &&mut (&Hit, f64)| (h.position, &h.format) == (hit.position, &hit.format);
+            match hits.iter_mut().find(same) {
+                Some((_, score)) => *score += points(rank),
+                None => hits.push((hit, points(rank))),
+            }
+        }
+    }
+    hits.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut hits: Vec<&Hit> = hits.into_iter().map(|(hit, _)| hit).collect();
+    if let Some(format) = hits.first().map(|hit| &hit.format) {
+        hits.retain(|hit| hit.format == *format);
+    }
+    hits.truncate(EXCERPTS);
+    hits
+}
+
+async fn present(
+    state: &AppState,
+    books: &[Uuid],
+    query: &str,
+    words: &Ranking,
+    meaning: &Ranking,
+) -> Result<Vec<Value>, AppError> {
+    let details: Vec<(Uuid, String, Vec<String>, bool)> = sqlx::query_as(
+        "SELECT b.id, b.title, \
+         ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
+               WHERE ba.book_id = b.id ORDER BY ba.position), b.has_cover \
+         FROM books b WHERE b.id = ANY($1) ORDER BY array_position($1, b.id)",
+    )
+    .bind(books)
+    .fetch_all(&state.pool)
+    .await?;
+    let passages: Vec<Vec<&Hit>> = details
+        .iter()
+        .map(|(book, ..)| best_passages(*book, [words, meaning]))
+        .collect();
+
+    // Which words of these passages are forms of the words searched for.
+    let mut vocabulary: HashMap<&str, HashSet<String>> = HashMap::new();
+    for hit in passages.iter().flatten() {
+        let words = vocabulary.entry(&hit.language).or_default();
+        words.extend(excerpt::words(&hit.content));
+    }
+    let mut found: HashMap<&str, HashSet<String>> = HashMap::new();
+    for (language, words) in vocabulary {
+        let words: Vec<String> = words.into_iter().collect();
+        let matching: Vec<String> = sqlx::query_scalar(
+            "SELECT w.word FROM (SELECT search_words($1, $2) AS stems) q, unnest($3::text[]) AS w (word) \
+             WHERE tsvector_to_array(search_vector($1, w.word)) && q.stems",
+        )
+        .bind(language)
+        .bind(query)
+        .bind(words)
+        .fetch_all(&state.pool)
+        .await?;
+        found.insert(language, matching.into_iter().collect());
+    }
+
+    let results = details.into_iter().zip(passages);
+    Ok(results
+        .map(|((id, title, authors, has_cover), passages)| {
+            let passages: Vec<Value> = passages
+                .into_iter()
+                .map(|hit| show(hit, &found[hit.language.as_str()]))
+                .collect();
+            json!({
+                "id": id,
+                "title": title,
+                "authors": authors,
+                "has_cover": has_cover,
+                "passages": passages,
+            })
+        })
+        .collect())
+}
+
+/// An excerpt of a passage, with its own location.
+fn show(hit: &Hit, found: &HashSet<String>) -> Value {
+    let range = excerpt::choose(&hit.content, found);
+    let text = &hit.content[range.clone()];
+    let mut location: Value = serde_json::from_str(&hit.location).unwrap_or_default();
+    if let Some(offset) = location["offset"].as_u64() {
+        location["offset"] = json!(offset + visible_chars(&hit.content[..range.start]) as u64);
+    }
+    json!({
+        "format": hit.format,
+        "location": location,
+        "length": visible_chars(text),
+        "text": excerpt::pieces(text, found),
+        "cut_start": range.start > 0,
+        "cut_end": range.end < hit.content.len(),
+    })
 }
 
 #[derive(Deserialize)]
@@ -296,4 +609,144 @@ async fn recommendations(
     .await?;
 
     Ok(Json(json!({ "results": to_results(rows) })))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use sqlx::PgPool;
+
+    use super::*;
+    use crate::test_support::{embeddings_server, epub, index, TestApp, Token};
+
+    async fn find(app: &TestApp, who: &Token, library: Uuid, query: &str) -> Value {
+        let query: String = query.bytes().map(|b| format!("%{b:02x}")).collect();
+        app.get_json(who, &format!("/libraries/{library}/search?q={query}"))
+            .await
+    }
+
+    fn ids(answer: &Value) -> Vec<&Value> {
+        let results = answer["results"].as_array().unwrap();
+        results.iter().map(|r| &r["id"]).collect()
+    }
+
+    /// Words highlighted in the first excerpt of the first book.
+    fn found(answer: &Value) -> Vec<&str> {
+        let pieces = answer["results"][0]["passages"][0]["text"].as_array();
+        let pieces = pieces.unwrap().iter().filter(|p| p["found"] == true);
+        pieces.map(|p| p["text"].as_str().unwrap()).collect()
+    }
+
+    #[sqlx::test]
+    async fn words_and_meaning_are_searched_together(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let _server = embeddings_server(&app).await;
+        let (library, other) = (app.library().await, app.library().await);
+        let reader = app.member(library, "read", false).await;
+        let text = "The weary horses were running along the river when the summer ended, \
+            and nobody could remember the name of that forgotten little town.";
+        // The stand-in finds "river water mill" close, but not all of its words
+        // are there.
+        let near = app
+            .book(library, "EPUB", &epub(&["river water flows"]))
+            .await;
+        let exact = app
+            .book(
+                library,
+                "EPUB",
+                &epub(&["Intro", "the river, a water mill"]),
+            )
+            .await;
+        let horses = app.book(library, "EPUB", &epub(&[text])).await;
+        app.book(other, "EPUB", &epub(&["river water mill"])).await;
+        index(&app).await.unwrap();
+
+        let answer = find(&app, &reader, library, "river water mill").await;
+        assert_eq!(answer["meaning"], "on");
+        assert_eq!(ids(&answer)[..2], [&json!(exact), &json!(near)]);
+        let passage = &answer["results"][0]["passages"][0];
+        let location = json!({ "spine": 1, "href": "c1.xhtml", "offset": 0 });
+        assert_eq!(passage["location"], location);
+        assert_eq!(passage["length"], 19);
+        assert_eq!(found(&answer), ["river", "water", "mill"]);
+
+        // Quotes: these words only.
+        let answer = find(&app, &reader, library, "\"water mill\"").await;
+        assert_eq!(answer["meaning"], "off");
+        assert_eq!(ids(&answer), [&json!(exact)]);
+
+        // Other forms of the words are highlighted.
+        let answer = find(&app, &reader, library, "horse runs").await;
+        assert_eq!(ids(&answer)[0], &json!(horses));
+        assert_eq!(found(&answer), ["horses", "running"]);
+
+        let path = format!("/libraries/{other}/search?q=river");
+        assert_eq!(app.get(&reader, &path).await.0, StatusCode::FORBIDDEN);
+        assert!(ids(&find(&app, &reader, library, "xylophone").await).is_empty());
+        assert!(ids(&find(&app, &reader, library, " ").await).is_empty());
+    }
+
+    #[sqlx::test]
+    async fn names_come_first_and_books_appear_once(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let _server = embeddings_server(&app).await;
+        let library = app.library().await;
+        let admin = app.member(library, "admin", false).await;
+        let chapters = ["Dumas wrote", "Dumas ate", "Dumas slept", "Dumas left"];
+        let about = app.book(library, "EPUB", &epub(&chapters)).await;
+        let by = app.book(library, "MOBI", b"no text").await;
+        let edit = json!({ "title": "Le Comte", "authors": ["Alexandre Dumas"] });
+        app.patch(&admin, &format!("/books/{by}"), edit).await;
+        index(&app).await.unwrap();
+        let answer = find(&app, &admin, library, "dumas").await;
+        assert_eq!(ids(&answer), [&json!(by), &json!(about)]);
+        assert_eq!(answer["results"][0]["passages"], json!([]));
+        let passages = answer["results"][1]["passages"].as_array().unwrap();
+        assert_eq!(passages.len(), EXCERPTS);
+    }
+
+    #[sqlx::test]
+    async fn words_are_found_without_the_embeddings_server(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let reader = app.member(library, "read", false).await;
+        let long = format!(
+            "{} L’été, près du fleuve.",
+            "Il ne se passait rien. ".repeat(30)
+        );
+        let book = app.book(library, "EPUB", &epub(&[&long])).await;
+        index(&app).await.unwrap();
+        let answer = find(&app, &reader, library, "ete fleuves").await;
+        assert_eq!(answer["meaning"], "off");
+        assert_eq!(ids(&answer), [&json!(book)]);
+        assert_eq!(found(&answer), ["été", "fleuve"]);
+
+        // The excerpt is located inside its passage.
+        let passage = &answer["results"][0]["passages"][0];
+        assert_eq!(passage["cut_start"], true);
+        assert_eq!(passage["cut_end"], false);
+        let shown: String = passage["text"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["text"].as_str().unwrap())
+            .collect();
+        let offset = passage["location"]["offset"].as_u64().unwrap() as usize;
+        let visible = |text: &str| -> String { text.split_whitespace().collect() };
+        let rest: String = visible(&long).chars().skip(offset).collect();
+        assert_eq!(rest, visible(&shown));
+
+        let server = embeddings_server(&app).await;
+        server.abort();
+        let _ = server.await;
+        let answer = find(&app, &reader, library, "fleuve").await;
+        assert_eq!(answer["meaning"], "failed");
+        assert_eq!(ids(&answer), [&json!(book)]);
+    }
+
+    #[test]
+    fn excluded_words_have_no_meaning_to_search_for() {
+        assert_eq!(without_exclusions("rose -film nom"), "rose nom");
+        assert_eq!(without_exclusions("-film"), "");
+    }
 }

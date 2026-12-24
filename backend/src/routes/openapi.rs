@@ -145,7 +145,7 @@ fn spec() -> Value {
             },
             "/libraries": {
                 "get": { "summary": "Bibliothèques accessibles", "security": secured(),
-                    "responses": { "200": obj("{ libraries, semantic }") } },
+                    "responses": { "200": obj("Liste des bibliothèques") } },
                 "post": { "summary": "Créer une bibliothèque (le créateur en devient l'admin)", "security": secured(),
                     "responses": { "200": obj("Bibliothèque créée") } }
             },
@@ -449,13 +449,13 @@ fn spec() -> Value {
                     "responses": { "200": obj("{ ok }") } }
             },
             "/libraries/{id}/search": {
-                "get": { "summary": "Search by meaning, in descriptions and passages", "security": secured(),
+                "get": { "summary": "Search by words and by meaning, with excerpts of the books. Quotes search for exact words only", "security": secured(),
                     "parameters": [
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
                         { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } },
                         { "name": "limit", "in": "query", "schema": { "type": "integer" } }
                     ],
-                    "responses": { "200": obj("{ results: [{id,title,authors,has_cover,score}], model }") } }
+                    "responses": { "200": obj("{ results: [{id,title,authors,has_cover,passages: [{format,location,length,text: [{text,found}],cut_start,cut_end}]}], meaning: 'on' | 'off' | 'failed' }") } }
             },
             "/libraries/{id}/recommendations": {
                 "get": { "summary": "Recommandations (centroïde des livres notés ≥ 4)", "security": secured(),

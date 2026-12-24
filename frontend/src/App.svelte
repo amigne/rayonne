@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, getToken, setToken, type User } from './lib/api';
   import { t } from './lib/i18n';
+  import { lastSearch, type Passage } from './lib/search';
   import Login from './components/Login.svelte';
   import Browse from './components/Browse.svelte';
   import Detail from './components/Detail.svelte';
@@ -28,7 +29,8 @@
   type View =
     | { name: 'browse' }
     | { name: 'detail'; bookId: string }
-    | { name: 'reader'; bookId: string; format: string }
+    // With `passage`, comes from the search and goes back to it.
+    | { name: 'reader'; bookId: string; format: string; passage?: Passage }
     | { name: 'admin' };
 
   let view = $state<View>({ name: 'browse' });
@@ -58,6 +60,7 @@
     }
     setToken(null);
     user = null;
+    lastSearch.library = lastSearch.query = '';
   }
 </script>
 
@@ -88,7 +91,11 @@
     {:else if !user}
       <Login {onLogin} />
     {:else if view.name === 'browse'}
-      <Browse onOpen={(id) => (view = { name: 'detail', bookId: id })} />
+      <Browse
+        onOpen={(id) => (view = { name: 'detail', bookId: id })}
+        onRead={(id, passage) =>
+          (view = { name: 'reader', bookId: id, format: passage.format, passage })}
+      />
     {:else if view.name === 'detail'}
       <Detail
         bookId={view.bookId}
@@ -100,7 +107,11 @@
       <Reader
         bookId={view.bookId}
         format={view.format}
-        onBack={() => (view = { name: 'detail', bookId: (view as { bookId: string }).bookId })}
+        passage={view.passage}
+        onBack={() => {
+          if (view.name !== 'reader') return;
+          view = view.passage ? { name: 'browse' } : { name: 'detail', bookId: view.bookId };
+        }}
       />
     {:else if view.name === 'admin'}
       <AdminView {user} onBack={() => (view = { name: 'browse' })} />

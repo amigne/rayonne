@@ -1,6 +1,8 @@
 // Client de l'API Rayonne : jeton en localStorage, en-tête Bearer, aides au
 // téléchargement authentifié (couvertures et fichiers) sous forme de Blob.
 
+import type { SearchResult } from './search';
+
 const TOKEN_KEY = 'rayonne_token';
 
 export function getToken(): string | null {
@@ -306,7 +308,12 @@ export const api = {
   appreciations(id: string): Promise<any> {
     return request(`/books/${id}/appreciations`);
   },
-  search(libraryId: string, q: string, limit = 24): Promise<any> {
+  /** `meaning` is "failed" if only words could be searched. */
+  search(
+    libraryId: string,
+    q: string,
+    limit = 24,
+  ): Promise<{ results: SearchResult[]; meaning: 'on' | 'off' | 'failed' }> {
     return request(`/libraries/${libraryId}/search?q=${encodeURIComponent(q)}&limit=${limit}`);
   },
   similar(id: string, limit = 8): Promise<any> {
