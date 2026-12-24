@@ -2,11 +2,23 @@
   import { onDestroy } from 'svelte';
   import { api, authBlob, type ReaderSettings } from '../lib/api';
   import { t } from '../lib/i18n';
+  import { passageRange, type Passage } from '../lib/search';
   import { theme } from '../lib/theme';
   import ePub from 'epubjs';
   import ComicPages from './ComicPages.svelte';
 
-  let { bookId, format, onBack }: { bookId: string; format: string; onBack: () => void } = $props();
+  let {
+    bookId,
+    format,
+    passage,
+    onBack,
+  }: {
+    bookId: string;
+    format: string;
+    /** Opens the book here, instead of where the reader was. */
+    passage?: Passage;
+    onBack: () => void;
+  } = $props();
 
   type Kind = 'epub' | 'pdf' | 'comic' | 'other';
 
@@ -56,8 +68,14 @@
   }
 
   let unsaved: unknown = null;
+  // Looking at a passage must not lose the place where the reader was: it is only
+  // replaced once pages are turned.
+  let looking = $state(false);
+  /** Where the reader was, if the book was opened elsewhere. */
+  let before = $state<any>(null);
 
   function savePos(pos: unknown): void {
+    if (looking) return;
     unsaved = pos;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flushPos, 800);
@@ -117,7 +135,13 @@
     applyEpubTheme();
     // Réappliquer le thème EPUB quand l'utilisateur change de thème.
     unsubTheme = theme.subscribe(() => applyEpubTheme());
-    await rendition.display(saved?.cfi ?? undefined);
+    const found = passage ? await findPassage(passage).catch(() => null) : null;
+    if (found) {
+      looking = true;
+      before = saved;
+    }
+    await rendition.display(found ?? saved?.cfi ?? undefined);
+    if (found) markPassage(found);
     rendition.on('relocated', (loc: any) => {
       const cfi = loc?.start?.cfi;
       if (cfi) savePos({ cfi });
@@ -144,10 +168,37 @@
     }
   }
 
+  /** Address of a passage, for epub.js. */
+  async function findPassage(p: Passage): Promise<string | null> {
+    await epubBook.ready;
+    const section = epubBook.spine.get(p.location.spine ?? 0);
+    if (!section) return null;
+    const html: Element = await section.load(epubBook.load.bind(epubBook));
+    const body = html.querySelector('body');
+    const range = body && passageRange(body, p.location.offset ?? 0, p.length);
+    return range ? section.cfiFromRange(range) : section.href;
+  }
+
+  function markPassage(cfi: string): void {
+    if (!cfi.startsWith('epubcfi')) return;
+    rendition.annotations.add('underline', cfi, {}, undefined, 'rayonne-found', {
+      stroke: 'none',
+      fill: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
+      'fill-opacity': '0.2',
+    });
+  }
+
+  function resume(): void {
+    looking = false;
+    void rendition?.display(before?.cfi);
+    before = null;
+  }
+
   function openPdf(blob: Blob, saved: any): void {
     const url = URL.createObjectURL(blob);
     objectUrls.push(url);
-    pdfUrl = url + (saved?.page ? `#page=${saved.page}` : '');
+    const page = passage?.location.page ?? saved?.page;
+    pdfUrl = url + (page ? `#page=${page}` : '');
   }
 
   async function addHighlight(cfi: string, excerpt: string): Promise<void> {
@@ -276,6 +327,7 @@
   });
 
   function turnPage(forward: boolean): void {
+    looking = false;
     if (kind === 'epub') void (forward ? rendition?.next?.() : rendition?.prev?.());
     else if (kind === 'comic') void (forward ? comic?.next() : comic?.previous());
   }
@@ -314,6 +366,9 @@
     {#if kind === 'epub'}
       <button onclick={() => turnPage(false)}>{$t('prev')}</button>
       <button onclick={() => turnPage(true)}>{$t('next')}</button>
+      {#if before?.cfi}
+        <button onclick={resume}>{$t('resume_reading')}</button>
+      {/if}
       <span class="muted hint">{$t('select_to_highlight')}</span>
     {:else if kind === 'comic' && pageCount}
       <button onclick={() => turnPage(false)} disabled={page <= 0}>{$t('prev')}</button>

@@ -34,7 +34,7 @@ fn is_space(c: char) -> bool {
     (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
 }
 
-fn visible_chars(text: &str) -> usize {
+pub fn visible_chars(text: &str) -> usize {
     text.chars().filter(|c| !is_space(*c)).count()
 }
 

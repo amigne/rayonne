@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 
 use super::AppState;
 use crate::auth::{self, AuthUser};
-use crate::embed::Embedder;
 use crate::error::AppError;
 
 pub fn routes() -> Router<AppState> {
@@ -47,11 +46,7 @@ async fn list_my_libraries(
         .into_iter()
         .map(|r| json!({ "id": r.id, "name": r.name, "role": r.role, "can_download": r.can_download }))
         .collect();
-    // Whether books can be searched by meaning.
-    let semantic = Embedder::resolve(&state.settings).await?.is_some();
-    Ok(Json(
-        json!({ "libraries": libraries, "semantic": semantic }),
-    ))
+    Ok(Json(json!({ "libraries": libraries })))
 }
 
 #[derive(Deserialize)]

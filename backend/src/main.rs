@@ -9,6 +9,7 @@ mod config;
 mod db;
 mod embed;
 mod error;
+mod excerpt;
 mod export;
 mod import;
 mod indexer;
@@ -27,6 +28,7 @@ mod text;
 mod vectors;
 mod web;
 mod webdav;
+mod words;
 mod worker;
 
 use anyhow::Context;

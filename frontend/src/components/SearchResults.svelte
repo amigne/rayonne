@@ -1,0 +1,100 @@
+<script lang="ts">
+  import { t } from '../lib/i18n';
+  import type { Passage, SearchResult } from '../lib/search';
+  import Cover from './Cover.svelte';
+
+  let {
+    results,
+    onOpen,
+    onRead,
+  }: {
+    results: SearchResult[];
+    onOpen: (bookId: string) => void;
+    onRead: (bookId: string, passage: Passage) => void;
+  } = $props();
+</script>
+
+<ul>
+  {#each results as book (book.id)}
+    <li>
+      <button class="cover" tabindex="-1" aria-hidden="true" onclick={() => onOpen(book.id)}>
+        <Cover bookId={book.id} hasCover={book.has_cover} alt="" />
+      </button>
+      <div class="book">
+        <button class="title" onclick={() => onOpen(book.id)}>{book.title}</button>
+        <span class="muted">{book.authors.join(', ')}</span>
+        {#each book.passages as passage}
+          <button class="passage" title={$t('open_passage')} onclick={() => onRead(book.id, passage)}>
+            {#if passage.location.page}
+              <span class="muted">{$t('page')} {passage.location.page} · </span>
+            {/if}
+            {passage.cut_start ? '…' : ''}{#each passage.text as piece}{#if piece.found}<mark
+                  >{piece.text}</mark
+                >{:else}{piece.text}{/if}{/each}{passage.cut_end ? '…' : ''}
+          </button>
+        {/each}
+      </div>
+    </li>
+  {/each}
+</ul>
+
+<style>
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-4);
+    padding: var(--space-4) 0;
+  }
+  li + li {
+    border-top: 1px solid var(--line);
+  }
+  button {
+    border: none;
+    background: none;
+    text-align: left;
+  }
+  .cover {
+    flex: 0 0 4.5rem;
+    padding: 0;
+  }
+  .book {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+  }
+  .title {
+    padding: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .title:hover {
+    text-decoration: underline;
+  }
+  .passage {
+    display: block;
+    width: 100%;
+    margin-top: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-left: 3px solid var(--line);
+    border-radius: 0;
+    font-size: var(--text-sm);
+    line-height: 1.5;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .passage:hover {
+    border-color: var(--accent);
+  }
+  mark {
+    background: #ffd54a66;
+    color: inherit;
+    font-weight: 600;
+  }
+</style>
