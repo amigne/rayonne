@@ -254,7 +254,7 @@ async fn login(
 
     let user: Option<LoginUser> = sqlx::query_as(
         "SELECT id, email::text AS email, password_hash, is_global_admin, totp_secret \
-         FROM users WHERE email = $1",
+         FROM users WHERE email = $1::citext",
     )
     .bind(&req.email)
     .fetch_optional(&state.pool)
@@ -406,4 +406,33 @@ async fn totp_verify(
         .await?;
 
     Ok(Json(json!({ "status": "TOTP activé" })))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::json;
+    use sqlx::PgPool;
+
+    use crate::test_support::TestApp;
+
+    #[sqlx::test]
+    async fn letter_case_does_not_matter_in_the_address(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let anyone = app.user().await;
+        sqlx::query("INSERT INTO users (email, password_hash) VALUES ('Jane@Example.org', $1)")
+            .bind(crate::auth::hash_password("password").unwrap())
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        for (email, password, expected) in [
+            ("Jane@Example.org", "password", StatusCode::OK),
+            ("jane@example.org", "password", StatusCode::OK),
+            ("jane@example.org", "Password", StatusCode::UNAUTHORIZED),
+        ] {
+            let credentials = json!({ "email": email, "password": password });
+            let status = app.post(&anyone, "/auth/login", credentials).await;
+            assert_eq!(status, expected, "{email} {password}");
+        }
+    }
 }
