@@ -1,7 +1,31 @@
 <script lang="ts">
+  import { api, type User } from '../lib/api';
   import { t, locale, setLocale, type Locale } from '../lib/i18n';
 
-  let { onClose }: { onClose: () => void } = $props();
+  let {
+    user,
+    onUser,
+    onClose,
+  }: { user: User; onUser: (user: User) => void; onClose: () => void } = $props();
+
+  // svelte-ignore state_referenced_locally
+  let name = $state(user.name ?? '');
+  let status = $state('');
+  let error = $state('');
+
+  async function saveName(e: SubmitEvent): Promise<void> {
+    e.preventDefault();
+    status = '';
+    error = '';
+    try {
+      const updated = await api.updateMe(name);
+      name = updated.name ?? '';
+      onUser(updated);
+      status = $t('saved');
+    } catch (err) {
+      error = err instanceof Error ? err.message : $t('error_generic');
+    }
+  }
 
   let dialogEl = $state<HTMLDivElement>();
 
@@ -82,6 +106,33 @@
             onclick={() => pick('en')}>English</button>
         </div>
       </div>
+      <form class="field" onsubmit={saveName}>
+        <label class="field__label" for="prefs-name">{$t('display_name')}</label>
+        <div class="name">
+          <input id="prefs-name" bind:value={name} maxlength="100" aria-describedby="prefs-name-hint" />
+          <button type="submit">{$t('save')}</button>
+        </div>
+        <span class="muted hint" id="prefs-name-hint">{$t('display_name_hint')}</span>
+        <span class="muted" role="status">{status}</span>
+        {#if error}<p class="error" role="alert">{error}</p>{/if}
+      </form>
     </div>
   </div>
 </div>
+
+<style>
+  form {
+    margin-top: var(--space-4);
+  }
+  .name {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .name input {
+    flex: 1;
+    min-width: 0;
+  }
+  .hint {
+    font-size: var(--text-sm);
+  }
+</style>

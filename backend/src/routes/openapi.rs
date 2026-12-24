@@ -137,7 +137,11 @@ fn spec() -> Value {
             },
             "/me": {
                 "get": { "summary": "Utilisateur courant", "security": secured(),
-                    "responses": { "200": obj("Profil"), "401": obj("Non authentifié") } }
+                    "responses": { "200": obj("Profil"), "401": obj("Non authentifié") } },
+                "patch": { "summary": "Change the name shown to other members", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
+                        "required": ["name"], "properties": { "name": { "type": "string", "maxLength": 100 } } } } } },
+                    "responses": { "200": obj("Profile"), "400": obj("Name too long") } }
             },
             "/libraries": {
                 "get": { "summary": "Bibliothèques accessibles", "security": secured(),
@@ -464,17 +468,17 @@ fn spec() -> Value {
                     "responses": { "200": obj("{ summary, tags, applied }"), "400": obj("IA non configurée") } }
             },
             "/books/{id}/annotations": {
-                "get": { "summary": "Annotations de l'utilisateur pour ce livre", "security": secured(),
+                "get": { "summary": "The user's annotations of this book, and those other members share", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ annotations }") } },
-                "post": { "summary": "Créer une annotation (surlignage/signet)", "security": secured(),
+                    "responses": { "200": obj("{ annotations, shared }") } },
+                "post": { "summary": "Create an annotation (highlight or bookmark); private unless `shared` is true", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("{ id }") } }
             },
             "/books/{id}/appreciation": {
                 "get": { "summary": "The user's ratings of this book, by criterion", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ appreciations: [{ criterion, format, rating, review, updated_at }] }") } },
+                    "responses": { "200": obj("{ appreciations: [{ criterion, format, rating, review, shared, updated_at }] }") } },
                 "put": { "summary": "Rate one criterion, with an optional review", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
@@ -483,7 +487,8 @@ fn spec() -> Value {
                             "criterion": { "type": "string", "enum": ["overall", "writing", "content", "ebook"], "default": "overall" },
                             "format": { "type": "string", "description": "The file rated; required for `ebook`, refused for the others" },
                             "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
-                            "review": { "type": "string" }
+                            "review": { "type": "string" },
+                            "shared": { "type": "boolean", "description": "Show it to the library; private by default, unchanged when missing" }
                         } } } } },
                     "responses": { "200": obj("Saved"), "400": obj("Invalid rating, criterion or format") } },
                 "delete": { "summary": "Remove the user's rating of one criterion", "security": secured(),
@@ -493,7 +498,7 @@ fn spec() -> Value {
                     "responses": { "200": obj("Removed") } }
             },
             "/books/{id}/appreciations": {
-                "get": { "summary": "Averages by criterion and all ratings of the book", "security": secured(),
+                "get": { "summary": "Ratings shared with the library, and their averages by criterion", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("{ averages: [{ criterion, format, count, average }], reviews }") } }
             },
