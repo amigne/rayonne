@@ -33,6 +33,7 @@ mod sealed;
 mod settings;
 mod sources;
 mod storage;
+mod taste;
 #[cfg(test)]
 mod test_support;
 mod text;

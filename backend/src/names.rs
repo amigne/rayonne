@@ -49,7 +49,7 @@ impl Field {
 
     /// Only ignores case, accents, spaces, punctuation, and whether an author is
     /// written "Last, First".
-    fn key(self, name: &str) -> String {
+    pub fn key(self, name: &str) -> String {
         if self == Self::Authors {
             let mut parts = name.split(',');
             if let (Some(last), Some(first), None) = (parts.next(), parts.next(), parts.next()) {

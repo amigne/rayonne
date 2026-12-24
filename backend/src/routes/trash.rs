@@ -196,8 +196,8 @@ mod tests {
         let rating = app.get_json(&writer, &format!("{path}/appreciation")).await;
         assert!(notes.to_string().contains("\"n\""), "{notes}");
         assert!(rating.to_string().contains('5'), "{rating}");
-        let recommended = format!("/libraries/{library}/recommendations");
-        let found = app.get_json(&writer, &recommended).await;
+        let recommended = "/recommendations";
+        let found = app.get_json(&writer, recommended).await;
         assert_eq!(found["results"][0]["id"], json!(other));
         assert_eq!(
             visible(&app, &writer, library, other).await,
@@ -211,7 +211,7 @@ mod tests {
             [1, 1, 0, 0, 1, 1]
         );
         // The only liked book is in the trash: nothing to base suggestions on.
-        let found = app.get_json(&writer, &recommended).await;
+        let found = app.get_json(&writer, recommended).await;
         assert_eq!(found["results"], json!([]));
         for suffix in [
             "",

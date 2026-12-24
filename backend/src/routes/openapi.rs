@@ -796,10 +796,21 @@ pub fn spec() -> Value {
                     ])),
                     "responses": { "200": obj("{ results: [{id,library_id,title,authors,has_cover,passages: [{format,location,length,text: [{text,found}],cut_start,cut_end}]}], meaning: 'on' | 'off' | 'failed' }") } }
             },
-            "/libraries/{id}/recommendations": {
-                "get": { "summary": "Recommandations (centroïde des livres notés ≥ 4)", "security": secured(),
+            "/recommendations": {
+                "get": { "summary": "Books that the user may like, among those that they do not know, with the reason: a book that they rated", "security": secured(),
+                    "parameters": [
+                        { "name": "library", "in": "query", "description": "Repeat for several libraries. All of the user's if missing", "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "limit", "in": "query", "schema": { "type": "integer" } }
+                    ],
+                    "responses": { "200": obj("{ results: [{id,library_id,title,authors,has_cover, reason: {kind: 'series' | 'author', name} | {kind: 'tags', names} | {kind: 'similar'}, because: {id,title,rating}}], rated, liked }") } }
+            },
+            "/books/{id}/dismissal": {
+                "put": { "summary": "Never recommend this book again to the user", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ results }") } }
+                    "responses": { "200": obj("Done") } },
+                "delete": { "summary": "Allow this book to be recommended again", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Done") } }
             },
             "/books/{id}/similar": {
                 "get": { "summary": "Livres similaires (plus proches voisins)", "security": secured(),

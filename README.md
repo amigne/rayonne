@@ -31,7 +31,8 @@ Filters, sorting and the reading status are described in
 [docs/browsing.md](docs/browsing.md),
 [docs/display.md](docs/display.md), imports and exports in
 [docs/calibre.md](docs/calibre.md), completing records from
-public sources or with AI in [docs/metadata.md](docs/metadata.md).
+public sources or with AI in [docs/metadata.md](docs/metadata.md),
+recommendations in [docs/recommendations.md](docs/recommendations.md).
 Two-factor authentication, API tokens and reading applications (OPDS):
 [docs/account-security.md](docs/account-security.md).
 

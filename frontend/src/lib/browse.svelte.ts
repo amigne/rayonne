@@ -1,5 +1,7 @@
 /** What the library shows. It lives here to be found again after reading a book. */
 
+import type { Suggestions } from './api';
+
 export type ViewMode = 'list' | 'grid' | 'shelves' | 'carousel';
 export type Status = 'unread' | 'reading' | 'read';
 
@@ -96,8 +98,8 @@ const initial = () => ({
   coverSize: 150,
   /** The display that the server knows, or '' until it is asked. */
   savedDisplay: '',
-  /** Suggestions, and the library they are for. */
-  recommended: { library: '', books: [] as any[] },
+  /** The latest suggestions, to show them at once when coming back. */
+  recommended: null as Suggestions | null,
 });
 
 export const browse = $state(initial());

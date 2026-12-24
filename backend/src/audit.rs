@@ -317,7 +317,7 @@ mod tests {
     use crate::test_support::{TestApp, Token};
 
     /// Changes that have no entry, on purpose.
-    const NOT_RECORDED: [(&str, &str); 20] = [
+    const NOT_RECORDED: [(&str, &str); 22] = [
         // Personal data. Admins must not learn what people read or write.
         ("PUT", "/books/:id/position"),
         ("PUT", "/books/:id/status"),
@@ -327,6 +327,8 @@ mod tests {
         ("DELETE", "/annotations/:id"),
         ("PUT", "/books/:id/appreciation"),
         ("DELETE", "/books/:id/appreciation"),
+        ("PUT", "/books/:id/dismissal"),
+        ("DELETE", "/books/:id/dismissal"),
         ("POST", "/catalogues"),
         ("PUT", "/catalogues/:id"),
         ("DELETE", "/catalogues/:id"),
