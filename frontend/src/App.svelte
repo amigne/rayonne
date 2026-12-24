@@ -1,7 +1,8 @@
 <script lang="ts">
   import { api, getToken, setToken, type User } from './lib/api';
   import { t } from './lib/i18n';
-  import { lastSearch, type Passage } from './lib/search';
+  import { forgetBrowsing } from './lib/browse.svelte';
+  import type { Passage } from './lib/search';
   import Login from './components/Login.svelte';
   import Browse from './components/Browse.svelte';
   import Detail from './components/Detail.svelte';
@@ -60,7 +61,7 @@
     }
     setToken(null);
     user = null;
-    lastSearch.library = lastSearch.query = '';
+    forgetBrowsing();
   }
 </script>
 

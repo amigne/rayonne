@@ -80,9 +80,13 @@
   /** Where the reader was, if the book was opened elsewhere. */
   let before = $state<any>(null);
 
-  function savePos(pos: unknown): void {
+  let finished = false;
+
+  /** `atEnd` tells that the user turned the pages up to the end. */
+  function savePos(pos: unknown, atEnd: boolean): void {
     if (looking) return;
     unsaved = pos;
+    finished ||= atEnd;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flushPos, 800);
   }
@@ -91,8 +95,9 @@
   function flushPos(): void {
     clearTimeout(saveTimer);
     if (unsaved === null) return;
-    api.putPosition(bookId, format.toUpperCase(), unsaved).catch(() => {});
+    api.putPosition(bookId, format.toUpperCase(), unsaved, finished);
     unsaved = null;
+    finished = false;
   }
   onDestroy(flushPos);
 
@@ -148,9 +153,12 @@
     }
     await rendition.display(found ?? saved?.cfi ?? undefined);
     if (found) markPassage(found);
+    let opened: string | undefined;
     rendition.on('relocated', (loc: any) => {
       const cfi = loc?.start?.cfi;
-      if (cfi) savePos({ cfi });
+      if (!cfi) return;
+      opened ??= cfi;
+      savePos({ cfi }, loc.atEnd === true && cfi !== opened);
     });
     // Surlignage par sélection de texte.
     rendition.on('selected', (cfiRange: string, contents: any) => {
@@ -212,11 +220,11 @@
     pdfFile = file;
   }
 
-  function onPdfTurn(at: PdfLocation, count: number, moved: boolean): void {
+  function onPdfTurn(at: PdfLocation, count: number, moved: boolean, atEnd: boolean): void {
     page = at.page;
     pageCount = count;
     if (moved) looking = false;
-    savePos(at);
+    savePos(at, moved && atEnd);
   }
 
   async function highlightPdf(): Promise<void> {
@@ -487,7 +495,7 @@
             onTurn={(from, to) => {
               page = from;
               lastPage = to;
-              savePos({ page });
+              savePos({ page }, page !== startPage && lastPage >= pageCount - 1);
             }}
           />
         {/if}

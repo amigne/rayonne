@@ -457,12 +457,27 @@ async fn suggestions(
             "publishers",
             "SELECT 1 FROM books WHERE publisher_id = v.id AND deleted_at IS NULL",
         ),
+        "languages" => (
+            "(SELECT id, library_id, code AS name FROM languages)",
+            "SELECT 1 FROM book_languages l JOIN books b ON b.id = l.book_id \
+             WHERE l.language_id = v.id AND b.deleted_at IS NULL",
+        ),
+        "formats" => (
+            "(SELECT DISTINCT b.library_id, f.format AS name FROM book_formats f \
+             JOIN books b ON b.id = f.book_id WHERE b.deleted_at IS NULL)",
+            "SELECT 1",
+        ),
         _ => return Err(AppError::BadRequest("champ inconnu".to_string())),
+    };
+    // There are few enough of these to choose from a whole list.
+    let limit = match query.field.as_str() {
+        "languages" | "formats" => 200,
+        _ => 20,
     };
     let values: Vec<String> = sqlx::query_scalar(&format!(
         "SELECT name FROM {table} v \
          WHERE library_id = $1 AND strpos(lower(name), lower($2)) > 0 AND EXISTS ({used}) \
-         ORDER BY strpos(lower(name), lower($2)), name LIMIT 20"
+         ORDER BY strpos(lower(name), lower($2)), name LIMIT {limit}"
     ))
     .bind(library_id)
     .bind(query.q.trim())

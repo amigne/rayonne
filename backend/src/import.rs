@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
 use crate::metadata::ExtractedMeta;
+use crate::routes::edit::{author_sort, title_sort};
 use crate::storage::EncryptedStore;
 
 /// Adds a book from an uploaded file and its metadata. Returns its id.
@@ -73,11 +74,12 @@ async fn insert_upload(
             *id = Some(upsert_named(&mut *db, table, library_id, name).await?);
         }
     }
+    let authors: Vec<String> = meta.authors.iter().map(|a| author_sort(a)).collect();
     let book_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO books (library_id, title, publisher_id, series_id, series_index, pubdate, \
+        "INSERT INTO books (library_id, title, title_sort, author_sort, publisher_id, series_id, series_index, pubdate, \
          comments, cover_object_key, has_cover, added_at, last_modified) \
-         VALUES ($1, $2, $3, $4, COALESCE($5, 1), $6::timestamp AT TIME ZONE 'UTC', $7, $8, \
-         $8 IS NOT NULL, now(), now()) RETURNING id",
+         VALUES ($1, $2, $9, NULLIF($10, ''), $3, $4, COALESCE($5, 1), \
+         $6::timestamp AT TIME ZONE 'UTC', $7, $8, $8 IS NOT NULL, now(), now()) RETURNING id",
     )
     .bind(library_id)
     .bind(&meta.title)
@@ -87,6 +89,8 @@ async fn insert_upload(
     .bind(&meta.pubdate)
     .bind(&meta.description)
     .bind(cover)
+    .bind(title_sort(&meta.title))
+    .bind(authors.join(" & "))
     .fetch_one(&mut *db)
     .await?;
 

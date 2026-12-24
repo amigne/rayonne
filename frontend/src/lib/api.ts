@@ -1,6 +1,7 @@
 // Client de l'API Rayonne : jeton en localStorage, en-tête Bearer, aides au
 // téléchargement authentifié (couvertures et fichiers) sous forme de Blob.
 
+import type { Status } from './browse.svelte';
 import type { SearchResult } from './search';
 
 const TOKEN_KEY = 'rayonne_token';
@@ -76,11 +77,11 @@ async function request(path: string, opts: RequestInit = {}): Promise<any> {
 }
 
 /** Télécharge un contenu authentifié (couverture, fichier) sous forme de Blob. */
-export async function authBlob(path: string): Promise<Blob> {
+export async function authBlob(path: string, signal?: AbortSignal): Promise<Blob> {
   const token = getToken();
   const headers: Record<string, string> = {};
   if (token) headers['Authorization'] = `Bearer ${token}`;
-  const res = await fetch(`/api${path}`, { headers });
+  const res = await fetch(`/api${path}`, { headers, signal });
   if (!res.ok) {
     const data = await res.json().catch(() => null);
     throw new ApiError(res.status, data?.error ?? 'téléchargement échoué', data?.code);
@@ -154,6 +155,9 @@ export interface IndexState {
   failure_count: number;
   failures: { id: string; title: string; format: string; error: string }[];
 }
+
+/** Settled once the last position is saved: it changes the reading status of a book. */
+let positionSaved: Promise<unknown> = Promise.resolve();
 
 export const api = {
   login(email: string, password: string, totpCode?: string): Promise<any> {
@@ -303,11 +307,12 @@ export const api = {
   exportState(libraryId: string, ticket: string): Promise<ExportState> {
     return request(`/libraries/${libraryId}/export/${ticket}`);
   },
-  books(libraryId: string, query: Record<string, string>): Promise<any> {
-    const qs = new URLSearchParams(query).toString();
-    return request(`/libraries/${libraryId}/books?${qs}`);
+  async books(libraryId: string, query: [string, string][]): Promise<any> {
+    await positionSaved;
+    return request(`/libraries/${libraryId}/books?${new URLSearchParams(query)}`);
   },
-  book(id: string): Promise<any> {
+  async book(id: string): Promise<any> {
+    await positionSaved;
     return request(`/books/${id}`);
   },
   /** Changes the given fields only; an empty value clears a field. */
@@ -354,13 +359,17 @@ export const api = {
   getPosition(id: string, format: string): Promise<any> {
     return request(`/books/${id}/position?format=${encodeURIComponent(format)}`);
   },
-  putPosition(id: string, format: string, position: unknown): Promise<any> {
-    return request(`/books/${id}/position`, {
+  /** `finished` tells that the reader has just reached the end. */
+  putPosition(id: string, format: string, position: unknown, finished: boolean): void {
+    positionSaved = request(`/books/${id}/position`, {
       method: 'PUT',
-      body: JSON.stringify({ format, position }),
+      body: JSON.stringify({ format, position, finished }),
       // Lets the request finish when the page is being closed.
       keepalive: true,
-    });
+    }).catch(() => {});
+  },
+  setStatus(id: string, status: Status): Promise<any> {
+    return request(`/books/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) });
   },
   annotations(id: string, format?: string): Promise<any> {
     const qs = format ? `?format=${encodeURIComponent(format)}` : '';
@@ -399,9 +408,11 @@ export const api = {
   search(
     libraryId: string,
     q: string,
-    limit = 24,
+    filters: [string, string][],
+    limit: number,
   ): Promise<{ results: SearchResult[]; meaning: 'on' | 'off' | 'failed' }> {
-    return request(`/libraries/${libraryId}/search?q=${encodeURIComponent(q)}&limit=${limit}`);
+    const query = new URLSearchParams([...filters, ['q', q], ['limit', `${limit}`]]);
+    return request(`/libraries/${libraryId}/search?${query}`);
   },
   similar(id: string, limit = 8): Promise<any> {
     return request(`/books/${id}/similar?limit=${limit}`);

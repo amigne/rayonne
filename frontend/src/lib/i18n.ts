@@ -20,7 +20,30 @@ const messages: Record<Locale, Dict> = {
     search: 'Titre, auteur, mots ou idée…',
     sort: 'Tri',
     sort_title: 'Titre',
-    sort_recent: 'Récents',
+    sort_author: 'Auteur',
+    sort_publisher: 'Éditeur',
+    sort_added: 'Date d’ajout',
+    sort_rating: 'Note',
+    sort_status: 'Statut de lecture',
+    ascending: 'Ordre croissant',
+    descending: 'Ordre décroissant',
+    filters: 'Filtres',
+    clear_filters: 'Effacer les filtres',
+    reading_status: 'Statut de lecture',
+    status_unread: 'Non lu',
+    status_reading: 'En cours',
+    status_read: 'Lu',
+    publishers: 'Éditeurs',
+    rating: 'Note',
+    calibre_rating: 'Note dans Calibre',
+    any_rating: 'Toutes',
+    and_more: 'et plus',
+    added_from: 'Ajoutés depuis le',
+    added_to: 'Ajoutés jusqu’au',
+    books_one: 'livre',
+    books_other: 'livres',
+    best_results: 'meilleurs résultats',
+    no_match: 'Aucun livre ne correspond à ces filtres.',
     sort_series: 'Série',
     view_list: 'Liste',
     view_grid: 'Grille',
@@ -406,7 +429,30 @@ const messages: Record<Locale, Dict> = {
     search: 'Title, author, words or idea…',
     sort: 'Sort',
     sort_title: 'Title',
-    sort_recent: 'Recent',
+    sort_author: 'Author',
+    sort_publisher: 'Publisher',
+    sort_added: 'Date added',
+    sort_rating: 'Rating',
+    sort_status: 'Reading status',
+    ascending: 'Ascending order',
+    descending: 'Descending order',
+    filters: 'Filters',
+    clear_filters: 'Clear the filters',
+    reading_status: 'Reading status',
+    status_unread: 'Unread',
+    status_reading: 'Reading',
+    status_read: 'Read',
+    publishers: 'Publishers',
+    rating: 'Rating',
+    calibre_rating: 'Rating in Calibre',
+    any_rating: 'Any',
+    and_more: 'and up',
+    added_from: 'Added from',
+    added_to: 'Added until',
+    books_one: 'book',
+    books_other: 'books',
+    best_results: 'best results',
+    no_match: 'No book matches these filters.',
     sort_series: 'Series',
     view_list: 'List',
     view_grid: 'Grid',
@@ -800,3 +846,12 @@ export const explain = derived(t, ($t) => (error: unknown): string => {
   if (code && $t(code) !== code) return $t(code);
   return error instanceof Error ? error.message : $t('error_generic');
 });
+
+/** "fra" → "français". Codes that are not known stay as they are. */
+export function languageName(code: string, $locale: Locale): string {
+  try {
+    return new Intl.DisplayNames($locale, { type: 'language' }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}

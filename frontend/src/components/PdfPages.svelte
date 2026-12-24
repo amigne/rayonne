@@ -56,7 +56,7 @@
     double: boolean;
     highlights: PdfHighlight[];
     /** `moved` tells whether the user left the page shown first. */
-    onTurn: (at: PdfLocation, count: number, moved: boolean) => void;
+    onTurn: (at: PdfLocation, count: number, moved: boolean, atEnd: boolean) => void;
     /** Tells whether there is a selection that can be highlighted. */
     onSelect: (selected: boolean) => void;
   } = $props();
@@ -126,7 +126,9 @@
       if (ready && location) {
         const page = location.pageNumber;
         if (!touched) firstPage = page;
-        onTurn({ page, top: location.top }, viewer!.pagesCount, page !== firstPage);
+        const { scrollHeight, scrollTop, clientHeight } = container!;
+        const atEnd = scrollHeight - scrollTop - clientHeight < 5;
+        onTurn({ page, top: location.top }, viewer!.pagesCount, page !== firstPage, atEnd);
       }
     });
     eventBus.on('pagerendered', ({ pageNumber }: any) => draw(pageNumber));

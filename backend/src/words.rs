@@ -1,32 +1,35 @@
 //! Search by words, in the database.
 
-use sqlx::{PgConnection, PgPool};
+use sqlx::postgres::PgArguments;
+use sqlx::{Arguments, PgConnection, PgPool, Postgres, QueryBuilder};
+use uuid::Uuid;
 
 use crate::error::AppError;
 
-/// Books matching `$4` (and `$5`, the same as a LIKE pattern), best first: part
+/// Books of the library `$1` matching `$2` (and `$3`, the same as a LIKE pattern), best first: part
 /// of the title, authors or series, even misspelt; then words of the whole
 /// description; then words of the content, within one passage. Small words may
-/// be missing, but books that have them all come first. `$6` lists
-/// the languages in use.
+/// be missing, but books that have them all come first. `$4` lists
+/// the languages in use. Conditions are added to this query, so its names must
+/// not hide tables.
 ///
 /// Only the first 10,000 passages are ranked in each language. This keeps the
 /// search fast for words found nearly everywhere, where ranks mean little.
-pub const MATCHES: &str = "\
-    WITH languages AS MATERIALIZED ( \
-      SELECT language, search_query(language, $4) AS whole, \
-             search_query_main(language, $4) AS query \
-      FROM unnest($6::text[]) AS language \
+const MATCHES: &str = "\
+    WITH spoken AS MATERIALIZED ( \
+      SELECT language, search_query(language, $2) AS whole, \
+             search_query_main(language, $2) AS query \
+      FROM unnest($4::text[]) AS language \
     ), hits AS ( \
-      SELECT s.book_id, 20 + word_similarity(search_fold(lower($4)), s.names) AS score \
+      SELECT s.book_id, 20 + word_similarity(search_fold(lower($2)), s.names) AS score \
       FROM book_search s \
-      WHERE s.names LIKE search_fold(lower($5)) OR search_fold(lower($4)) <% s.names \
+      WHERE s.names LIKE search_fold(lower($3)) OR search_fold(lower($2)) <% s.names \
       UNION ALL \
       SELECT s.book_id, 10 + ts_rank(s.tsv, l.query) + (s.tsv @@ l.whole)::int \
-      FROM languages l JOIN book_search s ON s.tsv @@ l.query AND s.language = l.language \
+      FROM spoken l JOIN book_search s ON s.tsv @@ l.query AND s.language = l.language \
       UNION ALL \
       SELECT p.book_id, max(ts_rank(p.tsv, l.query) + (p.tsv @@ l.whole)::int) \
-      FROM languages l CROSS JOIN LATERAL ( \
+      FROM spoken l CROSS JOIN LATERAL ( \
         SELECT p.book_id, p.tsv FROM passages p \
         JOIN book_formats f ON f.book_id = p.book_id AND f.format = p.format \
         JOIN books b ON b.id = p.book_id \
@@ -44,7 +47,7 @@ const NAME_SIMILARITY: &str = "0.5";
 /// of words found on every page.
 const SEARCH_TIMEOUT: &str = "15s";
 
-/// What to bind to `$4`, `$5` and `$6` of [`MATCHES`].
+/// What to look for in [`MATCHES`].
 #[derive(Clone)]
 pub struct Words {
     pub text: String,
@@ -67,6 +70,24 @@ impl Words {
             languages,
         })
     }
+
+    /// Starts a query on `matches`, to which conditions can be added.
+    pub fn select(
+        &self,
+        library: Uuid,
+        select: &str,
+    ) -> Result<QueryBuilder<'static, Postgres>, sqlx::Error> {
+        let mut values = PgArguments::default();
+        values.add(library).map_err(sqlx::Error::Encode)?;
+        for text in [&self.text, &self.pattern] {
+            values.add(text).map_err(sqlx::Error::Encode)?;
+        }
+        values.add(&self.languages).map_err(sqlx::Error::Encode)?;
+        Ok(QueryBuilder::with_arguments(
+            format!("{MATCHES} {select}"),
+            values,
+        ))
+    }
 }
 
 /// Prepares a transaction for a search.
@@ -82,12 +103,15 @@ pub async fn set_limits(db: &mut PgConnection) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-/// Tells the user when a search was stopped for taking too long.
+/// Tells the user when a search was stopped for taking too long, or when a date
+/// of the filters is not one.
 pub fn error(e: sqlx::Error) -> AppError {
     let code = e.as_database_error().and_then(|e| e.code());
-    if code.as_deref() == Some("57014") {
-        AppError::BadRequest("recherche trop vaste, ajoutez un mot plus rare".to_string())
-    } else {
-        e.into()
+    match code.as_deref() {
+        Some("57014") => {
+            AppError::BadRequest("recherche trop vaste, ajoutez un mot plus rare".to_string())
+        }
+        Some("22007" | "22008") => AppError::BadRequest("date invalide".to_string()),
+        _ => e.into(),
     }
 }

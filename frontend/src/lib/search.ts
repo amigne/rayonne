@@ -1,6 +1,3 @@
-/** What was on screen in the library, to find it again after reading a book. */
-export const lastSearch = { library: '', query: '' };
-
 /** A passage found by the search, and where it is. */
 export interface Passage {
   format: string;

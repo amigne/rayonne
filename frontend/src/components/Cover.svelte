@@ -7,20 +7,20 @@
 
   $effect(() => {
     if (!hasCover) return;
-    let revoked = false;
+    // Covers that leave the screen before they arrive are not worth waiting for.
+    const request = new AbortController();
     let current = '';
-    authBlob(`/books/${bookId}/cover`)
-      .then((b) => {
-        if (revoked) return;
-        current = URL.createObjectURL(b);
-        url = current;
+    authBlob(`/books/${bookId}/cover`, request.signal)
+      .then((blob) => {
+        if (!request.signal.aborted) url = current = URL.createObjectURL(blob);
       })
       .catch(() => {
-        /* pas de couverture */
+        /* no cover */
       });
     return () => {
-      revoked = true;
+      request.abort();
       if (current) URL.revokeObjectURL(current);
+      url = '';
     };
   });
 </script>
