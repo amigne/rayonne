@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::http::{header, Request, StatusCode};
+use axum::http::{header, request::Builder, Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
 use serde_json::Value;
@@ -118,9 +118,45 @@ impl TestApp {
 
     /// Sends a GET request to a path below `/api`.
     pub async fn get(&self, who: &Token, path: &str) -> (StatusCode, Vec<u8>) {
-        let request = Request::get(format!("/api{path}"))
+        self.send(who, Request::get(format!("/api{path}")), Body::empty())
+            .await
+    }
+
+    /// Sends a JSON POST request to a path below `/api`.
+    pub async fn post(&self, who: &Token, path: &str, body: Value) -> StatusCode {
+        let request =
+            Request::post(format!("/api{path}")).header(header::CONTENT_TYPE, "application/json");
+        self.send(who, request, Body::from(body.to_string()))
+            .await
+            .0
+    }
+
+    /// Uploads a file as a new book.
+    pub async fn upload(
+        &self,
+        who: &Token,
+        library: Uuid,
+        name: &str,
+        content: &[u8],
+    ) -> StatusCode {
+        let mut body = format!(
+            "--boundary\r\nContent-Disposition: form-data; name=\"file\"; \
+             filename=\"{name}\"\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(content);
+        body.extend_from_slice(b"\r\n--boundary--\r\n");
+        let request = Request::post(format!("/api/libraries/{library}/books")).header(
+            header::CONTENT_TYPE,
+            "multipart/form-data; boundary=boundary",
+        );
+        self.send(who, request, Body::from(body)).await.0
+    }
+
+    async fn send(&self, who: &Token, request: Builder, body: Body) -> (StatusCode, Vec<u8>) {
+        let request = request
             .header(header::AUTHORIZATION, format!("Bearer {}", who.0))
-            .body(Body::empty())
+            .body(body)
             .unwrap();
         let response = self.router.clone().oneshot(request).await.unwrap();
         let status = response.status();

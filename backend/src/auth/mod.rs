@@ -162,24 +162,33 @@ pub fn ensure_global_admin(user: &AuthUser) -> Result<(), AppError> {
     }
 }
 
-/// Vérifie que l'utilisateur administre la bibliothèque donnée (ou est admin global).
+/// Requires the right to manage the library: members, settings, import, export
+/// and indexing.
 pub async fn ensure_library_admin(
     pool: &sqlx::PgPool,
     user: &AuthUser,
     library_id: uuid::Uuid,
 ) -> Result<(), AppError> {
-    if user.is_global_admin {
-        return Ok(());
-    }
-    let role: Option<String> = sqlx::query_scalar(
-        "SELECT role::text FROM library_members WHERE user_id = $1 AND library_id = $2",
-    )
-    .bind(user.id)
-    .bind(library_id)
-    .fetch_optional(pool)
-    .await?;
+    ensure_role(pool, user, library_id, &["admin"]).await
+}
 
-    if role.as_deref() == Some("admin") {
+/// Requires the right to change the books of the library.
+pub async fn ensure_library_write(
+    pool: &sqlx::PgPool,
+    user: &AuthUser,
+    library_id: uuid::Uuid,
+) -> Result<(), AppError> {
+    ensure_role(pool, user, library_id, &["read_write", "admin"]).await
+}
+
+async fn ensure_role(
+    pool: &sqlx::PgPool,
+    user: &AuthUser,
+    library_id: uuid::Uuid,
+    allowed: &[&str],
+) -> Result<(), AppError> {
+    let (role, _can_download) = library_access(pool, user, library_id).await?;
+    if allowed.contains(&role.as_str()) {
         Ok(())
     } else {
         Err(AppError::Forbidden)
