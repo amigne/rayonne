@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, ApiError } from '../lib/api';
-  import { t } from '../lib/i18n';
+  import { explain, t } from '../lib/i18n';
   import Modal from './Modal.svelte';
 
   let {
@@ -44,12 +44,10 @@
         items = items.map((it, i) => (i === idx ? next : it));
         didUpload = true;
       } catch (err) {
-        let message =
+        const message =
           err instanceof ApiError && err.status === 413
             ? $t('upload_too_large')
-            : err instanceof Error
-              ? err.message
-              : $t('error_generic');
+            : $explain(err);
         items = items.map((it, i) => (i === idx ? { ...item, state: 'error', message } : it));
       }
     }
@@ -185,20 +183,22 @@
   }
   .row {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
-    gap: 0.75rem;
+    gap: 0 0.75rem;
     padding: 0.35rem 0.5rem;
     border-radius: var(--radius-sm, 0.35rem);
     background: var(--surface-2, var(--surface, #f5f5f5));
     font-size: 0.85rem;
   }
   .fname {
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .status {
-    flex: none;
+    overflow-wrap: anywhere;
     color: var(--muted, #666);
   }
   .row.imported .status {

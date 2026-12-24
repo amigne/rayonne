@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { authBlob } from '../lib/api';
-  import { t } from '../lib/i18n';
+  import { explain, t } from '../lib/i18n';
 
   // Shows the pages of a comic, one or two at a time.
   let {
@@ -88,7 +88,7 @@
     } catch (e) {
       if (mine !== turn || destroyed) return;
       shown = [];
-      error = e instanceof Error ? e.message : $t('page_unreadable');
+      error = e instanceof Error ? $explain(e) : $t('page_unreadable');
     }
     onTurn(target, target + Math.max(0, shown.length - 1));
     keepNearby(target);

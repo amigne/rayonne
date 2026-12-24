@@ -1,3 +1,4 @@
+import { ApiError } from './api';
 import { writable, derived } from 'svelte/store';
 
 export type Locale = 'fr' | 'en';
@@ -270,6 +271,14 @@ const messages: Record<Locale, Dict> = {
     upload_duplicate: 'Doublon',
     upload_error: 'Échec',
     upload_too_large: 'Fichier trop volumineux.',
+    rejected_unsupported_format: 'Format non pris en charge. Formats acceptés : EPUB, PDF, CBZ et CBR.',
+    rejected_wrong_content: 'Le contenu ne correspond pas à l’extension du fichier.',
+    rejected_damaged: 'Fichier illisible ou endommagé.',
+    rejected_archive_limits: 'Archive trop volumineuse, ou contenant trop de fichiers.',
+    rejected_no_images: 'Aucune image dans cette archive.',
+    rejected_volumes: 'Archive RAR en plusieurs parties : réunissez-les en un seul fichier.',
+    rejected_encrypted: 'Archive protégée par un mot de passe.',
+    rejected_unsupported_archive: 'Type de compression non pris en charge.',
     admin: 'Administration',
     admin_accounts: 'Comptes',
     admin_access: 'Accès aux bibliothèques',
@@ -571,6 +580,14 @@ const messages: Record<Locale, Dict> = {
     upload_duplicate: 'Duplicate',
     upload_error: 'Failed',
     upload_too_large: 'File too large.',
+    rejected_unsupported_format: 'Unsupported format. Accepted formats: EPUB, PDF, CBZ and CBR.',
+    rejected_wrong_content: 'The content does not match the file extension.',
+    rejected_damaged: 'Unreadable or damaged file.',
+    rejected_archive_limits: 'Archive too large, or with too many files.',
+    rejected_no_images: 'No images in this archive.',
+    rejected_volumes: 'RAR archive in several parts: join them into one file.',
+    rejected_encrypted: 'Archive protected by a password.',
+    rejected_unsupported_archive: 'Unsupported kind of compression.',
     admin: 'Administration',
     admin_accounts: 'Accounts',
     admin_access: 'Library access',
@@ -622,3 +639,10 @@ export const t = derived(
     (key: string): string =>
       messages[$locale][key] ?? key,
 );
+
+/** What went wrong, translated when the server gives a code. */
+export const explain = derived(t, ($t) => (error: unknown): string => {
+  const code = error instanceof ApiError && error.code && `rejected_${error.code}`;
+  if (code && $t(code) !== code) return $t(code);
+  return error instanceof Error ? error.message : $t('error_generic');
+});

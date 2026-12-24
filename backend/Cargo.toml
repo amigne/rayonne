@@ -30,6 +30,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 base64 = "0.22"
 zip = "2"
 rar-reader = "0.1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 roxmltree = "0.20"
 html-escape = "0.3"
 encoding_rs = "0.8"

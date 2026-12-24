@@ -7,15 +7,14 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use sha2::{Digest, Sha256};
-use sqlx::{PgExecutor, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
 use crate::metadata::ExtractedMeta;
 use crate::storage::EncryptedStore;
 
-/// Crée un livre à partir d'un fichier téléversé et de ses métadonnées extraites.
-/// Le fichier (et l'éventuelle couverture) est chiffré puis stocké. Renvoie l'id du livre.
+/// Adds a book from an uploaded file and its metadata. Returns its id.
 #[allow(clippy::too_many_arguments)]
 pub async fn create_book_from_upload(
     pool: &PgPool,
@@ -27,82 +26,113 @@ pub async fn create_book_from_upload(
     bytes: &[u8],
     sha: &str,
 ) -> Result<Uuid> {
-    let publisher_id = match &meta.publisher {
-        Some(p) => Some(upsert_named(pool, "publishers", library_id, p).await?),
-        None => None,
+    let file = store.store(bytes)?;
+    let cover = meta.cover.as_ref().map(|image| store.store(image));
+    let cover = cover.transpose()?;
+    let added = async {
+        let mut tx = pool.begin().await?;
+        let book_id = insert_upload(&mut tx, library_id, meta, cover.as_deref()).await?;
+        sqlx::query(
+            "INSERT INTO book_formats \
+             (book_id, format, original_name, file_size, object_key, sha256) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(book_id)
+        .bind(format)
+        .bind(original_name)
+        .bind(bytes.len() as i64)
+        .bind(&file)
+        .bind(sha)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(book_id)
     };
+    let added: Result<Uuid> = added.await;
+    if added.is_err() {
+        // Nothing refers to them.
+        for key in [Some(&file), cover.as_ref()].into_iter().flatten() {
+            store.delete(key).ok();
+        }
+    }
+    added
+}
 
+async fn insert_upload(
+    db: &mut PgConnection,
+    library_id: Uuid,
+    meta: &ExtractedMeta,
+    cover: Option<&str>,
+) -> Result<Uuid> {
+    let mut linked = [None, None];
+    for (id, (table, name)) in linked
+        .iter_mut()
+        .zip([("publishers", &meta.publisher), ("series", &meta.series)])
+    {
+        if let Some(name) = name {
+            *id = Some(upsert_named(&mut *db, table, library_id, name).await?);
+        }
+    }
     let book_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO books (library_id, title, publisher_id, added_at, last_modified, comments, \
-         has_cover) VALUES ($1, $2, $3, now(), now(), $4, false) RETURNING id",
+        "INSERT INTO books (library_id, title, publisher_id, series_id, series_index, pubdate, \
+         comments, cover_object_key, has_cover, added_at, last_modified) \
+         VALUES ($1, $2, $3, $4, COALESCE($5, 1), $6::timestamp AT TIME ZONE 'UTC', $7, $8, \
+         $8 IS NOT NULL, now(), now()) RETURNING id",
     )
     .bind(library_id)
     .bind(&meta.title)
-    .bind(publisher_id)
-    .bind(meta.description.as_deref())
-    .fetch_one(pool)
+    .bind(linked[0])
+    .bind(linked[1])
+    .bind(meta.series_index)
+    .bind(&meta.pubdate)
+    .bind(&meta.description)
+    .bind(cover)
+    .fetch_one(&mut *db)
     .await?;
 
-    for (pos, name) in meta.authors.iter().enumerate() {
-        let author_id = upsert_named(pool, "authors", library_id, name).await?;
+    for (position, name) in meta.authors.iter().enumerate() {
+        let id = upsert_named(&mut *db, "authors", library_id, name).await?;
         sqlx::query(
             "INSERT INTO book_authors (book_id, author_id, position) VALUES ($1, $2, $3) \
              ON CONFLICT (book_id, author_id) DO NOTHING",
         )
         .bind(book_id)
-        .bind(author_id)
-        .bind(pos as i32)
-        .execute(pool)
+        .bind(id)
+        .bind(position as i32)
+        .execute(&mut *db)
         .await?;
     }
-
-    if let Some(code) = &meta.language {
-        let lang_id = upsert_language(pool, library_id, code).await?;
+    for name in &meta.tags {
+        let id = upsert_named(&mut *db, "tags", library_id, name).await?;
         sqlx::query(
-            "INSERT INTO book_languages (book_id, language_id, position) VALUES ($1, $2, 0) \
-             ON CONFLICT (book_id, language_id) DO NOTHING",
+            "INSERT INTO book_tags (book_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
         )
         .bind(book_id)
-        .bind(lang_id)
-        .execute(pool)
+        .bind(id)
+        .execute(&mut *db)
         .await?;
     }
-
-    for (typ, val) in &meta.identifiers {
+    if let Some(code) = &meta.language {
+        let id = upsert_language(&mut *db, library_id, code).await?;
+        sqlx::query(
+            "INSERT INTO book_languages (book_id, language_id, position) VALUES ($1, $2, 0)",
+        )
+        .bind(book_id)
+        .bind(id)
+        .execute(&mut *db)
+        .await?;
+    }
+    for (kind, val) in &meta.identifiers {
         sqlx::query(
             "INSERT INTO book_identifiers (book_id, type, val) VALUES ($1, $2, $3) \
              ON CONFLICT (book_id, type) DO UPDATE SET val = EXCLUDED.val",
         )
         .bind(book_id)
-        .bind(typ)
+        .bind(kind)
         .bind(val)
-        .execute(pool)
+        .execute(&mut *db)
         .await?;
     }
-
-    let object_key = store.store(bytes)?;
-    sqlx::query(
-        "INSERT INTO book_formats (book_id, format, original_name, file_size, object_key, sha256) \
-         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (book_id, format) DO NOTHING",
-    )
-    .bind(book_id)
-    .bind(format)
-    .bind(original_name)
-    .bind(bytes.len() as i64)
-    .bind(&object_key)
-    .bind(sha)
-    .execute(pool)
-    .await?;
-
-    if let Some(cover) = &meta.cover {
-        let cover_key = store.store(&cover.data)?;
-        sqlx::query("UPDATE books SET cover_object_key = $1, has_cover = true WHERE id = $2")
-            .bind(&cover_key)
-            .bind(book_id)
-            .execute(pool)
-            .await?;
-    }
-
     Ok(book_id)
 }
 

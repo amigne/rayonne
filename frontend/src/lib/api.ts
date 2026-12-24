@@ -16,9 +16,12 @@ export function setToken(token: string | null): void {
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** Why a file was refused, for the interface to translate. */
+  code?: string;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -33,14 +36,16 @@ async function request(path: string, opts: RequestInit = {}): Promise<any> {
   const res = await fetch(`/api${path}`, { ...opts, headers });
   if (!res.ok) {
     let message = res.statusText;
+    let code: string | undefined;
     try {
       const data = await res.json();
       if (data && typeof data.error === 'string') message = data.error;
+      if (typeof data?.code === 'string') code = data.code;
     } catch {
       /* corps non JSON */
     }
     if (res.status === 401) setToken(null);
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, code);
   }
   const ct = res.headers.get('content-type') ?? '';
   return ct.includes('application/json') ? res.json() : res;
@@ -54,7 +59,7 @@ export async function authBlob(path: string): Promise<Blob> {
   const res = await fetch(`/api${path}`, { headers });
   if (!res.ok) {
     const data = await res.json().catch(() => null);
-    throw new ApiError(res.status, data?.error ?? 'téléchargement échoué');
+    throw new ApiError(res.status, data?.error ?? 'téléchargement échoué', data?.code);
   }
   return res.blob();
 }

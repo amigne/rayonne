@@ -2,11 +2,13 @@
 #![recursion_limit = "256"]
 
 mod ai;
+mod archive;
 mod audit;
 mod auth;
 mod calibre;
 mod comic;
 mod config;
+mod cover;
 mod db;
 mod embed;
 mod error;
@@ -17,6 +19,7 @@ mod indexer;
 mod mailer;
 mod maintenance;
 mod metadata;
+mod poppler;
 mod ratelimit;
 mod routes;
 mod s3;

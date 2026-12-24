@@ -1,21 +1,27 @@
-//! Extraction de métadonnées depuis un fichier téléversé.
-//!
-//! EPUB : lecture du conteneur OPF (titre, auteurs, langue, éditeur,
-//! description, identifiants, couverture). Autres formats : titre déduit du
-//! nom de fichier (l'extraction fine viendra plus tard, p. ex. PDF/XMP).
-#![allow(dead_code)]
+//! Checks uploaded files, and reads what they say about themselves.
 
 use std::io::{Cursor, Read};
+use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Result};
+use axum::body::Bytes;
+use roxmltree::{Document, Node};
+
+use crate::archive::{damaged, open_zip};
+use crate::comic::{blocking, Comic};
+use crate::cover;
+use crate::error::AppError;
+use crate::poppler::{self, PdfError};
+use crate::text::resolve;
 
 const OPF_NS: &str = "http://www.idpf.org/2007/opf";
+const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
+const FORMATS: [&str; 4] = ["EPUB", "PDF", "CBZ", "CBR"];
+const PDF_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_NAME_CHARS: usize = 500;
+const MAX_TAGS: usize = 50;
 
-pub struct ExtractedCover {
-    pub mime: String,
-    pub data: Vec<u8>,
-}
-
+#[derive(Debug, Default, PartialEq)]
 pub struct ExtractedMeta {
     pub title: String,
     pub authors: Vec<String>,
@@ -23,45 +29,119 @@ pub struct ExtractedMeta {
     pub publisher: Option<String>,
     pub description: Option<String>,
     pub identifiers: Vec<(String, String)>,
-    pub cover: Option<ExtractedCover>,
+    pub series: Option<String>,
+    pub series_index: Option<f64>,
+    /// `YYYY-MM-DD`
+    pub pubdate: Option<String>,
+    pub tags: Vec<String>,
+    /// JPEG image.
+    pub cover: Option<Vec<u8>>,
 }
 
-impl ExtractedMeta {
-    fn basic(title: String) -> Self {
-        ExtractedMeta {
-            title,
-            authors: Vec::new(),
-            language: None,
-            publisher: None,
-            description: None,
-            identifiers: Vec::new(),
-            cover: None,
+fn reject<T>(code: &'static str, message: String) -> Result<T, AppError> {
+    Err(AppError::Rejected(code, message))
+}
+
+/// The format a file claims to have, if it is accepted.
+pub fn supported(format: &str) -> Result<&'static str, AppError> {
+    match FORMATS.iter().find(|f| f.eq_ignore_ascii_case(format)) {
+        Some(format) => Ok(format),
+        None => reject(
+            "unsupported_format",
+            format!(
+                "format non pris en charge (formats acceptés : {})",
+                FORMATS.join(", ")
+            ),
+        ),
+    }
+}
+
+/// Checks that a file is what it claims to be and reads its metadata. Returns
+/// its real format too: many `.cbr` files are in fact CBZ, and are accepted.
+pub async fn inspect(
+    claimed: &'static str,
+    filename: &str,
+    data: Bytes,
+) -> Result<(&'static str, ExtractedMeta), AppError> {
+    let content = data.clone();
+    let format = blocking(move || content_format(&content)).await?;
+    let is_comic = |format: &str| matches!(format, "CBZ" | "CBR");
+    let format = match format {
+        Some(format) if format == claimed || (is_comic(format) && is_comic(claimed)) => format,
+        _ => {
+            return reject(
+                "wrong_content",
+                format!("le contenu du fichier n'est pas au format {claimed}"),
+            )
         }
+    };
+    let mut meta = match format {
+        "EPUB" => blocking(move || epub(&data)).await?,
+        "PDF" => pdf(&data).await,
+        _ => blocking(move || comic(data)).await?,
+    };
+    if meta.title.is_empty() {
+        meta.title = title_from_filename(filename);
     }
+    Ok((format, meta))
 }
 
-/// Métadonnées extraites selon le format, avec repli sur le nom de fichier.
-pub fn extract(format: &str, filename: &str, bytes: &[u8]) -> ExtractedMeta {
-    let fallback = title_from_filename(filename);
-    match format.to_uppercase().as_str() {
-        "EPUB" => extract_epub(bytes).unwrap_or_else(|_| ExtractedMeta::basic(fallback)),
-        _ => ExtractedMeta::basic(fallback),
+fn content_format(data: &[u8]) -> Result<Option<&'static str>, AppError> {
+    if data.starts_with(b"Rar!\x1a\x07") {
+        return Ok(Some("CBR"));
     }
+    if data.starts_with(b"PK\x03\x04") {
+        let is_epub = open_zip(data)?.index_for_name(CONTAINER).is_some();
+        return Ok(Some(if is_epub { "EPUB" } else { "CBZ" }));
+    }
+    // Readers accept a PDF that starts a little further, but a program can hide
+    // one there.
+    let start = &data[..data.len().min(1024)];
+    let is_program = [&b"MZ"[..], b"\x7fELF", b"#!"]
+        .iter()
+        .any(|m| data.starts_with(m));
+    let is_pdf = !is_program && start.windows(5).any(|w| w == b"%PDF-");
+    Ok(is_pdf.then_some("PDF"))
 }
 
 fn title_from_filename(filename: &str) -> String {
-    let stem = filename.rsplit('/').next().unwrap_or(filename);
+    let stem = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
     let stem = stem.rsplit_once('.').map(|(s, _)| s).unwrap_or(stem);
-    let cleaned = stem.replace(['_', '.'], " ");
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        "Sans titre".to_string()
-    } else {
-        trimmed.to_string()
-    }
+    clean(&stem.replace(['_', '.'], " ")).unwrap_or_else(|| "Sans titre".to_string())
 }
 
-fn node_text(n: roxmltree::Node) -> String {
+/// Text on one line, without control characters, of a reasonable length.
+fn clean(text: &str) -> Option<String> {
+    let text = text.replace(char::is_control, " ");
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let text: String = words.join(" ").chars().take(MAX_NAME_CHARS).collect();
+    (!text.is_empty()).then_some(text)
+}
+
+/// Cleans names, and drops the repeated ones.
+fn names<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut names = Vec::new();
+    for name in texts.into_iter().filter_map(clean) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// A year, a month or a day, with anything after it, as `YYYY-MM-DD`.
+fn date(text: &str) -> Option<String> {
+    let text = text.trim();
+    let day = text.get(..10).map(str::to_string);
+    let month = text.get(..7).map(|month| format!("{month}-01"));
+    let year = text.get(..4).map(|year| format!("{year}-01-01"));
+    [day, month, year]
+        .into_iter()
+        .flatten()
+        .find(|d| is_date(d))
+}
+
+fn node_text(n: Node) -> String {
     // On ne ramasse que les nœuds texte : sur roxmltree, `text()` renvoie aussi
     // le texte d'un élément (son premier enfant), ce qui doublerait le contenu.
     n.descendants()
@@ -72,13 +152,16 @@ fn node_text(n: roxmltree::Node) -> String {
         .to_string()
 }
 
-fn non_empty(s: String) -> Option<String> {
-    if s.is_empty() {
-        None
-    } else {
-        Some(s)
-    }
+/// Description, where paragraphs matter.
+fn description(text: &str) -> Option<String> {
+    let text = text.replace(|c: char| c.is_control() && c != '\n', " ");
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
+
+// ----- EPUB -------------------------------------------------------------
+
+const CONTAINER: &str = "META-INF/container.xml";
 
 type Zip<'a> = zip::ZipArchive<Cursor<&'a [u8]>>;
 
@@ -95,10 +178,10 @@ pub fn zip_entry(zip: &mut Zip, name: &str, max: u64) -> Result<Vec<u8>> {
 
 /// Finds the package document (OPF) of an EPUB. Returns its folder and content.
 pub fn open_package(zip: &mut Zip) -> Result<(String, String)> {
-    let container = zip_entry(zip, "META-INF/container.xml", MAX_ENTRY_BYTES)?;
+    let container = zip_entry(zip, CONTAINER, MAX_ENTRY_BYTES)?;
     let container = String::from_utf8(container)?;
     let opf_path = {
-        let doc = roxmltree::Document::parse(&container)?;
+        let doc = Document::parse(&container)?;
         doc.descendants()
             .find(|n| n.has_tag_name("rootfile"))
             .and_then(|n| n.attribute("full-path"))
@@ -113,91 +196,485 @@ pub fn open_package(zip: &mut Zip) -> Result<(String, String)> {
     Ok((opf_dir, opf))
 }
 
-fn extract_epub(bytes: &[u8]) -> Result<ExtractedMeta> {
-    let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
+fn epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
+    let mut zip = open_zip(data)?;
+    let (folder, package) = open_package(&mut zip).map_err(|_| damaged())?;
+    let mut meta = ExtractedMeta::default();
+    let Ok(package) = Document::parse(&package) else {
+        return Ok(meta);
+    };
 
-    // 1. Localiser et lire le fichier OPF.
-    let (opf_dir, opf) = open_package(&mut zip)?;
-
-    // 2. Lire ses métadonnées.
-    let doc = roxmltree::Document::parse(&opf)?;
-
-    let mut title = String::new();
-    let mut authors = Vec::new();
-    let mut language = None;
-    let mut publisher = None;
-    let mut description = None;
-    let mut identifiers = Vec::new();
-    let mut cover_id: Option<String> = None;
-
-    for n in doc.descendants().filter(|n| n.is_element()) {
+    let mut cover_id = None;
+    let mut subjects = Vec::new();
+    for n in package.descendants().filter(|n| n.is_element()) {
+        let text = || clean(&node_text(n));
         match n.tag_name().name() {
-            "title" if title.is_empty() => title = node_text(n),
-            "creator" => {
-                let t = node_text(n);
-                if !t.is_empty() {
-                    authors.push(t);
+            "title" if meta.title.is_empty() => meta.title = text().unwrap_or_default(),
+            "creator" => meta.authors.extend(text()),
+            "language" if meta.language.is_none() => meta.language = text(),
+            "publisher" if meta.publisher.is_none() => meta.publisher = text(),
+            "description" if meta.description.is_none() => {
+                meta.description = description(&node_text(n));
+            }
+            "subject" => subjects.extend(text()),
+            "date" if meta.pubdate.is_none() => {
+                let event = n.attribute((OPF_NS, "event"));
+                if event.is_none_or(|e| e.contains("publication")) {
+                    meta.pubdate = date(&node_text(n));
                 }
             }
-            "language" if language.is_none() => language = non_empty(node_text(n)),
-            "publisher" if publisher.is_none() => publisher = non_empty(node_text(n)),
-            "description" if description.is_none() => description = non_empty(node_text(n)),
             "identifier" => {
-                let val = node_text(n);
-                if !val.is_empty() {
-                    let scheme = n
-                        .attribute((OPF_NS, "scheme"))
-                        .or_else(|| n.attribute("scheme"))
-                        .unwrap_or("unknown")
-                        .to_lowercase();
-                    identifiers.push((scheme, val));
-                }
+                let scheme = n
+                    .attribute((OPF_NS, "scheme"))
+                    .or_else(|| n.attribute("scheme"))
+                    .unwrap_or("unknown")
+                    .to_lowercase();
+                meta.identifiers.extend(text().map(|val| (scheme, val)));
             }
-            "meta" if n.attribute("name") == Some("cover") => {
-                cover_id = n.attribute("content").map(|s| s.to_string());
+            "meta" => {
+                let content = n.attribute("content").unwrap_or_default();
+                match n.attribute("name") {
+                    Some("cover") => cover_id = Some(content.to_string()),
+                    Some("calibre:series") => meta.series = clean(content),
+                    Some("calibre:series_index") => meta.series_index = number(content),
+                    _ => {}
+                }
             }
             _ => {}
         }
     }
+    meta.authors = names(meta.authors.iter().map(String::as_str));
+    meta.tags = names(subjects.iter().map(String::as_str));
+    meta.tags.truncate(MAX_TAGS);
 
-    // 3. Résoudre la couverture via le manifeste.
-    let cover_href = cover_id.and_then(|cid| {
-        doc.descendants()
-            .find(|n| n.has_tag_name("item") && n.attribute("id") == Some(cid.as_str()))
-            .and_then(|item| {
-                item.attribute("href").map(|href| {
-                    (
-                        href.to_string(),
-                        item.attribute("media-type")
-                            .unwrap_or("image/jpeg")
-                            .to_string(),
-                    )
-                })
-            })
+    let cover = package.descendants().find(|n| {
+        let properties = n.attribute("properties").unwrap_or_default();
+        n.tag_name().name() == "item"
+            && (properties.split(' ').any(|p| p == "cover-image")
+                || (cover_id.is_some() && n.attribute("id") == cover_id.as_deref()))
     });
+    meta.cover = cover
+        .and_then(|item| item.attribute("href"))
+        .and_then(|href| zip_entry(&mut zip, &resolve(&folder, href), MAX_ENTRY_BYTES).ok())
+        .and_then(|image| cover::from_image(&image));
+    Ok(meta)
+}
 
-    let cover = cover_href.and_then(|(href, mime)| {
-        let path = if opf_dir.is_empty() {
-            href
-        } else {
-            format!("{opf_dir}/{href}")
+// ----- Comics -----------------------------------------------------------
+
+fn comic(data: Bytes) -> Result<ExtractedMeta, AppError> {
+    let comic = match Comic::open(data) {
+        Ok(comic) => comic,
+        // Cannot be read online, but it is a comic, that other programs can open.
+        Err(AppError::Rejected("encrypted" | "unsupported_archive", _)) => {
+            return Ok(ExtractedMeta::default())
+        }
+        Err(e) => return Err(e),
+    };
+    let mut meta = comic.info().map(|xml| comic_info(&xml)).unwrap_or_default();
+    meta.cover = comic
+        .page(0)
+        .ok()
+        .and_then(|(_, image)| cover::from_image(&image));
+    Ok(meta)
+}
+
+/// Reads `ComicInfo.xml`, written by ComicRack and most comic managers.
+fn comic_info(xml: &[u8]) -> ExtractedMeta {
+    let (xml, _, _) = encoding_rs::UTF_8.decode(xml);
+    let Ok(document) = Document::parse(&xml) else {
+        return ExtractedMeta::default();
+    };
+    let field = |name: &str| {
+        let mut fields = document.root_element().children();
+        let text = node_text(fields.find(|n| n.has_tag_name(name))?);
+        (!text.is_empty()).then_some(text)
+    };
+    let list = |fields: &[&str]| {
+        let texts: Vec<String> = fields.iter().filter_map(|name| field(name)).collect();
+        names(texts.iter().flat_map(|text| text.split(',')))
+    };
+    let one = |name| clean(&field(name)?);
+
+    let series = one("Series");
+    let issue = one("Number");
+    let title = one("Title").or_else(|| match (&series, &issue) {
+        (Some(series), Some(issue)) => Some(format!("{series} #{issue}")),
+        _ => series.clone(),
+    });
+    let part = |name, missing| field(name).map_or(Some(missing), |n| n.parse::<u32>().ok());
+    let pubdate = field("Year").and_then(|year| {
+        let (month, day) = (part("Month", 1)?, part("Day", 1)?);
+        date(&format!("{year:0>4}-{month:02}-{day:02}"))
+    });
+    let mut tags = list(&["Genre", "Tags"]);
+    tags.truncate(MAX_TAGS);
+    ExtractedMeta {
+        title: title.unwrap_or_default(),
+        authors: list(&["Writer", "Penciller"]),
+        language: one("LanguageISO"),
+        publisher: one("Publisher"),
+        description: field("Summary").and_then(|text| description(&text)),
+        series_index: issue.as_deref().and_then(number),
+        series,
+        pubdate,
+        tags,
+        ..ExtractedMeta::default()
+    }
+}
+
+fn number(text: &str) -> Option<f64> {
+    let number = text.trim().parse::<f64>().ok()?;
+    (number.is_finite() && (0.0..1e6).contains(&number)).then_some(number)
+}
+
+// ----- PDF --------------------------------------------------------------
+
+/// Reads a PDF with Poppler. A file it cannot open, for instance because it asks
+/// for a password, has no metadata.
+async fn pdf(data: &[u8]) -> ExtractedMeta {
+    let run = |tool, arguments, max| async move {
+        match poppler::run(tool, arguments, data, max, PDF_TIMEOUT).await {
+            Ok(output) => output,
+            Err(PdfError::NoTool) => {
+                tracing::warn!("{tool} (poppler-utils) is not installed: no metadata from PDFs");
+                Vec::new()
+            }
+            Err(PdfError::File(e)) => {
+                tracing::debug!(error = %e, "{tool}");
+                Vec::new()
+            }
+        }
+    };
+    let first_page = "-q -jpeg -singlefile -f 1 -l 1 -scale-to 1600 -";
+    let first_page: Vec<&str> = first_page.split(' ').collect();
+    let (info, xmp, page) = tokio::join!(
+        run("pdfinfo", &["-enc", "UTF-8", "-"], 1 << 20),
+        run("pdfinfo", &["-meta", "-"], 4 << 20),
+        run("pdftoppm", &first_page, MAX_ENTRY_BYTES),
+    );
+    let (title, authors) = pdf_info(
+        &String::from_utf8_lossy(&info),
+        &String::from_utf8_lossy(&xmp),
+    );
+    let cover = blocking(move || Ok(cover::from_image(&page))).await;
+    ExtractedMeta {
+        title: title.unwrap_or_default(),
+        authors,
+        cover: cover.ok().flatten(),
+        ..ExtractedMeta::default()
+    }
+}
+
+/// Title and authors, from what `pdfinfo` prints and from the XMP metadata,
+/// which is more precise.
+fn pdf_info(info: &str, xmp: &str) -> (Option<String>, Vec<String>) {
+    let line = |name| info.lines().find_map(|line| line.strip_prefix(name));
+    let xmp = Document::parse(xmp.trim()).ok();
+    let list = |name: &'static str| -> Vec<String> {
+        let nodes = xmp.iter().flat_map(|xmp| xmp.descendants());
+        let items = nodes
+            .filter(|n| n.has_tag_name((DC_NS, name)))
+            .flat_map(|n| n.descendants())
+            .filter(|n| n.tag_name().name() == "li");
+        items.map(node_text).collect()
+    };
+    let title = list("title")
+        .into_iter()
+        .chain(line("Title:").map(str::to_string))
+        .find_map(|title| real_title(&title));
+    let mut authors = names(list("creator").iter().flat_map(|text| split_authors(text)));
+    if authors.is_empty() {
+        authors = names(line("Author:").into_iter().flat_map(split_authors));
+    }
+    (title, authors)
+}
+
+/// Programs often put the name of the source file in place of the title.
+fn real_title(title: &str) -> Option<String> {
+    const SOURCES: [&str; 14] = [
+        ".doc", ".docx", ".odt", ".rtf", ".txt", ".dvi", ".tex", ".ps", ".pdf", ".indd", ".qxd",
+        ".qxp", ".ppt", ".pptx",
+    ];
+    let title = clean(title)?;
+    let lower = title.to_lowercase();
+    let useless = matches!(lower.as_str(), "untitled" | "sans titre" | "(anonymous)")
+        || lower.starts_with("microsoft word - ")
+        || SOURCES.iter().any(|extension| lower.ends_with(extension));
+    (!useless).then_some(title)
+}
+
+/// PDFs often have all authors in one text.
+fn split_authors(text: &str) -> Vec<&str> {
+    let authors: Vec<&str> = text
+        .split([';', '&'])
+        .flat_map(|part| part.split(" and "))
+        .collect();
+    // "Jane Doe, John Smith", but not "Dumas, Alexandre".
+    let several =
+        |text: &str| text.contains(',') && text.split(',').all(|name| name.trim().contains(' '));
+    authors
+        .into_iter()
+        .flat_map(|text| match several(text) {
+            true => text.split(',').collect(),
+            false => vec![text],
+        })
+        .collect()
+}
+
+/// Whether a text is a real date, as `YYYY-MM-DD`.
+pub fn is_date(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('-').collect();
+    let [year, month, day] = parts[..] else {
+        return false;
+    };
+    let number = |s: &str, len: usize| {
+        (s.len() == len && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<u32>().ok())
+            .flatten()
+    };
+    let (Some(year), Some(month), Some(day)) = (number(year, 4), number(month, 2), number(day, 2))
+    else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    year > 0 && (1..=days).contains(&day)
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use image::ImageFormat;
+    use serde_json::Value;
+    use sqlx::PgPool;
+
+    use super::*;
+    use crate::archive::MAX_ENTRIES;
+    use crate::test_support::{epub as sample_epub, image, pdf as sample_pdf, rar, zip, TestApp};
+
+    async fn check(name: &str, data: Vec<u8>) -> Result<(&'static str, ExtractedMeta), String> {
+        let claimed = name.rsplit('.').next().unwrap();
+        let checked = match supported(claimed) {
+            Ok(claimed) => inspect(claimed, name, data.into()).await,
+            Err(e) => Err(e),
         };
-        zip_entry(&mut zip, &path, MAX_ENTRY_BYTES)
-            .ok()
-            .map(|data| ExtractedCover { mime, data })
-    });
-
-    if title.is_empty() {
-        return Err(anyhow!("titre absent du OPF"));
+        checked.map_err(|e| match e {
+            AppError::Rejected(code, _) => code.to_string(),
+            other => panic!("{other:?}"),
+        })
     }
 
-    Ok(ExtractedMeta {
-        title,
-        authors,
-        language,
-        publisher,
-        description,
-        identifiers,
-        cover,
-    })
+    const JPEG: &[u8] = b"not a real image";
+
+    #[tokio::test]
+    async fn only_books_that_are_what_they_claim_are_accepted() {
+        let comic = || zip(&[("1.jpg", JPEG)]);
+        let program = |rest: &[u8]| [b"MZ\x90\0".as_slice(), rest].concat();
+        for (name, data, expected) in [
+            ("a.epub", sample_epub(&["x"]), Ok("EPUB")),
+            ("a.pdf", sample_pdf(&["x"]), Ok("PDF")),
+            ("a.pdf", b"\n%PDF-1.4 damaged".to_vec(), Ok("PDF")),
+            ("a.CBZ", comic(), Ok("CBZ")),
+            ("a.cbr", rar(&[("1.jpg", JPEG)]), Ok("CBR")),
+            // Common mistakes, which readers put up with.
+            ("a.cbr", comic(), Ok("CBZ")),
+            ("a.cbz", rar(&[("1.jpg", JPEG)]), Ok("CBR")),
+            ("a.exe", program(b""), Err("unsupported_format")),
+            ("a.mobi", b"BOOKMOBI".to_vec(), Err("unsupported_format")),
+            ("a", sample_pdf(&["x"]), Err("unsupported_format")),
+            ("a.epub", program(b""), Err("wrong_content")),
+            ("a.pdf", program(b"%PDF-1.4"), Err("wrong_content")),
+            ("a.cbz", program(&comic()), Err("wrong_content")),
+            ("a.cbr", b"\x7fELF".to_vec(), Err("wrong_content")),
+            ("a.pdf", Vec::new(), Err("wrong_content")),
+            ("a.pdf", sample_epub(&["x"]), Err("wrong_content")),
+            ("a.cbz", sample_epub(&["x"]), Err("wrong_content")),
+            ("a.epub", comic(), Err("wrong_content")),
+            ("a.cbz", zip(&[("a.txt", b"x")]), Err("no_images")),
+            ("a.epub", b"PK\x03\x04 cut".to_vec(), Err("damaged")),
+            ("a.epub", zip(&[(CONTAINER, b"<x/>")]), Err("damaged")),
+        ] {
+            let found = check(name, data).await.map(|(format, _)| format);
+            assert_eq!(found, expected.map_err(str::to_string), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn archives_with_too_many_files_are_refused() {
+        let names: Vec<String> = (0..=MAX_ENTRIES).map(|i| format!("{i}.jpg")).collect();
+        let mut files: Vec<(&str, &[u8])> = names.iter().map(|n| (&**n, JPEG)).collect();
+        let code = "archive_limits".to_string();
+        assert_eq!(check("a.cbz", zip(&files)).await.unwrap_err(), code);
+        files.pop();
+        assert!(check("a.cbz", zip(&files)).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_epub_gives_its_metadata() {
+        let package = "<package xmlns='http://www.idpf.org/2007/opf' \
+             xmlns:opf='http://www.idpf.org/2007/opf' \
+             xmlns:dc='http://purl.org/dc/elements/1.1/'><metadata>\
+             <dc:title> A  book\n</dc:title><dc:creator>Ada</dc:creator><dc:creator>Bob</dc:creator>\
+             <dc:language>en</dc:language><dc:subject>Maths</dc:subject><dc:subject>Maths</dc:subject>\
+             <dc:date opf:event='modification'>2020-01-01</dc:date><dc:date>1843-10</dc:date>\
+             <meta name='calibre:series' content='Notes'/><meta name='calibre:series_index' content='2.5'/>\
+             </metadata><manifest><item id='c' href='my%20cover.png' properties='cover-image'/>\
+             </manifest></package>";
+        let container = "<container><rootfile full-path='OPS/a.opf'/></container>";
+        let png = image(ImageFormat::Png, 30, 40);
+        let data = zip(&[
+            (CONTAINER, container.as_bytes()),
+            ("OPS/a.opf", package.as_bytes()),
+            ("OPS/my cover.png", &png),
+        ]);
+        let (_, mut meta) = check("file.epub", data).await.unwrap();
+        assert!(meta.cover.take().unwrap().starts_with(&[0xFF, 0xD8]));
+        let expected = ExtractedMeta {
+            title: "A book".into(),
+            authors: vec!["Ada".into(), "Bob".into()],
+            language: Some("en".into()),
+            series: Some("Notes".into()),
+            series_index: Some(2.5),
+            pubdate: Some("1843-10-01".into()),
+            tags: vec!["Maths".into()],
+            ..ExtractedMeta::default()
+        };
+        assert_eq!(meta, expected);
+    }
+
+    #[tokio::test]
+    async fn a_comic_gives_its_metadata() {
+        let info = "\u{feff}<?xml version='1.0' encoding='utf-8'?><ComicInfo>\
+            <Series>Tintin</Series><Number>4</Number><Year>1934</Year><Month>10</Month>\
+            <Writer>Hergé, Ada</Writer><Penciller>Hergé</Penciller><Genre>Adventure, Travel</Genre>\
+            <Publisher>Casterman</Publisher><LanguageISO>fr</LanguageISO>\
+            <Summary>One.\nTwo.</Summary></ComicInfo>";
+        let page = image(ImageFormat::Jpeg, 30, 40);
+        let files: &[(&str, &[u8])] = &[
+            ("2.jpg", b"second"),
+            ("1.jpg", &page),
+            ("ComicInfo.xml", info.as_bytes()),
+        ];
+        for (name, data) in [("a.cbz", zip(files)), ("a.cbr", rar(files))] {
+            let (_, meta) = check(name, data).await.unwrap();
+            let expected = ExtractedMeta {
+                title: "Tintin #4".into(),
+                authors: vec!["Hergé".into(), "Ada".into()],
+                language: Some("fr".into()),
+                publisher: Some("Casterman".into()),
+                description: Some("One.\nTwo.".into()),
+                series: Some("Tintin".into()),
+                series_index: Some(4.0),
+                pubdate: Some("1934-10-01".into()),
+                tags: vec!["Adventure".into(), "Travel".into()],
+                cover: Some(page.clone()),
+                ..ExtractedMeta::default()
+            };
+            assert_eq!(meta, expected);
+        }
+        // Neither a damaged description nor a damaged page prevents the upload.
+        let data = zip(&[("1.jpg", JPEG), ("ComicInfo.xml", b"<oops")]);
+        let (_, meta) = check("My_comic.cbz", data).await.unwrap();
+        assert_eq!((&*meta.title, meta.cover), ("My comic", None));
+    }
+
+    #[test]
+    fn pdf_titles_and_authors_are_sorted_out() {
+        let info = |title: &str, author: &str| format!("Title:    {title}\nAuthor:   {author}\n");
+        let read = |info: &str| {
+            let (title, authors) = pdf_info(info, "");
+            (title.unwrap_or_default(), authors.join("|"))
+        };
+        for (title, author, expected) in [
+            ("A title", "Ada Lovelace", ("A title", "Ada Lovelace")),
+            ("Microsoft Word - a.doc", "", ("", "")),
+            ("thesis.dvi", "A B; C D & E F", ("", "A B|C D|E F")),
+            ("Untitled", "A B, C D and E F", ("", "A B|C D|E F")),
+            ("T", "Dumas, Alexandre", ("T", "Dumas, Alexandre")),
+        ] {
+            let found = read(&info(title, author));
+            assert_eq!((&*found.0, &*found.1), expected);
+        }
+        let xmp = "<?xpacket begin='' id='x'?><x:xmpmeta xmlns:x='adobe:ns:meta/' \
+            xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#' \
+            xmlns:dc='http://purl.org/dc/elements/1.1/'><rdf:RDF><rdf:Description>\
+            <dc:title><rdf:Alt><rdf:li xml:lang='x-default'>Real</rdf:li></rdf:Alt></dc:title>\
+            <dc:creator><rdf:Seq><rdf:li>Lovelace, Ada</rdf:li><rdf:li>Bob</rdf:li></rdf:Seq></dc:creator>\
+            </rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end='w'?>\n";
+        assert_eq!(
+            pdf_info(&info("a.doc", "Someone"), xmp),
+            (
+                Some("Real".into()),
+                vec!["Lovelace, Ada".into(), "Bob".into()]
+            )
+        );
+    }
+
+    /// Needs Poppler; without it, checks that the PDF is accepted all the same.
+    #[tokio::test]
+    async fn a_pdf_gives_its_metadata() {
+        let text = String::from_utf8(sample_pdf(&["x"])).unwrap();
+        let information = "9 0 obj<</Title(On engines)/Author(Ada Lovelace; Bob)>>endobj\ntrailer";
+        let data = text.replacen("trailer", information, 1).replacen(
+            "trailer<<",
+            "trailer<</Info 9 0 R",
+            1,
+        );
+        let (_, meta) = check("some_file.pdf", data.into_bytes()).await.unwrap();
+        if std::process::Command::new("pdfinfo")
+            .arg("-v")
+            .output()
+            .is_ok()
+        {
+            assert_eq!(meta.title, "On engines");
+            assert_eq!(meta.authors, ["Ada Lovelace", "Bob"]);
+            assert!(meta.cover.unwrap().starts_with(&[0xFF, 0xD8]));
+        } else {
+            assert_eq!(meta.title, "some file");
+        }
+        let (_, meta) = check("some_file.pdf", sample_pdf(&["x"])).await.unwrap();
+        assert_eq!((&*meta.title, meta.authors.len()), ("some file", 0));
+    }
+
+    #[sqlx::test]
+    async fn uploads_are_checked_and_described(pool: PgPool) {
+        let app = TestApp::new(pool.clone());
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        let refused = app.upload(&writer, library, "a.epub", b"MZ program").await;
+        assert_eq!(refused, StatusCode::BAD_REQUEST);
+        let count = "SELECT count(*) FROM books";
+        let books: i64 = sqlx::query_scalar(count).fetch_one(&pool).await.unwrap();
+        assert_eq!(books, 0);
+
+        let info = "<ComicInfo><Title>Le Lotus bleu</Title><Series>Tintin</Series>\
+            <Number>5</Number><Year>1936</Year><Writer>Hergé</Writer><Genre>Adventure</Genre>\
+            </ComicInfo>";
+        let page = image(ImageFormat::Png, 30, 40);
+        let data = zip(&[("1.png", &page), ("ComicInfo.xml", info.as_bytes())]);
+        let status = app.upload(&writer, library, "scan.cbr", &data).await;
+        assert_eq!(status, StatusCode::OK);
+        let list = app
+            .get_json(&writer, &format!("/libraries/{library}/books"))
+            .await;
+        let id = list["books"][0]["id"].as_str().unwrap();
+        let book: Value = app.get_json(&writer, &format!("/books/{id}")).await;
+        assert_eq!(book["title"], "Le Lotus bleu");
+        assert_eq!(book["authors"], serde_json::json!(["Hergé"]));
+        assert_eq!(book["series"], "Tintin");
+        assert_eq!(book["series_index"], 5.0);
+        assert_eq!(book["tags"], serde_json::json!(["Adventure"]));
+        assert_eq!(book["formats"][0]["format"], "CBZ");
+        assert!(book["pubdate"].as_str().unwrap().starts_with("1936-01-01"));
+        let (status, cover) = app.get(&writer, &format!("/books/{id}/cover")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(cover.starts_with(&[0xFF, 0xD8]));
+    }
 }

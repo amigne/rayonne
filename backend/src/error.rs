@@ -11,6 +11,8 @@ pub enum AppError {
     TooManyRequests,
     PayloadTooLarge(String),
     BadRequest(String),
+    /// A file that is not accepted. Interfaces translate the code.
+    Rejected(&'static str, String),
     Database(sqlx::Error),
     Internal(String),
 }
@@ -29,6 +31,10 @@ impl From<anyhow::Error> for AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        if let AppError::Rejected(code, message) = self {
+            let body = Json(json!({ "error": message, "code": code }));
+            return (StatusCode::BAD_REQUEST, body).into_response();
+        }
         let (status, message) = match self {
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, "non autorisé".to_string()),
             AppError::Forbidden => (StatusCode::FORBIDDEN, "accès refusé".to_string()),
@@ -37,7 +43,7 @@ impl IntoResponse for AppError {
                 "trop de tentatives, réessayez plus tard".to_string(),
             ),
             AppError::PayloadTooLarge(m) => (StatusCode::PAYLOAD_TOO_LARGE, m),
-            AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
+            AppError::BadRequest(m) | AppError::Rejected(_, m) => (StatusCode::BAD_REQUEST, m),
             AppError::Database(e) => {
                 tracing::error!(error = %e, "erreur base de données");
                 (

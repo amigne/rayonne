@@ -212,11 +212,12 @@ pub fn spec() -> Value {
                         "required": ["file"],
                         "properties": {
                             "file": { "type": "string", "format": "binary" },
-                            "format": { "type": "string", "description": "Indice de format ; sinon déduit de l'extension" }
+                            "format": { "type": "string", "description": "EPUB, PDF, CBZ or CBR; taken from the file name if missing. The content must match" }
                         }
                     }}}},
                     "responses": {
-                        "200": obj("{ status: importé|doublon, book_id, format, title }"),
+                        "200": obj("{ status: importé|doublon|restauré, book_id, format, title }"),
+                        "400": obj("Refused: { error, code }, with code: unsupported_format, wrong_content, damaged, archive_limits, no_images or volumes"),
                         "403": obj("Write access required")
                     }
                 }

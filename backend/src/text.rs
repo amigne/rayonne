@@ -1,15 +1,15 @@
 //! Extracts the text of books, cut into passages that remember where they are.
 
 use std::collections::HashMap;
-use std::io::Cursor;
-use std::process::Stdio;
 use std::time::Duration;
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use serde_json::{json, Value};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use crate::archive::open_zip;
 use crate::metadata::{open_package, zip_entry};
+use crate::poppler;
+pub use crate::poppler::PdfError;
 
 /// Longest passage, in characters: about 350 words.
 const PASSAGE_CHARS: usize = 2000;
@@ -112,7 +112,7 @@ fn cut(text: &str) -> usize {
 // ----- EPUB -------------------------------------------------------------
 
 pub fn epub(bytes: &[u8]) -> Result<Vec<Passage>> {
-    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).context("not an EPUB")?;
+    let mut zip = open_zip(bytes).map_err(|_| anyhow!("not an EPUB"))?;
     let (folder, package) = open_package(&mut zip)?;
     let package = roxmltree::Document::parse(&package).context("package document")?;
     let element = |name: &'static str| {
@@ -156,7 +156,7 @@ pub fn epub(bytes: &[u8]) -> Result<Vec<Passage>> {
 }
 
 /// Path in the archive of a file referenced by the package document.
-fn resolve(folder: &str, href: &str) -> String {
+pub fn resolve(folder: &str, href: &str) -> String {
     let href = href.split('#').next().unwrap_or(href);
     let decoded = percent_decode(href);
     let mut path: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
@@ -304,54 +304,11 @@ impl Blocks {
 
 // ----- PDF --------------------------------------------------------------
 
-/// Why the text of a PDF could not be read.
-pub enum PdfError {
-    /// `pdftotext` is not installed: not the fault of the file.
-    NoTool,
-    File(anyhow::Error),
-}
-
-/// Reads a PDF with `pdftotext` (Poppler), in a process of its own: a damaged
-/// file cannot take the server down. Nothing is written to disk.
+/// Reads a PDF with `pdftotext`.
 pub async fn pdf(bytes: Vec<u8>) -> Result<Vec<Passage>, PdfError> {
-    let mut child = tokio::process::Command::new("pdftotext")
-        .args(["-q", "-enc", "UTF-8", "-", "-"])
-        .env_clear()
-        .envs(std::env::vars_os().filter(|(name, _)| name == "PATH" || name == "LD_LIBRARY_PATH"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => PdfError::NoTool,
-            _ => PdfError::File(e.into()),
-        })?;
-    let mut stdin = child.stdin.take().expect("piped");
-    let stdout = child.stdout.take().expect("piped");
-    let work = async {
-        let mut text = Vec::new();
-        let mut stdout = stdout.take(MAX_TEXT_BYTES);
-        let write = async {
-            // An error here means that the tool gave up; its status says so.
-            let _ = stdin.write_all(&bytes).await;
-            drop(stdin);
-        };
-        let (_, read) = tokio::join!(write, stdout.read_to_end(&mut text));
-        read?;
-        drop(stdout);
-        Ok::<_, std::io::Error>((text, child.wait().await?))
-    };
-    let result = async {
-        let (text, status) = tokio::time::timeout(PDF_TIMEOUT, work)
-            .await
-            .context("reading the PDF takes too long")??;
-        if !status.success() && text.is_empty() {
-            bail!("the PDF is damaged or protected ({status})");
-        }
-        Ok(pdf_passages(&String::from_utf8_lossy(&text)))
-    };
-    result.await.map_err(PdfError::File)
+    let arguments = ["-q", "-enc", "UTF-8", "-", "-"];
+    let text = poppler::run("pdftotext", &arguments, &bytes, MAX_TEXT_BYTES, PDF_TIMEOUT).await?;
+    Ok(pdf_passages(&String::from_utf8_lossy(&text)))
 }
 
 /// `pdftotext` ends each page with a form feed.

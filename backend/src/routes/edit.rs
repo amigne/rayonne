@@ -17,6 +17,7 @@ use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 use crate::import::{upsert_language, upsert_named};
+use crate::metadata::is_date;
 
 const MAX_COVER_BYTES: usize = 10 * 1024 * 1024;
 
@@ -354,31 +355,6 @@ fn clean_list(values: &[String]) -> Vec<String> {
         .filter(|v| !v.is_empty() && seen.insert(*v))
         .map(str::to_string)
         .collect()
-}
-
-fn is_date(text: &str) -> bool {
-    let parts: Vec<&str> = text.split('-').collect();
-    let [year, month, day] = parts[..] else {
-        return false;
-    };
-    let number = |s: &str, len: usize| {
-        (s.len() == len && s.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| s.parse::<u32>().ok())
-            .flatten()
-    };
-    let (Some(year), Some(month), Some(day)) = (number(year, 4), number(month, 2), number(day, 2))
-    else {
-        return false;
-    };
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let days = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => 0,
-    };
-    year > 0 && (1..=days).contains(&day)
 }
 
 /// "Les Trois Mousquetaires" → "Trois Mousquetaires, Les", as Calibre does.

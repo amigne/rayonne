@@ -9,15 +9,19 @@ use std::io::{Cursor, Read};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
+
+use crate::archive::{
+    damaged, encrypted, open_zip, too_large, zip_error, MAX_ENTRIES, MAX_UNPACKED_BYTES,
+};
 use crate::error::AppError;
 use crate::storage::EncryptedStore;
 
 const MAX_PAGE_BYTES: u64 = 64 << 20;
-const MAX_ENTRIES: usize = 20_000;
 /// Memory a RAR decoder may use, mostly for its dictionary.
 const MAX_DECODER_BYTES: u64 = 256 << 20;
 
-type Source = Cursor<Vec<u8>>;
+type Source = Cursor<Bytes>;
 
 enum Archive {
     Zip(zip::ZipArchive<Source>),
@@ -33,29 +37,10 @@ struct Page {
 pub struct Comic {
     archive: Mutex<Archive>,
     pages: Vec<Page>,
+    /// Position of `ComicInfo.xml`, which describes the comic.
+    info: Option<usize>,
     /// Size of the archive, which stays in memory while the comic is open.
     bytes: usize,
-}
-
-fn refuse(message: &str) -> AppError {
-    AppError::BadRequest(message.to_string())
-}
-
-fn unreadable() -> AppError {
-    refuse("archive illisible ou corrompue")
-}
-
-fn zip_error(error: zip::result::ZipError) -> AppError {
-    use zip::result::ZipError;
-    match error {
-        ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED) => encrypted(),
-        ZipError::UnsupportedArchive(_) => refuse("compression ZIP non prise en charge"),
-        _ => unreadable(),
-    }
-}
-
-fn encrypted() -> AppError {
-    refuse("archive protégée par un mot de passe")
 }
 
 fn rar_error(error: rar_reader::Error) -> AppError {
@@ -64,35 +49,41 @@ fn rar_error(error: rar_reader::Error) -> AppError {
         Error::Unsupported(Unsupported::EncryptedData | Unsupported::EncryptedHeaders) => {
             encrypted()
         }
-        Error::Unsupported(_) => refuse("variante de RAR non prise en charge"),
+        Error::Unsupported(_) => unsupported("variante de RAR non prise en charge"),
         Error::MissingVolume(_) | Error::NotFirstVolume => {
-            refuse("archive RAR en plusieurs parties")
+            AppError::Rejected("volumes", "archive RAR en plusieurs parties".to_string())
         }
-        Error::Limit(_) => refuse("archive trop volumineuse une fois décompressée"),
-        _ => unreadable(),
+        Error::Limit(_) => too_large(),
+        _ => damaged(),
     }
+}
+
+fn unsupported(message: &str) -> AppError {
+    AppError::Rejected("unsupported_archive", message.to_string())
 }
 
 impl Comic {
     /// Opens an archive. Its type comes from its content: many `.cbr` files are
     /// in fact ZIP archives, and the other way round.
-    pub fn open(data: Vec<u8>) -> Result<Self, AppError> {
+    pub fn open(data: impl Into<Bytes>) -> Result<Self, AppError> {
+        let data = data.into();
         let bytes = data.len();
         let (archive, names) = if data.starts_with(b"Rar!\x1a\x07") {
             open_rar(data)?
         } else if data.starts_with(b"PK") {
-            let zip = zip::ZipArchive::new(Cursor::new(data)).map_err(zip_error)?;
-            if zip.len() > MAX_ENTRIES {
-                return Err(refuse("archive contenant trop de fichiers"));
-            }
+            let zip = open_zip(data)?;
             let names = (0..zip.len())
                 .map(|i| zip.name_for_index(i).unwrap_or_default().to_string())
                 .collect();
             (Archive::Zip(zip), names)
         } else {
-            return Err(unreadable());
+            return Err(damaged());
         };
 
+        let info = names.iter().position(|name| {
+            let file = name.rsplit(['/', '\\']).next();
+            file.is_some_and(|file| file.eq_ignore_ascii_case("ComicInfo.xml"))
+        });
         let mut images: Vec<(String, Page)> = names
             .into_iter()
             .enumerate()
@@ -108,12 +99,16 @@ impl Comic {
             })
             .collect();
         if images.is_empty() {
-            return Err(refuse("aucune image dans cette archive"));
+            return Err(AppError::Rejected(
+                "no_images",
+                "aucune image dans cette archive".to_string(),
+            ));
         }
         images.sort_by(|(a, _), (b, _)| natural_order(a, b));
         Ok(Self {
             archive: Mutex::new(archive),
             pages: images.into_iter().map(|(_, page)| page).collect(),
+            info,
             bytes,
         })
     }
@@ -127,27 +122,35 @@ impl Comic {
         let page = self
             .pages
             .get(number)
-            .ok_or_else(|| refuse("page introuvable"))?;
-        let content = match &mut *lock(&self.archive) {
+            .ok_or_else(|| AppError::BadRequest("page introuvable".to_string()))?;
+        Ok((page.content_type, self.entry(page.entry)?))
+    }
+
+    /// Content of `ComicInfo.xml`, if there is one that can be read.
+    pub fn info(&self) -> Option<Vec<u8>> {
+        self.entry(self.info?).ok()
+    }
+
+    fn entry(&self, entry: usize) -> Result<Vec<u8>, AppError> {
+        match &mut *lock(&self.archive) {
             Archive::Zip(zip) => {
-                let file = zip.by_index(page.entry).map_err(zip_error)?;
+                let file = zip.by_index(entry).map_err(zip_error)?;
                 let mut content = Vec::new();
                 // The declared size may be a lie: limit what is actually read.
                 file.take(MAX_PAGE_BYTES + 1)
                     .read_to_end(&mut content)
-                    .map_err(|_| unreadable())?;
+                    .map_err(|_| damaged())?;
                 if content.len() as u64 > MAX_PAGE_BYTES {
-                    return Err(refuse("page trop volumineuse une fois décompressée"));
+                    return Err(too_large());
                 }
-                content
+                Ok(content)
             }
-            Archive::Rar(rar) => rar.extract_to_vec(page.entry).map_err(rar_error)?,
-        };
-        Ok((page.content_type, content))
+            Archive::Rar(rar) => rar.extract_to_vec(entry).map_err(rar_error),
+        }
     }
 }
 
-fn open_rar(data: Vec<u8>) -> Result<(Archive, Vec<String>), AppError> {
+fn open_rar(data: Bytes) -> Result<(Archive, Vec<String>), AppError> {
     let mut limits = rar_reader::Limits::default();
     limits.max_entry_size = MAX_PAGE_BYTES;
     limits.max_memory = MAX_DECODER_BYTES;
@@ -164,6 +167,15 @@ fn open_rar(data: Vec<u8>) -> Result<(Archive, Vec<String>), AppError> {
             }
         })
         .collect();
+    if rar
+        .entries()
+        .iter()
+        .map(|e| e.size)
+        .fold(0, u64::saturating_add)
+        > MAX_UNPACKED_BYTES
+    {
+        return Err(too_large());
+    }
     // Say so now rather than on the first page that needs it.
     if rar.entries().iter().any(|e| e.is_file() && e.encrypted) {
         return Err(encrypted());
@@ -173,7 +185,7 @@ fn open_rar(data: Vec<u8>) -> Result<(Archive, Vec<String>), AppError> {
         e.is_file() && e.solid && e.unpack_version < 50 && e.method != rar_reader::Method::Store
     };
     if rar.entries().iter().any(solid) {
-        return Err(refuse("archive RAR 4 « solide » non prise en charge"));
+        return Err(unsupported("archive RAR 4 « solide » non prise en charge"));
     }
     Ok((Archive::Rar(Box::new(rar)), names))
 }
@@ -350,7 +362,7 @@ mod tests {
 
     fn message<T>(result: Result<T, AppError>) -> String {
         match result {
-            Err(AppError::BadRequest(message)) => message,
+            Err(AppError::BadRequest(message) | AppError::Rejected(_, message)) => message,
             Err(other) => panic!("{other:?}"),
             Ok(_) => panic!("accepted"),
         }
@@ -418,7 +430,7 @@ mod tests {
         let pages: &[(&str, &[u8])] = &[("1.jpg", b"first page"), ("2.jpg", b"second page")];
         assert_eq!(
             message(Comic::open(b"hello".to_vec())),
-            message(Err::<(), _>(unreadable()))
+            message(Err::<(), _>(damaged()))
         );
         assert_eq!(
             message(Comic::open(zip(&[("a.txt", b"x")]))),

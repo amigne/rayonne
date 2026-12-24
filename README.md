@@ -23,8 +23,8 @@ Dockerfile, docker-compose.yml   déploiement
 ## Développement
 
 Prérequis : Rust (stable), Node 22 + pnpm, PostgreSQL (ou via Docker), et
-`pdftotext` (paquet `poppler-utils`) pour chercher dans les PDF
-(see [docs/search.md](docs/search.md)).
+`poppler-utils` pour lire le texte, le titre et la couverture des PDF
+(see [docs/search.md](docs/search.md) and [docs/uploads.md](docs/uploads.md)).
 
 ```bash
 # 1. Configuration, avec une clé pour chiffrer les fichiers
