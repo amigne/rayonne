@@ -22,7 +22,9 @@ Dockerfile, docker-compose.yml   déploiement
 
 ## Développement
 
-Prérequis : Rust (stable), Node 22 + pnpm, PostgreSQL (ou via Docker).
+Prérequis : Rust (stable), Node 22 + pnpm, PostgreSQL (ou via Docker), et
+`pdftotext` (paquet `poppler-utils`) pour chercher dans les PDF
+(see [docs/search.md](docs/search.md)).
 
 ```bash
 # 1. Base de données

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { api } from '../lib/api';
   import { t } from '../lib/i18n';
   import Cover from './Cover.svelte';
@@ -61,17 +62,23 @@
     }
   }
 
+  // Answers may arrive out of order while the user is typing.
+  let lastRequest = 0;
+
   async function loadBooks(lib: string, s: string): Promise<void> {
     if (!lib) return;
+    const request = ++lastRequest;
     loading = true;
     error = '';
     try {
-      const r = await api.books(lib, { q, sort: s, limit: '200' });
-      books = r.books ?? [];
+      // Without a sort, a search returns the best matches first.
+      const query = q.trim();
+      const r = await api.books(lib, { limit: '200', ...(query ? { q: query } : { sort: s }) });
+      if (request === lastRequest) books = r.books ?? [];
     } catch (e) {
-      error = e instanceof Error ? e.message : 'erreur';
+      if (request === lastRequest) error = e instanceof Error ? e.message : $t('error_generic');
     }
-    loading = false;
+    if (request === lastRequest) loading = false;
   }
 
   async function runSearch(): Promise<void> {
@@ -123,8 +130,11 @@
   $effect(() => {
     const lib = currentLib;
     const s = sort;
-    loadBooks(lib, s);
-    loadRecommendations(lib);
+    // Typing in the search box must not count as a change of library.
+    untrack(() => {
+      loadBooks(lib, s);
+      loadRecommendations(lib);
+    });
   });
 
   function authorLine(b: any): string {
@@ -162,7 +172,7 @@
     <input class="search" type="search" placeholder={$t('search')} bind:value={q} oninput={onSearch} />
     <button class={semantic ? 'active' : ''} onclick={toggleSemantic} title={$t('semantic')}>⌕ {$t('semantic')}</button>
 
-    {#if !semantic}
+    {#if !semantic && !q.trim()}
       <select bind:value={sort} aria-label={$t('sort')}>
         <option value="title">{$t('sort_title')}</option>
         <option value="recent">{$t('sort_recent')}</option>
@@ -179,7 +189,7 @@
 
   {#if error}<p class="error">{error}</p>{/if}
 
-  {#if !showResults && recommended.length > 0}
+  {#if !q.trim() && recommended.length > 0}
     <h3 class="section">{$t('for_you')}</h3>
     <div class="books books--carousel">
       {#each recommended as b (b.id)}
@@ -215,7 +225,7 @@
       </div>
     {/if}
   {:else if books.length === 0}
-    <p class="muted">{$t('no_books')}</p>
+    <p class="muted">{q.trim() ? $t('no_results') : $t('no_books')}</p>
   {:else if mode === 'shelves'}
     <div class="shelf">
       {#each books as b, i (b.id)}

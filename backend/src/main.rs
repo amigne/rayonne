@@ -12,6 +12,7 @@ mod embed;
 mod error;
 mod export;
 mod import;
+mod indexer;
 mod mailer;
 mod maintenance;
 mod metadata;
@@ -23,6 +24,7 @@ mod settings;
 mod storage;
 #[cfg(test)]
 mod test_support;
+mod text;
 mod web;
 mod webdav;
 
@@ -57,6 +59,8 @@ async fn main() -> anyhow::Result<()> {
             "no RAYONNE_RECOVERY_PUBLIC_KEY: if the master key is lost, so are all files"
         ),
     }
+
+    tokio::spawn(indexer::Indexer::new(pool.clone(), store.clone()).run());
 
     let settings = std::sync::Arc::new(settings::Settings::new(pool.clone(), config.master_key));
 

@@ -19,7 +19,7 @@ RUN cargo build --release
 FROM debian:bookworm-slim AS runtime
 WORKDIR /app
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=backend /app/backend/target/release/rayonne /usr/local/bin/rayonne
 COPY --from=frontend /app/frontend/dist ./frontend/dist
