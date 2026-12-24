@@ -1,0 +1,144 @@
+<script lang="ts">
+  import { api } from '../lib/api';
+  import { t } from '../lib/i18n';
+  import Modal from './Modal.svelte';
+
+  let {
+    libraryId,
+    canPurge,
+    onClose,
+    onRestored,
+  }: {
+    libraryId: string;
+    canPurge: boolean;
+    onClose: () => void;
+    onRestored: () => void;
+  } = $props();
+
+  let books = $state<any[] | null>(null);
+  let confirming = $state('');
+  let busy = $state(false);
+  let error = $state('');
+
+  $effect(() => {
+    api
+      .trash(libraryId)
+      .then((r) => (books = r.books))
+      .catch(fail);
+  });
+
+  function fail(e: unknown): void {
+    error = e instanceof Error ? e.message : $t('error_generic');
+  }
+
+  async function remove(id: string, action: (id: string) => Promise<any>): Promise<boolean> {
+    busy = true;
+    error = '';
+    let done = false;
+    try {
+      await action(id);
+      books = (books ?? []).filter((b) => b.id !== id);
+      confirming = '';
+      done = true;
+    } catch (e) {
+      fail(e);
+    }
+    busy = false;
+    return done;
+  }
+
+  async function restore(id: string): Promise<void> {
+    if (await remove(id, api.restoreBook)) onRestored();
+  }
+</script>
+
+<Modal title={$t('trash')} {onClose} wide>
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if books?.length === 0}
+    <p class="muted">{$t('trash_empty')}</p>
+  {:else if books}
+    <ul>
+      {#each books as b (b.id)}
+        <li>
+          <div class="book">
+            <strong>{b.title}</strong>
+            <span class="muted">
+              {[...b.authors, `${$t('trashed_on')} ${new Date(b.deleted_at).toLocaleDateString()}`].join(
+                ' · ',
+              )}
+            </span>
+          </div>
+          {#if confirming === b.id}
+            <p class="warning">{$t('purge_warning')}</p>
+            <div class="actions">
+              <button class="ghost" disabled={busy} onclick={() => (confirming = '')}>
+                {$t('cancel')}
+              </button>
+              <button class="danger" disabled={busy} onclick={() => remove(b.id, api.purgeBook)}>
+                {$t('purge')}
+              </button>
+            </div>
+          {:else}
+            <div class="actions">
+              <button disabled={busy} onclick={() => restore(b.id)}>{$t('restore')}</button>
+              {#if canPurge}
+                <button class="ghost" disabled={busy} onclick={() => (confirming = b.id)}>
+                  {$t('purge')}…
+                </button>
+              {/if}
+            </div>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {:else if !error}
+    <p class="muted">{$t('loading')}</p>
+  {/if}
+</Modal>
+
+<style>
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+    padding: var(--space-3) 0;
+  }
+  li + li {
+    border-top: 1px solid var(--line);
+  }
+  .book {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .book .muted {
+    font-size: var(--text-sm);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-left: auto;
+  }
+  .warning {
+    flex-basis: 100%;
+    margin: 0;
+  }
+  .warning,
+  .error {
+    color: var(--danger);
+  }
+  .danger {
+    border-color: var(--danger);
+    background: var(--danger);
+    color: var(--accent-ink);
+  }
+</style>

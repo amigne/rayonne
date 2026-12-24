@@ -176,6 +176,19 @@ export const api = {
       headers: { 'Content-Type': 'image/jpeg' },
     });
   },
+  trash(libraryId: string): Promise<{ books: any[] }> {
+    return request(`/libraries/${libraryId}/trash`);
+  },
+  trashBook(id: string): Promise<any> {
+    return request(`/books/${id}/trash`, { method: 'POST' });
+  },
+  restoreBook(id: string): Promise<any> {
+    return request(`/books/${id}/restore`, { method: 'POST' });
+  },
+  /** Permanently deletes a book that is in the trash. */
+  purgeBook(id: string): Promise<any> {
+    return request(`/books/${id}`, { method: 'DELETE' });
+  },
   suggestions(libraryId: string, field: string, q: string): Promise<{ values: string[] }> {
     const qs = new URLSearchParams({ field, q }).toString();
     return request(`/libraries/${libraryId}/suggestions?${qs}`);

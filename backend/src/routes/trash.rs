@@ -1,0 +1,349 @@
+//! Trash: books are first hidden, then restored or permanently deleted.
+
+use axum::extract::{Path, State};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use super::books::book_library;
+use super::AppState;
+use crate::auth::{self, AuthUser};
+use crate::error::AppError;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/libraries/:id/trash", get(list_trash))
+        .route("/books/:id/trash", post(trash_book))
+        .route("/books/:id/restore", post(restore_book))
+        // Merged with the other methods of the same path.
+        .route("/books/:id", delete(purge_book))
+}
+
+async fn trashed_book_library(pool: &sqlx::PgPool, book_id: Uuid) -> Result<Uuid, AppError> {
+    sqlx::query_scalar("SELECT library_id FROM books WHERE id = $1 AND deleted_at IS NOT NULL")
+        .bind(book_id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(not_in_trash)
+}
+
+fn not_in_trash() -> AppError {
+    AppError::BadRequest("ce livre n'est pas dans la corbeille".to_string())
+}
+
+async fn list_trash(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(library_id): Path<Uuid>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_library_write(&state.pool, &user, library_id).await?;
+    let books: Vec<(Uuid, String, Vec<String>, String)> = sqlx::query_as(
+        "SELECT b.id, b.title, \
+         ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
+               WHERE ba.book_id = b.id ORDER BY ba.position), \
+         to_char(b.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+         FROM books b WHERE b.library_id = $1 AND b.deleted_at IS NOT NULL \
+         ORDER BY b.deleted_at DESC, b.title",
+    )
+    .bind(library_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let books: Vec<Value> = books
+        .into_iter()
+        .map(|(id, title, authors, deleted_at)| {
+            json!({ "id": id, "title": title, "authors": authors, "deleted_at": deleted_at })
+        })
+        .collect();
+    Ok(Json(json!({ "books": books })))
+}
+
+async fn trash_book(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(book_id): Path<Uuid>,
+) -> Result<Json<Value>, AppError> {
+    let library_id = book_library(&state.pool, book_id).await?;
+    auth::ensure_library_write(&state.pool, &user, library_id).await?;
+    sqlx::query("UPDATE books SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL")
+        .bind(book_id)
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(json!({ "id": book_id })))
+}
+
+async fn restore_book(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(book_id): Path<Uuid>,
+) -> Result<Json<Value>, AppError> {
+    let library_id = trashed_book_library(&state.pool, book_id).await?;
+    auth::ensure_library_write(&state.pool, &user, library_id).await?;
+    restore(&state.pool, book_id).await?;
+    Ok(Json(json!({ "id": book_id })))
+}
+
+/// Takes a book out of the trash. The caller checks the rights.
+pub async fn restore(pool: &sqlx::PgPool, book_id: Uuid) -> Result<(), AppError> {
+    sqlx::query("UPDATE books SET deleted_at = NULL WHERE id = $1")
+        .bind(book_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Permanently deletes a trashed book, its files and everything attached to it.
+async fn purge_book(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(book_id): Path<Uuid>,
+) -> Result<Json<Value>, AppError> {
+    let library_id = trashed_book_library(&state.pool, book_id).await?;
+    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+
+    let mut tx = state.pool.begin().await?;
+    // Locks the book, so that it cannot be restored or get a new cover meanwhile.
+    let cover: Option<String> = sqlx::query_scalar(
+        "SELECT cover_object_key FROM books WHERE id = $1 AND deleted_at IS NOT NULL FOR UPDATE",
+    )
+    .bind(book_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(not_in_trash)?;
+    let files: Vec<String> = sqlx::query_scalar(
+        "SELECT object_key FROM book_formats WHERE book_id = $1 AND object_key IS NOT NULL",
+    )
+    .bind(book_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    // Files go first: on failure the rows still name them, the book stays in the
+    // trash and the purge can be retried. The other way round would leak them.
+    for key in files.iter().chain(&cover) {
+        state.store.delete(key)?;
+    }
+    sqlx::query("DELETE FROM books WHERE id = $1")
+        .bind(book_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(json!({ "id": book_id })))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use sqlx::PgPool;
+
+    use super::*;
+    use crate::test_support::{TestApp, Token};
+
+    const EMPTY: Value = Value::Null;
+
+    /// Titles or sizes seen through every endpoint that lists books.
+    async fn visible(app: &TestApp, who: &Token, library: Uuid, other: Uuid) -> [usize; 6] {
+        let lib = format!("/libraries/{library}");
+        let len = |v: &Value| v.as_array().unwrap().len();
+        let books = app.get_json(who, &format!("{lib}/books")).await;
+        assert_eq!(books["total"], len(&books["books"]));
+        let search = app.get_json(who, &format!("{lib}/search?q=test")).await;
+        let similar = app.get_json(who, &format!("/books/{other}/similar")).await;
+        let suggested = app
+            .get_json(who, &format!("{lib}/suggestions?field=tags&q=only"))
+            .await;
+        let (status, feed) = app.get(who, &format!("/opds{lib}")).await;
+        assert_eq!(status, StatusCode::OK);
+        let feed = String::from_utf8(feed).unwrap();
+        let out = std::env::temp_dir().join(format!("rayonne-trash-{}", Uuid::new_v4()));
+        let exported = crate::export::export(&app.pool, &app.store, library, &out)
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(&out).ok();
+        [
+            len(&books["books"]),
+            len(&search["results"]),
+            len(&similar["results"]),
+            len(&suggested["values"]),
+            feed.matches("<entry>").count(),
+            exported.books,
+        ]
+    }
+
+    #[sqlx::test]
+    async fn a_trashed_book_disappears_and_comes_back_intact(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", b"one").await;
+        let other = app.book(library, "EPUB", b"two").await;
+        let admin = app.member(library, "admin", true).await;
+        let writer = app.member(library, "read_write", true).await;
+        let path = format!("/books/{book}");
+        app.patch(&writer, &path, json!({ "tags": ["Only here"] }))
+            .await;
+        app.post(&admin, &format!("/libraries/{library}/index"), json!({}))
+            .await;
+        let note = json!({ "format": "EPUB", "location": { "cfi": "x" }, "note": "n" });
+        let status = app
+            .post(&writer, &format!("{path}/annotations"), note)
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        app.put_json(
+            &writer,
+            &format!("{path}/appreciation"),
+            json!({ "rating": 5 }),
+        )
+        .await;
+        let notes = app.get_json(&writer, &format!("{path}/annotations")).await;
+        let rating = app.get_json(&writer, &format!("{path}/appreciation")).await;
+        assert!(notes.to_string().contains("\"n\""), "{notes}");
+        assert!(rating.to_string().contains('5'), "{rating}");
+        let recommended = format!("/libraries/{library}/recommendations");
+        let found = app.get_json(&writer, &recommended).await;
+        assert_eq!(found["results"][0]["id"], json!(other));
+        assert_eq!(
+            visible(&app, &writer, library, other).await,
+            [2, 2, 1, 1, 2, 2]
+        );
+
+        let status = app.post(&writer, &format!("{path}/trash"), EMPTY).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            visible(&app, &writer, library, other).await,
+            [1, 1, 0, 0, 1, 1]
+        );
+        // The only liked book is in the trash: nothing to base suggestions on.
+        let found = app.get_json(&writer, &recommended).await;
+        assert_eq!(found["results"], json!([]));
+        for suffix in [
+            "",
+            "/cover",
+            "/formats/EPUB",
+            "/formats/EPUB/read",
+            "/annotations",
+            "/appreciation",
+            "/similar",
+            "/position?format=EPUB",
+        ] {
+            let (status, _) = app.get(&writer, &format!("{path}{suffix}")).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{suffix}");
+        }
+        let status = app.patch(&writer, &path, json!({ "title": "x" })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let trash = app
+            .get_json(&writer, &format!("/libraries/{library}/trash"))
+            .await;
+        assert_eq!(trash["books"][0]["id"], json!(book));
+
+        let status = app.post(&writer, &format!("{path}/restore"), EMPTY).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            visible(&app, &writer, library, other).await,
+            [2, 2, 1, 1, 2, 2]
+        );
+        let again = app.get_json(&writer, &format!("{path}/annotations")).await;
+        assert_eq!(again, notes);
+        let again = app.get_json(&writer, &format!("{path}/appreciation")).await;
+        assert_eq!(again, rating);
+    }
+
+    #[sqlx::test]
+    async fn only_an_admin_purges_and_nothing_remains(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", b"content").await;
+        let admin = app.member(library, "admin", false).await;
+        let writer = app.member(library, "read_write", false).await;
+        let reader = app.member(library, "read", true).await;
+        let outsider = app.member(app.library().await, "admin", true).await;
+        let path = format!("/books/{book}");
+        let cover = [0xFF, 0xD8, 0xFF];
+        app.put_bytes(&writer, &format!("{path}/cover"), &cover)
+            .await;
+        assert_eq!(app.stored_objects(), 2);
+
+        // A book must go through the trash first.
+        assert_eq!(app.delete(&admin, &path).await, StatusCode::BAD_REQUEST);
+        for who in [&reader, &outsider] {
+            let status = app.post(who, &format!("{path}/trash"), EMPTY).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+        }
+        app.post(&writer, &format!("{path}/trash"), EMPTY).await;
+        for who in [&reader, &outsider] {
+            let status = app.post(who, &format!("{path}/restore"), EMPTY).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            let trash = app.get(who, &format!("/libraries/{library}/trash")).await;
+            assert_eq!(trash.0, StatusCode::FORBIDDEN);
+        }
+        for who in [&writer, &reader, &outsider] {
+            assert_eq!(app.delete(who, &path).await, StatusCode::FORBIDDEN);
+        }
+        assert_eq!(app.stored_objects(), 2);
+
+        assert_eq!(app.delete(&admin, &path).await, StatusCode::OK);
+        assert_eq!(app.stored_objects(), 0);
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM books) + (SELECT count(*) FROM book_formats)",
+        )
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    #[sqlx::test]
+    async fn uploading_a_trashed_book_restores_it(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        app.upload(&writer, library, "a.pdf", b"same").await;
+        let list = format!("/libraries/{library}/books");
+        let before = app.get_json(&writer, &list).await;
+        let id = before["books"][0]["id"].as_str().unwrap().to_string();
+        app.post(&writer, &format!("/books/{id}/trash"), EMPTY)
+            .await;
+        assert_eq!(app.get_json(&writer, &list).await["total"], 0);
+        app.upload(&writer, library, "a.pdf", b"same").await;
+        assert_eq!(app.get_json(&writer, &list).await, before);
+    }
+
+    #[sqlx::test]
+    async fn importing_again_leaves_trashed_books_in_the_trash(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        for content in [b"one", b"two"] {
+            app.book(library, "EPUB", content).await;
+        }
+        sqlx::query("UPDATE books SET calibre_uuid = id::text")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("rayonne-reimport-{}", Uuid::new_v4()));
+        crate::export::export(&app.pool, &app.store, library, &dir)
+            .await
+            .unwrap();
+        let source = crate::calibre::CalibreLibrary::open(&dir).unwrap();
+        sqlx::query(
+            "UPDATE books SET deleted_at = now() WHERE id = (SELECT id FROM books LIMIT 1)",
+        )
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+        let report = crate::import::report(&app.pool, library, &source)
+            .await
+            .unwrap();
+        assert_eq!((report.duplicate_books, report.trashed_books), (2, 1));
+        let outcome = crate::import::import(&app.pool, &app.store, library, &source)
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(
+            (
+                outcome.imported,
+                outcome.skipped_duplicates,
+                outcome.skipped_trashed
+            ),
+            (0, 1, 1)
+        );
+    }
+}

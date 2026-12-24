@@ -93,15 +93,24 @@ async fn upload_book(
     let sha = hex::encode(Sha256::digest(&data));
 
     // Déduplication : même empreinte de contenu déjà présente dans la bibliothèque.
-    let existing: Option<Uuid> = sqlx::query_scalar(
-        "SELECT b.id FROM book_formats f JOIN books b ON b.id = f.book_id \
-         WHERE b.library_id = $1 AND f.sha256 = $2 LIMIT 1",
+    let existing: Option<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT b.id, b.title, b.deleted_at IS NOT NULL AS trashed \
+         FROM book_formats f JOIN books b ON b.id = f.book_id \
+         WHERE b.library_id = $1 AND f.sha256 = $2 ORDER BY trashed LIMIT 1",
     )
     .bind(library_id)
     .bind(&sha)
     .fetch_optional(&state.pool)
     .await?;
-    if let Some(book_id) = existing {
+    if let Some((book_id, title, trashed)) = existing {
+        if trashed {
+            // Adding the file again shows the book is wanted: bring it back with
+            // its annotations rather than report a duplicate nobody can see.
+            super::trash::restore(&state.pool, book_id).await?;
+            return Ok(Json(
+                json!({ "status": "restauré", "book_id": book_id, "format": format, "title": title }),
+            ));
+        }
         return Ok(Json(
             json!({ "status": "doublon", "book_id": book_id, "format": format }),
         ));
@@ -130,8 +139,9 @@ async fn upload_book(
     ))
 }
 
-async fn book_library(pool: &sqlx::PgPool, book_id: Uuid) -> Result<Uuid, AppError> {
-    sqlx::query_scalar("SELECT library_id FROM books WHERE id = $1")
+/// Library of a book, unless the book is in the trash.
+pub async fn book_library(pool: &sqlx::PgPool, book_id: Uuid) -> Result<Uuid, AppError> {
+    sqlx::query_scalar("SELECT library_id FROM books WHERE id = $1 AND deleted_at IS NULL")
         .bind(book_id)
         .fetch_optional(pool)
         .await?
@@ -238,7 +248,8 @@ async fn list_books(
          COALESCE((SELECT array_agg(bf.format ORDER BY bf.format) FROM book_formats bf \
            WHERE bf.book_id = b.id), '{{}}') AS formats \
          FROM books b \
-         WHERE b.library_id = $1 AND ($2::text IS NULL OR b.title ILIKE '%' || $2 || '%') \
+         WHERE b.library_id = $1 AND b.deleted_at IS NULL \
+         AND ($2::text IS NULL OR b.title ILIKE '%' || $2 || '%') \
          ORDER BY {order} LIMIT $3 OFFSET $4"
     );
 
@@ -252,7 +263,8 @@ async fn list_books(
 
     let total: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM books b \
-         WHERE b.library_id = $1 AND ($2::text IS NULL OR b.title ILIKE '%' || $2 || '%')",
+         WHERE b.library_id = $1 AND b.deleted_at IS NULL \
+         AND ($2::text IS NULL OR b.title ILIKE '%' || $2 || '%')",
     )
     .bind(library_id)
     .bind(&q.q)
@@ -314,7 +326,7 @@ async fn book_detail(
            JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = b.id), '{}') AS tags, \
          COALESCE((SELECT array_agg(lg.code ORDER BY bl.position) FROM book_languages bl \
            JOIN languages lg ON lg.id = bl.language_id WHERE bl.book_id = b.id), '{}') AS languages \
-         FROM books b WHERE b.id = $1",
+         FROM books b WHERE b.id = $1 AND b.deleted_at IS NULL",
     )
     .bind(book_id)
     .fetch_optional(&state.pool)
@@ -393,11 +405,12 @@ async fn book_cover(
     user: AuthUser,
     Path(book_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
-    let row: Option<(Uuid, Option<String>)> =
-        sqlx::query_as("SELECT library_id, cover_object_key FROM books WHERE id = $1")
-            .bind(book_id)
-            .fetch_optional(&state.pool)
-            .await?;
+    let row: Option<(Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT library_id, cover_object_key FROM books WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(book_id)
+    .fetch_optional(&state.pool)
+    .await?;
     let (library_id, cover) =
         row.ok_or_else(|| AppError::BadRequest("livre introuvable".to_string()))?;
     auth::library_access(&state.pool, &user, library_id).await?;
@@ -484,7 +497,8 @@ async fn open_format(
     let fmt = format.to_uppercase();
     let row: Option<(Uuid, Option<String>, String)> = sqlx::query_as(
         "SELECT b.library_id, bf.object_key, bf.original_name FROM book_formats bf \
-         JOIN books b ON b.id = bf.book_id WHERE bf.book_id = $1 AND bf.format = $2",
+         JOIN books b ON b.id = bf.book_id \
+         WHERE bf.book_id = $1 AND bf.format = $2 AND b.deleted_at IS NULL",
     )
     .bind(book_id)
     .bind(&fmt)

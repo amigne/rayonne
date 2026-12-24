@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use super::books::book_library;
 use super::AppState;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
@@ -28,14 +29,6 @@ pub fn routes() -> Router<AppState> {
                 .delete(delete_appreciation),
         )
         .route("/books/:id/appreciations", get(book_appreciations))
-}
-
-async fn book_library(pool: &sqlx::PgPool, book_id: Uuid) -> Result<Uuid, AppError> {
-    sqlx::query_scalar("SELECT library_id FROM books WHERE id = $1")
-        .bind(book_id)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| AppError::BadRequest("livre introuvable".to_string()))
 }
 
 /// Accès en lecture au livre (appartenance à la bibliothèque).
