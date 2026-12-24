@@ -179,12 +179,46 @@ fn spec() -> Value {
             "/books/{id}": {
                 "get": { "summary": "Détail d'un livre", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("Métadonnées complètes"), "403": obj("Accès refusé") } }
+                    "responses": { "200": obj("Métadonnées complètes"), "403": obj("Accès refusé") } },
+                "patch": { "summary": "Edit metadata (write access); absent fields are kept, empty ones cleared", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "properties": {
+                            "title": { "type": "string" },
+                            "authors": { "type": "array", "items": { "type": "string" } },
+                            "series": { "type": "string" },
+                            "series_index": { "type": "number" },
+                            "publisher": { "type": "string" },
+                            "pubdate": { "type": "string", "format": "date" },
+                            "languages": { "type": "array", "items": { "type": "string" } },
+                            "tags": { "type": "array", "items": { "type": "string" } },
+                            "identifiers": { "type": "array", "items": { "type": "object",
+                                "properties": { "type": { "type": "string" }, "val": { "type": "string" } } } },
+                            "comments": { "type": "string" },
+                            "custom": { "type": "object", "description": "Values by custom column label",
+                                "additionalProperties": { "type": "array", "items": { "type": "string" } } }
+                        }
+                    }}}},
+                    "responses": { "200": obj("Saved"), "400": obj("Invalid value"), "403": obj("Write access required") } }
+            },
+            "/libraries/{id}/suggestions": {
+                "get": { "summary": "Values already used in a library", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "field", "in": "query", "required": true, "schema": { "type": "string", "enum": ["authors", "series", "tags", "publishers"] } },
+                        { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } }
+                    ],
+                    "responses": { "200": obj("{ values }") } }
             },
             "/books/{id}/cover": {
                 "get": { "summary": "Couverture (image déchiffrée)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("image/jpeg"), "404": obj("Pas de couverture") } }
+                    "responses": { "200": obj("image/jpeg"), "404": obj("Pas de couverture") } },
+                "put": { "summary": "Replace the cover with a JPEG image (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "image/jpeg": {} } },
+                    "responses": { "200": obj("Saved"), "403": obj("Write access required") } }
             },
             "/books/{id}/formats/{format}": {
                 "get": { "summary": "Télécharger un format (déchiffré)", "security": secured(),

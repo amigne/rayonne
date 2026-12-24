@@ -52,7 +52,17 @@ async fn index_library(
     Path(library_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    let (indexed, model) = index_books(&state, library_id, None).await?;
+    Ok(Json(json!({ "indexed": indexed, "model": model })))
+}
 
+/// Computes the missing vectors of a library, or of one of its books.
+/// Returns the number of indexed books and the model used.
+pub async fn index_books(
+    state: &AppState,
+    library_id: Uuid,
+    only: Option<Uuid>,
+) -> Result<(usize, String), AppError> {
     let rows = sqlx::query_as::<_, (Uuid, String, Option<String>, Vec<String>, Vec<String>)>(
         "SELECT b.id, b.title, b.comments, \
          COALESCE(array_agg(DISTINCT a.name) FILTER (WHERE a.name IS NOT NULL), '{}') AS authors, \
@@ -61,10 +71,11 @@ async fn index_library(
          LEFT JOIN book_embeddings e ON e.book_id = b.id \
          LEFT JOIN book_authors ba ON ba.book_id = b.id LEFT JOIN authors a ON a.id = ba.author_id \
          LEFT JOIN book_tags bt ON bt.book_id = b.id LEFT JOIN tags t ON t.id = bt.tag_id \
-         WHERE b.library_id = $1 AND e.book_id IS NULL \
+         WHERE b.library_id = $1 AND e.book_id IS NULL AND ($2::uuid IS NULL OR b.id = $2) \
          GROUP BY b.id",
     )
     .bind(library_id)
+    .bind(only)
     .fetch_all(&state.pool)
     .await?;
 
@@ -98,7 +109,7 @@ async fn index_library(
         }
     }
 
-    Ok(Json(json!({ "indexed": indexed, "model": model })))
+    Ok((indexed, model.to_string()))
 }
 
 fn to_results(rows: Vec<(Uuid, String, Vec<String>, bool, f64)>) -> Vec<Value> {

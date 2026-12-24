@@ -165,6 +165,21 @@ export const api = {
   book(id: string): Promise<any> {
     return request(`/books/${id}`);
   },
+  /** Changes the given fields only; an empty value clears a field. */
+  editBook(id: string, fields: Record<string, unknown>): Promise<any> {
+    return request(`/books/${id}`, { method: 'PATCH', body: JSON.stringify(fields) });
+  },
+  replaceCover(id: string, jpeg: Blob): Promise<any> {
+    return request(`/books/${id}/cover`, {
+      method: 'PUT',
+      body: jpeg,
+      headers: { 'Content-Type': 'image/jpeg' },
+    });
+  },
+  suggestions(libraryId: string, field: string, q: string): Promise<{ values: string[] }> {
+    const qs = new URLSearchParams({ field, q }).toString();
+    return request(`/libraries/${libraryId}/suggestions?${qs}`);
+  },
   getPosition(id: string, format: string): Promise<any> {
     return request(`/books/${id}/position?format=${encodeURIComponent(format)}`);
   },

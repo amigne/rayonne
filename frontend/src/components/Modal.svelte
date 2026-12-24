@@ -6,7 +6,8 @@
     title,
     onClose,
     children,
-  }: { title: string; onClose: () => void; children: Snippet } = $props();
+    wide = false,
+  }: { title: string; onClose: () => void; children: Snippet; wide?: boolean } = $props();
 
   let dialogEl = $state<HTMLDivElement>();
 
@@ -60,7 +61,7 @@
     if (e.target === e.currentTarget) onClose();
   }}
 >
-  <div class="dialog" role="dialog" aria-modal="true" aria-label={title} bind:this={dialogEl}>
+  <div class={["dialog", wide && "wide"]} role="dialog" aria-modal="true" aria-label={title} bind:this={dialogEl}>
     <div class="head">
       <h2>{title}</h2>
       <button class="x" onclick={onClose} aria-label={$t('close')}>✕</button>
@@ -81,14 +82,20 @@
     background: rgba(0, 0, 0, 0.45);
   }
   .dialog {
+    display: flex;
+    flex-direction: column;
     width: 100%;
     max-width: 26rem;
+    max-height: 100%;
     background: var(--surface, #fff);
     color: var(--ink, inherit);
     border: 1px solid var(--line, #ddd);
     border-radius: 12px;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
     overflow: hidden;
+  }
+  .dialog.wide {
+    max-width: 44rem;
   }
   .head {
     display: flex;
@@ -113,5 +120,6 @@
   }
   .body {
     padding: 1rem;
+    overflow-y: auto;
   }
 </style>

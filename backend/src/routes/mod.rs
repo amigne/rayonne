@@ -2,6 +2,7 @@ mod admin;
 mod annotations;
 mod auth;
 mod books;
+mod edit;
 mod enrich;
 mod health;
 mod libraries;
@@ -51,6 +52,7 @@ pub fn router(
         .merge(admin::routes())
         .merge(libraries::routes())
         .merge(books::routes(max_upload_bytes))
+        .merge(edit::routes())
         .merge(annotations::routes())
         .merge(tokens::routes())
         .merge(opds::routes())
