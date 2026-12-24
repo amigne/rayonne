@@ -73,7 +73,6 @@
   <Browse
     bind:this={browseView}
     {user}
-    isAdmin={user.is_global_admin}
     onAdmin={() => (view = { name: 'admin' })}
     onLogout={logout}
     onPreferences={() => (prefsOpen = true)}
@@ -104,12 +103,12 @@
       <div class="spacer"></div>
       <ThemeToggle />
       {#if user}
-        {#if user.is_global_admin}
-          <button
-            class={view.name === 'admin' ? 'active' : ''}
-            onclick={() => (view = { name: 'admin' })}>{$t('admin')}</button>
-        {/if}
-        <AccountMenu {user} onLogout={logout} onPreferences={() => (prefsOpen = true)} />
+        <AccountMenu
+          {user}
+          onAdmin={() => (view = { name: 'admin' })}
+          onLogout={logout}
+          onPreferences={() => (prefsOpen = true)}
+        />
       {/if}
     </header>
 

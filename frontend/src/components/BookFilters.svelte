@@ -1,19 +1,86 @@
 <script lang="ts">
   import { api } from '../lib/api';
-  import { browse, type Status } from '../lib/browse.svelte';
+  import { browse, countFilters, noFilters, type Filters, type Status } from '../lib/browse.svelte';
   import { languageName, locale, t } from '../lib/i18n';
   import ListInput from './ListInput.svelte';
+  import Menu from './Menu.svelte';
+  import Popover from './Popover.svelte';
 
+  // One chip by criterion: the usual ones, those that are set, and the one that
+  // the user is adding.
   let { libraries }: { libraries: string[] } = $props();
 
   const id = $props.id();
   const statuses: Status[] = ['unread', 'reading', 'read'];
-  const names = [
-    { filter: 'author', field: 'authors' },
-    { filter: 'series', field: 'series' },
-    { filter: 'tag', field: 'tags' },
-    { filter: 'publisher', field: 'publishers' },
-  ] as const;
+  /** Criteria to type, with the field that their suggestions come from. */
+  const names = {
+    tag: 'tags',
+    author: 'authors',
+    series: 'series',
+    publisher: 'publishers',
+  } as const;
+  type Name = keyof typeof names;
+  type Criterion = Name | 'language' | 'rating' | 'status' | 'format' | 'added';
+
+  const usual: Criterion[] = ['tag', 'language', 'rating', 'status'];
+  const others: Criterion[] = ['author', 'series', 'publisher', 'format', 'added'];
+  const labels: Record<Criterion, string> = {
+    tag: 'tags',
+    language: 'column_language',
+    rating: 'rating',
+    status: 'reading_status',
+    author: 'column_author',
+    series: 'series',
+    publisher: 'publisher',
+    format: 'formats',
+    added: 'sort_added',
+  };
+  const isName = (criterion: Criterion): criterion is Name => criterion in names;
+
+  /** The chip whose panel is open. */
+  let opened = $state<Criterion | ''>('');
+
+  const day = $derived(new Intl.DateTimeFormat($locale, { dateStyle: 'medium', timeZone: 'UTC' }));
+
+  /** "Dune", "Dune +2". */
+  const some = (values: string[]) =>
+    values.length > 1 ? `${values[0]} +${values.length - 1}` : (values[0] ?? '');
+
+  /** What a criterion is set to, in short, or ''. */
+  function summary(criterion: Criterion): string {
+    const { filters } = browse;
+    if (isName(criterion)) return some(filters[criterion]);
+    switch (criterion) {
+      case 'language':
+        return some([...new Set(filters.language.map((code) => languageName(code, $locale)))]);
+      case 'format':
+        return some(filters.format);
+      case 'status':
+        return some(filters.status.map((status) => $t(`status_${status}`)));
+      case 'rating':
+        return filters.rating && stars(filters.rating);
+      case 'added': {
+        const [from, to] = [filters.from, filters.to].map((d) => (d ? day.format(new Date(d)) : '…'));
+        return filters.from || filters.to ? `${from} – ${to}` : '';
+      }
+    }
+  }
+  const stars = (rating: string) =>
+    '★'.repeat(Number(rating)) + (rating === '5' ? '' : ` ${$t('and_more')}`);
+
+  function clear(criterion: Criterion): void {
+    const none: Filters = noFilters();
+    if (criterion === 'added') Object.assign(browse.filters, { from: none.from, to: none.to });
+    else Object.assign(browse.filters, { [criterion]: none[criterion] });
+  }
+
+  const shown = $derived([
+    ...usual.filter((c) => c !== 'language' || languages.length || summary(c)),
+    ...others.filter((c) => c === opened || summary(c)),
+  ]);
+  const addable = $derived(
+    others.filter((c) => !shown.includes(c) && (c !== 'format' || formats.length)),
+  );
 
   function toggled<T>(values: T[], value: T): T[] {
     return values.includes(value) ? values.filter((v) => v !== value) : [...values, value];
@@ -25,6 +92,11 @@
   /** Codes by name of language: books may have "fr" or "fra". */
   const languageCodes = $derived(
     Map.groupBy(languages, (code) => languageName(code, $locale)) as Map<string, string[]>,
+  );
+  const chosenLanguages = $derived(
+    [...languageCodes.keys()].filter((name) =>
+      languageCodes.get(name)!.some((code) => browse.filters.language.includes(code)),
+    ),
   );
   $effect(() => {
     const asked = libraries;
@@ -42,118 +114,134 @@
 </script>
 
 {#snippet choices<T extends string>(
-  label: string,
   values: T[],
   name: (value: T) => string,
   chosen: T[],
   choose: (values: T[]) => void,
 )}
-  {#if values.length}
-    <fieldset>
-      <legend>{label}</legend>
-      {#each values as value (value)}
-        <label>
-          <!-- `bind:group` does not work in a snippet. -->
-          <input
-            type="checkbox"
-            checked={chosen.includes(value)}
-            onchange={() => choose(toggled(chosen, value))}
-          />{name(value)}
-        </label>
-      {/each}
-    </fieldset>
-  {/if}
+  <div class="choices">
+    {#each values as value (value)}
+      <label>
+        <!-- `bind:group` does not work in a snippet. -->
+        <input
+          type="checkbox"
+          checked={chosen.includes(value)}
+          onchange={() => choose(toggled(chosen, value))}
+        />{name(value)}
+      </label>
+    {/each}
+  </div>
 {/snippet}
 
 <div class="filters" role="group" aria-label={$t('filters')}>
-  {#each names as { filter, field } (filter)}
-    <ListInput
-      label={$t(field)}
-      bind:values={browse.filters[filter]}
-      suggest={async (text) => (await api.suggestions(libraries, field, text)).values}
-      known
-    />
+  {#each shown as criterion (criterion)}
+    <Popover
+      label={$t(labels[criterion])}
+      value={summary(criterion)}
+      open={opened === criterion}
+      onToggle={(open) => {
+        // Closing a chip must not close the one that was just opened.
+        if (open) opened = criterion;
+        else if (opened === criterion) opened = '';
+      }}
+      onClear={() => clear(criterion)}
+    >
+      {#if isName(criterion)}
+        <ListInput
+          label={$t(names[criterion])}
+          bind:values={browse.filters[criterion]}
+          suggest={async (text) =>
+            (await api.suggestions(libraries, names[criterion], text)).values}
+          known
+        />
+      {:else if criterion === 'status'}
+        {@render choices(
+          statuses,
+          (status) => $t(`status_${status}`),
+          browse.filters.status,
+          (values) => (browse.filters.status = values),
+        )}
+      {:else if criterion === 'language'}
+        {@render choices(
+          [...languageCodes.keys()],
+          (language) => language,
+          chosenLanguages,
+          (names) => (browse.filters.language = names.flatMap((name) => languageCodes.get(name)!)),
+        )}
+      {:else if criterion === 'format'}
+        {@render choices(
+          formats,
+          (format) => format,
+          browse.filters.format,
+          (values) => (browse.filters.format = values),
+        )}
+      {:else if criterion === 'rating'}
+        <div class="choices">
+          {#each ['', '5', '4', '3', '2', '1'] as rating (rating)}
+            <label>
+              <input type="radio" name="{id}-rating" value={rating} bind:group={browse.filters.rating} />
+              {rating ? stars(rating) : $t('any_rating')}
+            </label>
+          {/each}
+        </div>
+      {:else}
+        <div class="dates">
+          <label for="{id}-from">{$t('added_from')}</label>
+          <input id="{id}-from" type="date" bind:value={browse.filters.from} max={browse.filters.to} />
+          <label for="{id}-to">{$t('added_to')}</label>
+          <input id="{id}-to" type="date" bind:value={browse.filters.to} min={browse.filters.from} />
+        </div>
+      {/if}
+    </Popover>
   {/each}
-  {@render choices(
-    $t('reading_status'),
-    statuses,
-    (status) => $t(`status_${status}`),
-    browse.filters.status,
-    (values) => (browse.filters.status = values),
-  )}
-  {@render choices(
-    $t('languages'),
-    [...languageCodes.keys()],
-    (language) => language,
-    [...languageCodes.keys()].filter((name) =>
-      languageCodes.get(name)!.some((code) => browse.filters.language.includes(code)),
-    ),
-    (names) => (browse.filters.language = names.flatMap((name) => languageCodes.get(name)!)),
-  )}
-  {@render choices(
-    $t('formats'),
-    formats,
-    (format) => format,
-    browse.filters.format,
-    (values) => (browse.filters.format = values),
-  )}
-  <div class="field">
-    <label for="{id}-rating">{$t('rating')}</label>
-    <select id="{id}-rating" bind:value={browse.filters.rating}>
-      <option value="">{$t('any_rating')}</option>
-      {#each ['1', '2', '3', '4', '5'] as stars (stars)}
-        <option value={stars}>{'★'.repeat(Number(stars))}{stars === '5' ? '' : ` ${$t('and_more')}`}</option>
-      {/each}
-    </select>
-  </div>
-  <div class="field">
-    <label for="{id}-from">{$t('added_from')}</label>
-    <input id="{id}-from" type="date" bind:value={browse.filters.from} max={browse.filters.to} />
-  </div>
-  <div class="field">
-    <label for="{id}-to">{$t('added_to')}</label>
-    <input id="{id}-to" type="date" bind:value={browse.filters.to} min={browse.filters.from} />
-  </div>
+
+  {#if addable.length}
+    <Menu
+      label={$t('add_filter')}
+      class="chip chip--add"
+      start
+      items={addable.map((criterion) => ({
+        label: $t(labels[criterion]),
+        run: () => (opened = criterion),
+      }))}
+    >
+      {#snippet trigger()}<span aria-hidden="true">+ {$t('filter')}</span>{/snippet}
+    </Menu>
+  {/if}
+  {#if countFilters(browse.filters)}
+    <button class="ghost" onclick={() => (browse.filters = noFilters())}>{$t('clear_filters')}</button>
+  {/if}
 </div>
 
 <style>
   .filters {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-    gap: var(--space-4);
-    align-items: start;
-    margin-bottom: var(--space-4);
-    padding: var(--space-4);
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
+    /* The chips wrap along with what surrounds them. */
+    display: contents;
   }
-  .field {
+  .filters > .ghost {
+    padding-block: var(--space-1);
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .choices {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    max-height: 16rem;
+    overflow-y: auto;
+  }
+  .choices label {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .dates {
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
-    min-width: 0;
   }
-  .field label,
-  legend {
-    padding: 0;
-    font-size: var(--text-sm);
+  .dates label {
     color: var(--muted);
-  }
-  fieldset {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1) var(--space-3);
-    min-width: 0;
-    max-height: 9rem;
-    margin: 0;
-    padding: 0;
-    border: none;
-    overflow-y: auto;
-  }
-  fieldset label {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
+    font-size: var(--text-sm);
   }
 </style>

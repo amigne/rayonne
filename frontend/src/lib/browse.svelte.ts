@@ -89,7 +89,6 @@ const initial = () => ({
   catalogue: '',
   query: '',
   filters: noFilters(),
-  showFilters: false,
   sort: 'title' as Sort,
   descending: false,
   mode: 'grid' as ViewMode,
