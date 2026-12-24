@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Starts a local image as docker-compose.yml does, and signs in.
+# Usage: .github/smoke-test.sh TAG, for the image ghcr.io/amigne/rayonne:TAG
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+export RAYONNE_VERSION=$1 RAYONNE_PORT=${RAYONNE_PORT:-18080}
+export RAYONNE_ADMIN_EMAIL=smoke@example.org RAYONNE_ADMIN_PASSWORD=smoke-test-password
+RAYONNE_MASTER_KEY=$(openssl rand -hex 32)
+export RAYONNE_MASTER_KEY
+url=http://127.0.0.1:$RAYONNE_PORT
+
+# Its own project, so that it never touches a real one.
+compose() { docker compose --env-file /dev/null -p rayonne-smoke-test "$@"; }
+finish() {
+  status=$?
+  if [ $status -ne 0 ]; then compose logs --tail 50; fi
+  compose down --volumes --timeout 5
+  exit $status
+}
+trap finish EXIT
+
+echo "Programs of the image"
+# The loader complains here if the C library is older than expected.
+errors=$(compose run --rm --no-deps app rayonne generate-recovery-key 2>&1 >/dev/null | grep "required by" || true)
+if [ -n "$errors" ]; then echo "$errors"; exit 1; fi
+compose run --rm --no-deps app sh -c 'pdftotext -v 2>&1 | head -1; uname -m'
+
+echo "Server"
+compose up -d app worker
+for _ in $(seq 60); do
+  if curl -fsS "$url/api/health" 2>/dev/null; then break; fi
+  sleep 1
+done
+echo
+curl -fsS "$url/api/health" | grep -q '"database":"up"'
+curl -fsS "$url/" | grep -q '<div id="app"'
+
+echo "Sign-in"
+body="{\"email\":\"$RAYONNE_ADMIN_EMAIL\",\"password\":\"$RAYONNE_ADMIN_PASSWORD\"}"
+token=$(curl -fsS -H 'Content-Type: application/json' -d "$body" "$url/api/auth/login" |
+  sed -n 's/.*"token":"\([0-9a-f]*\)".*/\1/p')
+curl -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  -d '{"name":"Smoke test"}' "$url/api/libraries" >/dev/null
+
+echo "Worker"
+compose ps --status running --services | grep -qx worker
+echo "All good"

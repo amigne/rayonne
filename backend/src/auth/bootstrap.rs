@@ -6,10 +6,11 @@ use super::hash_password;
 /// s'il n'existe pas déjà. Sans `RAYONNE_ADMIN_EMAIL`/`RAYONNE_ADMIN_PASSWORD`,
 /// aucun compte n'est créé (il n'y a pas d'inscription libre).
 pub async fn ensure_admin(pool: &PgPool) -> anyhow::Result<()> {
-    let (Ok(email), Ok(password)) = (
-        std::env::var("RAYONNE_ADMIN_EMAIL"),
-        std::env::var("RAYONNE_ADMIN_PASSWORD"),
-    ) else {
+    // docker-compose.yml gives empty values when they are not set.
+    let read = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let (Some(email), Some(password)) =
+        (read("RAYONNE_ADMIN_EMAIL"), read("RAYONNE_ADMIN_PASSWORD"))
+    else {
         tracing::info!("RAYONNE_ADMIN_EMAIL/PASSWORD absents : aucun administrateur initial créé");
         return Ok(());
     };
