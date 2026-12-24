@@ -280,3 +280,64 @@ pub fn rar(files: &[(&str, &[u8])]) -> Vec<u8> {
     out.extend(header(&[5, 0, 0]));
     out
 }
+
+/// Builds a PDF with one line of text per page.
+pub fn pdf(pages: &[&str]) -> Vec<u8> {
+    let kids: String = (0..pages.len())
+        .map(|i| format!("{} 0 R ", 10 + 2 * i))
+        .collect();
+    let mut out = format!(
+        "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
+         2 0 obj<</Type/Pages/Kids[{kids}]/Count {}>>endobj\n\
+         3 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n",
+        pages.len()
+    );
+    for (i, text) in pages.iter().enumerate() {
+        let (page, content) = (10 + 2 * i, format!("BT /F1 12 Tf 50 700 Td ({text}) Tj ET"));
+        out += &format!(
+            "{page} 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents {} 0 R\
+             /Resources<</Font<</F1 3 0 R>>>>>>endobj\n\
+             {} 0 obj<</Length {}>>stream\n{content}\nendstream endobj\n",
+            page + 1,
+            page + 1,
+            content.len()
+        );
+    }
+    (out + "trailer<</Root 1 0 R>>\n%%EOF\n").into_bytes()
+}
+
+/// Builds an EPUB with one chapter per text.
+pub fn epub(chapters: &[&str]) -> Vec<u8> {
+    let numbers = 0..chapters.len();
+    let items: String = numbers
+        .clone()
+        .map(|i| format!("<item id='c{i}' href='c{i}.xhtml'/>"))
+        .collect();
+    let spine: String = numbers
+        .clone()
+        .map(|i| format!("<itemref idref='c{i}'/>"))
+        .collect();
+    let package = format!(
+        "<package xmlns='http://www.idpf.org/2007/opf'><manifest>{items}</manifest>\
+         <spine>{spine}</spine></package>"
+    );
+    let names: Vec<String> = numbers.map(|i| format!("c{i}.xhtml")).collect();
+    let pages: Vec<String> = chapters
+        .iter()
+        .map(|text| format!("<html><body><p>{text}</p></body></html>"))
+        .collect();
+    let mut files: Vec<(&str, &[u8])> = vec![
+        (
+            "META-INF/container.xml",
+            b"<container><rootfile full-path='p.opf'/></container>",
+        ),
+        ("p.opf", package.as_bytes()),
+    ];
+    files.extend(
+        names
+            .iter()
+            .zip(&pages)
+            .map(|(n, p)| (n.as_str(), p.as_bytes())),
+    );
+    zip(&files)
+}

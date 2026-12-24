@@ -7,7 +7,7 @@
 
 use std::io::{Cursor, Read};
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Result};
 
 const OPF_NS: &str = "http://www.idpf.org/2007/opf";
 
@@ -80,18 +80,23 @@ fn non_empty(s: String) -> Option<String> {
     }
 }
 
-fn zip_entry(zip: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<Vec<u8>> {
-    let mut f = zip.by_name(name)?;
+type Zip<'a> = zip::ZipArchive<Cursor<&'a [u8]>>;
+
+/// Largest entry read for metadata.
+const MAX_ENTRY_BYTES: u64 = 64 << 20;
+
+/// Reads one entry of an archive, up to `max` bytes once decompressed.
+pub fn zip_entry(zip: &mut Zip, name: &str, max: u64) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
-    f.read_to_end(&mut buf)?;
+    zip.by_name(name)?.take(max + 1).read_to_end(&mut buf)?;
+    ensure!(buf.len() as u64 <= max, "{name} is too large");
     Ok(buf)
 }
 
-fn extract_epub(bytes: &[u8]) -> Result<ExtractedMeta> {
-    let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
-
-    // 1. Localiser le fichier OPF via META-INF/container.xml.
-    let container = String::from_utf8(zip_entry(&mut zip, "META-INF/container.xml")?)?;
+/// Finds the package document (OPF) of an EPUB. Returns its folder and content.
+pub fn open_package(zip: &mut Zip) -> Result<(String, String)> {
+    let container = zip_entry(zip, "META-INF/container.xml", MAX_ENTRY_BYTES)?;
+    let container = String::from_utf8(container)?;
     let opf_path = {
         let doc = roxmltree::Document::parse(&container)?;
         doc.descendants()
@@ -104,9 +109,17 @@ fn extract_epub(bytes: &[u8]) -> Result<ExtractedMeta> {
         .rsplit_once('/')
         .map(|(d, _)| d.to_string())
         .unwrap_or_default();
+    let opf = String::from_utf8(zip_entry(zip, &opf_path, MAX_ENTRY_BYTES)?)?;
+    Ok((opf_dir, opf))
+}
 
-    // 2. Lire les métadonnées du OPF.
-    let opf = String::from_utf8(zip_entry(&mut zip, &opf_path)?)?;
+fn extract_epub(bytes: &[u8]) -> Result<ExtractedMeta> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
+
+    // 1. Localiser et lire le fichier OPF.
+    let (opf_dir, opf) = open_package(&mut zip)?;
+
+    // 2. Lire ses métadonnées.
     let doc = roxmltree::Document::parse(&opf)?;
 
     let mut title = String::new();
@@ -169,7 +182,7 @@ fn extract_epub(bytes: &[u8]) -> Result<ExtractedMeta> {
         } else {
             format!("{opf_dir}/{href}")
         };
-        zip_entry(&mut zip, &path)
+        zip_entry(&mut zip, &path, MAX_ENTRY_BYTES)
             .ok()
             .map(|data| ExtractedCover { mime, data })
     });

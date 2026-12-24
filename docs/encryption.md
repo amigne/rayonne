@@ -141,4 +141,4 @@ There is no associated data, so swapped objects are not detected. This version i
 - Anyone with the public key can create an object that the recovery key opens. This is why `recover-files` checks the SHA-256 from the database. Covers have none recorded.
 - Damage late in a large file is found while it is being sent. The download then breaks off instead of ending normally.
 - Files are decrypted as they are sent, but uploads, the commands above and the comic reader still hold a whole file in memory.
-- Names, sizes and dates of objects are not hidden, nor is anything in the database other than the secret settings.
+- Names, sizes and dates of objects are not hidden, nor is anything in the database other than the secret settings. This includes the [text extracted for the search](search.md#decisions).

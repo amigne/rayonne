@@ -155,7 +155,7 @@ fn spec() -> Value {
                     "security": secured(),
                     "parameters": [
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
-                        { "name": "q", "in": "query", "schema": { "type": "string" }, "description": "Recherche plein-titre" },
+                        { "name": "q", "in": "query", "schema": { "type": "string" }, "description": "Words of the title, authors, series, tags, description or content. Without `sort`, the best matches come first" },
                         { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["title", "recent", "series"] } },
                         { "name": "limit", "in": "query", "schema": { "type": "integer" } },
                         { "name": "offset", "in": "query", "schema": { "type": "integer" } }

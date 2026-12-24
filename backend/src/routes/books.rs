@@ -230,7 +230,48 @@ struct BookListRow {
     series: Option<String>,
     authors: Vec<String>,
     formats: Vec<String>,
+    total: i64,
 }
+
+/// Books matching `$4` (and `$5`, the same as a LIKE pattern), best first: part
+/// of the title, authors or series, even misspelt; then words of the whole
+/// description; then words of the content, within one passage. Small words may
+/// be missing, but books that have them all come first. `$6` lists
+/// the languages in use.
+///
+/// Only the first 20,000 passages are ranked in each language. This keeps the
+/// search fast for words found nearly everywhere, where ranks mean little.
+const MATCHES: &str = "\
+    WITH languages AS MATERIALIZED ( \
+      SELECT language, search_query(language, $4) AS whole, \
+             search_query_main(language, $4) AS query \
+      FROM unnest($6::text[]) AS language \
+    ), hits AS ( \
+      SELECT s.book_id, 20 + word_similarity(search_fold(lower($4)), s.names) AS score \
+      FROM book_search s \
+      WHERE s.names LIKE search_fold(lower($5)) OR search_fold(lower($4)) <% s.names \
+      UNION ALL \
+      SELECT s.book_id, 10 + ts_rank(s.tsv, l.query) + (s.tsv @@ l.whole)::int \
+      FROM languages l JOIN book_search s ON s.tsv @@ l.query AND s.language = l.language \
+      UNION ALL \
+      SELECT p.book_id, max(ts_rank(p.tsv, l.query) + (p.tsv @@ l.whole)::int) \
+      FROM languages l CROSS JOIN LATERAL ( \
+        SELECT p.book_id, p.tsv FROM passages p \
+        JOIN book_formats f ON f.book_id = p.book_id AND f.format = p.format \
+        JOIN books b ON b.id = p.book_id \
+        WHERE p.tsv @@ l.query AND f.text_language = l.language \
+          AND b.library_id = $1 AND b.deleted_at IS NULL \
+        LIMIT 20000 \
+      ) p GROUP BY p.book_id \
+    ), matches AS (SELECT book_id, max(score) AS score FROM hits GROUP BY book_id) ";
+
+/// Share of the letters of a query that must be found in a name, by groups of
+/// three. Lower finds more typing errors, and more unrelated names.
+const NAME_SIMILARITY: &str = "0.5";
+
+/// Stops searches that would keep the database busy, such as a phrase made only
+/// of words found on every page.
+const SEARCH_TIMEOUT: &str = "15s";
 
 async fn list_books(
     State(state): State<AppState>,
@@ -242,42 +283,72 @@ async fn list_books(
 
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let offset = q.offset.unwrap_or(0).max(0);
+    let search = q.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
     let order = match q.sort.as_deref() {
         Some("recent") => "b.added_at DESC",
         Some("series") => "series NULLS LAST, b.series_index",
+        None if search.is_some() => "m.score DESC, b.title",
         _ => "b.title",
+    };
+    let (with, join) = match search {
+        Some(_) => (MATCHES, "JOIN matches m ON m.book_id = b.id"),
+        None => ("", ""),
     };
 
     let sql = format!(
-        "SELECT b.id, b.title, b.series_index, b.has_cover, \
+        "{with} SELECT b.id, b.title, b.series_index, b.has_cover, \
          (SELECT name FROM series s WHERE s.id = b.series_id) AS series, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
            JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id), '{{}}') AS authors, \
          COALESCE((SELECT array_agg(bf.format ORDER BY bf.format) FROM book_formats bf \
-           WHERE bf.book_id = b.id), '{{}}') AS formats \
-         FROM books b \
+           WHERE bf.book_id = b.id), '{{}}') AS formats, \
+         count(*) OVER () AS total \
+         FROM books b {join} \
          WHERE b.library_id = $1 AND b.deleted_at IS NULL \
-         AND ($2::text IS NULL OR b.title ILIKE '%' || $2 || '%') \
-         ORDER BY {order} LIMIT $3 OFFSET $4"
+         ORDER BY {order} LIMIT $2 OFFSET $3"
     );
 
-    let rows: Vec<BookListRow> = sqlx::query_as(&sql)
+    let languages: Vec<String> = match search {
+        Some(_) => {
+            sqlx::query_scalar("SELECT search_languages()")
+                .fetch_all(&state.pool)
+                .await?
+        }
+        None => Vec::new(),
+    };
+    let mut query = sqlx::query_as(&sql)
         .bind(library_id)
-        .bind(&q.q)
         .bind(limit)
-        .bind(offset)
-        .fetch_all(&state.pool)
-        .await?;
-
-    let total: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM books b \
-         WHERE b.library_id = $1 AND b.deleted_at IS NULL \
-         AND ($2::text IS NULL OR b.title ILIKE '%' || $2 || '%')",
+        .bind(offset);
+    if let Some(text) = search {
+        let pattern = text
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        query = query
+            .bind(text)
+            .bind(format!("%{pattern}%"))
+            .bind(languages);
+    }
+    let mut tx = state.pool.begin().await?;
+    sqlx::query(
+        "SELECT set_config('pg_trgm.word_similarity_threshold', $1, true), \
+         set_config('statement_timeout', $2, true)",
     )
-    .bind(library_id)
-    .bind(&q.q)
-    .fetch_one(&state.pool)
+    .bind(NAME_SIMILARITY)
+    .bind(SEARCH_TIMEOUT)
+    .execute(&mut *tx)
     .await?;
+    let rows: Vec<BookListRow> = query.fetch_all(&mut *tx).await.map_err(|e| {
+        let code = e.as_database_error().and_then(|e| e.code());
+        if code.as_deref() == Some("57014") {
+            AppError::BadRequest("recherche trop vaste, ajoutez un mot plus rare".to_string())
+        } else {
+            e.into()
+        }
+    })?;
+    tx.commit().await?;
+    let total = rows.first().map_or(0, |r| r.total);
 
     let books: Vec<Value> = rows
         .into_iter()

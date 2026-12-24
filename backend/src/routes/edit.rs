@@ -207,6 +207,17 @@ async fn apply(
             .execute(&mut *db)
             .await?;
         }
+        // The text is indexed according to the language: do it again.
+        if let Some(code) = clean_list(languages).first() {
+            sqlx::query(
+                "UPDATE book_formats SET text_key = NULL \
+                 WHERE book_id = $1 AND text_language <> search_language($2)",
+            )
+            .bind(book_id)
+            .bind(code)
+            .execute(&mut *db)
+            .await?;
+        }
     }
 
     if let Some(tags) = &edit.tags {
