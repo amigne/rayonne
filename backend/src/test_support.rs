@@ -46,6 +46,7 @@ impl TestApp {
             settings,
             Arc::default(),
             1024 * 1024,
+            None,
         );
         Self {
             pool,

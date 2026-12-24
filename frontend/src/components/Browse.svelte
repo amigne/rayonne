@@ -63,6 +63,7 @@
   let showNewLibrary = $state(false);
   let showImport = $state(false);
   let showExport = $state(false);
+  let serverPaths = $state(false);
   let showAddBook = $state(false);
   let showTrash = $state(false);
   let showIndex = $state(false);
@@ -124,6 +125,7 @@
       ]);
       if (remembered) restoreDisplay(remembered.display);
       libraries = mine.libraries ?? [];
+      serverPaths = mine.server_paths ?? false;
       catalogues = saved.catalogues;
       librariesLoaded = true;
     } catch (e) {
@@ -407,6 +409,7 @@
 {#if showImport && library}
   <ImportCalibreDialog
     libraryId={library}
+    {serverPaths}
     onClose={() => (showImport = false)}
     onImported={onImported}
   />
