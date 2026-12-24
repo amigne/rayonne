@@ -1,0 +1,474 @@
+//! Reading comic archives (CBZ and CBR) page by page.
+//!
+//! Archives are untrusted. Nothing is ever written to disk, so the names inside
+//! an archive are only used to pick and sort images, and every page is limited
+//! in size whatever the archive declares.
+
+use std::cmp::Ordering;
+use std::io::{Cursor, Read};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use crate::error::AppError;
+use crate::storage::EncryptedStore;
+
+const MAX_PAGE_BYTES: u64 = 64 << 20;
+const MAX_ENTRIES: usize = 20_000;
+/// Memory a RAR decoder may use, mostly for its dictionary.
+const MAX_DECODER_BYTES: u64 = 256 << 20;
+
+type Source = Cursor<Vec<u8>>;
+
+enum Archive {
+    Zip(zip::ZipArchive<Source>),
+    Rar(Box<rar_reader::Archive<Source>>),
+}
+
+struct Page {
+    /// Position of the entry in the archive.
+    entry: usize,
+    content_type: &'static str,
+}
+
+pub struct Comic {
+    archive: Mutex<Archive>,
+    pages: Vec<Page>,
+    /// Size of the archive, which stays in memory while the comic is open.
+    bytes: usize,
+}
+
+fn refuse(message: &str) -> AppError {
+    AppError::BadRequest(message.to_string())
+}
+
+fn unreadable() -> AppError {
+    refuse("archive illisible ou corrompue")
+}
+
+fn zip_error(error: zip::result::ZipError) -> AppError {
+    use zip::result::ZipError;
+    match error {
+        ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED) => encrypted(),
+        ZipError::UnsupportedArchive(_) => refuse("compression ZIP non prise en charge"),
+        _ => unreadable(),
+    }
+}
+
+fn encrypted() -> AppError {
+    refuse("archive protégée par un mot de passe")
+}
+
+fn rar_error(error: rar_reader::Error) -> AppError {
+    use rar_reader::{Error, Unsupported};
+    match error {
+        Error::Unsupported(Unsupported::EncryptedData | Unsupported::EncryptedHeaders) => {
+            encrypted()
+        }
+        Error::Unsupported(_) => refuse("variante de RAR non prise en charge"),
+        Error::MissingVolume(_) | Error::NotFirstVolume => {
+            refuse("archive RAR en plusieurs parties")
+        }
+        Error::Limit(_) => refuse("archive trop volumineuse une fois décompressée"),
+        _ => unreadable(),
+    }
+}
+
+impl Comic {
+    /// Opens an archive. Its type comes from its content: many `.cbr` files are
+    /// in fact ZIP archives, and the other way round.
+    pub fn open(data: Vec<u8>) -> Result<Self, AppError> {
+        let bytes = data.len();
+        let (archive, names) = if data.starts_with(b"Rar!\x1a\x07") {
+            open_rar(data)?
+        } else if data.starts_with(b"PK") {
+            let zip = zip::ZipArchive::new(Cursor::new(data)).map_err(zip_error)?;
+            if zip.len() > MAX_ENTRIES {
+                return Err(refuse("archive contenant trop de fichiers"));
+            }
+            let names = (0..zip.len())
+                .map(|i| zip.name_for_index(i).unwrap_or_default().to_string())
+                .collect();
+            (Archive::Zip(zip), names)
+        } else {
+            return Err(unreadable());
+        };
+
+        let mut images: Vec<(String, Page)> = names
+            .into_iter()
+            .enumerate()
+            .filter_map(|(entry, name): (usize, String)| {
+                let content_type = image_type(&name)?;
+                Some((
+                    name,
+                    Page {
+                        entry,
+                        content_type,
+                    },
+                ))
+            })
+            .collect();
+        if images.is_empty() {
+            return Err(refuse("aucune image dans cette archive"));
+        }
+        images.sort_by(|(a, _), (b, _)| natural_order(a, b));
+        Ok(Self {
+            archive: Mutex::new(archive),
+            pages: images.into_iter().map(|(_, page)| page).collect(),
+            bytes,
+        })
+    }
+
+    pub fn page_count(&self) -> usize {
+        self.pages.len()
+    }
+
+    /// Content type and content of a page, counted from 0.
+    pub fn page(&self, number: usize) -> Result<(&'static str, Vec<u8>), AppError> {
+        let page = self
+            .pages
+            .get(number)
+            .ok_or_else(|| refuse("page introuvable"))?;
+        let content = match &mut *lock(&self.archive) {
+            Archive::Zip(zip) => {
+                let file = zip.by_index(page.entry).map_err(zip_error)?;
+                let mut content = Vec::new();
+                // The declared size may be a lie: limit what is actually read.
+                file.take(MAX_PAGE_BYTES + 1)
+                    .read_to_end(&mut content)
+                    .map_err(|_| unreadable())?;
+                if content.len() as u64 > MAX_PAGE_BYTES {
+                    return Err(refuse("page trop volumineuse une fois décompressée"));
+                }
+                content
+            }
+            Archive::Rar(rar) => rar.extract_to_vec(page.entry).map_err(rar_error)?,
+        };
+        Ok((page.content_type, content))
+    }
+}
+
+fn open_rar(data: Vec<u8>) -> Result<(Archive, Vec<String>), AppError> {
+    let mut limits = rar_reader::Limits::default();
+    limits.max_entry_size = MAX_PAGE_BYTES;
+    limits.max_memory = MAX_DECODER_BYTES;
+    limits.max_entries = MAX_ENTRIES as u32;
+    let rar = rar_reader::Archive::with_limits(Cursor::new(data), limits).map_err(rar_error)?;
+    let names = rar
+        .entries()
+        .iter()
+        .map(|e| {
+            if e.is_file() {
+                e.name.clone()
+            } else {
+                String::new()
+            }
+        })
+        .collect();
+    // Say so now rather than on the first page that needs it.
+    if rar.entries().iter().any(|e| e.is_file() && e.encrypted) {
+        return Err(encrypted());
+    }
+    // Only compressed files depend on the ones before them.
+    let solid = |e: &rar_reader::Entry| {
+        e.is_file() && e.solid && e.unpack_version < 50 && e.method != rar_reader::Method::Store
+    };
+    if rar.entries().iter().any(solid) {
+        return Err(refuse("archive RAR 4 « solide » non prise en charge"));
+    }
+    Ok((Archive::Rar(Box::new(rar)), names))
+}
+
+/// Content type of an image a browser can show, or `None` for anything else,
+/// including the hidden files macOS adds to archives.
+fn image_type(name: &str) -> Option<&'static str> {
+    let mut parts = name.rsplit(['/', '\\']);
+    let file = parts.next()?;
+    if file.starts_with('.') || parts.any(|folder| folder == "__MACOSX") {
+        return None;
+    }
+    match file.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "png" => Some("image/png"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "avif" => Some("image/avif"),
+        _ => None,
+    }
+}
+
+/// Compares names folder by folder, with numbers by value: `page2` comes
+/// before `page10`.
+fn natural_order(a: &str, b: &str) -> Ordering {
+    let (mut left, mut right) = (a.split(['/', '\\']), b.split(['/', '\\']));
+    loop {
+        match (left.next(), right.next()) {
+            (Some(x), Some(y)) => match compare_names(x, y) {
+                Ordering::Equal => {}
+                order => return order,
+            },
+            (x, y) => return x.is_some().cmp(&y.is_some()).then_with(|| a.cmp(b)),
+        }
+    }
+}
+
+fn compare_names(a: &str, b: &str) -> Ordering {
+    let (a, b) = (a.to_lowercase(), b.to_lowercase());
+    let (mut a, mut b) = (a.as_str(), b.as_str());
+    while let (Some(x), Some(y)) = (a.chars().next(), b.chars().next()) {
+        let order = if x.is_ascii_digit() && y.is_ascii_digit() {
+            let (m, n) = (take_number(&mut a), take_number(&mut b));
+            m.len().cmp(&n.len()).then_with(|| m.cmp(n))
+        } else {
+            a = &a[x.len_utf8()..];
+            b = &b[y.len_utf8()..];
+            x.cmp(&y)
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+/// Removes the leading digits of a text and returns them without leading zeros.
+fn take_number<'a>(text: &mut &'a str) -> &'a str {
+    let end = text
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(text.len());
+    let (digits, rest) = text.split_at(end);
+    *text = rest;
+    digits.trim_start_matches('0')
+}
+
+/// A panic in a decoder must not lock everyone out of the comic.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Comics being read, so that turning a page does not fetch and decrypt the
+/// whole file again. They are held in memory only, and dropped when idle.
+pub struct ComicCache {
+    open: Mutex<Vec<Cached>>,
+    /// One file is loaded at a time: this bounds memory, and requests for
+    /// several pages of the same comic load it once.
+    loading: tokio::sync::Mutex<()>,
+    budget: usize,
+    idle: Duration,
+}
+
+struct Cached {
+    object_key: String,
+    comic: Arc<Comic>,
+    last_used: Instant,
+}
+
+impl Default for ComicCache {
+    fn default() -> Self {
+        Self::new(256 << 20, Duration::from_secs(600))
+    }
+}
+
+impl ComicCache {
+    fn new(budget: usize, idle: Duration) -> Self {
+        Self {
+            open: Mutex::default(),
+            loading: tokio::sync::Mutex::default(),
+            budget,
+            idle,
+        }
+    }
+
+    pub async fn get(
+        self: &Arc<Self>,
+        store: &Arc<EncryptedStore>,
+        object_key: &str,
+    ) -> Result<Arc<Comic>, AppError> {
+        let comic = match self.find(object_key) {
+            Some(comic) => comic,
+            None => {
+                let _guard = self.loading.lock().await;
+                match self.find(object_key) {
+                    Some(comic) => comic,
+                    None => {
+                        let (store, key) = (store.clone(), object_key.to_string());
+                        let comic = blocking(move || Comic::open(store.load(&key)?)).await?;
+                        self.insert(object_key, Arc::new(comic))
+                    }
+                }
+            }
+        };
+        let cache = Arc::downgrade(self);
+        let idle = self.idle;
+        tokio::spawn(async move {
+            tokio::time::sleep(idle).await;
+            if let Some(cache) = cache.upgrade() {
+                lock(&cache.open).retain(|c| c.last_used.elapsed() < idle);
+            }
+        });
+        Ok(comic)
+    }
+
+    fn find(&self, object_key: &str) -> Option<Arc<Comic>> {
+        let mut open = lock(&self.open);
+        let cached = open.iter_mut().find(|c| c.object_key == object_key)?;
+        cached.last_used = Instant::now();
+        Some(cached.comic.clone())
+    }
+
+    /// Adds a comic and drops the least recently used ones that exceed the
+    /// budget. The new one always stays, whatever its size.
+    fn insert(&self, object_key: &str, comic: Arc<Comic>) -> Arc<Comic> {
+        let mut open = lock(&self.open);
+        open.sort_by_key(|c| std::cmp::Reverse(c.last_used));
+        let mut total = comic.bytes;
+        open.retain(|c| {
+            total += c.comic.bytes;
+            total <= self.budget
+        });
+        open.push(Cached {
+            object_key: object_key.to_string(),
+            comic: comic.clone(),
+            last_used: Instant::now(),
+        });
+        comic
+    }
+}
+
+/// Runs file access or decompression away from the threads that serve requests.
+pub async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, AppError> + Send + 'static,
+) -> Result<T, AppError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{rar, zip};
+
+    fn message<T>(result: Result<T, AppError>) -> String {
+        match result {
+            Err(AppError::BadRequest(message)) => message,
+            Err(other) => panic!("{other:?}"),
+            Ok(_) => panic!("accepted"),
+        }
+    }
+
+    #[test]
+    fn pages_are_sorted_and_other_files_ignored() {
+        let files: &[(&str, &[u8])] = &[
+            ("ch10/1.png", b"5"),
+            ("ch2/page10.JPG", b"4"),
+            ("ch2/page2.jpg", b"3"),
+            ("ch2/page002.jpg", b"2"),
+            ("__MACOSX/ch2/page1.jpg", b"no"),
+            ("ch2/._page1.jpg", b"no"),
+            ("ComicInfo.xml", b"no"),
+            ("../../cover.webp", b"1"),
+        ];
+        for data in [zip(files), rar(files)] {
+            let comic = Comic::open(data).unwrap();
+            let pages: Vec<_> = (0..comic.page_count())
+                .map(|n| comic.page(n).unwrap())
+                .collect();
+            assert_eq!(
+                pages,
+                [
+                    ("image/webp", b"1".to_vec()),
+                    ("image/jpeg", b"2".to_vec()),
+                    ("image/jpeg", b"3".to_vec()),
+                    ("image/jpeg", b"4".to_vec()),
+                    ("image/png", b"5".to_vec()),
+                ]
+            );
+            assert_eq!(message(comic.page(5)), "page introuvable");
+        }
+    }
+
+    #[test]
+    fn numbers_sort_by_value() {
+        let mut names = [
+            "p10",
+            "p9b",
+            "P1",
+            "p",
+            "p09",
+            "p99999999999999999999999",
+            "é2",
+        ];
+        names.sort_by(|a, b| natural_order(a, b));
+        assert_eq!(
+            names,
+            [
+                "p",
+                "P1",
+                "p09",
+                "p9b",
+                "p10",
+                "p99999999999999999999999",
+                "é2"
+            ]
+        );
+    }
+
+    #[test]
+    fn damaged_archives_are_refused_clearly() {
+        let pages: &[(&str, &[u8])] = &[("1.jpg", b"first page"), ("2.jpg", b"second page")];
+        assert_eq!(
+            message(Comic::open(b"hello".to_vec())),
+            message(Err::<(), _>(unreadable()))
+        );
+        assert_eq!(
+            message(Comic::open(zip(&[("a.txt", b"x")]))),
+            "aucune image dans cette archive"
+        );
+        for data in [zip(pages), rar(pages)] {
+            assert!(Comic::open(data[..data.len() / 2].to_vec())
+                .and_then(|c| c.page(c.page_count() - 1))
+                .is_err());
+            // A damaged page is reported, and the others can still be read.
+            let mut damaged = data.clone();
+            let at = data.windows(6).position(|w| w == b"second").unwrap();
+            damaged[at] ^= 1;
+            let comic = Comic::open(damaged).unwrap();
+            assert_eq!(comic.page(0).unwrap().1, b"first page");
+            assert_eq!(message(comic.page(1)), "archive illisible ou corrompue");
+        }
+    }
+
+    #[test]
+    fn a_decompression_bomb_is_stopped() {
+        let huge = vec![0; MAX_PAGE_BYTES as usize + 1];
+        let data = zip(&[("1.jpg", &huge)]);
+        assert!(data.len() < 1 << 20);
+        let comic = Comic::open(data).unwrap();
+        assert!(message(comic.page(0)).contains("trop volumineuse"));
+    }
+
+    #[test]
+    fn the_cache_keeps_recent_comics_within_its_budget() {
+        let comic = || Arc::new(Comic::open(zip(&[("1.jpg", b"x")])).unwrap());
+        let cache = ComicCache::new(comic().bytes * 2, Duration::from_secs(600));
+        cache.insert("a", comic());
+        cache.insert("b", comic());
+        cache.find("a").unwrap();
+        cache.insert("c", comic());
+        assert!(cache.find("b").is_none());
+        assert!(cache.find("a").is_some() && cache.find("c").is_some());
+    }
+
+    #[tokio::test]
+    async fn idle_comics_leave_memory() {
+        let dir = std::env::temp_dir().join(format!("rayonne-comic-{}", uuid::Uuid::new_v4()));
+        let backend = crate::storage::LocalStore::new(&dir).unwrap();
+        let store = Arc::new(EncryptedStore::new(Box::new(backend), [7; 32]));
+        let key = store.store(&zip(&[("1.jpg", b"x")])).unwrap();
+        let cache = Arc::new(ComicCache::new(1 << 20, Duration::from_millis(20)));
+        cache.get(&store, &key).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(lock(&cache.open).is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

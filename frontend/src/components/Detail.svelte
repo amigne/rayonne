@@ -24,7 +24,7 @@
   let trashing = $state(false);
   let coverVersion = $state(0);
 
-  const readable = new Set(['EPUB', 'PDF', 'CBZ']);
+  const readable = new Set(['EPUB', 'PDF', 'CBZ', 'CBR']);
 
   $effect(() => {
     error = '';

@@ -211,3 +211,67 @@ impl Drop for TestApp {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
+
+/// Builds a ZIP archive.
+pub fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, content) in files {
+        let options = zip::write::SimpleFileOptions::default();
+        // Stored when small, so that tests can find and damage the content.
+        let options = options.compression_method(if content.len() < 1024 {
+            zip::CompressionMethod::Stored
+        } else {
+            zip::CompressionMethod::Deflated
+        });
+        zip.start_file(*name, options).unwrap();
+        std::io::Write::write_all(&mut zip, content).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+/// Builds a RAR 5 archive without compression.
+pub fn rar(files: &[(&str, &[u8])]) -> Vec<u8> {
+    fn crc32(data: &[u8]) -> [u8; 4] {
+        let crc = data.iter().fold(u32::MAX, |crc, byte| {
+            (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
+                (crc >> 1) ^ (0xEDB8_8320 * (crc & 1))
+            })
+        });
+        (!crc).to_le_bytes()
+    }
+    fn number(mut value: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        while value > 0x7F {
+            out.push(value as u8 | 0x80);
+            value >>= 7;
+        }
+        out.push(value as u8);
+        out
+    }
+    fn header(fields: &[u8]) -> Vec<u8> {
+        let sized = [&number(fields.len())[..], fields].concat();
+        [&crc32(&sized)[..], &sized].concat()
+    }
+
+    let mut out = b"Rar!\x1a\x07\x01\x00".to_vec();
+    out.extend(header(&[1, 0, 0]));
+    for (name, content) in files {
+        let size = number(content.len());
+        // File header with a data area; the file has a CRC, is stored, from Unix.
+        let fields = [
+            &[2, 2][..],
+            &size,
+            &[4],
+            &size,
+            &[0],
+            &crc32(content),
+            &[0, 1],
+            &number(name.len()),
+            name.as_bytes(),
+        ];
+        out.extend(header(&fields.concat()));
+        out.extend_from_slice(content);
+    }
+    out.extend(header(&[5, 0, 0]));
+    out
+}

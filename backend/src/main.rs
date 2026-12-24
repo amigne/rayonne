@@ -4,6 +4,7 @@
 mod ai;
 mod auth;
 mod calibre;
+mod comic;
 mod config;
 mod db;
 mod embed;
