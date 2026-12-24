@@ -142,8 +142,8 @@ const messages: Record<Locale, Dict> = {
     index_all_warning:
       "Tout sera recalculé, ce qui peut prendre des jours pour une grande bibliothèque. D'ici là, la recherche sera incomplète.",
     import_calibre: 'Importer une bibliothèque Calibre',
-    calibre_path: 'Chemin du dossier Calibre (sur le serveur)',
-    calibre_path_hint: 'Dossier contenant metadata.db, accessible par le serveur.',
+    calibre_path: 'Dossier Calibre sur le serveur',
+    calibre_path_hint: "Dossier contenant metadata.db, dans le dossier Calibre autorisé par l'administrateur du serveur.",
     import_source: "Source d'import",
     import_source_path: 'Chemin serveur',
     import_source_webdav: 'WebDAV / Nextcloud',
@@ -355,8 +355,8 @@ const messages: Record<Locale, Dict> = {
     index_all_warning:
       'Everything will be computed again, which can take days for a large library. Until then, searches will be incomplete.',
     import_calibre: 'Import a Calibre library',
-    calibre_path: 'Calibre folder path (on the server)',
-    calibre_path_hint: 'Folder containing metadata.db, reachable by the server.',
+    calibre_path: 'Calibre folder on the server',
+    calibre_path_hint: "Folder containing metadata.db, inside the Calibre folder allowed by the server's administrator.",
     import_source: 'Import source',
     import_source_path: 'Server path',
     import_source_webdav: 'WebDAV / Nextcloud',
