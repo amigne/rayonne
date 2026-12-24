@@ -1,0 +1,568 @@
+//! Audit log: who did what, when, and with what outcome. See `docs/audit.md`.
+//!
+//! [`record`] goes around every route. It writes one entry for each request that
+//! [`action`] names, refused and failed ones included. Handlers add what only
+//! they know, such as a title, with the functions below. Passwords, tokens and
+//! the values of settings must never be given to them.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::extract::{MatchedPath, RawPathParams, Request, State};
+use axum::http::{Method, StatusCode};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use serde_json::{Map, Value};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::error::AppError;
+use crate::routes::AppState;
+
+pub const DEFAULT_RETENTION_DAYS: u32 = 365;
+
+/// The action behind a route, if it is recorded.
+///
+/// Not recorded: what users write for themselves (reading positions, notes,
+/// ratings), and reading or downloading books.
+fn action(method: &Method, path: &str) -> Option<&'static str> {
+    Some(match (method.as_str(), path) {
+        ("POST", "/auth/login") => "session.open",
+        ("POST", "/auth/logout") => "session.close",
+        ("POST", "/auth/register") => "account.create",
+        ("POST", "/auth/accept-invitation") => "account.join",
+        ("POST", "/auth/totp/verify") => "account.second_factor",
+        ("PATCH", "/me") => "account.rename",
+        ("GET", "/me/export") => "account.export",
+        ("POST", "/admin/users") => "account.create",
+        ("POST", "/admin/invitations") => "account.invite",
+        ("PUT", "/admin/settings/registration") => "settings.registration",
+        ("PUT", "/admin/settings/ai") => "settings.ai",
+        ("PUT", "/admin/settings/smtp") => "settings.smtp",
+        ("POST", "/tokens") => "token.create",
+        ("DELETE", "/tokens/:id") => "token.revoke",
+        ("POST", "/libraries") => "library.create",
+        ("POST", "/libraries/:id/import") => "library.import",
+        ("POST", "/libraries/:id/export") => "library.export",
+        ("POST", "/libraries/:id/members") => "member.set",
+        ("DELETE", "/libraries/:id/members/:user_id") => "member.remove",
+        ("POST", "/libraries/:id/books") => "book.add",
+        ("PATCH", "/books/:id") => "book.edit",
+        ("PUT", "/books/:id/cover") => "book.cover",
+        ("POST", "/books/:id/enrich") => "book.enrich",
+        ("POST", "/books/:id/trash") => "book.trash",
+        ("POST", "/books/:id/restore") => "book.restore",
+        ("DELETE", "/books/:id") => "book.delete",
+        _ => return None,
+    })
+}
+
+#[derive(Default)]
+struct Entry {
+    skipped: bool,
+    /// Replaces the one of the route.
+    action: Option<&'static str>,
+    actor: Option<(Uuid, String)>,
+    library: Option<Uuid>,
+    target_kind: Option<&'static str>,
+    target_id: Option<Uuid>,
+    target: Option<String>,
+    details: Map<String, Value>,
+}
+
+tokio::task_local! {
+    static ENTRY: Arc<Mutex<Entry>>;
+}
+
+/// Changes the entry of the current request, if it has one.
+fn with(change: impl FnOnce(&mut Entry)) {
+    let _ = ENTRY.try_with(|entry| change(&mut entry.lock().unwrap()));
+}
+
+/// Nothing happened that is worth an entry.
+pub fn skip() {
+    with(|e| e.skipped = true);
+}
+
+/// The request turned out to be another action than its route tells.
+pub fn action_is(action: &'static str) {
+    with(|e| e.action = Some(action));
+}
+
+pub fn actor(id: Uuid, email: &str) {
+    with(|e| e.actor = Some((id, email.to_string())));
+}
+
+pub fn library(id: Uuid) {
+    with(|e| e.library = Some(id));
+}
+
+/// What the action is about, by the name people know it.
+pub fn target(kind: &'static str, id: Option<Uuid>, name: &str) {
+    with(|e| {
+        e.target_kind = Some(kind);
+        e.target_id = id;
+        // Names come from users and files.
+        e.target = Some(name.chars().take(300).collect());
+    });
+}
+
+pub fn detail(key: &str, value: impl Into<Value>) {
+    with(|e| {
+        e.details.insert(key.to_string(), value.into());
+    });
+}
+
+pub fn no_detail(key: &str) {
+    with(|e| {
+        e.details.remove(key);
+    });
+}
+
+/// The names of the fields that a request changes, without their values.
+pub fn fields(present: &[(&str, bool)]) {
+    let names: Vec<&str> = present
+        .iter()
+        .filter(|(_, p)| *p)
+        .map(|(n, _)| *n)
+        .collect();
+    detail("fields", names);
+}
+
+/// Middleware of the whole API.
+pub async fn record(
+    State(state): State<AppState>,
+    path: MatchedPath,
+    params: RawPathParams,
+    request: Request,
+    next: Next,
+) -> Response {
+    let path = path.as_str();
+    let path = path.strip_prefix("/api").unwrap_or(path);
+    let Some(action) = action(request.method(), path) else {
+        return next.run(request).await;
+    };
+    let id = params
+        .iter()
+        .find(|(name, _)| *name == "id")
+        .and_then(|(_, id)| id.parse().ok());
+    let place = path.split('/').nth(1).unwrap_or_default().to_string();
+
+    // A task of its own: if the client goes away, the action and its entry are
+    // still completed together.
+    let entry = Arc::new(Mutex::new(Entry::default()));
+    let (pool, entry_kept) = (state.pool.clone(), entry.clone());
+    let work = async move {
+        if let Some(id) = id {
+            if let Err(e) = locate(&state.pool, &place, id).await {
+                return AppError::from(e).into_response();
+            }
+        }
+        let response = next.run(request).await;
+        save(&state.pool, action, response.status()).await;
+        response
+    };
+    match tokio::spawn(ENTRY.scope(entry, work)).await {
+        Ok(response) => response,
+        Err(e) => {
+            tracing::error!(action, error = %e, "a request was interrupted");
+            let status = StatusCode::INTERNAL_SERVER_ERROR;
+            ENTRY
+                .scope(entry_kept, async { save(&pool, action, status).await })
+                .await;
+            status.into_response()
+        }
+    }
+}
+
+/// Names the library and the book before the action, which may delete them.
+async fn locate(pool: &PgPool, place: &str, id: Uuid) -> Result<(), sqlx::Error> {
+    match place {
+        "books" => {
+            let book: Option<(Uuid, String)> =
+                sqlx::query_as("SELECT library_id, title FROM books WHERE id = $1")
+                    .bind(id)
+                    .fetch_optional(pool)
+                    .await?;
+            if let Some((library_id, title)) = book {
+                library(library_id);
+                target("book", Some(id), &title);
+            }
+        }
+        "libraries" => {
+            let exists: Option<Uuid> = sqlx::query_scalar("SELECT id FROM libraries WHERE id = $1")
+                .bind(id)
+                .fetch_optional(pool)
+                .await?;
+            exists.into_iter().for_each(library);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+async fn save(pool: &PgPool, action: &str, status: StatusCode) {
+    let entry = ENTRY.with(|entry| std::mem::take(&mut *entry.lock().unwrap()));
+    let action = entry.action.unwrap_or(action);
+    let outcome = match status {
+        s if s.is_success() => "success",
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => {
+            "refused"
+        }
+        _ => "failed",
+    };
+    // Requests from nobody are only worth an entry when they try an account.
+    // Anyone could otherwise fill the log.
+    let known = entry.actor.is_some() || action.starts_with("session.");
+    if entry.skipped || !known {
+        return;
+    }
+    if let Err(e) = insert(pool, action, outcome, entry).await {
+        // The action is done: failing the request would not undo it.
+        tracing::error!(action, outcome, error = %e, "audit entry not written");
+    }
+}
+
+async fn insert(
+    pool: &PgPool,
+    action: &str,
+    outcome: &str,
+    entry: Entry,
+) -> Result<(), sqlx::Error> {
+    let (actor_id, actor) = entry.actor.unzip();
+    sqlx::query(
+        "INSERT INTO audit_log \
+         (actor_id, actor, action, outcome, library_id, target_kind, target_id, target, details) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+    )
+    .bind(actor_id)
+    .bind(actor)
+    .bind(action)
+    .bind(outcome)
+    .bind(entry.library)
+    .bind(entry.target_kind)
+    .bind(entry.target_id)
+    .bind(entry.target)
+    .bind(sqlx::types::Json(entry.details))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Records the account made from the configuration when the server starts.
+pub async fn first_admin(pool: &PgPool, id: Uuid, email: &str) -> Result<(), sqlx::Error> {
+    let mut details = Map::new();
+    details.insert("global_admin".to_string(), true.into());
+    details.insert("source".to_string(), "configuration".into());
+    let entry = Entry {
+        target_kind: Some("user"),
+        target_id: Some(id),
+        target: Some(email.to_string()),
+        details,
+        ..Entry::default()
+    };
+    insert(pool, "account.create", "success", entry).await
+}
+
+/// Removes old entries, for as long as the server runs.
+pub async fn keep_retention(pool: PgPool, days: u32) {
+    loop {
+        match remove_old(&pool, days).await {
+            Ok(0) => {}
+            Ok(removed) => tracing::info!(removed, days, "old audit entries removed"),
+            Err(e) => tracing::warn!(error = %e, "removing old audit entries"),
+        }
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+    }
+}
+
+async fn remove_old(pool: &PgPool, days: u32) -> Result<u64, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT set_config('rayonne.audit_retention', 'on', true)")
+        .execute(&mut *tx)
+        .await?;
+    let removed = sqlx::query("DELETE FROM audit_log WHERE at < now() - make_interval(days => $1)")
+        .bind(i32::try_from(days).unwrap_or(i32::MAX))
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    tx.commit().await?;
+    Ok(removed)
+}
+
+/// How long entries are kept. Set where the server runs rather than in the
+/// interface: an administrator must not be able to erase their own traces.
+pub fn retention_days() -> anyhow::Result<u32> {
+    match std::env::var("RAYONNE_AUDIT_RETENTION_DAYS") {
+        Ok(text) if !text.trim().is_empty() => match text.trim().parse() {
+            Ok(days) if days > 0 => Ok(days),
+            _ => anyhow::bail!("RAYONNE_AUDIT_RETENTION_DAYS: a number of days expected"),
+        },
+        _ => Ok(DEFAULT_RETENTION_DAYS),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::test_support::{TestApp, Token};
+
+    /// Changes that have no entry, on purpose.
+    const NOT_RECORDED: [(&str, &str); 9] = [
+        // Personal data. Admins must not learn what people read or write.
+        ("PUT", "/books/:id/position"),
+        ("PUT", "/books/:id/reader-settings"),
+        ("POST", "/books/:id/annotations"),
+        ("PUT", "/annotations/:id"),
+        ("DELETE", "/annotations/:id"),
+        ("PUT", "/books/:id/appreciation"),
+        ("DELETE", "/books/:id/appreciation"),
+        // Only prepares a second factor.
+        ("POST", "/auth/totp/setup"),
+        // Computes the same data again.
+        ("POST", "/libraries/:id/index"),
+    ];
+
+    #[test]
+    fn every_change_is_recorded_or_left_out_on_purpose() {
+        let spec = crate::routes::openapi::spec();
+        let mut changes = 0;
+        for (path, operations) in spec["paths"].as_object().unwrap() {
+            let path = path.replace('{', ":").replace('}', "");
+            for method in operations.as_object().unwrap().keys() {
+                let method = method.to_uppercase();
+                if method == "GET" {
+                    continue;
+                }
+                changes += 1;
+                let recorded = action(&method.parse().unwrap(), &path).is_some();
+                let left_out = NOT_RECORDED.contains(&(&method, &path));
+                assert!(recorded != left_out, "{method} {path}");
+            }
+        }
+        assert!(changes > 30, "{changes}");
+    }
+
+    type Line = (Option<String>, String, String, Option<String>, Value);
+
+    /// Entries after `skip` ones, as (actor, action, outcome, target, details).
+    async fn entries(app: &TestApp, skip: i64) -> Vec<Line> {
+        sqlx::query_as::<_, (_, _, _, _, sqlx::types::Json<Value>)>(
+            "SELECT actor, action, outcome, target, details FROM audit_log \
+             ORDER BY id OFFSET $1",
+        )
+        .bind(skip)
+        .fetch_all(&app.pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(actor, action, outcome, target, details)| {
+            (actor, action, outcome, target, details.0)
+        })
+        .collect()
+    }
+
+    async fn email(app: &TestApp, who: &Token) -> (String, String) {
+        let me = app.get_json(who, "/me").await;
+        let text = |v: &Value| v.as_str().unwrap().to_string();
+        (text(&me["id"]), text(&me["email"]))
+    }
+
+    #[sqlx::test]
+    async fn sign_ins_are_recorded_without_what_was_typed(pool: PgPool) {
+        let app = TestApp::new(pool.clone());
+        let hash = crate::auth::hash_password("right password").unwrap();
+        sqlx::query("INSERT INTO users (email, password_hash) VALUES ('ada@example.org', $1)")
+            .bind(hash)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let nobody = Token(String::new());
+        let login = |email: &str, password: &str| json!({ "email": email, "password": password });
+        for body in [
+            login("my-secret-password", "x"),
+            login("ada@example.org", "wrong password"),
+            login("ada@example.org", "right password"),
+        ] {
+            app.post(&nobody, "/auth/login", body).await;
+        }
+        let ada = || Some("ada@example.org".to_string());
+        let line = |actor, outcome: &str, target, details| {
+            let (action, outcome) = ("session.open".to_string(), outcome.to_string());
+            (actor, action, outcome, target, details)
+        };
+        assert_eq!(
+            entries(&app, 0).await,
+            [
+                line(
+                    None,
+                    "refused",
+                    None,
+                    json!({ "reason": "unknown_account" })
+                ),
+                line(None, "refused", ada(), json!({ "reason": "password" })),
+                line(ada(), "success", ada(), json!({})),
+            ]
+        );
+        // With a second factor, the password alone does not open a session.
+        sqlx::query("UPDATE users SET totp_secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        app.post(
+            &nobody,
+            "/auth/login",
+            login("ada@example.org", "right password"),
+        )
+        .await;
+        let last = entries(&app, 3).await;
+        assert_eq!(last.len(), 1);
+        assert_eq!((&*last[0].1, &last[0].0), ("session.password", &None));
+        assert_eq!(last[0].4, json!({}));
+
+        // Once blocked, more attempts do not fill the log.
+        for _ in 0..30 {
+            app.post(&nobody, "/auth/login", login("ada@example.org", "no"))
+                .await;
+        }
+        assert!(entries(&app, 0).await.len() < 20);
+        let before = entries(&app, 0).await.len();
+        // Neither do requests from people who are not signed in.
+        app.post(&nobody, "/libraries", json!({ "name": "x" }))
+            .await;
+        assert_eq!(entries(&app, 0).await.len(), before);
+    }
+
+    #[sqlx::test]
+    async fn changes_are_recorded_with_their_outcome(pool: PgPool) {
+        let app = TestApp::new(pool.clone());
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", b"x").await;
+        sqlx::query("UPDATE books SET title = 'Old title'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let admin = app.member(library, "admin", false).await;
+        let reader = app.member(library, "read", false).await;
+        let global = app.user().await;
+        let (reader_id, reader_email) = email(&app, &reader).await;
+        let (global_id, _) = email(&app, &global).await;
+        sqlx::query("UPDATE users SET is_global_admin = true WHERE id = $1::uuid")
+            .bind(global_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let path = format!("/books/{book}");
+        let edit = json!({ "title": "New title", "tags": ["a"] });
+        app.patch(&reader, &path, edit.clone()).await;
+        app.patch(&admin, &path, edit).await;
+        app.post(&admin, &format!("{path}/trash"), json!({})).await;
+        app.delete(&admin, &path).await;
+        let members = format!("/libraries/{library}/members");
+        let member = json!({ "user_id": reader_id, "role": "read_write" });
+        app.post(&admin, &members, member).await;
+        app.delete(&admin, &format!("{members}/{reader_id}")).await;
+        let secret = json!({ "smtp_host": "mail.example.org", "smtp_password": "hunter2" });
+        app.put_json(&global, "/admin/settings/smtp", secret).await;
+        app.post(&global, "/tokens", json!({ "name": "Phone" }))
+            .await;
+        let report = json!({ "path": "/nowhere" });
+        app.post(&admin, &format!("/libraries/{library}/import"), report)
+            .await;
+        let import = json!({ "path": "/nowhere", "commit": true });
+        app.post(&admin, &format!("/libraries/{library}/import"), import)
+            .await;
+
+        let all = entries(&app, 0).await;
+        let seen: Vec<(&str, &str, Option<&str>)> = all
+            .iter()
+            .map(|(_, action, outcome, target, _)| (&**action, &**outcome, target.as_deref()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("book.edit", "refused", Some("Old title")),
+                ("book.edit", "success", Some("Old title")),
+                ("book.trash", "success", Some("New title")),
+                ("book.delete", "success", Some("New title")),
+                ("member.set", "success", Some(reader_email.as_str())),
+                ("member.remove", "success", Some(reader_email.as_str())),
+                ("settings.smtp", "success", None),
+                ("token.create", "success", Some("Phone")),
+                ("library.import", "failed", None),
+            ]
+        );
+        assert_eq!(all[0].0.as_ref(), Some(&reader_email));
+        assert_eq!(all[1].4, json!({ "fields": ["title", "tags"] }));
+        assert_eq!(all[4].4["role"], "read_write");
+        assert_eq!(
+            all[6].4,
+            json!({ "fields": ["smtp_host", "smtp_password"] })
+        );
+        let text = format!("{all:?}");
+        for secret in ["hunter2", "mail.example.org", "rayonne_", "/nowhere"] {
+            assert!(!text.contains(secret), "{secret}");
+        }
+
+        // Each admin sees what is theirs.
+        let of_library = format!("/libraries/{library}/audit");
+        let seen = app.get_json(&admin, &of_library).await;
+        assert_eq!(seen["entries"].as_array().unwrap().len(), 7);
+        assert_eq!(seen["entries"][0]["action"], "library.import");
+        assert!(!seen.to_string().contains("smtp"), "{seen}");
+        assert_eq!(app.get(&reader, &of_library).await.0, StatusCode::FORBIDDEN);
+        let status = app.get(&admin, "/admin/audit").await.0;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let other = app.member(app.library().await, "admin", false).await;
+        assert_eq!(app.get(&other, &of_library).await.0, StatusCode::FORBIDDEN);
+
+        let count = |list: Value| list["entries"].as_array().unwrap().len();
+        for (query, expected) in [
+            ("", 9),
+            ("action=book", 4),
+            ("action=boo", 0),
+            ("action=book.edit&outcome=refused", 1),
+            ("q=NEW+title", 2),
+        ] {
+            let list = app
+                .get_json(&global, &format!("/admin/audit?{query}"))
+                .await;
+            assert_eq!(count(list), expected, "{query}");
+        }
+    }
+
+    #[sqlx::test]
+    async fn entries_only_leave_after_the_retention_period(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO audit_log (at, action, outcome) \
+             SELECT now() - make_interval(days => d), 'day ' || d, 'success' \
+             FROM unnest(ARRAY[5, 29, 31, 400]) d",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for change in [
+            "UPDATE audit_log SET actor = 'x'",
+            "DELETE FROM audit_log",
+            "TRUNCATE audit_log",
+        ] {
+            assert!(
+                sqlx::query(change).execute(&pool).await.is_err(),
+                "{change}"
+            );
+        }
+        assert_eq!(remove_old(&pool, 30).await.unwrap(), 2);
+        let left: Vec<String> = sqlx::query_scalar("SELECT action FROM audit_log ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, ["day 5", "day 29"]);
+        assert!(sqlx::query("DELETE FROM audit_log")
+            .execute(&pool)
+            .await
+            .is_err());
+    }
+}

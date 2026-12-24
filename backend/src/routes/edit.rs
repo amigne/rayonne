@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use super::books::book_library;
 use super::AppState;
+use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 use crate::import::{upsert_language, upsert_named};
@@ -51,6 +52,33 @@ struct BookEdit {
     custom: Option<BTreeMap<String, Vec<String>>>,
 }
 
+impl BookEdit {
+    /// The names of the fields to change. As in Calibre, custom columns start
+    /// with `#`.
+    fn fields(&self) -> Vec<String> {
+        let fields = [
+            ("title", self.title.is_some()),
+            ("authors", self.authors.is_some()),
+            ("series", self.series.is_some()),
+            ("series_index", self.series_index.is_some()),
+            ("publisher", self.publisher.is_some()),
+            ("pubdate", self.pubdate.is_some()),
+            ("languages", self.languages.is_some()),
+            ("tags", self.tags.is_some()),
+            ("identifiers", self.identifiers.is_some()),
+            ("comments", self.comments.is_some()),
+        ];
+        let custom = self.custom.iter().flat_map(|custom| custom.keys());
+        let named = fields
+            .iter()
+            .filter(|(_, set)| *set)
+            .map(|(name, _)| name.to_string());
+        named
+            .chain(custom.map(|label| format!("#{label}")))
+            .collect()
+    }
+}
+
 #[derive(Deserialize)]
 struct Identifier {
     #[serde(rename = "type")]
@@ -70,6 +98,7 @@ async fn edit_book(
     Path(book_id): Path<Uuid>,
     Json(edit): Json<BookEdit>,
 ) -> Result<Json<Value>, AppError> {
+    audit::detail("fields", edit.fields());
     let library_id = writable_book(&state, &user, book_id).await?;
 
     let mut tx = state.pool.begin().await?;

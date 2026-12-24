@@ -28,7 +28,7 @@ pub struct TestApp {
 }
 
 /// Session token of a test user.
-pub struct Token(String);
+pub struct Token(pub String);
 
 impl TestApp {
     pub fn new(pool: PgPool) -> Self {

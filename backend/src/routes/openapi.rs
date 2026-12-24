@@ -44,7 +44,7 @@ fn secured() -> Value {
     json!([{ "bearerAuth": [] }])
 }
 
-fn spec() -> Value {
+pub fn spec() -> Value {
     json!({
         "openapi": "3.1.0",
         "info": {
@@ -134,6 +134,37 @@ fn spec() -> Value {
             "/auth/logout": {
                 "post": { "summary": "Révoque la session courante", "security": secured(),
                     "responses": { "200": obj("Session révoquée") } }
+            },
+            "/auth/totp/setup": {
+                "post": { "summary": "Start setting up a second factor", "security": secured(),
+                    "responses": { "200": obj("{ secret, otpauth_url }") } }
+            },
+            "/auth/totp/verify": {
+                "post": { "summary": "Turn the second factor on with a first code", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
+                        "required": ["code"], "properties": { "code": { "type": "string" } } } } } },
+                    "responses": { "200": obj("On"), "400": obj("Wrong code") } }
+            },
+            "/admin/audit": {
+                "get": { "summary": "Audit log, newest first (global admin)", "security": secured(),
+                    "parameters": [
+                        { "name": "before", "in": "query", "description": "Only entries older than this id", "schema": { "type": "integer" } },
+                        { "name": "action", "in": "query", "description": "An action such as `book.edit`, or a family such as `book`", "schema": { "type": "string" } },
+                        { "name": "outcome", "in": "query", "schema": { "type": "string", "enum": ["success", "refused", "failed"] } },
+                        { "name": "q", "in": "query", "description": "Part of the name of who acted, or of what was acted upon", "schema": { "type": "string" } }
+                    ],
+                    "responses": { "200": obj("{ entries: [{ id, at, actor, action, outcome, library, target_kind, target, details }], more, retention_days }"), "403": obj("Not an admin") } }
+            },
+            "/libraries/{id}/audit": {
+                "get": { "summary": "Audit log of a library, newest first (library admin)", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "before", "in": "query", "description": "Only entries older than this id", "schema": { "type": "integer" } },
+                        { "name": "action", "in": "query", "description": "An action such as `book.edit`, or a family such as `book`", "schema": { "type": "string" } },
+                        { "name": "outcome", "in": "query", "schema": { "type": "string", "enum": ["success", "refused", "failed"] } },
+                        { "name": "q", "in": "query", "description": "Part of the name of who acted, or of what was acted upon", "schema": { "type": "string" } }
+                    ],
+                    "responses": { "200": obj("{ entries: [{ id, at, actor, action, outcome, library, target_kind, target, details }], more, retention_days }"), "403": obj("Not an admin") } }
             },
             "/me": {
                 "get": { "summary": "Utilisateur courant", "security": secured(),
@@ -512,6 +543,16 @@ fn spec() -> Value {
                         { "name": "criterion", "in": "query", "schema": { "type": "string", "default": "overall" } },
                         { "name": "format", "in": "query", "schema": { "type": "string" } } ],
                     "responses": { "200": obj("Removed") } }
+            },
+            "/annotations/{id}": {
+                "put": { "summary": "Change one's own annotation", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
+                        "properties": { "note": { "type": "string" }, "color": { "type": "string" }, "shared": { "type": "boolean" } } } } } },
+                    "responses": { "200": obj("Changed") } },
+                "delete": { "summary": "Delete one's own annotation", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Deleted") } }
             },
             "/books/{id}/appreciations": {
                 "get": { "summary": "Ratings shared with the library, and their averages by criterion", "security": secured(),

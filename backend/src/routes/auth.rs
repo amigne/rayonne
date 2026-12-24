@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::AppState;
+use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 use crate::settings;
@@ -127,6 +128,8 @@ async fn register(
 
     let id = id.ok_or_else(|| AppError::BadRequest("e-mail déjà utilisé".to_string()))?;
     state.limiter.reset(&key);
+    audit::actor(id, &req.email);
+    audit::target("user", Some(id), &req.email);
     Ok(Json(json!({ "id": id, "email": req.email })))
 }
 
@@ -222,6 +225,14 @@ async fn accept_invitation(
         .await?;
     tx.commit().await?;
 
+    audit::actor(id, &inv.email);
+    audit::target("user", Some(id), &inv.email);
+    audit::detail("global_admin", inv.is_global_admin);
+    if let (Some(library_id), Some(role)) = (inv.library_id, inv.library_role) {
+        audit::library(library_id);
+        audit::detail("role", role);
+        audit::detail("can_download", inv.can_download);
+    }
     Ok(Json(json!({ "id": id, "email": inv.email })))
 }
 
@@ -249,6 +260,9 @@ async fn login(
 ) -> Result<Json<Value>, AppError> {
     let key = req.email.to_lowercase();
     if !state.limiter.check(&key) {
+        // The failures that led here have their entries. Attackers could
+        // otherwise add as many as they like.
+        audit::skip();
         return Err(AppError::TooManyRequests);
     }
 
@@ -260,6 +274,14 @@ async fn login(
     .fetch_optional(&state.pool)
     .await?;
 
+    // An unknown address is not kept: people sometimes type their password there.
+    match &user {
+        Some(user) => {
+            audit::target("user", Some(user.id), &user.email);
+            audit::detail("reason", "password");
+        }
+        None => audit::detail("reason", "unknown_account"),
+    }
     let Some(user) = user.filter(|u| auth::verify_password(&req.password, &u.password_hash)) else {
         state.limiter.record_failure(&key);
         return Err(AppError::Unauthorized);
@@ -268,8 +290,15 @@ async fn login(
     // Second facteur : si le TOTP est activé, un code valide est exigé.
     if let Some(secret) = &user.totp_secret {
         match req.totp_code.as_deref() {
-            None => return Ok(Json(json!({ "totp_required": true }))),
+            None => {
+                // The usual first step, but also a sign that someone else knows
+                // the password if nothing follows.
+                audit::action_is("session.password");
+                audit::no_detail("reason");
+                return Ok(Json(json!({ "totp_required": true })));
+            }
             Some(code) => {
+                audit::detail("reason", "second_factor");
                 if !auth::verify_totp(secret, &user.email, code) {
                     state.limiter.record_failure(&key);
                     return Err(AppError::Unauthorized);
@@ -288,6 +317,8 @@ async fn login(
     .bind(user.id)
     .execute(&state.pool)
     .await?;
+    audit::actor(user.id, &user.email);
+    audit::no_detail("reason");
 
     Ok(Json(json!({
         "token": token,
@@ -306,10 +337,16 @@ async fn logout(
         .and_then(|h| h.strip_prefix("Bearer "))
         .ok_or(AppError::Unauthorized)?;
 
-    sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
-        .bind(auth::token_hash(token))
-        .execute(&state.pool)
-        .await?;
+    let user: Option<(uuid::Uuid, String)> = sqlx::query_as(
+        "DELETE FROM sessions s USING users u WHERE s.token_hash = $1 AND u.id = s.user_id \
+         RETURNING u.id, u.email::text",
+    )
+    .bind(auth::token_hash(token))
+    .fetch_optional(&state.pool)
+    .await?;
+    if let Some((id, email)) = user {
+        audit::actor(id, &email);
+    }
 
     Ok(Json(json!({ "status": "déconnecté" })))
 }

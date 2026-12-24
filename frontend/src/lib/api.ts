@@ -100,6 +100,18 @@ export interface Progress {
 }
 
 /** State of the search index of a library. */
+export interface AuditEntry {
+  id: number;
+  at: string;
+  actor: string | null;
+  action: string;
+  outcome: 'success' | 'refused' | 'failed';
+  library: string | null;
+  target_kind: string | null;
+  target: string | null;
+  details: Record<string, unknown>;
+}
+
 export interface IndexState {
   /** Null if the search by meaning is not set up. */
   model: string | null;
@@ -333,6 +345,15 @@ export const api = {
   },
   recommendations(libraryId: string, limit = 12): Promise<any> {
     return request(`/libraries/${libraryId}/recommendations?limit=${limit}`);
+  },
+  /** The audit log of a library, or all of it. Newest first. */
+  audit(
+    libraryId: string | undefined,
+    filter: { before?: number; action?: string; outcome?: string; q?: string },
+  ): Promise<{ entries: AuditEntry[]; more: boolean; retention_days: number }> {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filter)) if (value) query.set(key, String(value));
+    return request(`${libraryId ? `/libraries/${libraryId}` : '/admin'}/audit?${query}`);
   },
   indexState(libraryId: string): Promise<IndexState> {
     return request(`/libraries/${libraryId}/index`);

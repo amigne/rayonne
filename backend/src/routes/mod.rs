@@ -1,6 +1,7 @@
 mod admin;
 mod annotations;
 mod appreciations;
+mod audit;
 mod auth;
 mod books;
 mod edit;
@@ -8,14 +9,14 @@ mod enrich;
 mod health;
 mod libraries;
 mod opds;
-mod openapi;
+pub mod openapi;
 mod personal;
 mod reader;
 mod search;
 mod tokens;
 mod trash;
 
-use axum::Router;
+use axum::{middleware, Router};
 use sqlx::PgPool;
 use std::sync::Arc;
 
@@ -62,6 +63,7 @@ pub fn router(
         .merge(health::routes())
         .merge(auth::routes())
         .merge(admin::routes())
+        .merge(audit::routes())
         .merge(libraries::routes())
         .merge(books::routes(max_upload_bytes))
         .merge(edit::routes())
@@ -75,6 +77,10 @@ pub fn router(
         .merge(openapi::routes())
         .merge(search::routes())
         .merge(enrich::routes())
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::audit::record,
+        ))
         .with_state(state);
 
     Router::new()

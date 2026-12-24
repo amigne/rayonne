@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::AppState;
+use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::comic::blocking;
 use crate::error::AppError;
@@ -75,6 +76,7 @@ async fn upload_book(
             Some("file") => {
                 if let Some(fname) = field.file_name() {
                     filename = fname.to_string();
+                    audit::target("book", None, &filename);
                 }
                 data = Some(field.bytes().await.map_err(&map_mp)?.to_vec());
             }
@@ -98,6 +100,8 @@ async fn upload_book(
         .or_else(|| ext_format(&filename))
         .ok_or_else(|| AppError::BadRequest("format indéterminé".to_string()))?;
 
+    audit::detail("format", format.as_str());
+
     let sha = hex::encode(Sha256::digest(&data));
 
     // Déduplication : même empreinte de contenu déjà présente dans la bibliothèque.
@@ -111,6 +115,8 @@ async fn upload_book(
     .fetch_optional(&state.pool)
     .await?;
     if let Some((book_id, title, trashed)) = existing {
+        audit::target("book", Some(book_id), &title);
+        audit::detail("result", if trashed { "restored" } else { "duplicate" });
         if trashed {
             // Adding the file again shows the book is wanted: bring it back with
             // its annotations rather than report a duplicate nobody can see.
@@ -141,6 +147,7 @@ async fn upload_book(
         &sha,
     )
     .await?;
+    audit::target("book", Some(book_id), &title);
 
     Ok(Json(
         json!({ "status": "importé", "book_id": book_id, "format": format, "title": title }),

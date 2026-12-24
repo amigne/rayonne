@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::AppState;
+use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 use crate::mailer::Mailer;
@@ -72,6 +73,12 @@ async fn set_ai_settings(
     user: AuthUser,
     Json(req): Json<AiSettings>,
 ) -> Result<Json<Value>, AppError> {
+    audit::fields(&[
+        ("voyage_api_key", req.voyage_api_key.is_some()),
+        ("voyage_model", req.voyage_model.is_some()),
+        ("anthropic_api_key", req.anthropic_api_key.is_some()),
+        ("anthropic_model", req.anthropic_model.is_some()),
+    ]);
     auth::ensure_global_admin(&user)?;
     let s = &state.settings;
     if let Some(v) = req.voyage_api_key.as_deref() {
@@ -165,6 +172,13 @@ async fn set_registration(
     user: AuthUser,
     Json(req): Json<RegistrationSettings>,
 ) -> Result<Json<Value>, AppError> {
+    audit::fields(&[
+        ("mode", req.mode.is_some()),
+        ("captcha_enabled", req.captcha_enabled.is_some()),
+        ("captcha_site_key", req.captcha_site_key.is_some()),
+        ("captcha_verify_url", req.captcha_verify_url.is_some()),
+        ("captcha_secret", req.captcha_secret.is_some()),
+    ]);
     auth::ensure_global_admin(&user)?;
     let s = &state.settings;
     if let Some(mode) = req.mode.as_deref() {
@@ -176,6 +190,7 @@ async fn set_registration(
     }
     check_captcha(s, &req).await?;
     if let Some(mode) = req.mode.as_deref() {
+        audit::detail("mode", mode);
         s.set_text(settings::REGISTRATION_MODE, Some(mode)).await?;
     }
     if let Some(enabled) = req.captcha_enabled {
@@ -217,6 +232,8 @@ async fn create_user(
     user: AuthUser,
     Json(req): Json<CreateUser>,
 ) -> Result<Json<Value>, AppError> {
+    audit::target("user", None, &req.email);
+    audit::detail("global_admin", req.is_global_admin);
     auth::ensure_global_admin(&user)?;
     let hash = auth::hash_password(&req.password)?;
     let id: Option<uuid::Uuid> = sqlx::query_scalar(
@@ -230,6 +247,7 @@ async fn create_user(
     .await?;
 
     let id = id.ok_or_else(|| AppError::BadRequest("e-mail déjà utilisé".to_string()))?;
+    audit::target("user", Some(id), &req.email);
     Ok(Json(json!({ "id": id, "email": req.email })))
 }
 
@@ -271,6 +289,13 @@ async fn set_smtp_settings(
     user: AuthUser,
     Json(req): Json<SmtpSettings>,
 ) -> Result<Json<Value>, AppError> {
+    audit::fields(&[
+        ("smtp_host", req.smtp_host.is_some()),
+        ("smtp_port", req.smtp_port.is_some()),
+        ("smtp_username", req.smtp_username.is_some()),
+        ("smtp_from", req.smtp_from.is_some()),
+        ("smtp_password", req.smtp_password.is_some()),
+    ]);
     auth::ensure_global_admin(&user)?;
     let s = &state.settings;
     if let Some(v) = req.smtp_host.as_deref() {
@@ -327,6 +352,8 @@ async fn create_invitation(
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_global_admin(&user)?;
     settings::validate_email(&req.email)?;
+    audit::target("user", None, &req.email);
+    audit::detail("global_admin", req.is_global_admin);
 
     let role = match (&req.library_id, req.role.as_deref()) {
         (Some(_), Some(r)) if matches!(r, "read" | "read_write" | "admin") => Some(r.to_string()),
@@ -337,6 +364,11 @@ async fn create_invitation(
         }
         (None, _) => None,
     };
+    if let (Some(library_id), Some(role)) = (req.library_id, &role) {
+        audit::library(library_id);
+        audit::detail("role", role.as_str());
+        audit::detail("can_download", req.can_download);
+    }
 
     let token = auth::generate_token();
     let token_hash = auth::token_hash(&token);
