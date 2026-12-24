@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type User } from '../lib/api';
   import { t, locale, setLocale, type Locale } from '../lib/i18n';
+  import PersonalExport from './PersonalExport.svelte';
 
   let {
     user,
@@ -116,6 +117,7 @@
         <span class="muted" role="status">{status}</span>
         {#if error}<p class="error" role="alert">{error}</p>{/if}
       </form>
+      <PersonalExport />
     </div>
   </div>
 </div>
