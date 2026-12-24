@@ -459,7 +459,13 @@
 
 {#if showMembers && currentRole === 'admin'}
   <Modal title={$t('share_library')} onClose={() => (showMembers = false)} wide>
-    <LibraryMembers libraryId={library} onChanged={() => loadLibraries()} />
+    <LibraryMembers
+      libraryId={library}
+      onChanged={() => {
+        void loadLibraries();
+        void recommendations?.load();
+      }}
+    />
   </Modal>
 {/if}
 

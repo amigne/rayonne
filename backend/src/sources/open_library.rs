@@ -27,12 +27,8 @@ pub async fn find(url: &str, lookup: &Lookup<'_>) -> Result<Option<Found>, Failu
 
     let mut query = vec![("title", main_title(&record.title))];
     query.extend(author(record).map(|author| ("author", author)));
-    let language = record.languages.first().and_then(|code| language(code));
-    if let Some(code) = &language {
-        let codes = language_codes(code);
-        let code = codes.and_then(|codes| codes.last().copied());
-        query.push(("language", code.unwrap_or(language.as_ref().unwrap())));
-    }
+    let language = record.languages.first().and_then(|code| own_code(code));
+    query.extend(language.as_deref().map(|code| ("language", code)));
     let answer = search(url, lookup, &query).await?;
     let works = answer["docs"].as_array().into_iter().flatten();
     let work = works.into_iter().find(|work| {
@@ -46,6 +42,105 @@ pub async fn find(url: &str, lookup: &Lookup<'_>) -> Result<Option<Found>, Failu
     }
 }
 
+/// The code of a language as libraries write it.
+fn own_code(code: &str) -> Option<String> {
+    let code = language(code)?;
+    let codes = language_codes(&code);
+    Some(codes.map_or(code, |codes| codes[codes.len() - 1].to_string()))
+}
+
+const WORK_FIELDS: &str = "key,title,author_name,subject,cover_i,ratings_average,ratings_count,\
+    series_name,series_position,isbn,editions,editions.key,editions.title,editions.isbn,\
+    editions.cover_i";
+/// Works looked at for each question.
+const MAX_WORKS: &str = "20";
+
+fn address(url: &str, question: &Question) -> Result<Url, Failure> {
+    let (field, name) = match &question.topic {
+        Topic::Author(name) => ("author", name),
+        Topic::Subject(name) => ("subject", name),
+    };
+    // Whatever it holds, the name stays between the quotes.
+    let name: String = name
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\\') && !c.is_control())
+        .take(100)
+        .collect();
+    let mut query = format!("{field}:\"{}\"", name.trim());
+    if let Some(code) = question.language.as_deref().and_then(own_code) {
+        query.push_str(&format!(" language:{code}"));
+    }
+    let mut address = Url::parse(&format!("{url}/search.json"))
+        .map_err(|e| Failure::Other(format!("address of Open Library: {e}")))?;
+    address
+        .query_pairs_mut()
+        .append_pair("q", &query)
+        .append_pair("sort", "rating")
+        .append_pair("limit", MAX_WORKS)
+        .append_pair("fields", WORK_FIELDS);
+    Ok(address)
+}
+
+pub async fn ask(
+    url: &str,
+    pool: &PgPool,
+    pace: &Pace,
+    question: &Question,
+) -> Result<(), Failure> {
+    let address = address(url, question)?;
+    get(pool, pace, address.as_str()).await.map(drop)
+}
+
+pub async fn answered(
+    url: &str,
+    pool: &PgPool,
+    question: &Question,
+) -> sqlx::Result<Option<Vec<Work>>> {
+    let Ok(address) = address(url, question) else {
+        return Ok(None);
+    };
+    let answer = kept(pool, address.as_str()).await?;
+    let answer = answer.and_then(|answer| parse(answer.as_bytes()).ok());
+    Ok(answer.map(|answer| {
+        let works = answer["docs"].as_array().into_iter().flatten();
+        works.filter_map(|work| read_work(url, work)).collect()
+    }))
+}
+
+fn read_work(url: &str, work: &Value) -> Option<Work> {
+    let edition = &work["editions"]["docs"][0];
+    let first = |list: &Value| texts(list).next().map(str::to_string);
+    let text = |value: &Value| value.as_str().map(|text| text.trim().to_string());
+    let key = work["key"].as_str()?;
+    let id = key.strip_prefix("/works/").filter(|id| is_id(id))?;
+    let original_title = text(&work["title"]).filter(|title| !title.is_empty());
+    let title = text(&edition["title"]).filter(|title| !title.is_empty());
+    let isbns = texts(&work["isbn"]).chain(texts(&edition["isbn"]));
+    let cover = edition["cover_i"].as_u64().or(work["cover_i"].as_u64());
+    let page = edition["key"].as_str().unwrap_or(key);
+    Some(Work {
+        id: id.to_string(),
+        title: title.or(original_title.clone())?,
+        original_title,
+        authors: texts(&work["author_name"]).map(str::to_string).collect(),
+        subjects: tags(texts(&work["subject"])),
+        series: first(&work["series_name"]),
+        position: first(&work["series_position"]),
+        isbns: isbns.filter_map(valid_isbn).collect(),
+        isbn: best_isbn(texts(&edition["isbn"])),
+        cover: cover.map(|id| id.to_string()),
+        url: link(&format!("{url}{page}")),
+        rating: (
+            work["ratings_average"].as_f64().unwrap_or(0.0),
+            work["ratings_count"].as_f64().unwrap_or(0.0),
+        ),
+    })
+}
+
+pub fn is_id(id: &str) -> bool {
+    (1..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
 async fn search(url: &str, lookup: &Lookup<'_>, query: &[(&str, &str)]) -> Result<Value, Failure> {
     let mut address = Url::parse(&format!("{url}/search.json"))
         .map_err(|e| Failure::Other(format!("address of Open Library: {e}")))?;
@@ -54,29 +149,30 @@ async fn search(url: &str, lookup: &Lookup<'_>, query: &[(&str, &str)]) -> Resul
         .extend_pairs(query)
         .append_pair("limit", "5")
         .append_pair("fields", FIELDS);
-    get(lookup, address.as_str()).await
+    get(lookup.pool, lookup.pace, address.as_str()).await
+}
+
+async fn kept(pool: &PgPool, url: &str) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT answer FROM source_answers WHERE url = $1 AND expires_at > now()")
+        .bind(url)
+        .fetch_optional(pool)
+        .await
 }
 
 /// Gets an answer, from those that were kept if possible.
-async fn get(lookup: &Lookup<'_>, url: &str) -> Result<Value, Failure> {
-    let kept: Option<String> = sqlx::query_scalar(
-        "SELECT answer FROM source_answers WHERE url = $1 AND expires_at > now()",
-    )
-    .bind(url)
-    .fetch_optional(lookup.pool)
-    .await?;
-    if let Some(kept) = kept {
+async fn get(pool: &PgPool, pace: &Pace, url: &str) -> Result<Value, Failure> {
+    if let Some(kept) = kept(pool, url).await? {
         return parse(kept.as_bytes());
     }
 
-    lookup.pace.turn().await?;
+    pace.turn().await?;
     let response = CLIENT.get(url).send().await?;
     let status = response.status();
     if !status.is_success() {
         let reason = status.to_string();
         // It blocks those who ask too much.
         if status == StatusCode::TOO_MANY_REQUESTS || status == StatusCode::FORBIDDEN {
-            lookup.pace.pause(response.headers()).await;
+            pace.pause(response.headers()).await;
             return Err(Failure::Busy(reason));
         }
         return Err(match is_busy(status) {
@@ -90,7 +186,7 @@ async fn get(lookup: &Lookup<'_>, url: &str) -> Result<Value, Failure> {
     // A book that is not there may be added soon.
     let days = if value["numFound"] == 0 { 2 } else { 30 };
     sqlx::query("DELETE FROM source_answers WHERE expires_at <= now()")
-        .execute(lookup.pool)
+        .execute(pool)
         .await?;
     sqlx::query(
         "INSERT INTO source_answers (url, answer, expires_at) \
@@ -101,7 +197,7 @@ async fn get(lookup: &Lookup<'_>, url: &str) -> Result<Value, Failure> {
     .bind(url)
     .bind(value.to_string())
     .bind(days)
-    .execute(lookup.pool)
+    .execute(pool)
     .await?;
     Ok(value)
 }
@@ -117,8 +213,8 @@ async fn found(
     let key = work["key"].as_str().unwrap_or_default();
     // The description is worth another request, but the rest is good without it.
     let summary = match key.strip_prefix("/works/") {
-        Some(id) if id.bytes().all(|b| b.is_ascii_alphanumeric()) => {
-            match get(lookup, &format!("{url}{key}.json")).await {
+        Some(id) if is_id(id) => {
+            match get(lookup.pool, lookup.pace, &format!("{url}{key}.json")).await {
                 Ok(work) => description(&work["description"]),
                 Err(reason) => {
                     tracing::warn!(?reason, "no description from Open Library");

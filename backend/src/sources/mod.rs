@@ -114,7 +114,86 @@ pub struct Lookup<'a> {
     pub extent: Extent,
 }
 
+/// What is asked to find books that the libraries lack. It names an author or a
+/// subject that someone likes, but neither who asks nor what they rated.
+pub struct Question {
+    pub topic: Topic,
+    /// ISO 639-3 code.
+    pub language: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Topic {
+    Author(String),
+    Subject(String),
+}
+
+/// A book that a source proposes, in the language asked for if possible.
+#[derive(Default)]
+pub struct Work {
+    /// What the source calls it.
+    pub id: String,
+    pub title: String,
+    pub original_title: Option<String>,
+    pub authors: Vec<String>,
+    pub subjects: Vec<String>,
+    pub series: Option<String>,
+    pub position: Option<String>,
+    /// Of all its editions.
+    pub isbns: Vec<String>,
+    pub isbn: Option<String>,
+    pub cover: Option<String>,
+    pub url: Option<String>,
+    /// Average rating by the public, out of 5, and number of ratings.
+    pub rating: (f64, f64),
+}
+
 impl Source {
+    /// The one that knows books by author and by subject, if it can be used.
+    pub async fn for_discovery(s: &Settings) -> Result<Option<Self>, AppError> {
+        let all = Self::all(s).await?;
+        Ok(all
+            .into_iter()
+            .find(|source| matches!(source, Self::OpenLibrary { .. })))
+    }
+
+    /// What it answered to a question, if that was kept.
+    pub async fn answered(
+        &self,
+        pool: &PgPool,
+        question: &Question,
+    ) -> sqlx::Result<Option<Vec<Work>>> {
+        match self {
+            Self::OpenLibrary { url } => open_library::answered(url, pool, question).await,
+            _ => Ok(None),
+        }
+    }
+
+    /// Asks a question, and keeps the answer.
+    pub async fn ask(
+        &self,
+        pool: &PgPool,
+        pace: &Pace,
+        question: &Question,
+    ) -> Result<(), AppError> {
+        match self {
+            Self::OpenLibrary { url } => open_library::ask(url, pool, pace, question)
+                .await
+                .map_err(|failure| self.rejected(failure)),
+            _ => Ok(()),
+        }
+    }
+
+    fn rejected(&self, failure: Failure) -> AppError {
+        let (code, reason) = match failure {
+            Failure::Busy(reason) => ("source_busy", reason),
+            Failure::Key(reason) => ("source_key", reason),
+            Failure::Other(reason) => ("source_failed", reason),
+        };
+        tracing::warn!(reason, source = self.name(), "no answer from a source");
+        AppError::Rejected(code, format!("{} gave no answer", self.name()))
+    }
+
     /// Those that can be used now, the most reliable first.
     pub async fn all(s: &Settings) -> Result<Vec<Self>, AppError> {
         let mut all = Vec::new();
@@ -183,15 +262,7 @@ impl Source {
             Self::GoogleBooks { url, key } => google_books::find(url, key, lookup).await,
             Self::Ai(model) => return Ok(Some(model::ask(model, lookup).await?)),
         };
-        found.map_err(|failure| {
-            let (code, reason) = match failure {
-                Failure::Busy(reason) => ("source_busy", reason),
-                Failure::Key(reason) => ("source_key", reason),
-                Failure::Other(reason) => ("source_failed", reason),
-            };
-            tracing::warn!(reason, source = self.name(), "no answer from a source");
-            AppError::Rejected(code, format!("{} gave no answer", self.name()))
-        })
+        found.map_err(|failure| self.rejected(failure))
     }
 
     /// The image of a cover that this source proposed.
@@ -300,7 +371,7 @@ pub fn plain(name: &str) -> String {
 }
 
 /// A title without its subtitle.
-fn main_title(title: &str) -> &str {
+pub fn main_title(title: &str) -> &str {
     let end = title.find([':', '(', '[', ';']).unwrap_or(title.len());
     let main = title[..end].split(" - ").next().unwrap_or_default().trim();
     if main.is_empty() {
@@ -318,8 +389,12 @@ fn same_title(a: &str, b: &str) -> bool {
 /// The first author, unless the record says that nobody knows who it is.
 pub fn author(record: &Record) -> Option<&str> {
     let author = record.authors.first()?.trim();
+    is_someone(author).then_some(author)
+}
+
+pub fn is_someone(author: &str) -> bool {
     let unknown = ["", "unknown", "inconnu", "inconnue", "anonymous", "anonyme"];
-    (!unknown.contains(&plain(author).as_str())).then_some(author)
+    !unknown.contains(&plain(author).as_str())
 }
 
 /// A date as `YYYY-MM-DD`. As in Calibre, what is not known is 01.

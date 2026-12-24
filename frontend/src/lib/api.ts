@@ -231,13 +231,11 @@ export interface BatchEstimate {
 export type NameField = 'authors' | 'series' | 'publishers' | 'tags';
 export type SameNames = { name: string; books: number }[];
 
-/** A book recommended, and the one that explains why. */
-export interface Suggestion {
-  id: string;
-  library_id: string;
+/** Why a book is recommended: one that the user rated, and what links both. */
+interface Reasoned {
   title: string;
   authors: string[];
-  has_cover: boolean;
+  series: string | null;
   reason:
     | { kind: 'series' | 'author'; name: string }
     | { kind: 'tags'; names: string[] }
@@ -245,8 +243,42 @@ export interface Suggestion {
   because: { id: string; title: string; rating: number };
 }
 
+export interface Suggestion extends Reasoned {
+  id: string;
+  library_id: string;
+  has_cover: boolean;
+}
+
+/** A book that no library of the user has. */
+export interface AbsentBook extends Reasoned {
+  source: string;
+  source_id: string;
+  cover: string | null;
+  /** Its page in the source. */
+  url: string | null;
+  offers: { name: string; url: string }[];
+}
+
+/** Where a book can be found: an address with blanks. */
+export interface Shop {
+  name: string;
+  url: string;
+  enabled: boolean;
+}
+
+export interface AbsentSettings {
+  /** Most absent books among those recommended, as a percentage. */
+  share: number;
+  shops: Shop[];
+  /** Who finds them, if anyone. */
+  source: string | null;
+}
+
 export interface Suggestions {
   results: Suggestion[];
+  absent: AbsentBook[];
+  /** Whether asking sources would bring more absent books. */
+  incomplete: boolean;
   /** Books that the user rated, and those that they liked. */
   rated: number;
   liked: number;
@@ -383,6 +415,12 @@ export const api = {
   },
   adminGetAi(): Promise<any> {
     return request('/admin/settings/ai');
+  },
+  adminGetAbsent(): Promise<AbsentSettings> {
+    return request('/admin/settings/absent');
+  },
+  adminSetAbsent(change: Partial<AbsentSettings>): Promise<AbsentSettings> {
+    return request('/admin/settings/absent', { method: 'PUT', body: JSON.stringify(change) });
   },
   adminGetSources(): Promise<any> {
     return request('/admin/settings/sources');
@@ -557,6 +595,22 @@ export const api = {
   /** Books that the user may like, among all their libraries. */
   recommendations(): Promise<Suggestions> {
     return request('/recommendations');
+  },
+  /** Asks sources for absent books. Can take a minute. */
+  findAbsent(): Promise<any> {
+    return request('/recommendations/absent', { method: 'POST' });
+  },
+  dismissAbsent(book: AbsentBook): Promise<any> {
+    const { source, source_id, title, authors, series } = book;
+    return request(`/recommendations/absent/${source}/${source_id}/dismissal`, {
+      method: 'PUT',
+      body: JSON.stringify({ title, authors, series }),
+    });
+  },
+  undismissAbsent({ source, source_id }: AbsentBook): Promise<any> {
+    return request(`/recommendations/absent/${source}/${source_id}/dismissal`, {
+      method: 'DELETE',
+    });
   },
   /** Never recommends a book again. */
   dismiss(id: string): Promise<any> {

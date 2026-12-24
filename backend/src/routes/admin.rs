@@ -5,12 +5,14 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::AppState;
+use crate::absent;
 use crate::ai::{self, Model, Price, Provider};
 use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 use crate::mailer::Mailer;
 use crate::settings;
+use crate::shops::{self, Shop};
 use crate::sources::Source;
 
 pub fn routes() -> Router<AppState> {
@@ -24,6 +26,7 @@ pub fn routes() -> Router<AppState> {
             get(get_ai_settings).put(set_ai_settings),
         )
         .route("/admin/settings/sources", get(get_sources).put(set_sources))
+        .route("/admin/settings/absent", get(get_absent).put(set_absent))
         .route(
             "/admin/settings/smtp",
             get(get_smtp_settings).put(set_smtp_settings),
@@ -204,6 +207,56 @@ async fn set_sources(
         s.set_secret(settings::GOOGLE_BOOKS_KEY, opt(key)).await?;
     }
     get_sources(State(state), user).await
+}
+
+/// Recommendations of books that no library has: how many, and where to find them.
+async fn get_absent(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    let s = &state.settings;
+    let source = Source::for_discovery(s).await?;
+    Ok(Json(json!({
+        "share": absent::share(s).await?,
+        "shops": shops::all(s).await?,
+        // Without one, no such book is found.
+        "source": source.as_ref().map(Source::name),
+    })))
+}
+
+#[derive(Deserialize)]
+struct AbsentSettings {
+    /// Percentage of the books recommended.
+    #[serde(default)]
+    share: Option<usize>,
+    /// All of them.
+    #[serde(default)]
+    shops: Option<Vec<Shop>>,
+}
+
+async fn set_absent(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<AbsentSettings>,
+) -> Result<Json<Value>, AppError> {
+    audit::fields(&[
+        ("share", req.share.is_some()),
+        ("shops", req.shops.is_some()),
+    ]);
+    auth::ensure_global_admin(&user)?;
+    let s = &state.settings;
+    if req.share.is_some_and(|share| share > 100) {
+        return Err(AppError::BadRequest("100 % at most".to_string()));
+    }
+    if let Some(shops) = req.shops {
+        shops::set(s, shops).await?;
+    }
+    if let Some(share) = req.share {
+        s.set_text(settings::ABSENT_SHARE, Some(&share.to_string()))
+            .await?;
+    }
+    get_absent(State(state), user).await
 }
 
 /// Renvoie les réglages d'inscription (administrateur global requis).

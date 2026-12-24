@@ -4,6 +4,7 @@
   import { t } from '../lib/i18n';
   import AiSettings from './AiSettings.svelte';
   import AuditLog from './AuditLog.svelte';
+  import AbsentSettings from './AbsentSettings.svelte';
   import LibraryMembers from './LibraryMembers.svelte';
   import SourceSettings from './SourceSettings.svelte';
 
@@ -227,6 +228,8 @@
     </form>
 
     <SourceSettings />
+
+    <AbsentSettings />
 
     <AiSettings />
 

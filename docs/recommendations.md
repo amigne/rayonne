@@ -33,8 +33,53 @@ The cross on a suggestion refuses it for good. The rest of its series is no long
 suggested either. "Undo" is offered right after; later, use
 `DELETE /books/{id}/dismissal`.
 
-Ratings and refusals are personal. They are not in the audit log, no other user
-sees suggestions based on them, and nothing is sent to an external service.
+Ratings and refusals are personal. They are not in the audit log, and no other user
+sees suggestions based on them.
+
+## Books that the libraries lack
+
+Below, "Not in your libraries" suggests books to get. They have a faded cover, an
+"Absent" label, and links to places that may have them.
+
+The label is not stored, and nobody can edit it: Rayonne works out each time which
+books are absent. A book stops being so as soon as a library that the user can open
+has it. It is recognised by any of its ISBNs, or by its author and title, or by its
+author, series and number. **When in doubt, it is taken for one that they have**, so
+a few absent books are never suggested. It can still be wrong about a book without
+an ISBN whose title is another translation: the cross refuses it.
+
+Of a series, only the next volume is suggested. Authors, tags and the ratings of
+the public count, but not the meaning of the texts, which are not known.
+
+The global administrator chooses, in the administration screen:
+
+- **The largest share** of absent books among all those suggested: 25 % at first.
+  It is never exceeded, so with few other suggestions there may be none. With 0,
+  sources are not asked.
+- **Where to find them**: Kobo and Amazon at first. A site is the address of a
+  search, in which `{query}` is replaced with the title and the author. `{title}`,
+  `{author}` and `{isbn}` exist too. Any site can be added, changed, turned off or
+  removed.
+
+### What is sent
+
+Books come from Open Library, if the administrator left it on (see
+[metadata.md](metadata.md)). The server asks it, for each user who liked books, about
+4 authors and 4 tags at most, each with a language:
+
+    author:"Ursula K. Le Guin" language:fre
+    subject:"science-fiction" language:fre
+
+So it learns that someone on this server is interested in them. It does not learn
+who, how they rated anything, or what the libraries have. Answers are kept for 30
+days and shared by all users. Questions leave when a user opens their library, one
+per second at most, and the page does not wait for the answers.
+
+Covers come through the server. The sites where a book can be found get nothing
+until someone follows a link; they then see that person's browser and the search,
+but not the address of Rayonne.
+
+Goodreads is not used: its API has been closed since December 2020.
 
 ## How close is close?
 
@@ -48,4 +93,4 @@ measured then are used.
 
 About one second for 50,000 generated books and a user with 1,000 ratings, on a
 development machine. The page does not wait for it. The 200 strongest ratings count,
-the latest first.
+the latest first. Absent books add a few tenths of a second.

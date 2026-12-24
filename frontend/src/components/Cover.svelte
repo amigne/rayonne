@@ -1,7 +1,18 @@
 <script lang="ts">
   import { authBlob } from '../lib/api';
 
-  let { bookId, hasCover, alt }: { bookId: string; hasCover: boolean; alt: string } = $props();
+  let {
+    bookId,
+    path = `/books/${bookId}/cover`,
+    hasCover,
+    alt,
+  }: {
+    bookId?: string;
+    /** If it is not that of a book of a library. */
+    path?: string;
+    hasCover: boolean;
+    alt: string;
+  } = $props();
 
   let url = $state('');
 
@@ -10,7 +21,7 @@
     // Covers that leave the screen before they arrive are not worth waiting for.
     const request = new AbortController();
     let current = '';
-    authBlob(`/books/${bookId}/cover`, request.signal)
+    authBlob(path, request.signal)
       .then((blob) => {
         if (!request.signal.aborted) url = current = URL.createObjectURL(blob);
       })

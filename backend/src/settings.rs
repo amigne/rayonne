@@ -30,6 +30,10 @@ pub const OPEN_LIBRARY: &str = "open_library";
 pub const OPEN_LIBRARY_URL: &str = "open_library_url";
 pub const GOOGLE_BOOKS_KEY: &str = "google_books_key";
 pub const GOOGLE_BOOKS_URL: &str = "google_books_url";
+/// Most recommended books that no library has, as a percentage.
+pub const ABSENT_SHARE: &str = "absent_share";
+/// Where they can be found, as JSON.
+pub const SHOPS: &str = "shops";
 
 /// Who answers questions about books: "anthropic" (default) or "openai".
 pub const AI_PROVIDER: &str = "ai_provider";

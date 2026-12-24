@@ -11,8 +11,10 @@ use serde::Serialize;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::absent::{Absent, Outside};
 use crate::embed;
 use crate::names::Field;
+use crate::sources::{self, Question, Topic};
 
 /// Ratings that count, the strongest ones first.
 const MAX_OPINIONS: usize = 200;
@@ -28,6 +30,8 @@ const SAMPLE: i64 = 100;
 /// few to measure it. From 49 varied books with voyage-4-nano.
 const USUAL: (f64, f64) = (0.455, 0.105);
 const FEW: usize = 20;
+/// Authors, and subjects, that sources are asked about.
+const MAX_TOPICS: usize = 4;
 /// Weakest link that can be given as a reason.
 const MIN_REASON: f64 = 0.12;
 
@@ -59,6 +63,7 @@ struct Rated {
     authors: Vec<String>,
     series: Option<String>,
     tags: Vec<String>,
+    language: Option<String>,
     vector: Option<Vec<f32>>,
 }
 
@@ -70,21 +75,34 @@ impl Rated {
     }
 }
 
+/// What a book is judged by.
+#[derive(Default, Serialize, sqlx::FromRow)]
+pub struct About {
+    pub title: String,
+    pub authors: Vec<String>,
+    pub series: Option<String>,
+    #[serde(skip)]
+    pub series_index: f64,
+    #[serde(skip)]
+    pub tags: Vec<String>,
+    #[serde(skip)]
+    pub vector: Option<Vec<f32>>,
+}
+
 #[derive(Serialize, sqlx::FromRow)]
 pub struct Candidate {
     pub id: Uuid,
     library_id: Uuid,
-    title: String,
-    authors: Vec<String>,
     has_cover: bool,
-    #[serde(skip)]
-    series: Option<String>,
-    #[serde(skip)]
-    series_index: f64,
-    #[serde(skip)]
-    tags: Vec<String>,
-    #[serde(skip)]
-    vector: Option<Vec<f32>>,
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    about: About,
+}
+
+impl AsRef<About> for Candidate {
+    fn as_ref(&self) -> &About {
+        &self.about
+    }
 }
 
 /// What links a suggestion to a book that the user rated.
@@ -105,83 +123,206 @@ pub struct Because {
 }
 
 #[derive(Serialize)]
-pub struct Suggestion {
+pub struct Suggestion<B> {
     #[serde(flatten)]
-    pub book: Candidate,
+    pub book: B,
     pub reason: Link,
     pub because: Because,
 }
 
 #[derive(Serialize)]
 pub struct Suggestions {
-    pub results: Vec<Suggestion>,
+    pub results: Vec<Suggestion<Candidate>>,
+    /// Books that no library of the user has.
+    pub absent: Vec<Suggestion<Absent>>,
+    /// Whether asking sources would bring more of them.
+    pub incomplete: bool,
     /// Books that the user rated, and those that they liked.
     pub rated: usize,
     pub liked: usize,
 }
 
-/// Recommends books of `libraries` to a user.
+/// What a user thinks of the books that they rated.
+struct Profile {
+    rated: Vec<Rated>,
+    /// Positions of the books that they liked.
+    liked: Vec<usize>,
+    interests: Interests,
+    /// How much each subject says about a book.
+    subjects: HashMap<String, f64>,
+}
+
+impl Profile {
+    async fn load(pool: &PgPool, user: Uuid, libraries: &[Uuid]) -> sqlx::Result<Self> {
+        // Those of libraries that the user has lost count no more: the reasons
+        // would name books that they cannot open.
+        let mut rated: Vec<Rated> = sqlx::query_as(&format!(
+            "SELECT b.id, b.title, a.rating, {AUTHORS} AS authors, {SERIES} AS series, \
+             {TAGS} AS tags, {VECTOR} AS vector, \
+             (SELECT v.code FROM book_languages l JOIN languages v ON v.id = l.language_id \
+              WHERE l.book_id = b.id ORDER BY l.position LIMIT 1) AS language \
+             FROM (SELECT book_id, max(updated_at) AS at, \
+                     (sum(rating * CASE criterion WHEN 'overall' THEN 2 ELSE 1 END)::float8 \
+                      / sum(CASE criterion WHEN 'overall' THEN 2 ELSE 1 END)) AS rating \
+                   FROM appreciations WHERE user_id = $1 AND criterion <> 'ebook' \
+                   GROUP BY book_id) a \
+             JOIN books b ON b.id = a.book_id \
+             JOIN library_members m ON m.library_id = b.library_id AND m.user_id = $1 \
+             WHERE b.deleted_at IS NULL ORDER BY abs(a.rating - 3) DESC, a.at DESC, b.id LIMIT $2"
+        ))
+        .bind(user)
+        .bind(MAX_OPINIONS as i64)
+        .fetch_all(pool)
+        .await?;
+        for book in &mut rated {
+            normalize(&mut book.vector);
+        }
+        let liked: Vec<usize> = (0..rated.len())
+            .filter(|&i| rated[i].opinion() > 0.0)
+            .collect();
+        Ok(Self {
+            interests: Interests::new(&rated, &liked),
+            subjects: match liked.is_empty() {
+                true => HashMap::new(),
+                false => subjects(pool, libraries, &rated).await?,
+            },
+            rated,
+            liked,
+        })
+    }
+
+    /// What to ask to find books that the libraries lack: the authors and the
+    /// subjects of the books that the user liked, taken in turn from their
+    /// interests.
+    fn questions(&self) -> Vec<Question> {
+        let taste = Taste::new(&self.rated, &self.subjects, USUAL);
+        let mut books: Vec<(usize, usize)> = Vec::new();
+        let mut taken: HashMap<usize, usize> = HashMap::new();
+        for &i in &self.liked {
+            let turn = taken.entry(self.interests.of[&i]).or_default();
+            books.push((*turn, i));
+            *turn += 1;
+        }
+        books.sort();
+        let books: Vec<&Rated> = books.into_iter().map(|(_, i)| &self.rated[i]).collect();
+
+        let mut authors = Vec::new();
+        let mut subjects = Vec::new();
+        let mut seen = HashSet::new();
+        for book in books {
+            let author = book.authors.first().filter(|name| {
+                sources::is_someone(name) && taste.author(name).is_some_and(|liking| liking > 0.0)
+            });
+            let subject = book
+                .tags
+                .iter()
+                .map(|name| (taste.tag(name).unwrap_or(0.0), name))
+                .filter(|(value, _)| 0.7 * value >= MIN_REASON)
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            let mut ask = |list: &mut Vec<Question>, field: Field, name: &String| {
+                if list.len() < MAX_TOPICS && seen.insert((field.key(name), field == Field::Tags)) {
+                    list.push(Question {
+                        topic: match field {
+                            Field::Authors => Topic::Author(first_last(name)),
+                            _ => Topic::Subject(name.to_lowercase()),
+                        },
+                        language: book.language.clone(),
+                    });
+                }
+            };
+            if let Some(name) = author {
+                ask(&mut authors, Field::Authors, name);
+            }
+            if let Some((_, name)) = subject {
+                ask(&mut subjects, Field::Tags, name);
+            }
+        }
+        authors.into_iter().chain(subjects).collect()
+    }
+}
+
+/// "Last, First" as "First Last".
+fn first_last(name: &str) -> String {
+    match name.split_once(", ") {
+        Some((last, first)) if !first.contains(',') => format!("{first} {last}"),
+        _ => name.to_string(),
+    }
+}
+
+/// What sources can be asked about for a user.
+pub async fn questions(
+    pool: &PgPool,
+    user: Uuid,
+    libraries: &[Uuid],
+) -> sqlx::Result<Vec<Question>> {
+    Ok(Profile::load(pool, user, libraries).await?.questions())
+}
+
+/// Recommends books of `libraries` to a user, and some that they lack if there is
+/// something `outside` to find them. Sources are not asked here: only the answers
+/// that they gave before count.
 pub async fn suggest(
     pool: &PgPool,
     user: Uuid,
     libraries: &[Uuid],
     limit: usize,
+    outside: Option<&Outside>,
 ) -> sqlx::Result<Suggestions> {
-    // Those of libraries that the user has lost count no more: the reasons would
-    // name books that they cannot open.
-    let mut rated: Vec<Rated> = sqlx::query_as(&format!(
-        "SELECT b.id, b.title, a.rating, {AUTHORS} AS authors, {SERIES} AS series, \
-         {TAGS} AS tags, {VECTOR} AS vector \
-         FROM (SELECT book_id, max(updated_at) AS at, \
-                 (sum(rating * CASE criterion WHEN 'overall' THEN 2 ELSE 1 END)::float8 \
-                  / sum(CASE criterion WHEN 'overall' THEN 2 ELSE 1 END)) AS rating \
-               FROM appreciations WHERE user_id = $1 AND criterion <> 'ebook' \
-               GROUP BY book_id) a \
-         JOIN books b ON b.id = a.book_id \
-         JOIN library_members m ON m.library_id = b.library_id AND m.user_id = $1 \
-         WHERE b.deleted_at IS NULL ORDER BY abs(a.rating - 3) DESC, a.at DESC, b.id LIMIT $2"
-    ))
-    .bind(user)
-    .bind(MAX_OPINIONS as i64)
-    .fetch_all(pool)
-    .await?;
-    for book in &mut rated {
-        normalize(&mut book.vector);
-    }
-    let liked: Vec<usize> = (0..rated.len())
-        .filter(|&i| rated[i].opinion() > 0.0)
-        .collect();
+    let profile = Profile::load(pool, user, libraries).await?;
     let mut found = Suggestions {
         results: Vec::new(),
-        rated: rated.len(),
-        liked: liked.len(),
+        absent: Vec::new(),
+        incomplete: false,
+        rated: profile.rated.len(),
+        liked: profile.liked.len(),
     };
-    if liked.is_empty() || libraries.is_empty() {
+    if profile.liked.is_empty() || libraries.is_empty() {
         return Ok(found);
     }
 
-    let interests = Interests::new(&rated, &liked);
-    let subjects = subjects(pool, libraries, &rated).await?;
     let known = known(pool, user).await?;
-    let mut candidates = candidates(pool, user, libraries, &rated, &interests).await?;
-    candidates.retain(|c| !known.has(&c.title, &c.authors, c.volume()));
+    let mut candidates = candidates(pool, user, libraries, &profile).await?;
+    candidates.retain(|c| !known.has(&c.about.title, &c.about.authors, c.about.volume()));
     let usual = usual_similarity(pool, libraries).await?;
+    let mut works = Vec::new();
+    let mut share = 0;
+    if let Some(outside) = outside {
+        let questions = profile.questions();
+        (works, found.incomplete) = outside.works(pool, user, &questions).await?;
+        share = outside.share;
+    }
 
     // Some hundred thousand comparisons.
-    found.results = tokio::task::spawn_blocking(move || {
-        let taste = Taste::new(&rated, subjects, usual);
-        let judged = candidates
-            .into_iter()
-            .filter_map(|book| taste.judge(&book).map(|opinion| (book, opinion)))
-            .collect();
-        choose(judged, &rated, &interests, limit)
+    (found.results, found.absent) = tokio::task::spawn_blocking(move || {
+        let taste = Taste::new(&profile.rated, &profile.subjects, usual);
+        let mut results = choose(taste.judge_all(candidates), &profile, limit);
+        let mut works = taste.judge_all(works);
+        for (work, opinion) in &mut works {
+            opinion.score *= work.quality;
+        }
+        let absent = choose(works, &profile, most_absent(share, results.len(), limit));
+        results.truncate(limit - absent.len());
+        (results, absent)
     })
     .await
     .map_err(|e| sqlx::Error::Io(std::io::Error::other(e)))?;
     Ok(found)
 }
 
-impl Candidate {
+/// How many absent books can go with `present` others, of which some leave their
+/// place, without exceeding a share of what is shown.
+fn most_absent(share: usize, present: usize, limit: usize) -> usize {
+    let fits = |absent: usize| {
+        let shown = absent + present.min(limit - absent);
+        absent * 100 <= share * shown
+    };
+    (0..=limit)
+        .rev()
+        .find(|absent| fits(*absent))
+        .unwrap_or_default()
+}
+
+impl About {
     fn volume(&self) -> Option<f64> {
         self.series.as_ref().map(|_| self.series_index)
     }
@@ -335,8 +476,7 @@ async fn candidates(
     pool: &PgPool,
     user: Uuid,
     libraries: &[Uuid],
-    rated: &[Rated],
-    interests: &Interests,
+    profile: &Profile,
 ) -> sqlx::Result<Vec<Candidate>> {
     let mut found: Vec<(Uuid, Option<Uuid>)> = Vec::new();
     let mut tx = pool.begin().await?;
@@ -347,7 +487,7 @@ async fn candidates(
     )
     .execute(&mut *tx)
     .await?;
-    for centre in &interests.centres {
+    for centre in &profile.interests.centres {
         found.extend(
             sqlx::query_as::<_, (Uuid, Option<Uuid>)>(&format!(
                 "SELECT b.id, b.series_id FROM book_embeddings e JOIN books b ON b.id = e.book_id \
@@ -363,7 +503,7 @@ async fn candidates(
     }
     tx.commit().await?;
 
-    let liked = || rated.iter().filter(|r| r.opinion() > 0.0);
+    let liked = || profile.liked.iter().map(|&i| &profile.rated[i]);
     for (names, join) in [
         (
             both_orders(lowercase(liked().flat_map(|r| &r.authors))),
@@ -422,7 +562,7 @@ async fn candidates(
     .fetch_all(pool)
     .await?;
     for book in &mut books {
-        normalize(&mut book.vector);
+        normalize(&mut book.about.vector);
     }
     Ok(books)
 }
@@ -504,12 +644,12 @@ struct Taste<'a> {
     authors: HashMap<String, Liking>,
     series: HashMap<String, Liking>,
     tags: HashMap<String, Liking>,
-    subjects: HashMap<String, f64>,
+    subjects: &'a HashMap<String, f64>,
     usual: (f64, f64),
 }
 
 impl<'a> Taste<'a> {
-    fn new(rated: &'a [Rated], subjects: HashMap<String, f64>, usual: (f64, f64)) -> Self {
+    fn new(rated: &'a [Rated], subjects: &'a HashMap<String, f64>, usual: (f64, f64)) -> Self {
         let opinions: Vec<f64> = rated.iter().map(Rated::opinion).collect();
         let likings = |field: Field, names: fn(&Rated) -> Vec<&String>| {
             let mut likings: HashMap<String, Liking> = HashMap::new();
@@ -546,8 +686,24 @@ impl<'a> Taste<'a> {
         (((dot(a, b) - mean) / deviation - 1.0) / 2.5).clamp(0.0, 1.0)
     }
 
+    fn author(&self, name: &str) -> Option<f64> {
+        Some(self.authors.get(&Field::Authors.key(name))?.value())
+    }
+
+    /// Common subjects count less.
+    fn tag(&self, name: &str) -> Option<f64> {
+        let key = Field::Tags.key(name);
+        let weight = self.subjects.get(&key).copied().unwrap_or(0.0);
+        Some(self.tags.get(&key)?.value() * weight)
+    }
+
+    fn judge_all<B: AsRef<About>>(&self, books: Vec<B>) -> Vec<(B, Opinion)> {
+        let judge = |book: B| self.judge(book.as_ref()).map(|opinion| (book, opinion));
+        books.into_iter().filter_map(judge).collect()
+    }
+
     /// Nothing if no book that the user liked speaks for this one.
-    fn judge(&self, book: &Candidate) -> Option<Opinion> {
+    fn judge(&self, book: &About) -> Option<Opinion> {
         let mut against = 0.0;
         let mut links: Vec<(f64, Link, usize)> = Vec::new();
 
@@ -565,7 +721,7 @@ impl<'a> Taste<'a> {
 
         let authors = book.authors.iter().filter_map(|name| {
             let liking = self.authors.get(&Field::Authors.key(name))?;
-            Some((liking.value(), name, liking.best?))
+            Some((self.author(name)?, name, liking.best?))
         });
         if let Some((value, name, best)) = authors.max_by(|a, b| a.0.total_cmp(&b.0)) {
             if value > 0.0 {
@@ -575,22 +731,29 @@ impl<'a> Taste<'a> {
             }
         }
 
-        let mut tags: Vec<(f64, &String, usize)> = book
-            .tags
+        // As the user's books spell them, since a source may do it in another way.
+        let keys: HashSet<String> = book.tags.iter().map(|t| Field::Tags.key(t)).collect();
+        let mut tags: Vec<(f64, &String, usize)> = keys
             .iter()
-            .filter_map(|name| {
-                let key = Field::Tags.key(name);
-                let liking = self.tags.get(&key)?;
-                let weight = self.subjects.get(&key).copied().unwrap_or(0.0);
-                Some((liking.value() * weight, name, liking.best?))
+            .filter_map(|key| {
+                let best = self.tags.get(key)?.best?;
+                let mut names = self.rated[best].tags.iter();
+                let name = names.find(|name| Field::Tags.key(name) == *key)?;
+                Some((self.tag(name)?, name, best))
             })
             .collect();
-        tags.sort_by(|a, b| b.0.total_cmp(&a.0));
+        tags.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
         let value = 0.7 * tags.iter().map(|t| t.0).sum::<f64>().clamp(-1.0, 1.0);
         if value > 0.0 {
-            let names = tags.iter().filter(|t| t.0 > 0.0).take(3);
+            // Only those of the book given as the reason.
+            let because = tags[0].2;
+            let own = |t: &&(f64, &String, usize)| {
+                let mut names = self.rated[because].tags.iter();
+                t.0 > 0.0 && names.any(|name| Field::Tags.key(name) == Field::Tags.key(t.1))
+            };
+            let names = tags.iter().filter(own).take(3);
             let names = names.map(|t| t.1.clone()).collect();
-            links.push((value, Link::Tags { names }, tags[0].2));
+            links.push((value, Link::Tags { names }, because));
         } else {
             against -= value;
         }
@@ -633,25 +796,32 @@ impl<'a> Taste<'a> {
 }
 
 /// The best books, taking less and less from the same interest or author.
-fn choose(
-    judged: Vec<(Candidate, Opinion)>,
-    rated: &[Rated],
-    interests: &Interests,
+fn choose<B: AsRef<About>>(
+    judged: Vec<(B, Opinion)>,
+    profile: &Profile,
     limit: usize,
-) -> Vec<Suggestion> {
-    struct Choice {
-        book: Candidate,
-        opinion: Opinion,
+) -> Vec<Suggestion<B>> {
+    struct Choice<B> {
+        book: B,
+        score: f64,
+        link: Link,
+        because: usize,
         interest: Option<usize>,
         author: Option<String>,
     }
-    let mut choices: Vec<Choice> = judged
+    let mut choices: Vec<Choice<B>> = judged
         .into_iter()
         .map(|(book, opinion)| Choice {
-            interest: interests.of.get(&opinion.because).copied(),
-            author: book.authors.first().map(|name| Field::Authors.key(name)),
+            interest: profile.interests.of.get(&opinion.because).copied(),
+            author: book
+                .as_ref()
+                .authors
+                .first()
+                .map(|name| Field::Authors.key(name)),
             book,
-            opinion,
+            score: opinion.score,
+            link: opinion.link,
+            because: opinion.because,
         })
         .collect();
     let mut chosen = Vec::new();
@@ -660,27 +830,27 @@ fn choose(
         let best = choices
             .iter()
             .enumerate()
-            .max_by(|(_, a), (_, b)| a.opinion.score.total_cmp(&b.opinion.score));
+            .max_by(|(_, a), (_, b)| a.score.total_cmp(&b.score));
         let Some((best, _)) = best else { break };
         let best = choices.swap_remove(best);
-        let (book, opinion) = (best.book, best.opinion);
         // The same book may be in several libraries.
-        if seen.has(&book.title, &book.authors, book.volume()) {
+        let about = best.book.as_ref();
+        if seen.has(&about.title, &about.authors, about.volume()) {
             continue;
         }
-        seen.add(&book.title, &book.authors, book.volume());
+        seen.add(&about.title, &about.authors, about.volume());
         for other in &mut choices {
             if other.interest == best.interest {
-                other.opinion.score *= 0.6;
+                other.score *= 0.6;
             }
             if other.author.is_some() && other.author == best.author {
-                other.opinion.score *= 0.6;
+                other.score *= 0.6;
             }
         }
-        let because = &rated[opinion.because];
+        let because = &profile.rated[best.because];
         chosen.push(Suggestion {
-            book,
-            reason: opinion.link,
+            book: best.book,
+            reason: best.link,
             because: Because {
                 id: because.id,
                 title: because.title.clone(),
@@ -689,4 +859,28 @@ fn choose(
         });
     }
     chosen
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absent_books_never_exceed_their_share() {
+        for share in 0..=100 {
+            for present in 0..=30 {
+                for limit in 1..=20 {
+                    let most = most_absent(share, present, limit);
+                    for absent in 0..=most {
+                        let shown = absent + present.min(limit - absent);
+                        assert!(absent * 100 <= share * shown);
+                    }
+                }
+            }
+        }
+        assert_eq!(most_absent(25, 100, 12), 3);
+        assert_eq!(most_absent(25, 3, 12), 1);
+        assert_eq!(most_absent(25, 0, 12), 0);
+        assert_eq!(most_absent(100, 0, 12), 12);
+    }
 }

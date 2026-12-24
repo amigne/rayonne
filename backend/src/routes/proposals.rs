@@ -88,7 +88,11 @@ async fn cover(
 ) -> Result<Response, AppError> {
     writable_book(&state, &user, book_id).await?;
     let source = source(&state, &source_id).await?;
-    let image = match source.cover(&cover_id).await {
+    image(&source, &cover_id).await
+}
+
+pub async fn image(source: &Source, id: &str) -> Result<Response, AppError> {
+    let image = match source.cover(id).await {
         Some(image) => tokio::task::spawn_blocking(move || cover::from_image(&image))
             .await
             .map_err(|e| AppError::Internal(e.to_string()))?,
