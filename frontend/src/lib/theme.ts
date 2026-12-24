@@ -50,3 +50,10 @@ prefersDark().addEventListener('change', () => {
 export function setTheme(t: Theme): void {
   theme.set(t);
 }
+
+const ORDER: Theme[] = ['light', 'dark', 'system'];
+
+/** The theme that follows `t` when going through them one by one. */
+export function nextTheme(t: Theme): Theme {
+  return ORDER[(ORDER.indexOf(t) + 1) % ORDER.length];
+}

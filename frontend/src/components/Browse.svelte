@@ -27,6 +27,7 @@
   import AddBookDialog from './AddBookDialog.svelte';
   import AuditLog from './AuditLog.svelte';
   import IndexDialog from './IndexDialog.svelte';
+  import LibraryMembers from './LibraryMembers.svelte';
   import Modal from './Modal.svelte';
   import TrashDialog from './TrashDialog.svelte';
 
@@ -59,6 +60,7 @@
   let showTrash = $state(false);
   let showIndex = $state(false);
   let showAudit = $state(false);
+  let showMembers = $state(false);
 
   /** The only library on screen, or '': what follows is about one at a time. */
   const library = $derived(browse.libraries.length === 1 ? browse.libraries[0] : '');
@@ -245,6 +247,9 @@
       </button>
       <button onclick={() => (showIndex = true)}>{$t('index')}</button>
       <button onclick={() => (showAudit = true)}>{$t('audit')}</button>
+      <button onclick={() => (showMembers = true)} title={$t('share_library')}>
+        ⚇ {$t('share_access')}
+      </button>
     {/if}
 
     <input class="search" type="search" placeholder={$t('search')} bind:value={q} oninput={onSearch} />
@@ -364,6 +369,12 @@
 {#if showAudit && library}
   <Modal title={$t('audit')} onClose={() => (showAudit = false)} wide>
     <AuditLog libraryId={library} />
+  </Modal>
+{/if}
+
+{#if showMembers && currentRole === 'admin'}
+  <Modal title={$t('share_library')} onClose={() => (showMembers = false)} wide>
+    <LibraryMembers libraryId={library} onChanged={() => loadLibraries()} />
   </Modal>
 {/if}
 
