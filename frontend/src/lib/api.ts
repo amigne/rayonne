@@ -101,6 +101,9 @@ export function saveBlob(blob: Blob, name: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
+/** What a member may do in a library. */
+export type Role = 'read' | 'read_write' | 'admin';
+
 export interface User {
   id: string;
   email: string;
@@ -345,6 +348,12 @@ export const api = {
       body: JSON.stringify({ token, name, password }),
     });
   },
+  adminGetRegistration(): Promise<any> {
+    return request('/admin/settings');
+  },
+  adminSetRegistration(change: Record<string, string | boolean>): Promise<any> {
+    return request('/admin/settings/registration', { method: 'PUT', body: JSON.stringify(change) });
+  },
   adminGetSmtp(): Promise<any> {
     return request('/admin/settings/smtp');
   },
@@ -366,10 +375,17 @@ export const api = {
   removeMember(libraryId: string, userId: string): Promise<any> {
     return request(`/libraries/${libraryId}/members/${userId}`, { method: 'DELETE' });
   },
+  /** Shares a library with an existing account. */
+  addMember(libraryId: string, email: string, role: Role, canDownload: boolean): Promise<any> {
+    return request(`/libraries/${libraryId}/members`, {
+      method: 'POST',
+      body: JSON.stringify({ email, role, can_download: canDownload }),
+    });
+  },
   shareLibrary(
     libraryId: string,
     userId: string,
-    role: 'read' | 'read_write' | 'admin',
+    role: Role,
     canDownload = false,
   ): Promise<any> {
     return request(`/libraries/${libraryId}/members`, {

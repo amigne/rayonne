@@ -737,14 +737,16 @@ pub fn spec() -> Value {
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
-                        "required": ["user_id", "role"],
+                        "description": "Either `user_id`, or `email` to add an existing account that is not a member yet",
+                        "required": ["role"],
                         "properties": {
                             "user_id": { "type": "string", "format": "uuid" },
+                            "email": { "type": "string", "format": "email" },
                             "role": { "type": "string", "enum": ["read", "read_write", "admin"] },
                             "can_download": { "type": "boolean" }
                         }
                     }}}},
-                    "responses": { "200": obj("Membre enregistré"), "403": obj("Réservé à l'admin de la bibliothèque") } }
+                    "responses": { "200": obj("Membre enregistré"), "400": obj("Unknown account, already a member, or last administrator"), "403": obj("Réservé à l'admin de la bibliothèque") } }
             },
             "/libraries/{id}/members/{user_id}": {
                 "delete": { "summary": "Retirer l'accès d'un membre (admin de la bibliothèque)", "security": secured(),

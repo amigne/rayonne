@@ -87,7 +87,12 @@ async fn create_library(
 
 #[derive(Deserialize)]
 struct MemberInput {
-    user_id: uuid::Uuid,
+    /// A member to change, or an account to add.
+    #[serde(default)]
+    user_id: Option<uuid::Uuid>,
+    /// An account to add, for those who cannot list the accounts.
+    #[serde(default)]
+    email: Option<String>,
     role: String,
     #[serde(default)]
     can_download: bool,
@@ -103,6 +108,56 @@ async fn audit_user(state: &AppState, id: uuid::Uuid) -> Result<(), AppError> {
     Ok(())
 }
 
+/// Finds the account to add from its exact address. Members are refused, so that
+/// adding one again does not silently change their rights.
+async fn account_to_add(
+    pool: &sqlx::PgPool,
+    library_id: uuid::Uuid,
+    email: &str,
+) -> Result<uuid::Uuid, AppError> {
+    let account: Option<(uuid::Uuid, bool)> = sqlx::query_as(
+        "SELECT u.id, EXISTS (SELECT 1 FROM library_members m \
+                              WHERE m.user_id = u.id AND m.library_id = $1) \
+         FROM users u WHERE u.email = $2::citext",
+    )
+    .bind(library_id)
+    .bind(email.trim())
+    .fetch_optional(pool)
+    .await?;
+    match account {
+        Some((id, false)) => Ok(id),
+        Some((_, true)) => Err(AppError::BadRequest(
+            "cette personne a déjà accès à la bibliothèque".to_string(),
+        )),
+        None => Err(AppError::BadRequest(
+            "aucun compte avec cette adresse".to_string(),
+        )),
+    }
+}
+
+/// Refuses to take its last administrator from a library: nobody could manage
+/// it any more. Locks the administrators until the end of the transaction, so
+/// that two of them cannot leave at the same time.
+async fn keep_an_admin(
+    tx: &mut sqlx::PgConnection,
+    library_id: uuid::Uuid,
+    leaving: uuid::Uuid,
+) -> Result<(), AppError> {
+    let admins: Vec<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT user_id FROM library_members WHERE library_id = $1 AND role = 'admin' \
+         ORDER BY user_id FOR UPDATE",
+    )
+    .bind(library_id)
+    .fetch_all(tx)
+    .await?;
+    if admins == [leaving] {
+        return Err(AppError::BadRequest(
+            "la bibliothèque doit garder au moins un administrateur".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Ajoute ou met à jour l'accès d'un utilisateur à une bibliothèque
 /// (administrateur de la bibliothèque ou administrateur global).
 async fn upsert_member(
@@ -115,21 +170,35 @@ async fn upsert_member(
     if !matches!(req.role.as_str(), "read" | "read_write" | "admin") {
         return Err(AppError::BadRequest("rôle invalide".to_string()));
     }
-    audit_user(&state, req.user_id).await?;
+    let member = match (req.user_id, req.email.as_deref()) {
+        (Some(id), None) => id,
+        (None, Some(email)) => account_to_add(&state.pool, library_id, email).await?,
+        _ => {
+            return Err(AppError::BadRequest(
+                "précisez « user_id » ou « email »".to_string(),
+            ))
+        }
+    };
+    audit_user(&state, member).await?;
     audit::detail("role", req.role.as_str());
     audit::detail("can_download", req.can_download);
+    let mut tx = state.pool.begin().await?;
+    if req.role != "admin" {
+        keep_an_admin(&mut tx, library_id, member).await?;
+    }
     sqlx::query(
         "INSERT INTO library_members (user_id, library_id, role, can_download) \
          VALUES ($1, $2, $3::library_role, $4) \
          ON CONFLICT (user_id, library_id) \
          DO UPDATE SET role = EXCLUDED.role, can_download = EXCLUDED.can_download",
     )
-    .bind(req.user_id)
+    .bind(member)
     .bind(library_id)
     .bind(&req.role)
     .bind(req.can_download)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(Json(json!({ "status": "membre enregistré" })))
 }
 
@@ -143,6 +212,7 @@ async fn remove_member(
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
     audit_user(&state, user_id).await?;
     let mut tx = state.pool.begin().await?;
+    keep_an_admin(&mut tx, library_id, user_id).await?;
     // What they shared goes back to private: they could no longer undo it.
     for query in [
         "UPDATE annotations SET shared = false WHERE shared AND user_id = $2 \
@@ -283,5 +353,116 @@ async fn import_library(
         (None, None) => Err(AppError::BadRequest(
             "source d'import manquante : « path » ou « webdav »".to_string(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::json;
+    use sqlx::PgPool;
+
+    use crate::test_support::TestApp;
+
+    async fn email_of(app: &TestApp, who: &crate::test_support::Token) -> String {
+        app.get_json(who, "/me").await["email"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    #[sqlx::test]
+    async fn an_owner_shares_a_library_by_email(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let owner = app.member(library, "admin", true).await;
+        let guest = app.user().await;
+        let email = email_of(&app, &guest).await;
+        let members = format!("/libraries/{library}/members");
+        let books = format!("/libraries/{library}/books");
+        assert_eq!(app.get(&guest, &books).await.0, StatusCode::FORBIDDEN);
+
+        // Case does not matter in an address.
+        let share = json!({ "email": email.to_uppercase(), "role": "read_write" });
+        assert_eq!(app.post(&owner, &members, share).await, StatusCode::OK);
+        assert_eq!(app.get(&guest, &books).await.0, StatusCode::OK);
+
+        // Adding them again does not lower their rights.
+        let again = json!({ "email": email, "role": "read" });
+        assert_eq!(
+            app.post(&owner, &members, again).await,
+            StatusCode::BAD_REQUEST
+        );
+        let list = app.get_json(&owner, &members).await;
+        let roles: Vec<_> = list["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["email"] == email)
+            .map(|m| m["role"].as_str().unwrap())
+            .collect();
+        assert_eq!(roles, ["read_write"]);
+    }
+
+    #[sqlx::test]
+    async fn only_library_admins_share(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        app.member(library, "admin", true).await;
+        let writer = app.member(library, "read_write", true).await;
+        let outsider = app.member(app.library().await, "admin", true).await;
+        let email = email_of(&app, &app.user().await).await;
+        let members = format!("/libraries/{library}/members");
+        for who in [&writer, &outsider] {
+            // The answer is the same whether or not the account exists.
+            for address in [email.as_str(), "nobody@example.org"] {
+                let share = json!({ "email": address, "role": "read" });
+                assert_eq!(app.post(who, &members, share).await, StatusCode::FORBIDDEN);
+            }
+            assert_eq!(app.get(who, &members).await.0, StatusCode::FORBIDDEN);
+        }
+    }
+
+    #[sqlx::test]
+    async fn rejects_unknown_or_ambiguous_accounts(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let owner = app.member(library, "admin", true).await;
+        let members = format!("/libraries/{library}/members");
+        for share in [
+            json!({ "email": "nobody@example.org", "role": "read" }),
+            json!({ "role": "read" }),
+            json!({ "email": "a@b.c", "user_id": library, "role": "read" }),
+        ] {
+            assert_eq!(
+                app.post(&owner, &members, share).await,
+                StatusCode::BAD_REQUEST
+            );
+        }
+    }
+
+    #[sqlx::test]
+    async fn a_library_keeps_an_admin(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let owner = app.member(library, "admin", true).await;
+        let members = format!("/libraries/{library}/members");
+        let owner_id = app.get_json(&owner, &members).await["members"][0]["id"].clone();
+        let itself = format!("{members}/{}", owner_id.as_str().unwrap());
+        let demote = json!({ "user_id": owner_id, "role": "read" });
+
+        assert_eq!(
+            app.post(&owner, &members, demote.clone()).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(app.delete(&owner, &itself).await, StatusCode::BAD_REQUEST);
+        // Other rights of the last administrator can change.
+        let change = json!({ "user_id": owner_id, "role": "admin", "can_download": false });
+        assert_eq!(app.post(&owner, &members, change).await, StatusCode::OK);
+
+        // With a second administrator, the first one may leave.
+        app.member(library, "admin", true).await;
+        assert_eq!(app.post(&owner, &members, demote).await, StatusCode::OK);
+        assert_eq!(app.delete(&owner, &itself).await, StatusCode::FORBIDDEN);
     }
 }
