@@ -23,6 +23,7 @@
   import AddBookDialog from './AddBookDialog.svelte';
   import AuditLog from './AuditLog.svelte';
   import IndexDialog from './IndexDialog.svelte';
+  import LibraryMembers from './LibraryMembers.svelte';
   import Modal from './Modal.svelte';
   import TrashDialog from './TrashDialog.svelte';
 
@@ -53,6 +54,7 @@
   let showTrash = $state(false);
   let showIndex = $state(false);
   let showAudit = $state(false);
+  let showMembers = $state(false);
 
   // The user's role in the selected library: writers add books, admins import.
   const currentRole = $derived(libraries.find((l) => l.id === browse.library)?.role);
@@ -76,9 +78,8 @@
       const r = await api.libraries();
       libraries = r.libraries ?? [];
       serverPaths = r.server_paths ?? false;
-      if (libraries.length && !libraries.some((l) => l.id === browse.library)) {
-        changeLibrary(libraries[0].id);
-      }
+      // The first one, also when access to the current one was given up.
+      if (!libraries.some((l) => l.id === browse.library)) changeLibrary(libraries[0]?.id ?? '');
     } catch (e) {
       error = e instanceof Error ? e.message : 'erreur';
     }
@@ -228,6 +229,9 @@
       </button>
       <button onclick={() => (showIndex = true)}>{$t('index')}</button>
       <button onclick={() => (showAudit = true)}>{$t('audit')}</button>
+      <button onclick={() => (showMembers = true)} title={$t('share_library')}>
+        ⚇ {$t('share_access')}
+      </button>
     {/if}
 
     <input class="search" type="search" placeholder={$t('search')} bind:value={q} oninput={onSearch} />
@@ -346,6 +350,12 @@
 {#if showAudit && browse.library}
   <Modal title={$t('audit')} onClose={() => (showAudit = false)} wide>
     <AuditLog libraryId={browse.library} />
+  </Modal>
+{/if}
+
+{#if showMembers && currentRole === 'admin'}
+  <Modal title={$t('share_library')} onClose={() => (showMembers = false)} wide>
+    <LibraryMembers libraryId={browse.library} onChanged={loadLibraries} />
   </Modal>
 {/if}
 
