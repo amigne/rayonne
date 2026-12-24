@@ -292,9 +292,10 @@ impl Library {
             let mut files = Vec::new();
             for f in self.formats.get(&book.id).into_iter().flatten() {
                 let name = safe_name(&f.name, MAX_FILE);
-                let file = format!("{name}.{}", f.format.to_lowercase());
+                let format = safe_format(&f.format);
+                let file = format!("{name}.{}", format.to_lowercase());
                 if let Some(size) = add(f.object_key.as_deref(), &file)? {
-                    files.push((f.format.as_str(), size, name));
+                    files.push((format, size, name));
                 }
             }
             db.add(self, book, number, &path, cover, &files)?;
@@ -344,6 +345,14 @@ fn safe_name(name: &str, max: usize) -> String {
         "" => "_".to_string(),
         name => name.to_string(),
     }
+}
+
+/// The same for a format, which becomes the extension of a file.
+fn safe_format(format: &str) -> String {
+    format
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
 }
 
 /// Removed when dropped.
@@ -472,7 +481,7 @@ impl Database {
         number: i64,
         path: &str,
         cover: bool,
-        files: &[(&str, u64, String)],
+        files: &[(String, u64, String)],
     ) -> Result<()> {
         let authors = library.authors.get(&book.id);
         let sorted = |a: &Named| a.sort.clone().unwrap_or_else(|| author_sort(&a.name));
@@ -937,6 +946,79 @@ tous pour un.</p>');
         let report = crate::import::report(&app.pool, library, &exported).await;
         std::fs::remove_dir_all(&folder).ok();
         assert_eq!(report.unwrap().duplicate_books, 2);
+    }
+
+    #[sqlx::test]
+    async fn untrusted_names_stay_in_the_export_folder(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        for (author, name, format) in [
+            ("Author", "../../../escape", "EPUB"),
+            ("Author", "/etc/escape", "EPUB"),
+            ("Author", "file", "x/../../../../escape"),
+            ("..", "file", "EPUB"),
+            ("Jane Doe", "Title - Jane Doe", "EPUB"),
+        ] {
+            let book = app.book(library, "EPUB", b"book").await;
+            // As if they had been stored before imports were checked.
+            sqlx::query(
+                "UPDATE book_formats SET original_name = $2, format = $3 WHERE book_id = $1",
+            )
+            .bind(book)
+            .bind(name)
+            .bind(format)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+            sqlx::query("UPDATE books SET title = '..' WHERE id = $1 AND $2 = '..'")
+                .bind(book)
+                .bind(author)
+                .execute(&app.pool)
+                .await
+                .unwrap();
+            sqlx::query(
+                "WITH a AS (INSERT INTO authors (library_id, name) VALUES ($1, $2) \
+                 ON CONFLICT (library_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id) \
+                 INSERT INTO book_authors (book_id, author_id, position) SELECT $3, id, 0 FROM a",
+            )
+            .bind(library)
+            .bind(author)
+            .bind(book)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        }
+
+        let content = Library::read(&app.pool, library).await.unwrap();
+        let mut data = Vec::new();
+        content
+            .write(&app.store, &mut data, &Progress::default())
+            .unwrap();
+        let zip = zip::ZipArchive::new(io::Cursor::new(data)).unwrap();
+        let names: Vec<&str> = zip.file_names().collect();
+        for name in &names {
+            let parts: Vec<&str> = name.split('/').collect();
+            // library/author/title/file, or library/metadata.db
+            assert!(matches!(parts.len(), 2 | 4), "{name}");
+            assert!(
+                !parts.iter().any(|p| matches!(*p, "" | "." | "..")),
+                "{name}"
+            );
+        }
+        assert_eq!(names.len(), 6);
+        assert!(names.iter().any(|n| n.ends_with("/Title - Jane Doe.epub")));
+
+        // The database names the files that are really there.
+        let folder = std::env::temp_dir().join(format!("rayonne-names-{}", Uuid::new_v4()));
+        export(&app.pool, &app.store, library, &folder)
+            .await
+            .unwrap();
+        let exported = CalibreLibrary::open(&folder).unwrap();
+        for book in &exported.books {
+            let file = book.format_path(&folder, &book.formats[0]);
+            assert_eq!(std::fs::read(file).unwrap(), b"book");
+        }
+        std::fs::remove_dir_all(&folder).ok();
     }
 
     #[test]

@@ -23,6 +23,7 @@ use axum::{middleware, Router};
 use sqlx::PgPool;
 use std::sync::Arc;
 
+use crate::calibre_dir::CalibreDir;
 use crate::comic::ComicCache;
 use crate::ratelimit::RateLimiter;
 use crate::settings::Settings;
@@ -43,6 +44,8 @@ pub struct AppState {
     pub pace: Arc<Pace>,
     /// Taille maximale d'un upload de livre, en octets (pour les messages d'erreur).
     pub max_upload_bytes: usize,
+    /// Folder allowed for Calibre imports by server path, if enabled.
+    pub calibre_dir: Option<CalibreDir>,
 }
 
 /// Construit le routeur complet : API sous `/api`, interface web en secours.
@@ -51,6 +54,7 @@ pub fn router(
     store: Arc<EncryptedStore>,
     settings: Arc<Settings>,
     max_upload_bytes: usize,
+    calibre_dir: Option<CalibreDir>,
 ) -> Router {
     let state = AppState {
         pool,
@@ -61,6 +65,7 @@ pub fn router(
         exports: Arc::default(),
         pace: Arc::default(),
         max_upload_bytes,
+        calibre_dir,
     };
 
     let api = Router::new()
