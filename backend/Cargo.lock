@@ -1705,6 +1705,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "rar-reader"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c7fe14c4af845152fdef04b4b16be2745c7539d946972cd6c72f7fae58982f7"
+
+[[package]]
 name = "rayonne"
 version = "0.0.0"
 dependencies = [
@@ -1719,6 +1725,7 @@ dependencies = [
  "http-body-util",
  "lettre",
  "rand 0.8.8",
+ "rar-reader",
  "reqwest",
  "roxmltree",
  "rusqlite",

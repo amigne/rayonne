@@ -238,6 +238,34 @@ fn spec() -> Value {
                     "requestBody": { "required": true, "content": { "image/jpeg": {} } },
                     "responses": { "200": obj("Saved"), "403": obj("Write access required") } }
             },
+            "/books/{id}/formats/{format}/pages": {
+                "get": { "summary": "Number of pages of a comic", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "format", "in": "path", "required": true, "schema": { "type": "string", "enum": ["CBZ", "CBR"] } }
+                    ],
+                    "responses": { "200": obj("{ pages }"), "400": obj("Unreadable archive") } }
+            },
+            "/books/{id}/formats/{format}/pages/{page}": {
+                "get": { "summary": "Image of a comic page, counted from 0", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "format", "in": "path", "required": true, "schema": { "type": "string", "enum": ["CBZ", "CBR"] } },
+                        { "name": "page", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 0 } }
+                    ],
+                    "responses": { "200": obj("Image"), "400": obj("Unreadable or missing page") } }
+            },
+            "/books/{id}/reader-settings": {
+                "get": { "summary": "The user's reading mode for this book, or null", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ settings: { double_page, rtl } }") } },
+                "put": { "summary": "Save the user's reading mode for this book", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
+                        "required": ["double_page", "rtl"],
+                        "properties": { "double_page": { "type": "boolean" }, "rtl": { "type": "boolean" } } } } } },
+                    "responses": { "200": obj("Saved") } }
+            },
             "/books/{id}/formats/{format}": {
                 "get": { "summary": "Télécharger un format (déchiffré)", "security": secured(),
                     "parameters": [

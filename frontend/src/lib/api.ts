@@ -50,7 +50,10 @@ export async function authBlob(path: string): Promise<Blob> {
   const headers: Record<string, string> = {};
   if (token) headers['Authorization'] = `Bearer ${token}`;
   const res = await fetch(`/api${path}`, { headers });
-  if (!res.ok) throw new ApiError(res.status, 'téléchargement échoué');
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(res.status, data?.error ?? 'téléchargement échoué');
+  }
   return res.blob();
 }
 
@@ -58,6 +61,12 @@ export interface User {
   id: string;
   email: string;
   is_global_admin: boolean;
+}
+
+export interface ReaderSettings {
+  double_page: boolean;
+  /** Pages go from right to left, as in manga. */
+  rtl: boolean;
 }
 
 export const api = {
@@ -193,6 +202,19 @@ export const api = {
     const qs = new URLSearchParams({ field, q }).toString();
     return request(`/libraries/${libraryId}/suggestions?${qs}`);
   },
+  /** Number of pages of a comic (CBZ or CBR). */
+  comicPages(id: string, format: string): Promise<{ pages: number }> {
+    return request(`/books/${id}/formats/${format}/pages`);
+  },
+  readerSettings(id: string): Promise<{ settings: ReaderSettings | null }> {
+    return request(`/books/${id}/reader-settings`);
+  },
+  saveReaderSettings(id: string, settings: ReaderSettings): Promise<any> {
+    return request(`/books/${id}/reader-settings`, {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    });
+  },
   getPosition(id: string, format: string): Promise<any> {
     return request(`/books/${id}/position?format=${encodeURIComponent(format)}`);
   },
@@ -200,6 +222,8 @@ export const api = {
     return request(`/books/${id}/position`, {
       method: 'PUT',
       body: JSON.stringify({ format, position }),
+      // Lets the request finish when the page is being closed.
+      keepalive: true,
     });
   },
   annotations(id: string, format?: string): Promise<any> {

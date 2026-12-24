@@ -461,18 +461,23 @@ async fn read_format(
 }
 
 /// A stored file the user may at least read.
-struct FormatFile {
-    format: String,
+pub struct FormatFile {
+    pub format: String,
     object_key: Option<String>,
     original_name: String,
     can_download: bool,
 }
 
 impl FormatFile {
+    /// Name of the file in object storage.
+    pub fn stored_key(&self) -> Result<String, AppError> {
+        self.object_key
+            .clone()
+            .ok_or_else(|| AppError::BadRequest("fichier non stocké".to_string()))
+    }
+
     fn into_response(self, state: &AppState, disposition: &str) -> Result<Response, AppError> {
-        let key = self
-            .object_key
-            .ok_or_else(|| AppError::BadRequest("fichier non stocké".to_string()))?;
+        let key = self.stored_key()?;
         let bytes = state.store.load(&key)?;
         let filename = format!("{}.{}", self.original_name, self.format.to_lowercase());
         let disposition = format!("{disposition}; filename=\"{}\"", filename.replace('"', ""));
@@ -488,7 +493,7 @@ impl FormatFile {
 }
 
 /// Finds a file and checks that the user has access to its library.
-async fn open_format(
+pub async fn open_format(
     state: &AppState,
     user: &AuthUser,
     book_id: Uuid,

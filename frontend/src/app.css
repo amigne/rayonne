@@ -720,6 +720,8 @@ textarea::placeholder {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* Without this, an EPUB laid out in columns keeps widening its own container. */
+  min-width: 0;
 }
 .reader__epub,
 .reader__pdf {
@@ -736,12 +738,6 @@ textarea::placeholder {
 }
 .reader__pdf {
   border: none;
-}
-.reader__page {
-  flex: 1;
-  min-height: 0;
-  object-fit: contain;
-  width: 100%;
 }
 .reader__panel {
   width: 300px;
