@@ -19,6 +19,7 @@
   let prefsOpen = $state(false);
   /** The book shown in the right-side drawer, over the browse grid. */
   let drawerBook = $state<string | null>(null);
+  let browseView = $state<Browse>();
 
   // Lien d'invitation : ?invite=<jeton> ouvre la page publique d'acceptation.
   let inviteToken = $state(new URLSearchParams(window.location.search).get('invite') ?? '');
@@ -70,6 +71,7 @@
 {#if ready && user && view.name === 'browse'}
   <!-- La vue principale occupe tout l'écran avec son shell (barre latérale + top bar). -->
   <Browse
+    bind:this={browseView}
     {user}
     isAdmin={user.is_global_admin}
     onAdmin={() => (view = { name: 'admin' })}
@@ -88,6 +90,7 @@
         view = { name: 'reader', bookId: id, format };
       }}
       onClose={() => (drawerBook = null)}
+      onChanged={() => void browseView?.refresh()}
       onOpen={(id) => (drawerBook = id)}
     />
   {/if}

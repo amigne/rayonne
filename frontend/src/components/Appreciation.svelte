@@ -3,7 +3,11 @@
   import { t } from '../lib/i18n';
   import RatingRow from './RatingRow.svelte';
 
-  let { bookId, formats }: { bookId: string; formats: string[] } = $props();
+  let {
+    bookId,
+    formats,
+    onChanged,
+  }: { bookId: string; formats: string[]; onChanged: () => void } = $props();
 
   let mine = $state<any[] | null>(null);
   let all = $state<any>(null);
@@ -55,7 +59,10 @@
         {target}
         label={label(target)}
         initial={saved}
-        onSaved={() => loadAll().catch(() => {})}
+        onSaved={() => {
+          onChanged();
+          loadAll().catch(() => {});
+        }}
       />
     {/each}
   {/if}

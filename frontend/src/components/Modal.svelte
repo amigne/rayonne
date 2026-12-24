@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { focusables, keepFocus } from '../lib/focus';
   import { t } from '../lib/i18n';
 
   let {
@@ -11,21 +12,12 @@
 
   let dialogEl = $state<HTMLDivElement>();
 
-  const FOCUSABLE =
-    'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
-
-  function focusables(): HTMLElement[] {
-    return Array.from(dialogEl?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []).filter(
-      (el) => !el.hasAttribute('disabled'),
-    );
-  }
-
   // À l'ouverture : focus le premier élément du corps (sinon la croix) ;
   // au démontage : rend le focus à l'élément déclencheur.
   $effect(() => {
     const previous = document.activeElement as HTMLElement | null;
-    const body = dialogEl?.querySelector('.body');
-    const target = body?.querySelector<HTMLElement>(FOCUSABLE) ?? focusables()[0];
+    const body = dialogEl?.querySelector<HTMLElement>('.body');
+    const target = (body && focusables(body)[0]) ?? focusables(dialogEl)[0];
     target?.focus();
     return () => previous?.focus();
   });
@@ -36,18 +28,7 @@
       onClose();
       return;
     }
-    if (e.key !== 'Tab') return;
-    const items = focusables();
-    if (items.length === 0) return;
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
+    keepFocus(e, dialogEl);
   }
 </script>
 

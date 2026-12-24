@@ -150,7 +150,9 @@
     if (lib?.id) chooseLibraries([lib.id], '');
   }
 
-  async function onImported(): Promise<void> {
+  /** Shows what changed in the books, at the same place in the list. */
+  export async function refresh(): Promise<void> {
+    if (canWrite) void countReviews(library);
     await loadBooks();
     await recommendations?.load();
   }
@@ -612,7 +614,7 @@
     libraryId={library}
     {serverPaths}
     onClose={() => (showImport = false)}
-    onImported={onImported}
+    onImported={refresh}
   />
 {/if}
 
@@ -624,7 +626,7 @@
   <AddBookDialog
     libraryId={library}
     onClose={() => (showAddBook = false)}
-    onUploaded={onImported}
+    onUploaded={refresh}
   />
 {/if}
 
@@ -690,7 +692,7 @@
     libraryId={library}
     canPurge={currentRole === 'admin'}
     onClose={() => (showTrash = false)}
-    onRestored={onImported}
+    onRestored={refresh}
   />
 {/if}
 
@@ -992,7 +994,12 @@
     z-index: 20;
     border: none;
     border-radius: 0;
+  }
+  /* It is a button, but does not look like one, even when hovered. */
+  .nav-scrim,
+  .nav-scrim:is(:hover, :active):not(:disabled) {
     background: rgba(25, 15, 6, 0.45);
+    transform: none;
   }
 
   /* ============ Petit écran : barre latérale glissante ============ */

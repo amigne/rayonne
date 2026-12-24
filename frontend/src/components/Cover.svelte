@@ -1,5 +1,6 @@
 <script lang="ts">
   import { authBlob } from '../lib/api';
+  import { coverVersions } from '../lib/books.svelte';
 
   let {
     bookId,
@@ -15,13 +16,19 @@
   } = $props();
 
   let url = $state('');
+  // Derived, so that a cover is only loaded again if one of these changes, and not
+  // each time that the list is.
+  const address = $derived(path);
+  const wanted = $derived(hasCover);
+  const version = $derived(bookId ? (coverVersions.get(bookId) ?? 0) : 0);
 
   $effect(() => {
-    if (!hasCover) return;
+    void version;
+    if (!wanted) return;
     // Covers that leave the screen before they arrive are not worth waiting for.
     const request = new AbortController();
     let current = '';
-    authBlob(path, request.signal)
+    authBlob(address, request.signal)
       .then((blob) => {
         if (!request.signal.aborted) url = current = URL.createObjectURL(blob);
       })

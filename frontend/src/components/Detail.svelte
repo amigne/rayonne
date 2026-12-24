@@ -1,7 +1,9 @@
 <script lang="ts">
   import { fly, fade } from 'svelte/transition';
   import { api, authBlob, saveBlob } from '../lib/api';
+  import { coverVersions } from '../lib/books.svelte';
   import type { Status } from '../lib/browse.svelte';
+  import { holdPage, keepFocus } from '../lib/focus';
   import { languageName, locale, t } from '../lib/i18n';
   import Cover from './Cover.svelte';
   import EditBookDialog from './EditBookDialog.svelte';
@@ -14,11 +16,14 @@
     bookId,
     onRead,
     onClose,
+    onChanged,
     onOpen,
   }: {
     bookId: string;
     onRead: (id: string, format: string) => void;
     onClose: () => void;
+    /** The book is no longer as the list behind shows it. */
+    onChanged: () => void;
     onOpen: (id: string) => void;
   } = $props();
 
@@ -27,9 +32,31 @@
   let editing = $state(false);
   let completing = $state(false);
   let trashing = $state(false);
-  let coverVersion = $state(0);
+  let panel = $state<HTMLElement>();
 
   const readable = new Set(['EPUB', 'PDF', 'CBZ', 'CBR']);
+
+  $effect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const release = holdPage();
+    return () => {
+      release();
+      previous?.focus({ preventScroll: true });
+    };
+  });
+
+  // Also when another book is picked: what had the focus is gone.
+  $effect(() => {
+    void bookId;
+    panel?.focus({ preventScroll: true });
+  });
+
+  function onKeydown(e: KeyboardEvent): void {
+    // The dialog above the drawer comes first, and handles its own keys.
+    if (editing || completing) return;
+    if (e.key === 'Escape') onClose();
+    else keepFocus(e, panel);
+  }
 
   // The drawer shows one book at a time; the id changes when a similar one is picked.
   $effect(() => {
@@ -44,8 +71,9 @@
   async function onSaved(): Promise<void> {
     editing = false;
     completing = false;
+    coverVersions.set(bookId, (coverVersions.get(bookId) ?? 0) + 1);
+    onChanged();
     book = await api.book(bookId);
-    coverVersion += 1;
   }
 
   async function setStatus(status: Status): Promise<void> {
@@ -54,6 +82,7 @@
     book.status = status;
     try {
       await api.setStatus(bookId, status);
+      onChanged();
     } catch (e) {
       book.status = before;
       error = e instanceof Error ? e.message : $t('error_generic');
@@ -64,6 +93,7 @@
     trashing = true;
     try {
       await api.trashBook(bookId);
+      onChanged();
       onClose();
     } catch (e) {
       error = e instanceof Error ? e.message : $t('error_generic');
@@ -103,10 +133,11 @@
   );
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && onClose()} />
+<svelte:window onkeydown={onKeydown} />
 
 <button
   class="scrim"
+  tabindex="-1"
   aria-label={$t('close')}
   onclick={onClose}
   transition:fade={{ duration: 220 }}
@@ -116,6 +147,8 @@
   class="drawer"
   role="dialog"
   aria-modal="true"
+  tabindex="-1"
+  bind:this={panel}
   aria-label={book?.title ?? $t('loading')}
   transition:fly={{ x: 480, duration: 300, opacity: 1 }}
 >
@@ -133,9 +166,7 @@
     {:else}
       <div class="hero">
         <div class="hero__cover">
-          {#key coverVersion}
-            <Cover bookId={book.id} hasCover={book.has_cover} alt={book.title} />
-          {/key}
+          <Cover bookId={book.id} hasCover={book.has_cover} alt={book.title} />
         </div>
         <div class="hero__meta">
           <h2>{book.title}</h2>
@@ -247,7 +278,11 @@
         </div>
       {/if}
 
-      <Appreciation bookId={book.id} formats={(book.formats ?? []).map((f: any) => f.format)} />
+      <Appreciation
+        bookId={book.id}
+        formats={(book.formats ?? []).map((f: any) => f.format)}
+        {onChanged}
+      />
       <PersonalExport bookId={book.id} name={book.title} />
 
       <SimilarBooks bookId={book.id} {onOpen} />
@@ -269,9 +304,14 @@
     z-index: 40;
     border: none;
     border-radius: 0;
-    background: rgba(25, 15, 6, 0.5);
     backdrop-filter: blur(2px);
     cursor: default;
+  }
+  /* It is a button, but does not look like one, even when hovered. */
+  .scrim,
+  .scrim:is(:hover, :active):not(:disabled) {
+    background: rgba(25, 15, 6, 0.5);
+    transform: none;
   }
 
   .drawer {
@@ -286,6 +326,7 @@
     background: var(--surface);
     border-left: 1px solid var(--line);
     box-shadow: var(--shadow-lg);
+    outline: none;
   }
   .drawer__top {
     display: flex;
@@ -327,6 +368,7 @@
   .drawer__body {
     flex: 1;
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: var(--space-5) var(--space-5) var(--space-8);
   }
 
