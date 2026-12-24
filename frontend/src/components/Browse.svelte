@@ -21,7 +21,6 @@
   import type { Passage, SearchResult } from '../lib/search';
   import BookFilters from './BookFilters.svelte';
   import BookList from './BookList.svelte';
-  import Cover from './Cover.svelte';
   import CoverFlow from './CoverFlow.svelte';
   import DisplayOptions from './DisplayOptions.svelte';
   import LibraryPicker from './LibraryPicker.svelte';
@@ -36,6 +35,7 @@
   import IndexDialog from './IndexDialog.svelte';
   import Modal from './Modal.svelte';
   import NamesDialog from './NamesDialog.svelte';
+  import Recommendations from './Recommendations.svelte';
   import ReviewDialog from './ReviewDialog.svelte';
   import TrashDialog from './TrashDialog.svelte';
 
@@ -71,13 +71,15 @@
   let showBatch = $state(false);
   let showReview = $state(false);
   let showNames = $state(false);
+  let recommendations = $state<Recommendations>();
 
   /** The only library on screen, or '': what follows is about one at a time. */
   const library = $derived(browse.libraries.length === 1 ? browse.libraries[0] : '');
   // The user's role in this library: writers add books, admins import.
   const currentRole = $derived(libraries.find((l) => l.id === library)?.role);
+  const names = $derived(new Map(libraries.map((l) => [l.id, l.name])));
   /** Where each book comes from, when several libraries are on screen. */
-  const origins = $derived(library ? null : new Map(libraries.map((l) => [l.id, l.name])));
+  const origins = $derived(library ? null : names);
   const canWrite = $derived(currentRole === 'read_write' || currentRole === 'admin');
 
   /** Books with proposals to review. */
@@ -109,7 +111,7 @@
 
   async function onImported(): Promise<void> {
     await loadBooks();
-    await loadRecommendations(library);
+    await recommendations?.load();
   }
 
   const modes: ViewMode[] = ['list', 'grid', 'shelves', 'carousel'];
@@ -197,15 +199,6 @@
     if (number === lastRequest) loading = false;
   }
 
-  async function loadRecommendations(id: string): Promise<void> {
-    if (!id) return;
-    const found = await api.recommendations(id).catch(() => null);
-    if (id === library) browse.recommended = { library, books: found?.results ?? [] };
-  }
-  const recommended = $derived(
-    browse.recommended.library === library ? browse.recommended.books : [],
-  );
-
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   function onSearch(): void {
     clearTimeout(searchTimer);
@@ -224,9 +217,6 @@
     if (asked) place.current = null;
     asked = now;
     untrack(loadBooks);
-  });
-  $effect(() => {
-    loadRecommendations(library);
   });
 
   // The results of a search are few: scrolling the page is enough to go back.
@@ -267,9 +257,6 @@
     return $countBooks(number);
   });
 
-  function authorLine(b: any): string {
-    return (b.authors ?? []).join(', ');
-  }
 </script>
 
 <svelte:window onscroll={onScroll} onpagehide={saveDisplay} />
@@ -341,19 +328,12 @@
 
   {#if error}<p class="error">{error}</p>{/if}
 
-  {#if !q.trim() && !filterCount && recommended.length > 0}
-    <h3 class="section">{$t('for_you')}</h3>
-    <div class="books books--carousel">
-      {#each recommended as b (b.id)}
-        <button class="card" onclick={() => onOpen(b.id)}>
-          <Cover bookId={b.id} hasCover={b.has_cover} alt={b.title} />
-          <div class="card__meta">
-            <span class="card__title">{b.title}</span>
-            <span class="card__authors">{authorLine(b)}</span>
-          </div>
-        </button>
-      {/each}
-    </div>
+  {#if !q.trim() && !filterCount && books?.total && !selected}
+    <Recommendations
+      bind:this={recommendations}
+      libraries={libraries.length > 1 ? names : null}
+      {onOpen}
+    />
   {/if}
 
   {#if browse.libraries.length && (books || shownQuery)}

@@ -228,6 +228,27 @@ export interface BatchEstimate {
 export type NameField = 'authors' | 'series' | 'publishers' | 'tags';
 export type SameNames = { name: string; books: number }[];
 
+/** A book recommended, and the one that explains why. */
+export interface Suggestion {
+  id: string;
+  library_id: string;
+  title: string;
+  authors: string[];
+  has_cover: boolean;
+  reason:
+    | { kind: 'series' | 'author'; name: string }
+    | { kind: 'tags'; names: string[] }
+    | { kind: 'similar' };
+  because: { id: string; title: string; rating: number };
+}
+
+export interface Suggestions {
+  results: Suggestion[];
+  /** Books that the user rated, and those that they liked. */
+  rated: number;
+  liked: number;
+}
+
 export const api = {
   login(email: string, password: string, totpCode?: string): Promise<any> {
     return request('/auth/login', {
@@ -517,8 +538,16 @@ export const api = {
   similar(id: string, limit = 8): Promise<any> {
     return request(`/books/${id}/similar?limit=${limit}`);
   },
-  recommendations(libraryId: string, limit = 12): Promise<any> {
-    return request(`/libraries/${libraryId}/recommendations?limit=${limit}`);
+  /** Books that the user may like, among all their libraries. */
+  recommendations(): Promise<Suggestions> {
+    return request('/recommendations');
+  },
+  /** Never recommends a book again. */
+  dismiss(id: string): Promise<any> {
+    return request(`/books/${id}/dismissal`, { method: 'PUT' });
+  },
+  undismiss(id: string): Promise<any> {
+    return request(`/books/${id}/dismissal`, { method: 'DELETE' });
   },
   /** The audit log of a library, or all of it. Newest first. */
   audit(

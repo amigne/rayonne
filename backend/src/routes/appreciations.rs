@@ -342,8 +342,7 @@ mod tests {
         let _server = crate::test_support::embeddings_server(&app).await;
         crate::test_support::index(&app).await.unwrap();
         let found = || async {
-            let path = format!("/libraries/{library}/recommendations");
-            app.get_json(&admin, &path).await["results"]
+            app.get_json(&admin, "/recommendations").await["results"]
                 .as_array()
                 .unwrap()
                 .iter()

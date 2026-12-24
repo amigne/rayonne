@@ -1,4 +1,4 @@
-//! Search by words and by meaning, state of the index, similar books and recommendations.
+//! Search by words and by meaning, state of the index, and similar books.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -27,7 +27,6 @@ pub fn routes() -> Router<AppState> {
         .route("/libraries/:id/index", get(index_state).post(index_library))
         .route("/libraries/:id/search", get(search))
         .route("/search", get(search))
-        .route("/libraries/:id/recommendations", get(recommendations))
         .route("/books/:id/similar", get(similar))
 }
 
@@ -561,46 +560,6 @@ async fn similar(
          ORDER BY e.embedding <=> ref.embedding LIMIT $3",
     )
     .bind(book_id)
-    .bind(library_id)
-    .bind(limit)
-    .fetch_all(&state.pool)
-    .await?;
-
-    Ok(Json(json!({ "results": to_results(rows) })))
-}
-
-/// Recommandations : centroïde des livres bien notés (≥ 4) par l'utilisateur,
-/// puis plus proches voisins non encore appréciés.
-async fn recommendations(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(library_id): Path<Uuid>,
-    Query(lq): Query<LimitQuery>,
-) -> Result<Json<Value>, AppError> {
-    auth::library_access(&state.pool, &user, library_id).await?;
-    let limit = lq.limit.unwrap_or(10).clamp(1, 50);
-
-    let rows = sqlx::query_as::<_, (Uuid, String, Vec<String>, bool, f64)>(
-        "WITH liked AS ( \
-           SELECT e.embedding::vector AS v FROM appreciations ap \
-           JOIN book_embeddings e ON e.book_id = ap.book_id \
-           JOIN books b ON b.id = ap.book_id \
-           WHERE ap.user_id = $1 AND ap.rating >= 4 AND ap.criterion = 'overall' \
-             AND b.library_id = $2 \
-             AND b.deleted_at IS NULL \
-         ), centroid AS ( SELECT avg(v) AS c FROM liked ) \
-         SELECT b.id, b.title, \
-           (SELECT COALESCE(array_agg(a.name ORDER BY ba.position), '{}') \
-            FROM book_authors ba JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id), \
-           b.has_cover, (e.embedding::vector <=> centroid.c)::float8 AS dist \
-         FROM centroid, book_embeddings e JOIN books b ON b.id = e.book_id \
-         WHERE b.library_id = $2 AND b.deleted_at IS NULL AND centroid.c IS NOT NULL \
-           AND NOT EXISTS (SELECT 1 FROM appreciations ap \
-                           WHERE ap.user_id = $1 AND ap.book_id = b.id \
-                             AND ap.criterion <> 'ebook') \
-         ORDER BY e.embedding::vector <=> centroid.c LIMIT $3",
-    )
-    .bind(user.id)
     .bind(library_id)
     .bind(limit)
     .fetch_all(&state.pool)

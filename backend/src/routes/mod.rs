@@ -16,6 +16,7 @@ pub mod openapi;
 mod personal;
 mod proposals;
 mod reader;
+mod recommendations;
 mod search;
 mod second_factor;
 mod tokens;
@@ -82,6 +83,7 @@ pub fn router(
         .merge(edit::routes())
         .merge(trash::routes())
         .merge(reader::routes())
+        .merge(recommendations::routes())
         .merge(annotations::routes())
         .merge(appreciations::routes())
         .merge(personal::routes())
