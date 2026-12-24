@@ -69,6 +69,12 @@ export interface ReaderSettings {
   rtl: boolean;
 }
 
+/** What a rating is about: the book, or one of its files for `ebook`. */
+export interface RatingTarget {
+  criterion: 'overall' | 'writing' | 'content' | 'ebook';
+  format?: string;
+}
+
 export const api = {
   login(email: string, password: string, totpCode?: string): Promise<any> {
     return request('/auth/login', {
@@ -239,14 +245,18 @@ export const api = {
   deleteAnnotation(id: string): Promise<any> {
     return request(`/annotations/${id}`, { method: 'DELETE' });
   },
-  myAppreciation(id: string): Promise<any> {
+  myAppreciations(id: string): Promise<{ appreciations: any[] }> {
     return request(`/books/${id}/appreciation`);
   },
-  setAppreciation(id: string, rating: number, review?: string): Promise<any> {
+  setAppreciation(id: string, target: RatingTarget, rating: number, review: string): Promise<any> {
     return request(`/books/${id}/appreciation`, {
       method: 'PUT',
-      body: JSON.stringify({ rating, review }),
+      body: JSON.stringify({ ...target, rating, review }),
     });
+  },
+  deleteAppreciation(id: string, target: RatingTarget): Promise<any> {
+    const qs = new URLSearchParams({ ...target }).toString();
+    return request(`/books/${id}/appreciation?${qs}`, { method: 'DELETE' });
   },
   appreciations(id: string): Promise<any> {
     return request(`/books/${id}/appreciations`);

@@ -1,5 +1,6 @@
 mod admin;
 mod annotations;
+mod appreciations;
 mod auth;
 mod books;
 mod edit;
@@ -61,6 +62,7 @@ pub fn router(
         .merge(trash::routes())
         .merge(reader::routes())
         .merge(annotations::routes())
+        .merge(appreciations::routes())
         .merge(tokens::routes())
         .merge(opds::routes())
         .merge(openapi::routes())

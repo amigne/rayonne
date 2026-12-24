@@ -820,12 +820,6 @@ textarea::placeholder {
   color: var(--ink);
   resize: vertical;
 }
-.appreciation .row {
-  display: flex;
-  gap: 0.75rem;
-  align-items: center;
-  margin-top: 0.5rem;
-}
 .stars {
   display: flex;
   gap: 0.15rem;

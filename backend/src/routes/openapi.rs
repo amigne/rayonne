@@ -472,17 +472,30 @@ fn spec() -> Value {
                     "responses": { "200": obj("{ id }") } }
             },
             "/books/{id}/appreciation": {
-                "get": { "summary": "Appréciation personnelle", "security": secured(),
+                "get": { "summary": "The user's ratings of this book, by criterion", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ appreciation }") } },
-                "put": { "summary": "Noter (1–5) et commenter", "security": secured(),
+                    "responses": { "200": obj("{ appreciations: [{ criterion, format, rating, review, updated_at }] }") } },
+                "put": { "summary": "Rate one criterion, with an optional review", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("Enregistrée") } }
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
+                        "required": ["rating"],
+                        "properties": {
+                            "criterion": { "type": "string", "enum": ["overall", "writing", "content", "ebook"], "default": "overall" },
+                            "format": { "type": "string", "description": "The file rated; required for `ebook`, refused for the others" },
+                            "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
+                            "review": { "type": "string" }
+                        } } } } },
+                    "responses": { "200": obj("Saved"), "400": obj("Invalid rating, criterion or format") } },
+                "delete": { "summary": "Remove the user's rating of one criterion", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "criterion", "in": "query", "schema": { "type": "string", "default": "overall" } },
+                        { "name": "format", "in": "query", "schema": { "type": "string" } } ],
+                    "responses": { "200": obj("Removed") } }
             },
             "/books/{id}/appreciations": {
-                "get": { "summary": "Appréciations agrégées du livre", "security": secured(),
+                "get": { "summary": "Averages by criterion and all ratings of the book", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ count, average, reviews }") } }
+                    "responses": { "200": obj("{ averages: [{ criterion, format, count, average }], reviews }") } }
             },
             "/health": {
                 "get": { "summary": "État du service et de la base", "responses": { "200": obj("ok") } }
