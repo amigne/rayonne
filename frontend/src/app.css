@@ -130,20 +130,6 @@ body {
   cursor: pointer;
   padding: 0;
 }
-.theme {
-  display: flex;
-  gap: var(--space-1);
-}
-.theme button.active {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-color: var(--accent);
-}
-.theme button {
-  padding: var(--space-1) var(--space-2);
-  font-size: var(--text-base);
-  line-height: 1;
-}
 
 /* Menu de compte : pastille avatar + menu déroulant */
 .account {
