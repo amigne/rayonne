@@ -6,6 +6,7 @@
   import NewLibraryDialog from './NewLibraryDialog.svelte';
   import ImportCalibreDialog from './ImportCalibreDialog.svelte';
   import AddBookDialog from './AddBookDialog.svelte';
+  import IndexDialog from './IndexDialog.svelte';
   import LibraryMembers from './LibraryMembers.svelte';
   import Modal from './Modal.svelte';
   import TrashDialog from './TrashDialog.svelte';
@@ -30,6 +31,9 @@
   let serverPaths = $state(false);
   let showAddBook = $state(false);
   let showTrash = $state(false);
+  let showIndex = $state(false);
+  /** Whether the server can search by meaning. */
+  let canSearchMeaning = $state(false);
   let showMembers = $state(false);
 
   // The user's role in the selected library: writers add books, admins import.
@@ -54,6 +58,7 @@
     try {
       const r = await api.libraries();
       libraries = r.libraries ?? [];
+      canSearchMeaning = !!r.semantic;
       serverPaths = r.server_paths ?? false;
       // The first one, also when access to the current one was given up.
       if (!libraries.some((l) => l.id === currentLib)) currentLib = libraries[0]?.id ?? '';
@@ -164,13 +169,16 @@
       <button onclick={() => (showImport = true)} title={$t('import_calibre')}>
         ⇪ {$t('import')}
       </button>
+      <button onclick={() => (showIndex = true)}>{$t('index')}</button>
       <button onclick={() => (showMembers = true)} title={$t('share_library')}>
         ⚇ {$t('share_access')}
       </button>
     {/if}
 
     <input class="search" type="search" placeholder={$t('search')} bind:value={q} oninput={onSearch} />
-    <button class={semantic ? 'active' : ''} onclick={toggleSemantic} title={$t('semantic')}>⌕ {$t('semantic')}</button>
+    {#if canSearchMeaning}
+      <button class={semantic ? 'active' : ''} onclick={toggleSemantic} title={$t('semantic')}>⌕ {$t('semantic')}</button>
+    {/if}
 
     {#if !semantic && !q.trim()}
       <select bind:value={sort} aria-label={$t('sort')}>
@@ -273,6 +281,10 @@
     onClose={() => (showAddBook = false)}
     onUploaded={onImported}
   />
+{/if}
+
+{#if showIndex && currentLib}
+  <IndexDialog libraryId={currentLib} onClose={() => (showIndex = false)} />
 {/if}
 
 {#if showMembers && currentRole === 'admin'}

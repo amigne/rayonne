@@ -1,0 +1,154 @@
+<script lang="ts">
+  import { api, type IndexState, type Progress } from '../lib/api';
+  import { t } from '../lib/i18n';
+  import Modal from './Modal.svelte';
+
+  let { libraryId, onClose }: { libraryId: string; onClose: () => void } = $props();
+
+  let index = $state<IndexState | null>(null);
+  let confirming = $state(false);
+  let busy = $state(false);
+  let error = $state('');
+
+  async function load(): Promise<void> {
+    try {
+      index = await api.indexState(libraryId);
+      error = '';
+    } catch (e) {
+      error = e instanceof Error ? e.message : $t('error_generic');
+    }
+  }
+
+  $effect(() => {
+    load();
+    const timer = setInterval(load, 5000);
+    return () => clearInterval(timer);
+  });
+
+  async function start(all: boolean): Promise<void> {
+    busy = true;
+    try {
+      await api.indexLibrary(libraryId, all);
+      confirming = false;
+      await load();
+    } catch (e) {
+      error = e instanceof Error ? e.message : $t('error_generic');
+    }
+    busy = false;
+  }
+</script>
+
+{#snippet bar(label: string, progress: Progress)}
+  <label class="bar">
+    <span>{label}</span>
+    <span class="muted">
+      {progress.done.toLocaleString()} / {progress.total.toLocaleString()}
+    </span>
+    <progress value={progress.total ? progress.done : 1} max={progress.total || 1}></progress>
+  </label>
+{/snippet}
+
+<Modal title={$t('index')} {onClose} wide>
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if index}
+    {@render bar($t('index_texts'), index.texts)}
+    {#if index.model}
+      {@render bar($t('index_books'), index.books)}
+      {#if index.passages}
+        {@render bar($t('index_vectors'), index.vectors)}
+      {:else}
+        <p class="muted">{$t('index_metadata_only')}</p>
+      {/if}
+    {:else}
+      <p class="muted">{$t('index_not_set_up')}</p>
+    {/if}
+    {#if index.error}
+      <p class="error">{$t('index_stopped')} {index.error}</p>
+    {/if}
+
+    {#if index.failure_count}
+      <h3>{$t('index_failures')} ({index.failure_count.toLocaleString()})</h3>
+      {#if index.failure_count > index.failures.length}
+        <p class="muted">{$t('index_first_failures')}</p>
+      {/if}
+      <ul>
+        {#each index.failures as f (f.id + f.format)}
+          <li>
+            <strong>{f.title}</strong> ({f.format})
+            <span class="muted">{f.error}</span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+
+    {#if confirming}
+      <p class="error">{$t('index_all_warning')}</p>
+      <div class="actions">
+        <button class="ghost" disabled={busy} onclick={() => (confirming = false)}>
+          {$t('cancel')}
+        </button>
+        <button class="primary" disabled={busy} onclick={() => start(true)}>
+          {$t('index_all')}
+        </button>
+      </div>
+    {:else}
+      <div class="actions">
+        {#if index.failure_count}
+          <button disabled={busy} onclick={() => start(false)}>{$t('index_retry')}</button>
+        {/if}
+        <button class="ghost" disabled={busy} onclick={() => (confirming = true)}>
+          {$t('index_all')}…
+        </button>
+      </div>
+    {/if}
+  {:else if !error}
+    <p class="muted">{$t('loading')}</p>
+  {/if}
+</Modal>
+
+<style>
+  .bar {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: var(--space-1) var(--space-3);
+    margin-bottom: var(--space-4);
+  }
+  progress {
+    grid-column: 1 / -1;
+    width: 100%;
+    accent-color: var(--accent);
+  }
+  h3 {
+    margin: var(--space-4) 0 var(--space-2);
+    font-size: var(--text-base);
+  }
+  ul {
+    max-height: 14rem;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+  }
+  li {
+    padding: var(--space-2) 0;
+    overflow-wrap: anywhere;
+  }
+  li + li {
+    border-top: 1px solid var(--line);
+  }
+  li .muted {
+    display: block;
+    font-size: var(--text-sm);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    margin-top: var(--space-4);
+  }
+  .error {
+    color: var(--danger);
+    overflow-wrap: anywhere;
+  }
+</style>

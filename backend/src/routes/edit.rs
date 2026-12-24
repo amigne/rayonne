@@ -1,7 +1,6 @@
 //! Editing of book metadata and covers.
 
 use std::collections::{BTreeMap, HashSet};
-use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -81,29 +80,7 @@ async fn edit_book(
         .await?;
     apply(&mut tx, library_id, book_id, &edit).await?;
 
-    // These fields make up the text behind the vector, which is now outdated.
-    let reindex = (edit.title.is_some()
-        || edit.authors.is_some()
-        || edit.tags.is_some()
-        || edit.comments.is_some())
-        && sqlx::query("DELETE FROM book_embeddings WHERE book_id = $1")
-            .bind(book_id)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected()
-            > 0;
     tx.commit().await?;
-
-    if reindex {
-        // The edit is saved: a slow or failing provider must not undo it. The
-        // book is then picked up by the next indexing of the library.
-        let index = super::search::index_books(&state, library_id, Some(book_id));
-        match tokio::time::timeout(Duration::from_secs(10), index).await {
-            Ok(Ok(_)) => {}
-            Ok(Err(e)) => tracing::warn!(%book_id, error = ?e, "re-indexing failed after an edit"),
-            Err(_) => tracing::warn!(%book_id, "re-indexing timed out after an edit"),
-        }
-    }
     Ok(Json(json!({ "id": book_id })))
 }
 
@@ -663,33 +640,6 @@ mod tests {
         }
         let path = format!("/libraries/{library}/suggestions?field=tags&q=");
         assert_eq!(app.get(&other, &path).await.0, StatusCode::FORBIDDEN);
-    }
-
-    #[sqlx::test]
-    async fn edits_refresh_an_existing_vector(pool: PgPool) {
-        let app = TestApp::new(pool);
-        let library = app.library().await;
-        let book = app.book(library, "EPUB", b"content").await;
-        let admin = app.member(library, "admin", false).await;
-        let vector = || async {
-            sqlx::query_scalar::<_, String>("SELECT embedding::text FROM book_embeddings")
-                .fetch_optional(&app.pool)
-                .await
-                .unwrap()
-        };
-        let path = format!("/books/{book}");
-
-        // A library that was never indexed stays that way.
-        app.patch(&admin, &path, json!({ "title": "One" })).await;
-        assert_eq!(vector().await, None);
-
-        app.post(&admin, &format!("/libraries/{library}/index"), json!({}))
-            .await;
-        let before = vector().await;
-        assert!(before.is_some());
-        app.patch(&admin, &path, json!({ "title": "Two" })).await;
-        let after = vector().await;
-        assert!(after.is_some() && after != before);
     }
 
     #[sqlx::test]

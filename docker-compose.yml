@@ -1,3 +1,23 @@
+# Needs RAYONNE_MASTER_KEY (32 bytes in hexadecimal) in the environment or in
+# `.env`. Create it once with `openssl rand -hex 32` and keep it safe: without it,
+# stored files cannot be read.
+
+x-rayonne: &rayonne
+  build: .
+  image: rayonne
+  init: true
+  environment: &environment
+    DATABASE_URL: postgres://rayonne:rayonne@db:5432/rayonne
+    RAYONNE_BIND: 0.0.0.0:8080
+    RAYONNE_STORAGE_DIR: /data/objects
+    RAYONNE_MASTER_KEY: ${RAYONNE_MASTER_KEY:?set it to 32 bytes in hexadecimal}
+    RAYONNE_RECOVERY_PUBLIC_KEY: ${RAYONNE_RECOVERY_PUBLIC_KEY:-}
+    RAYONNE_EMBEDDINGS_URL: http://embeddings:8080
+    RAYONNE_WORKER: external
+  volumes:
+    - objects:/data/objects
+  restart: unless-stopped
+
 services:
   db:
     # Image Postgres incluant l'extension pgvector (recherche sémantique, Lot 4).
@@ -7,7 +27,9 @@ services:
       POSTGRES_PASSWORD: rayonne
       POSTGRES_DB: rayonne
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # Not `pgdata`, which may hold data of PostgreSQL 17: this version cannot
+      # read it.
+      - pgdata19:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U rayonne"]
       interval: 5s
@@ -15,15 +37,46 @@ services:
       retries: 10
 
   app:
-    build: .
+    <<: *rayonne
     depends_on:
       db:
         condition: service_healthy
-    environment:
-      DATABASE_URL: postgres://rayonne:rayonne@db:5432/rayonne
-      RAYONNE_BIND: 0.0.0.0:8080
     ports:
       - "8080:8080"
 
+  # Extracts the text of the books and has their vectors computed.
+  worker:
+    <<: *rayonne
+    command: ["rayonne", "worker"]
+    depends_on:
+      db:
+        condition: service_healthy
+    cpu_shares: 256
+
+  # Computes vectors on this machine. Downloads the model (374 MB) at first start.
+  # With an NVIDIA graphics card, see docs/search.md.
+  embeddings:
+    image: ghcr.io/ggml-org/llama.cpp:server-b13642
+    command:
+      - --model-url
+      - https://huggingface.co/MongoDB/voyage-4-nano-GGUF/resolve/03547551689253732502486d62de4cd0970d6564/voyage-4-nano-Q8_0.gguf
+      - --embedding
+      # Two texts at a time, of up to 4096 tokens: a passage and a search.
+      - --parallel
+      - "2"
+      - --ctx-size
+      - "8192"
+      - --batch-size
+      - "4096"
+      - --ubatch-size
+      - "4096"
+    volumes:
+      - models:/root/.cache
+    # Uses idle processor time, and gives way to the rest.
+    cpu_shares: 128
+    restart: unless-stopped
+
 volumes:
-  pgdata:
+  pgdata19:
+  objects:
+  models:

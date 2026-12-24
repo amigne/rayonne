@@ -20,6 +20,7 @@ Usage: rayonne [COMMAND]
 Without a command, starts the server.
 
 Commands:
+  worker                 Index the books, for a server with RAYONNE_WORKER=external
   generate-recovery-key  Create a recovery key pair (run it on another computer)
   upgrade-files          Make the files stored so far recoverable
   rotate-master-key      Protect everything with RAYONNE_NEW_MASTER_KEY

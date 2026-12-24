@@ -80,6 +80,26 @@ export interface RatingTarget {
   format?: string;
 }
 
+export interface Progress {
+  done: number;
+  total: number;
+}
+
+/** State of the search index of a library. */
+export interface IndexState {
+  /** Null if the search by meaning is not set up. */
+  model: string | null;
+  /** Whether the text of the books is searched by meaning too. */
+  passages: boolean;
+  /** Why vectors cannot be computed at the moment. */
+  error: string | null;
+  books: Progress;
+  texts: Progress;
+  vectors: Progress;
+  failure_count: number;
+  failures: { id: string; title: string; format: string; error: string }[];
+}
+
 export const api = {
   login(email: string, password: string, totpCode?: string): Promise<any> {
     return request('/auth/login', {
@@ -295,8 +315,15 @@ export const api = {
   recommendations(libraryId: string, limit = 12): Promise<any> {
     return request(`/libraries/${libraryId}/recommendations?limit=${limit}`);
   },
-  indexLibrary(libraryId: string): Promise<any> {
-    return request(`/libraries/${libraryId}/index`, { method: 'POST' });
+  indexState(libraryId: string): Promise<IndexState> {
+    return request(`/libraries/${libraryId}/index`);
+  },
+  /** Indexes the files that failed again, or the whole library. */
+  indexLibrary(libraryId: string, all: boolean): Promise<any> {
+    return request(`/libraries/${libraryId}/index`, {
+      method: 'POST',
+      body: JSON.stringify({ all }),
+    });
   },
   enrich(id: string): Promise<any> {
     return request(`/books/${id}/enrich`, { method: 'POST' });

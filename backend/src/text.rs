@@ -84,6 +84,12 @@ fn split(blocks: Vec<Block>, locate: impl Fn(usize) -> Value) -> Vec<Passage> {
         .collect()
 }
 
+/// Text of a piece of HTML, such as the description of a book.
+pub fn plain(html: &str) -> String {
+    let blocks: Vec<String> = html_blocks(html).into_iter().map(|b| b.text).collect();
+    blocks.join("\n")
+}
+
 /// Where to cut a long paragraph: after a sentence, or else between words.
 fn cut(text: &str) -> usize {
     let end = text

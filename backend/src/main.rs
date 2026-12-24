@@ -25,8 +25,10 @@ mod storage;
 #[cfg(test)]
 mod test_support;
 mod text;
+mod vectors;
 mod web;
 mod webdav;
+mod worker;
 
 use anyhow::Context;
 use std::net::SocketAddr;
@@ -36,7 +38,8 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if maintenance::run(&args).await? {
+    let is_worker = args == ["worker"];
+    if !is_worker && maintenance::run(&args).await? {
         return Ok(());
     }
     init_tracing();
@@ -48,10 +51,6 @@ async fn main() -> anyhow::Result<()> {
     db::run_migrations(&pool)
         .await
         .context("exécution des migrations")?;
-    auth::bootstrap::ensure_admin(&pool)
-        .await
-        .context("création de l'administrateur initial")?;
-
     let store = std::sync::Arc::new(open_store(&config)?);
     match &config.recovery_key {
         Some(key) => tracing::info!(id = %key.id(), "recovery key set up"),
@@ -60,9 +59,23 @@ async fn main() -> anyhow::Result<()> {
         ),
     }
 
-    tokio::spawn(indexer::Indexer::new(pool.clone(), store.clone()).run());
-
     let settings = std::sync::Arc::new(settings::Settings::new(pool.clone(), config.master_key));
+    let work = worker::run(pool.clone(), store.clone(), settings.clone());
+    if is_worker {
+        anyhow::ensure!(
+            std::env::var("RAYONNE_MASTER_KEY").is_ok(),
+            "RAYONNE_MASTER_KEY is not set: the worker needs the one of the server"
+        );
+        work.await;
+        return Ok(());
+    }
+    if std::env::var("RAYONNE_WORKER").as_deref() != Ok("external") {
+        tokio::spawn(work);
+    }
+
+    auth::bootstrap::ensure_admin(&pool)
+        .await
+        .context("création de l'administrateur initial")?;
 
     match &config.calibre_dir {
         Some(dir) => {

@@ -27,20 +27,25 @@ Prérequis : Rust (stable), Node 22 + pnpm, PostgreSQL (ou via Docker), et
 (see [docs/search.md](docs/search.md)).
 
 ```bash
-# 1. Base de données
+# 1. Configuration, avec une clé pour chiffrer les fichiers
+cp .env.example .env
+echo "RAYONNE_MASTER_KEY=$(openssl rand -hex 32)" >> .env
+
+# 2. Base de données
 docker compose up -d db
 
-# 2. Backend (port 8080)
-cp .env.example .env
+# 3. Backend (port 8080)
 cd backend && cargo run
 
-# 3. Frontend (port 5173, proxie /api vers 8080)
+# 4. Frontend (port 5173, proxie /api vers 8080)
 cd frontend && pnpm install && pnpm dev
 ```
 
 ## Production
 
 ```bash
+# Une seule fois. Sans cette clé, les livres stockés sont illisibles : garde-la.
+echo "RAYONNE_MASTER_KEY=$(openssl rand -hex 32)" >> .env
 docker compose up --build
 ```
 

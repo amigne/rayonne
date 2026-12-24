@@ -145,7 +145,7 @@ fn spec() -> Value {
             },
             "/libraries": {
                 "get": { "summary": "Bibliothèques accessibles", "security": secured(),
-                    "responses": { "200": obj("Liste des bibliothèques") } },
+                    "responses": { "200": obj("{ libraries, semantic }") } },
                 "post": { "summary": "Créer une bibliothèque (le créateur en devient l'admin)", "security": secured(),
                     "responses": { "200": obj("Bibliothèque créée") } }
             },
@@ -441,12 +441,15 @@ fn spec() -> Value {
                     "responses": { "200": obj("Bilan d'export") } }
             },
             "/libraries/{id}/index": {
-                "post": { "summary": "Indexe les embeddings des livres non indexés (admin de la bibliothèque)", "security": secured(),
+                "get": { "summary": "Progress and failures of the search index (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ indexed, model }") } }
+                    "responses": { "200": obj("{ model, dimensions, passages, error, books: {done,total}, texts: {done,total}, vectors: {done,total}, failure_count, failures: [{id,title,format,error}] }") } },
+                "post": { "summary": "Index again the files that failed, or everything with { all: true } (library admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ ok }") } }
             },
             "/libraries/{id}/search": {
-                "get": { "summary": "Recherche sémantique (plus proches voisins)", "security": secured(),
+                "get": { "summary": "Search by meaning, in descriptions and passages", "security": secured(),
                     "parameters": [
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
                         { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } },
