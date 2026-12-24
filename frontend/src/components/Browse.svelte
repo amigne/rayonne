@@ -48,6 +48,7 @@
   let showNewLibrary = $state(false);
   let showImport = $state(false);
   let showExport = $state(false);
+  let serverPaths = $state(false);
   let showAddBook = $state(false);
   let showTrash = $state(false);
   let showIndex = $state(false);
@@ -74,6 +75,7 @@
     try {
       const r = await api.libraries();
       libraries = r.libraries ?? [];
+      serverPaths = r.server_paths ?? false;
       if (libraries.length && !libraries.some((l) => l.id === browse.library)) {
         changeLibrary(libraries[0].id);
       }
@@ -319,6 +321,7 @@
 {#if showImport && browse.library}
   <ImportCalibreDialog
     libraryId={browse.library}
+    {serverPaths}
     onClose={() => (showImport = false)}
     onImported={onImported}
   />
