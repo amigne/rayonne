@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { pdfjsAssets } from './pdfjs-assets';
 
 // Source de vérité unique de la version : le `package.json` du frontend.
 // On l'expose au code client sous `import.meta.env.VITE_APP_VERSION`
@@ -11,7 +12,7 @@ const pkg = JSON.parse(
 ) as { version: string };
 
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [svelte(), pdfjsAssets()],
   define: {
     'import.meta.env.VITE_APP_VERSION': JSON.stringify(pkg.version),
   },

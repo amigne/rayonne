@@ -3,9 +3,12 @@
   import { api, authBlob, type ReaderSettings } from '../lib/api';
   import { t } from '../lib/i18n';
   import { passageRange, type Passage } from '../lib/search';
+  import { openPartially, type PartialFile } from '../lib/remote';
   import { theme } from '../lib/theme';
   import ePub from 'epubjs';
   import ComicPages from './ComicPages.svelte';
+  import type PdfPages from './PdfPages.svelte';
+  import type { PdfLocation } from './PdfPages.svelte';
 
   let {
     bookId,
@@ -32,14 +35,17 @@
   let startPage = $state(0);
   let comic = $state<ComicPages>();
   let settings = $state<ReaderSettings>({ double_page: false, rtl: false });
-  let pdfUrl = $state('');
+  // PDFs. The pages are counted from 1 here.
+  let pdfFile = $state.raw<PartialFile | null>(null);
+  let pdfStart = $state<PdfLocation | null>(null);
+  let pdf = $state<PdfPages>();
+  let canHighlight = $state(false);
   let annotations = $state<any[]>([]);
   let sharedByOthers = $state<any[]>([]);
   let showPanel = $state(false);
 
   let rendition: any = null;
   let epubBook: any = null;
-  let objectUrls: string[] = [];
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let unsubTheme: (() => void) | undefined;
 
@@ -190,49 +196,62 @@
 
   function resume(): void {
     looking = false;
-    void rendition?.display(before?.cfi);
+    if (kind === 'pdf') pdf?.show(before);
+    else void rendition?.display(before?.cfi);
     before = null;
   }
 
-  function openPdf(blob: Blob, saved: any): void {
-    const url = URL.createObjectURL(blob);
-    objectUrls.push(url);
-    const page = passage?.location.page ?? saved?.page;
-    pdfUrl = url + (page ? `#page=${page}` : '');
+  function openPdf(file: PartialFile, saved: any): void {
+    if (passage?.location.page) {
+      looking = true;
+      before = saved;
+      pdfStart = { page: passage.location.page };
+    } else {
+      pdfStart = saved;
+    }
+    pdfFile = file;
+  }
+
+  function onPdfTurn(at: PdfLocation, count: number, moved: boolean): void {
+    page = at.page;
+    pageCount = count;
+    if (moved) looking = false;
+    savePos(at);
+  }
+
+  async function highlightPdf(): Promise<void> {
+    for (const { location, excerpt } of pdf?.takeSelection() ?? []) {
+      await annotate(location, excerpt, 'yellow');
+    }
+  }
+
+  async function annotate(location: any, excerpt: string | null, color: string): Promise<boolean> {
+    error = '';
+    try {
+      const fmt = format.toUpperCase();
+      const r = await api.createAnnotation(bookId, {
+        format: fmt,
+        location,
+        excerpt: excerpt ?? undefined,
+        color,
+      });
+      annotations = [
+        ...annotations,
+        { id: r.id, format: fmt, location, excerpt, note: null, color, shared: false },
+      ];
+      return true;
+    } catch (e) {
+      error = e instanceof Error ? e.message : $t('error_generic');
+      return false;
+    }
   }
 
   async function addHighlight(cfi: string, excerpt: string): Promise<void> {
-    try {
-      const r = await api.createAnnotation(bookId, {
-        format: format.toUpperCase(),
-        location: { cfi },
-        excerpt,
-        color: 'yellow',
-      });
-      annotations = [
-        ...annotations,
-        { id: r.id, format: format.toUpperCase(), location: { cfi }, excerpt, note: null, color: 'yellow', shared: false },
-      ];
-      applyHighlight(cfi);
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'erreur';
-    }
+    if (await annotate({ cfi }, excerpt, 'yellow')) applyHighlight(cfi);
   }
 
-  async function bookmarkPage(): Promise<void> {
-    try {
-      const r = await api.createAnnotation(bookId, {
-        format: format.toUpperCase(),
-        location: { page },
-        color: 'blue',
-      });
-      annotations = [
-        ...annotations,
-        { id: r.id, format: format.toUpperCase(), location: { page }, excerpt: null, note: null, color: 'blue', shared: false },
-      ];
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'erreur';
-    }
+  function bookmarkPage(): void {
+    void annotate({ page }, null, 'blue');
   }
 
   function goTo(a: any): void {
@@ -240,6 +259,8 @@
       rendition?.display(a.location.cfi);
     } else if (kind === 'comic' && typeof a.location?.page === 'number') {
       void comic?.show(a.location.page);
+    } else if (kind === 'pdf' && a.location?.page) {
+      pdf?.show(a.location);
     }
   }
 
@@ -278,6 +299,7 @@
 
   $effect(() => {
     let cancelled = false;
+    const leaving = new AbortController();
     const fmt = format.toUpperCase();
     kind = fmt === 'EPUB' ? 'epub' : fmt === 'PDF' ? 'pdf' : fmt === 'CBZ' || fmt === 'CBR' ? 'comic' : 'other';
 
@@ -287,7 +309,9 @@
         const [content, saved, kept] = await Promise.all([
           kind === 'comic'
             ? api.comicPages(bookId, fmt)
-            : authBlob(`/books/${bookId}/formats/${fmt}/read`),
+            : kind === 'pdf'
+              ? openPartially(`/books/${bookId}/formats/${fmt}/read`, leaving.signal)
+              : authBlob(`/books/${bookId}/formats/${fmt}/read`),
           api
             .getPosition(bookId, fmt)
             .then((r) => r.position)
@@ -301,11 +325,14 @@
         settings = kept ?? { double_page: kind === 'epub', rtl: false };
         await loadAnnotations(fmt);
         if (cancelled) return;
-        if (!(content instanceof Blob)) {
+        if (content instanceof Blob) {
+          await openEpub(await content.arrayBuffer(), saved);
+        } else if ('read' in content) {
+          openPdf(content, saved);
+        } else {
           startPage = Math.min(saved?.page ?? 0, content.pages - 1);
           pageCount = content.pages;
-        } else if (kind === 'epub') await openEpub(await content.arrayBuffer(), saved);
-        else openPdf(content, saved);
+        }
       } catch (e) {
         if (!cancelled) error = e instanceof Error ? e.message : 'erreur';
       }
@@ -313,6 +340,7 @@
 
     return () => {
       cancelled = true;
+      leaving.abort();
       unsubTheme?.();
       unsubTheme = undefined;
       try {
@@ -321,8 +349,6 @@
       } catch {
         /* ignore */
       }
-      objectUrls.forEach((u) => URL.revokeObjectURL(u));
-      objectUrls = [];
     };
   });
 
@@ -330,6 +356,7 @@
     looking = false;
     if (kind === 'epub') void (forward ? rendition?.next?.() : rendition?.prev?.());
     else if (kind === 'comic') void (forward ? comic?.next() : comic?.previous());
+    else if (kind === 'pdf') forward ? pdf?.next() : pdf?.previous();
   }
 
   function onKeydown(e: KeyboardEvent): void {
@@ -356,34 +383,53 @@
 
 {#snippet jump(a: any)}
   <button class="anno-go" onclick={() => goTo(a)}>
-    {#if a.excerpt}“{a.excerpt.slice(0, 80)}”{:else if typeof a.location?.page === 'number'}★ {$t('page')} {a.location.page + 1}{:else}↪{/if}
+    {#if a.excerpt}“{a.excerpt.slice(0, 80)}”{:else if typeof a.location?.page === 'number'}★ {$t('page')} {a.location.page + (kind === 'comic' ? 1 : 0)}{:else}↪{/if}
   </button>
 {/snippet}
 
 <section class="reader">
+  {#snippet label(icon: string, text: string, both = false)}
+    <span class={['icon', { both }]} aria-hidden="true">{icon}</span>
+    <span class="text">{text}</span>
+  {/snippet}
+
   <div class="reader__bar">
-    <button onclick={onBack}>← {$t('back')}</button>
+    <button onclick={onBack}>{@render label('←', $t('back'), true)}</button>
     {#if kind === 'epub'}
-      <button onclick={() => turnPage(false)}>{$t('prev')}</button>
-      <button onclick={() => turnPage(true)}>{$t('next')}</button>
+      <button onclick={() => turnPage(false)}>{@render label('‹', $t('prev'))}</button>
+      <button onclick={() => turnPage(true)}>{@render label('›', $t('next'))}</button>
       {#if before?.cfi}
-        <button onclick={resume}>{$t('resume_reading')}</button>
+        <button onclick={resume}>{@render label('↩', $t('resume_reading'))}</button>
       {/if}
       <span class="muted hint">{$t('select_to_highlight')}</span>
     {:else if kind === 'comic' && pageCount}
-      <button onclick={() => turnPage(false)} disabled={page <= 0}>{$t('prev')}</button>
-      <span>{$t('page')} {page + 1}{lastPage > page ? `–${lastPage + 1}` : ''} / {pageCount}</span>
-      <button onclick={() => turnPage(true)} disabled={lastPage >= pageCount - 1}>{$t('next')}</button>
-      <button onclick={bookmarkPage}>★ {$t('bookmark_page')}</button>
+      <button onclick={() => turnPage(false)} disabled={page <= 0}>{@render label('‹', $t('prev'))}</button>
+      <span><span class="text">{$t('page')}</span> {page + 1}{lastPage > page ? `–${lastPage + 1}` : ''} / {pageCount}</span>
+      <button onclick={() => turnPage(true)} disabled={lastPage >= pageCount - 1}>{@render label('›', $t('next'))}</button>
+      <button onclick={bookmarkPage}>{@render label('★', $t('bookmark_page'), true)}</button>
+    {:else if kind === 'pdf' && pageCount}
+      <button onclick={() => turnPage(false)} disabled={page <= 1}>{@render label('‹', $t('prev'))}</button>
+      <span><span class="text">{$t('page')}</span> {page} / {pageCount}</span>
+      <button onclick={() => turnPage(true)} disabled={page >= pageCount}>{@render label('›', $t('next'))}</button>
+      <button aria-label={$t('zoom_out')} title={$t('zoom_out')} onclick={() => pdf?.zoom(false)}>−</button>
+      <button aria-label={$t('zoom_in')} title={$t('zoom_in')} onclick={() => pdf?.zoom(true)}>+</button>
+      <button onclick={bookmarkPage}>{@render label('★', $t('bookmark_pdf_page'), true)}</button>
+      <!-- Pressing the button must not drop the selection. -->
+      <button disabled={!canHighlight} onpointerdown={(e) => e.preventDefault()} onclick={highlightPdf}>
+        {@render label('✎', $t('highlight'))}
+      </button>
+      {#if before}
+        <button onclick={resume}>{@render label('↩', $t('resume_reading'))}</button>
+      {/if}
     {/if}
-    {#if kind === 'epub' || (kind === 'comic' && pageCount)}
+    {#if kind === 'epub' || (kind !== 'other' && pageCount)}
       <span class="spacer"></span>
       <button
         class={settings.double_page ? 'active' : ''}
         aria-pressed={settings.double_page}
         onclick={() => changeSettings({ double_page: !settings.double_page })}
       >
-        {$t('double_page')}
+        {@render label('◫', $t('double_page'))}
       </button>
       {#if kind === 'comic'}
         <button
@@ -396,7 +442,7 @@
         </button>
       {/if}
       <button class={showPanel ? 'active' : ''} onclick={() => (showPanel = !showPanel)}>
-        {$t('annotations')} ({annotations.length})
+        {@render label('☰', $t('annotations'))} ({annotations.length})
       </button>
     {/if}
   </div>
@@ -408,7 +454,26 @@
       {#if kind === 'epub'}
         <div class="reader__epub" bind:this={container}></div>
       {:else if kind === 'pdf'}
-        {#if pdfUrl}<iframe class="reader__pdf" src={pdfUrl} title="PDF"></iframe>{/if}
+        {#if pdfFile}
+          {#await import('./PdfPages.svelte')}
+            <p class="muted">{$t('loading')}</p>
+          {:then { default: Pages }}
+            <Pages
+              bind:this={pdf}
+              file={pdfFile}
+              start={pdfStart}
+              found={passage?.text.map((piece) => piece.text).join('').replace(/\s/g, '')}
+              double={settings.double_page}
+              highlights={[...annotations, ...sharedByOthers]}
+              onTurn={onPdfTurn}
+              onSelect={(selected) => (canHighlight = selected)}
+            />
+          {:catch}
+            <p class="error" role="alert">{$t('error_generic')}</p>
+          {/await}
+        {:else if !error}
+          <p class="muted">{$t('loading')}</p>
+        {/if}
       {:else if kind === 'comic'}
         {#if pageCount}
           <ComicPages
@@ -431,7 +496,7 @@
       {/if}
     </div>
 
-    {#if showPanel && (kind === 'epub' || kind === 'comic')}
+    {#if showPanel && kind !== 'other'}
       <aside class="reader__panel">
         <h3>{$t('annotations')}</h3>
         {#if annotations.length === 0}

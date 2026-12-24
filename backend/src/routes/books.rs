@@ -1,11 +1,11 @@
 //! Consultation : liste et détail des livres, couverture, téléchargement de fichier.
 
 use std::io::Read;
-use std::sync::Arc;
+use std::ops::Range;
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -20,7 +20,6 @@ use crate::auth::{self, AuthUser};
 use crate::comic::blocking;
 use crate::error::AppError;
 use crate::sealed::Plain;
-use crate::storage::EncryptedStore;
 use crate::words::{self, Words};
 use crate::{import, metadata};
 
@@ -469,11 +468,68 @@ async fn read_format(
     State(state): State<AppState>,
     user: AuthUser,
     Path((book_id, format)): Path<(Uuid, String)>,
+    headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    open_format(&state, &user, book_id, &format)
-        .await?
-        .into_response(&state, "inline")
-        .await
+    let file = open_format(&state, &user, book_id, &format).await?;
+    // Changes when the file is replaced, so that nobody mixes parts of two files.
+    let digest = Sha256::digest(file.stored_key()?);
+    let etag = format!("\"{}\"", hex::encode(&digest[..8]));
+    let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    if header(header::IF_MATCH).is_some_and(|expected| expected != etag && expected != "*") {
+        return Ok(StatusCode::PRECONDITION_FAILED.into_response());
+    }
+    let part = match header(header::RANGE).and_then(parse_range) {
+        Some(range) => read_part(&state, &file, range).await?,
+        None => None,
+    };
+    let mut response = match part {
+        Some(part) => part,
+        None => file.into_response(&state, "inline").await?,
+    };
+    let etag = etag.parse().expect("hexadecimal digits");
+    response.headers_mut().insert(header::ETAG, etag);
+    Ok(response)
+}
+
+/// Reads `bytes=first-last`. A server may ignore the header, which this does with
+/// the other forms: the whole file is then sent.
+fn parse_range(value: &str) -> Option<Range<u64>> {
+    let (first, last) = value.strip_prefix("bytes=")?.split_once('-')?;
+    let (first, last): (u64, u64) = (first.parse().ok()?, last.parse().ok()?);
+    (first <= last).then_some(first..last.checked_add(1)?)
+}
+
+/// Sends some bytes of a file, unless it can only be read whole.
+async fn read_part(
+    state: &AppState,
+    file: &FormatFile,
+    range: Range<u64>,
+) -> Result<Option<Response>, AppError> {
+    let (store, key) = (state.store.clone(), file.stored_key()?);
+    let start = range.start;
+    let Some(part) = blocking(move || Ok(store.open_range(&key, range)?)).await? else {
+        return Ok(None);
+    };
+    let total = part.total;
+    let len = part.plain.len.unwrap_or(0);
+    if len == 0 {
+        let size = [(header::CONTENT_RANGE, format!("bytes */{total}"))];
+        return Ok(Some(
+            (StatusCode::RANGE_NOT_SATISFIABLE, size).into_response(),
+        ));
+    }
+    let (_, body) = send(move || Ok(part.plain)).await?;
+    let headers = [
+        (header::CONTENT_TYPE, content_type(&file.format).to_string()),
+        (header::CONTENT_LENGTH, len.to_string()),
+        (
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{}/{total}", start + len - 1),
+        ),
+    ];
+    Ok(Some(
+        (StatusCode::PARTIAL_CONTENT, headers, body).into_response(),
+    ))
 }
 
 /// A stored file the user may at least read.
@@ -497,7 +553,8 @@ impl FormatFile {
         state: &AppState,
         disposition: &str,
     ) -> Result<Response, AppError> {
-        let (len, body) = send(state.store.clone(), self.stored_key()?).await?;
+        let (store, key) = (state.store.clone(), self.stored_key()?);
+        let (len, body) = send(move || store.open(&key)).await?;
         let filename = format!("{}.{}", self.original_name, self.format.to_lowercase());
         let disposition = format!("{disposition}; filename=\"{}\"", filename.replace('"', ""));
         let mut response = (
@@ -519,7 +576,9 @@ impl FormatFile {
 
 /// Sends a stored file as it is decrypted. If the file turns out to be damaged,
 /// the response breaks off, so the client does not take it for a whole file.
-async fn send(store: Arc<EncryptedStore>, key: String) -> Result<(Option<u64>, Body), AppError> {
+async fn send(
+    open: impl FnOnce() -> anyhow::Result<Plain> + Send + 'static,
+) -> Result<(Option<u64>, Body), AppError> {
     /// Read at a time, on a thread that is not held while the client is slow.
     const BLOCK: u64 = 256 * 1024;
 
@@ -531,7 +590,7 @@ async fn send(store: Arc<EncryptedStore>, key: String) -> Result<(Option<u64>, B
 
     // The first block is read before answering, to report most errors properly.
     let (len, first) = blocking(move || {
-        let plain = store.open(&key)?;
+        let plain = open()?;
         let len = plain.len;
         Ok((len, next(plain).map_err(anyhow::Error::from)?))
     })
@@ -578,7 +637,7 @@ pub async fn open_format(
 
 #[cfg(test)]
 mod tests {
-    use axum::http::StatusCode;
+    use axum::http::{header, StatusCode};
     use serde_json::json;
     use sqlx::PgPool;
     use uuid::Uuid;
@@ -653,6 +712,62 @@ mod tests {
                     assert_eq!(status, refused, "{role} on {path}");
                 }
             }
+        }
+    }
+
+    #[sqlx::test]
+    async fn parts_of_a_file_can_be_read(pool: PgPool) {
+        let content: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let recovery = crate::sealed::RecoveryPrivateKey::generate().public();
+        // Without a recovery key, files are encrypted in one piece.
+        for (recovery, in_parts) in [(Some(recovery), true), (None, false)] {
+            let app = TestApp::with_recovery(pool.clone(), recovery);
+            let library = app.library().await;
+            let book = app.book(library, "PDF", &content).await;
+            let reader = app.member(library, "read", false).await;
+            let stranger = app.user().await;
+            let path = format!("/books/{book}/formats/PDF/read");
+
+            let whole = app.get_with(&reader, &path, &[]).await;
+            assert_eq!(whole.0, StatusCode::OK);
+            let etag = whole.1[header::ETAG].to_str().unwrap().to_string();
+
+            let range = ("range", "bytes=65530-131080");
+            let (status, headers, body) = app.get_with(&reader, &path, &[range]).await;
+            if in_parts {
+                assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+                assert_eq!(headers[header::CONTENT_RANGE], "bytes 65530-131080/200000");
+                assert_eq!(headers[header::ETAG], etag.as_str());
+                assert!(body == content[65530..=131080]);
+
+                let end = ("range", "bytes=199999-999999");
+                let (_, headers, body) = app.get_with(&reader, &path, &[end]).await;
+                assert_eq!(headers[header::CONTENT_RANGE], "bytes 199999-199999/200000");
+                assert!(body == content[199_999..]);
+
+                let after = ("range", "bytes=200000-200001");
+                let (status, headers, _) = app.get_with(&reader, &path, &[after]).await;
+                assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
+                assert_eq!(headers[header::CONTENT_RANGE], "bytes */200000");
+            } else {
+                assert_eq!(status, StatusCode::OK);
+                assert!(body == content);
+            }
+
+            for other in ["bytes=5-1", "bytes=-5", "bytes=0-1,4-5", "lines=1-2"] {
+                let (status, _, _) = app.get_with(&reader, &path, &[("range", other)]).await;
+                assert_eq!(status, StatusCode::OK, "{other}");
+            }
+            for (known, expected) in [
+                (etag.as_str(), status),
+                ("\"another\"", StatusCode::PRECONDITION_FAILED),
+            ] {
+                let headers = [range, ("if-match", known)];
+                let (status, _, _) = app.get_with(&reader, &path, &headers).await;
+                assert_eq!(status, expected, "{known}");
+            }
+            let (status, _, _) = app.get_with(&stranger, &path, &[range]).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
         }
     }
 

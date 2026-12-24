@@ -116,6 +116,8 @@ What this detects:
 | Truncated or extended object | The last-chunk byte of the nonce |
 | Two objects swapped | The name in the associated data |
 
+**Reading a part.** The PDF reader asks only for the bytes that the pages shown need. The server reads the header and the chunks around these bytes, and checks each chunk with its position. A change elsewhere in the object is only noticed when that part is read.
+
 Changing the master key rewrites bytes 1177 to 1236. Changing the recovery key rewrites bytes 1 to 1236.
 
 ### Version 1
@@ -129,6 +131,8 @@ Changing the master key rewrites bytes 1177 to 1236. Changing the recovery key r
 | 73 | | Content, encrypted in one piece |
 
 There is no associated data, so swapped objects are not detected. This version is still written for the secret settings, and for files when no recovery key is set up.
+
+It can only be decrypted whole, so opening a PDF downloads all of it first. For large PDFs, set up a recovery key and run `upgrade-files`.
 
 ### Test files
 

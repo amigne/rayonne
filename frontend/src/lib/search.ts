@@ -1,16 +1,13 @@
 /** What was on screen in the library, to find it again after reading a book. */
 export const lastSearch = { library: '', query: '' };
 
-/** Where a passage is, as given by the search. */
+/** A passage found by the search, and where it is. */
 export interface Passage {
   format: string;
   /** `page` of a PDF from 1, or chapter of an EPUB and place in its text. */
   location: { page?: number; spine?: number; href?: string; offset?: number };
   /** Number of characters, without spaces. */
   length: number;
-}
-
-export interface Excerpt extends Passage {
   text: { text: string; found: boolean }[];
   cut_start: boolean;
   cut_end: boolean;
@@ -21,7 +18,7 @@ export interface SearchResult {
   title: string;
   authors: string[];
   has_cover: boolean;
-  passages: Excerpt[];
+  passages: Passage[];
 }
 
 /**
@@ -58,4 +55,14 @@ export function passageRange(body: Element, offset: number, length: number): Ran
   if (!started || !last) return null;
   range.setEnd(last, (last as Text).length);
   return range;
+}
+
+/** Finds a text, given without spaces, in what an element shows. */
+export function visibleTextRange(element: Element, text: string): Range | null {
+  const all = (element.textContent ?? '').replace(/\s/g, '');
+  const at = all.indexOf(text);
+  if (at < 0) return null;
+  // Characters, which `slice` and `length` do not count.
+  const count = (part: string) => Array.from(part).length;
+  return passageRange(element, count(all.slice(0, at)), count(text));
 }
