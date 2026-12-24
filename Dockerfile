@@ -1,22 +1,33 @@
 # syntax=docker/dockerfile:1
 
-# --- Build de l'interface web (Svelte) ---
-FROM node:22-slim AS frontend
+# --- Web interface (Svelte) ---
+# The same files for all architectures: built once, on the one of the builder.
+FROM --platform=$BUILDPLATFORM node:22.23.2-slim AS frontend
 WORKDIR /app/frontend
 RUN corepack enable
+# `packageManager` in package.json gives the version of pnpm.
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN pnpm build
 
-# --- Build du serveur (Rust) ---
-FROM rust:1-slim AS backend
+# --- Server (Rust) ---
+# Must be the same release of Debian as the runtime image, for the C library.
+FROM rust:1.100.1-slim-trixie AS backend
 WORKDIR /app/backend
+# Dependencies first: they take most of the time and change less often.
+COPY backend/Cargo.toml backend/Cargo.lock ./
+RUN mkdir src && echo 'fn main() {}' > src/main.rs \
+    && cargo build --release --locked && rm -r src
 COPY backend/ ./
-RUN cargo build --release
+# Cargo compares dates, and those of the sources may be older.
+RUN touch src/main.rs && cargo build --release --locked
 
-# --- Image d'exécution ---
-FROM debian:bookworm-slim AS runtime
+# --- Runtime image ---
+FROM debian:trixie-slim AS runtime
+LABEL org.opencontainers.image.source="https://github.com/amigne/rayonne"
+LABEL org.opencontainers.image.description="Multi-user library of ebooks"
+LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later"
 WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates poppler-utils \

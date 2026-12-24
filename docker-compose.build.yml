@@ -1,0 +1,10 @@
+# Builds the image from the sources instead of downloading it:
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up --build
+
+x-build: &build
+  image: rayonne:local
+  build: .
+
+services:
+  app: *build
+  worker: *build

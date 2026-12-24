@@ -1,10 +1,9 @@
 # Needs RAYONNE_MASTER_KEY (32 bytes in hexadecimal) in the environment or in
 # `.env`. Create it once with `openssl rand -hex 32` and keep it safe: without it,
-# stored files cannot be read.
+# stored files cannot be read. See docs/deployment.md for installing and upgrading.
 
 x-rayonne: &rayonne
-  build: .
-  image: rayonne
+  image: ghcr.io/amigne/rayonne:${RAYONNE_VERSION:-latest}
   init: true
   environment: &environment
     DATABASE_URL: postgres://rayonne:rayonne@db:5432/rayonne
@@ -39,11 +38,16 @@ services:
 
   app:
     <<: *rayonne
+    environment:
+      <<: *environment
+      # Makes the first account, if it does not exist.
+      RAYONNE_ADMIN_EMAIL: ${RAYONNE_ADMIN_EMAIL:-}
+      RAYONNE_ADMIN_PASSWORD: ${RAYONNE_ADMIN_PASSWORD:-}
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "8080:8080"
+      - "${RAYONNE_PORT:-8080}:8080"
 
   # Extracts the text of the books and has their vectors computed.
   worker:

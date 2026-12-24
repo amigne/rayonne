@@ -18,6 +18,7 @@ annotations, recherche sémantique et recommandations.
 backend/    serveur Rust + Axum, migrations SQL
 frontend/   interface Svelte + Vite
 Dockerfile, docker-compose.yml   déploiement
+docker-compose.build.yml         construction de l'image depuis les sources
 ```
 
 ## Développement
@@ -47,14 +48,8 @@ cd frontend && pnpm install && pnpm dev
 
 ## Production
 
-```bash
-# Une seule fois. Sans cette clé, les livres stockés sont illisibles : garde-la.
-echo "RAYONNE_MASTER_KEY=$(openssl rand -hex 32)" >> .env
-docker compose up --build
-```
-
-L'application est alors disponible sur `http://localhost:8080` (interface web
-et API servies par le même binaire).
+Published images run on amd64 and arm64 without compiling anything. See
+[docs/deployment.md](docs/deployment.md) for installing, backups and upgrades.
 
 ## Stockage objet
 

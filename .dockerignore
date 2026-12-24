@@ -1,6 +1,8 @@
-.git
-private
+# Only what the image needs: the rest may hold secrets.
+*
+!backend
+!frontend
 **/target
 **/node_modules
 **/dist
-.env
+**/.env
