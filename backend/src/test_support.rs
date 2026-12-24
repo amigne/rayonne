@@ -40,7 +40,8 @@ impl TestApp {
         let backend = LocalStore::new(&dir).unwrap();
         let store = Arc::new(EncryptedStore::new(Box::new(backend), MASTER_KEY, recovery));
         let settings = Arc::new(Settings::new(pool.clone(), MASTER_KEY));
-        let router = crate::routes::router(pool.clone(), store.clone(), settings, 1024 * 1024);
+        let router =
+            crate::routes::router(pool.clone(), store.clone(), settings, 1024 * 1024, None);
         Self {
             pool,
             router,
