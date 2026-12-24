@@ -5,20 +5,24 @@
  * Palette beige « façon Calibre », contrastes conformes WCAG AA pour le texte.
  */
 :root {
-  /* Couleurs — thème clair (beige) */
-  --bg: #faf8f5;
-  --surface: #ffffff;
-  --surface-2: #f3ede3; /* surface alternative / surélevée */
-  --ink: #26201a;
-  --muted: #6e6454; /* assombri vs l'ancien #8a7f73 pour atteindre AA sur --bg */
-  --line: #e7e0d7;
-  --accent: #8d5a3b;
-  --accent-weak: #f0e4da; /* fond de survol teinté accent */
-  --accent-ink: #ffffff;
+  /* Couleurs — thème clair (papier chaud) */
+  --bg: #f6f1ea;
+  --surface: #fffdfa;
+  --surface-2: #f1e9dd; /* surface alternative / surélevée */
+  --surface-3: #ece2d2; /* survol de surface */
+  --ink: #241d16;
+  --muted: #6d6150; /* AA sur --bg */
+  --faint: #9a8d79; /* hints, méta discrète (usage non-texte critique) */
+  --line: #e7ddce;
+  --line-soft: #efe8dc; /* séparateurs internes, plus légers */
+  --accent: #a4542f; /* terracotta profonde */
+  --accent-2: #c7794a; /* accent clair, pour dégradés de marque */
+  --accent-weak: #f4e7dc; /* fond de survol teinté accent */
+  --accent-ink: #fffaf4;
 
   /* Couleurs sémantiques */
   --danger: #b23227;
-  --star: #a9780a; /* doré assombri pour rester lisible */
+  --star: #b07d12; /* doré assombri pour rester lisible */
   --highlight: #ffd54a; /* surlignage d'annotation */
   --shelf: #a5825f; /* planche des rayons */
   --reader-page: #ffffff; /* fond de page de lecture (contenu du livre) */
@@ -33,18 +37,23 @@
   --space-8: 3rem;
 
   /* Rayons */
-  --radius-sm: 8px;
-  --radius: 10px;
-  --radius-lg: 14px;
+  --radius-sm: 9px;
+  --radius: 13px;
+  --radius-lg: 20px;
   --radius-pill: 999px;
 
   /* Élévation */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
-  --shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-  --shadow-lg: 0 6px 20px rgba(0, 0, 0, 0.12);
+  --shadow-sm: 0 1px 2px rgba(60, 40, 20, 0.06);
+  --shadow: 0 6px 18px rgba(60, 40, 20, 0.1);
+  --shadow-lg: 0 20px 48px rgba(50, 32, 16, 0.22);
+  --shadow-cover: 0 10px 24px rgba(40, 25, 12, 0.28); /* ombre portée des couvertures */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 
   /* Typographie */
-  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  /* Serif éditoriale (pile système, sans dépendance réseau) pour l'identité
+   * « bibliothèque » : marque, titres de pages, titres d'ouvrages. */
+  --font-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
   --text-xs: 0.75rem;
   --text-sm: 0.85rem;
   --text-base: 1rem;
@@ -67,24 +76,29 @@
  * est résolu en JS vers data-theme="light" ou "dark", donc pas de @media ici.
  */
 :root[data-theme='dark'] {
-  --bg: #1b1713;
-  --surface: #251f1a;
-  --surface-2: #2d261f;
-  --ink: #ece4da;
-  --muted: #b1a390; /* AA sur --bg sombre */
-  --line: #3a322a;
-  --accent: #c4824f;
-  --accent-weak: #342a20;
-  --accent-ink: #1b1713;
+  --bg: #171310;
+  --surface: #211b15;
+  --surface-2: #2a231b;
+  --surface-3: #332a20;
+  --ink: #efe6d9;
+  --muted: #b2a28c; /* AA sur --bg sombre */
+  --faint: #8a7c67;
+  --line: #382f24;
+  --line-soft: #2e271e;
+  --accent: #d98a57;
+  --accent-2: #e6a074;
+  --accent-weak: #35281d;
+  --accent-ink: #1a140f;
 
   --danger: #e67c6f;
   --star: #e3b341;
   --highlight: #d8a53a;
   --shelf: #5a4531;
 
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-  --shadow-lg: 0 6px 20px rgba(0, 0, 0, 0.55);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.65);
+  --shadow-cover: 0 10px 28px rgba(0, 0, 0, 0.6);
 }
 
 * {
@@ -111,10 +125,11 @@ body {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
-  box-shadow: var(--shadow-sm);
+  padding: var(--space-3) var(--space-5);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line-soft);
   position: sticky;
   top: 0;
   z-index: 10;
@@ -122,14 +137,39 @@ body {
 .appbar .spacer {
   flex: 1;
 }
+/* Marque : logotype (pastille) + nom en serif. */
 .brand {
-  font-weight: var(--weight-bold);
-  font-size: var(--text-lg);
-  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   background: none;
   border: none;
   cursor: pointer;
   padding: 0;
+}
+.brand__mark {
+  width: 2.1rem;
+  height: 2.1rem;
+  flex: 0 0 auto;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: var(--accent-ink);
+  display: grid;
+  place-items: center;
+  font-family: var(--font-serif);
+  font-weight: var(--weight-bold);
+  font-size: var(--text-lg);
+  box-shadow: var(--shadow-sm);
+}
+.brand__name {
+  font-family: var(--font-serif);
+  font-weight: var(--weight-medium);
+  font-size: var(--text-xl);
+  color: var(--ink);
+  letter-spacing: 0.2px;
+}
+.brand:hover .brand__name {
+  color: var(--accent);
 }
 
 /* Menu de compte : pastille avatar + menu déroulant */
@@ -253,11 +293,15 @@ button {
     background-color 0.15s ease,
     border-color 0.15s ease,
     color 0.15s ease,
+    transform 0.12s var(--ease),
     box-shadow 0.15s ease;
 }
 button:hover:not(:disabled) {
   border-color: var(--accent);
   background: var(--accent-weak);
+}
+button:active:not(:disabled) {
+  transform: scale(0.97);
 }
 button.active {
   background: var(--accent);
@@ -367,8 +411,9 @@ textarea::placeholder {
   margin: 0;
   color: var(--accent);
   text-align: center;
+  font-family: var(--font-serif);
   font-size: var(--text-2xl);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-medium);
 }
 .login .tagline {
   margin: 0 0 var(--space-2);
@@ -412,15 +457,18 @@ textarea::placeholder {
   gap: var(--space-2);
   align-items: center;
   margin-bottom: var(--space-5);
-  padding: var(--space-3);
+  padding: var(--space-3) var(--space-4);
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
 }
+/* Champ de recherche : proéminent, en pilule. */
 .toolbar .search {
   flex: 1;
-  min-width: 180px;
+  min-width: 200px;
+  border-radius: var(--radius-pill);
+  padding-inline: var(--space-4);
 }
 /* Modes de vue : contrôle segmenté. */
 .modes {
@@ -453,46 +501,59 @@ textarea::placeholder {
   scroll-snap-align: start;
 }
 
+/* Carte de la grille : « couverture d'abord ». Le cadre de la carte est
+ * transparent (pas de bordure/fond visibles) et c'est la couverture qui porte
+ * l'ombre et l'animation. La géométrie (padding + bordure 1px transparente) est
+ * préservée, car BookList calcule la hauteur des lignes à partir d'elle. */
 .card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-3);
   padding: var(--space-2);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
-  text-align: center;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
   cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    box-shadow 0.2s ease,
-    transform 0.2s ease;
 }
-.card:hover {
-  border-color: var(--accent);
+.card .cover {
+  box-shadow: var(--shadow-cover);
+  transition:
+    transform 0.22s var(--ease),
+    box-shadow 0.22s var(--ease);
+}
+.card:hover .cover {
+  transform: translateY(-6px);
   box-shadow: var(--shadow-lg);
-  transform: translateY(-2px);
 }
 .card:focus-visible {
-  transform: translateY(-2px);
+  outline: none;
+}
+.card:focus-visible .cover {
+  transform: translateY(-6px);
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 @media (prefers-reduced-motion: reduce) {
-  .card {
+  .card .cover {
     transition: none;
   }
-  .card:hover {
+  .card:hover .cover,
+  .card:focus-visible .cover {
     transform: none;
   }
 }
 .card__meta {
   display: flex;
   flex-direction: column;
+  gap: 0.1rem;
   min-width: 0;
 }
 .card__title {
-  font-weight: 600;
+  font-weight: var(--weight-medium);
   font-size: 0.9rem;
+  line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -521,17 +582,21 @@ textarea::placeholder {
   aspect-ratio: 2 / 3;
   object-fit: cover;
   border-radius: var(--radius-sm);
-  background: var(--line);
+  background: var(--surface-2);
   box-shadow: var(--shadow-sm);
 }
 .cover--empty {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0.5rem;
+  padding: var(--space-3);
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.8rem;
+  font-family: var(--font-serif);
+  line-height: var(--leading-tight);
   text-align: center;
+  background: linear-gradient(150deg, var(--surface-2), var(--surface-3));
+  border: 1px solid var(--line);
 }
 
 /* Détail */
@@ -549,8 +614,9 @@ textarea::placeholder {
 }
 .detail__info h2 {
   margin: 0 0 var(--space-1);
+  font-family: var(--font-serif);
   font-size: var(--text-2xl);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-medium);
   line-height: var(--leading-tight);
 }
 .detail__authors {

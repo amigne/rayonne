@@ -67,7 +67,10 @@
 
 <div class="app">
   <header class="appbar">
-    <button class="brand" onclick={() => (view = { name: 'browse' })}>Rayonne</button>
+    <button class="brand" onclick={() => (view = { name: 'browse' })} aria-label="Rayonne">
+      <span class="brand__mark" aria-hidden="true">R</span>
+      <span class="brand__name">Rayonne</span>
+    </button>
     <div class="spacer"></div>
     <ThemeToggle />
     {#if user}
