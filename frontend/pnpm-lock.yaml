@@ -11,9 +11,6 @@ importers:
       epubjs:
         specifier: ^0.3.93
         version: 0.3.93
-      jszip:
-        specifier: ^3.10.1
-        version: 3.10.2
     devDependencies:
       '@sveltejs/vite-plugin-svelte':
         specifier: ^5.0.0

@@ -7,9 +7,9 @@
 #![allow(dead_code)] // câblé par l'importeur (étape suivante du Lot 1)
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 #[derive(Debug, Clone)]
@@ -87,11 +87,45 @@ pub struct ImportReport {
     pub books: usize,
     pub new_books: usize,
     pub duplicate_books: usize,
+    pub trashed_books: usize, // duplicates that are in the trash
     pub distinct_authors: usize,
     pub distinct_series: usize,
     pub formats: usize,
     pub custom_columns: usize,
     pub duplicates: Vec<String>, // « titre (uuid) » déjà présents dans la bibliothèque cible
+}
+
+/// True if `path` only goes down from its base: no `..`, no root, no prefix.
+fn stays_below_base(path: &str) -> bool {
+    Path::new(path)
+        .components()
+        .all(|c| matches!(c, Component::Normal(_)))
+}
+
+/// Rejects file locations that would leave the library folder.
+///
+/// `metadata.db` may come from a remote server, so its paths are untrusted: they
+/// decide where files are read and, for WebDAV imports, written.
+fn check_locations(book: &CalibreBook) -> Result<()> {
+    ensure!(
+        stays_below_base(&book.path),
+        "unsafe path for book {}",
+        book.id
+    );
+    for fmt in &book.formats {
+        let safe_name = !fmt.name.contains(['/', '\\']);
+        let safe_format = !fmt.format.is_empty()
+            && fmt
+                .format
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_');
+        ensure!(
+            safe_name && safe_format,
+            "unsafe file name for book {}",
+            book.id
+        );
+    }
+    Ok(())
 }
 
 fn collect_strings(conn: &Connection, sql: &str, book_id: i64) -> Result<Vec<String>> {
@@ -110,6 +144,7 @@ impl CalibreLibrary {
 
         let custom_columns = Self::read_custom_columns(&conn)?;
         let books = Self::read_books(&conn, &custom_columns)?;
+        books.iter().try_for_each(check_locations)?;
 
         Ok(Self {
             root,
@@ -319,6 +354,7 @@ impl CalibreLibrary {
             books: self.books.len(),
             new_books: self.books.len() - duplicates.len(),
             duplicate_books: duplicates.len(),
+            trashed_books: 0,
             distinct_authors: authors.len(),
             distinct_series: series.len(),
             formats,
@@ -414,6 +450,44 @@ mod tests {
         assert!(!trois.has_cover);
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Opens the fixture after running `sql` on its metadata.db.
+    fn open_altered(sql: &str) -> Result<CalibreLibrary> {
+        let root = build_fixture();
+        Connection::open(root.join("metadata.db"))
+            .unwrap()
+            .execute_batch(sql)
+            .unwrap();
+        let lib = CalibreLibrary::open(&root);
+        std::fs::remove_dir_all(&root).ok();
+        lib
+    }
+
+    #[test]
+    fn rejects_paths_leaving_the_library() {
+        for sql in [
+            "UPDATE books SET path = '../../etc' WHERE id = 1",
+            "UPDATE books SET path = 'Author/../../etc' WHERE id = 1",
+            "UPDATE books SET path = '/etc' WHERE id = 1",
+            "UPDATE data SET name = '../escape' WHERE id = 1",
+            "UPDATE data SET name = '/tmp/escape' WHERE id = 1",
+            "UPDATE data SET format = 'x/../../escape' WHERE id = 1",
+        ] {
+            assert!(open_altered(sql).is_err(), "accepted: {sql}");
+        }
+    }
+
+    #[test]
+    fn accepts_unusual_but_harmless_paths() {
+        for sql in [
+            "UPDATE books SET path = '' WHERE id = 2",
+            "UPDATE books SET path = 'J.R.R. Tolkien/Suite... (1)' WHERE id = 1",
+            "UPDATE data SET name = 'Et puis.. - Auteur' WHERE id = 1",
+            "UPDATE data SET format = 'ORIGINAL_EPUB' WHERE id = 1",
+        ] {
+            assert!(open_altered(sql).is_ok(), "rejected: {sql}");
+        }
     }
 
     #[test]

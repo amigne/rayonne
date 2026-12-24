@@ -720,6 +720,8 @@ textarea::placeholder {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* Without this, an EPUB laid out in columns keeps widening its own container. */
+  min-width: 0;
 }
 .reader__epub,
 .reader__pdf {
@@ -736,12 +738,6 @@ textarea::placeholder {
 }
 .reader__pdf {
   border: none;
-}
-.reader__page {
-  flex: 1;
-  min-height: 0;
-  object-fit: contain;
-  width: 100%;
 }
 .reader__panel {
   width: 300px;
@@ -779,6 +775,19 @@ textarea::placeholder {
   cursor: pointer;
   padding: 0;
   font-size: var(--text-sm);
+}
+.anno-share {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+}
+.reader__panel .anno-others {
+  margin-top: var(--space-4);
+}
+.anno-text {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 .anno-note {
   font-size: var(--text-xs);
@@ -823,12 +832,6 @@ textarea::placeholder {
   background: var(--surface);
   color: var(--ink);
   resize: vertical;
-}
-.appreciation .row {
-  display: flex;
-  gap: 0.75rem;
-  align-items: center;
-  margin-top: 0.5rem;
 }
 .stars {
   display: flex;

@@ -10,8 +10,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {
-    "epubjs": "^0.3.93",
-    "jszip": "^3.10.1"
+    "epubjs": "^0.3.93"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.0",

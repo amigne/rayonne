@@ -26,6 +26,7 @@ pub fn routes(max_upload_bytes: usize) -> Router<AppState> {
         .route("/books/:id", get(book_detail))
         .route("/books/:id/cover", get(book_cover))
         .route("/books/:id/formats/:format", get(download_format))
+        .route("/books/:id/formats/:format/read", get(read_format))
         .route("/books/:id/position", get(get_position).put(put_position))
 }
 
@@ -34,14 +35,14 @@ fn ext_format(filename: &str) -> Option<String> {
 }
 
 /// Téléversement d'un fichier (EPUB, PDF, CBZ…) comme nouveau livre.
-/// Réservé aux administrateurs de la bibliothèque. Déduplication par SHA-256.
+/// Requires write access to the library. Duplicates are detected by SHA-256.
 async fn upload_book(
     State(state): State<AppState>,
     user: AuthUser,
     Path(library_id): Path<Uuid>,
     mut multipart: Multipart,
 ) -> Result<Json<Value>, AppError> {
-    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    auth::ensure_library_write(&state.pool, &user, library_id).await?;
 
     // Un corps dépassant la limite fait échouer la lecture multipart avec un statut
     // 413 : on le traduit en erreur claire plutôt qu'en « Bad Request » opaque.
@@ -92,15 +93,24 @@ async fn upload_book(
     let sha = hex::encode(Sha256::digest(&data));
 
     // Déduplication : même empreinte de contenu déjà présente dans la bibliothèque.
-    let existing: Option<Uuid> = sqlx::query_scalar(
-        "SELECT b.id FROM book_formats f JOIN books b ON b.id = f.book_id \
-         WHERE b.library_id = $1 AND f.sha256 = $2 LIMIT 1",
+    let existing: Option<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT b.id, b.title, b.deleted_at IS NOT NULL AS trashed \
+         FROM book_formats f JOIN books b ON b.id = f.book_id \
+         WHERE b.library_id = $1 AND f.sha256 = $2 ORDER BY trashed LIMIT 1",
     )
     .bind(library_id)
     .bind(&sha)
     .fetch_optional(&state.pool)
     .await?;
-    if let Some(book_id) = existing {
+    if let Some((book_id, title, trashed)) = existing {
+        if trashed {
+            // Adding the file again shows the book is wanted: bring it back with
+            // its annotations rather than report a duplicate nobody can see.
+            super::trash::restore(&state.pool, book_id).await?;
+            return Ok(Json(
+                json!({ "status": "restauré", "book_id": book_id, "format": format, "title": title }),
+            ));
+        }
         return Ok(Json(
             json!({ "status": "doublon", "book_id": book_id, "format": format }),
         ));
@@ -129,8 +139,9 @@ async fn upload_book(
     ))
 }
 
-async fn book_library(pool: &sqlx::PgPool, book_id: Uuid) -> Result<Uuid, AppError> {
-    sqlx::query_scalar("SELECT library_id FROM books WHERE id = $1")
+/// Library of a book, unless the book is in the trash.
+pub async fn book_library(pool: &sqlx::PgPool, book_id: Uuid) -> Result<Uuid, AppError> {
+    sqlx::query_scalar("SELECT library_id FROM books WHERE id = $1 AND deleted_at IS NULL")
         .bind(book_id)
         .fetch_optional(pool)
         .await?
@@ -237,7 +248,8 @@ async fn list_books(
          COALESCE((SELECT array_agg(bf.format ORDER BY bf.format) FROM book_formats bf \
            WHERE bf.book_id = b.id), '{{}}') AS formats \
          FROM books b \
-         WHERE b.library_id = $1 AND ($2::text IS NULL OR b.title ILIKE '%' || $2 || '%') \
+         WHERE b.library_id = $1 AND b.deleted_at IS NULL \
+         AND ($2::text IS NULL OR b.title ILIKE '%' || $2 || '%') \
          ORDER BY {order} LIMIT $3 OFFSET $4"
     );
 
@@ -251,7 +263,8 @@ async fn list_books(
 
     let total: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM books b \
-         WHERE b.library_id = $1 AND ($2::text IS NULL OR b.title ILIKE '%' || $2 || '%')",
+         WHERE b.library_id = $1 AND b.deleted_at IS NULL \
+         AND ($2::text IS NULL OR b.title ILIKE '%' || $2 || '%')",
     )
     .bind(library_id)
     .bind(&q.q)
@@ -313,14 +326,14 @@ async fn book_detail(
            JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = b.id), '{}') AS tags, \
          COALESCE((SELECT array_agg(lg.code ORDER BY bl.position) FROM book_languages bl \
            JOIN languages lg ON lg.id = bl.language_id WHERE bl.book_id = b.id), '{}') AS languages \
-         FROM books b WHERE b.id = $1",
+         FROM books b WHERE b.id = $1 AND b.deleted_at IS NULL",
     )
     .bind(book_id)
     .fetch_optional(&state.pool)
     .await?;
 
     let row = row.ok_or_else(|| AppError::BadRequest("livre introuvable".to_string()))?;
-    auth::library_access(&state.pool, &user, row.library_id).await?;
+    let (role, can_download) = auth::library_access(&state.pool, &user, row.library_id).await?;
 
     let formats: Vec<(String, i64, String)> = sqlx::query_as(
         "SELECT format, file_size, original_name FROM book_formats WHERE book_id = $1 ORDER BY format",
@@ -341,8 +354,31 @@ async fn book_detail(
     .fetch_all(&state.pool)
     .await?;
 
+    let columns: Vec<(String, String, String, bool, String)> = sqlx::query_as(
+        "SELECT label, name, datatype, is_multiple, display::text FROM custom_columns \
+         WHERE library_id = $1 ORDER BY name",
+    )
+    .bind(row.library_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let columns: Vec<Value> = columns
+        .iter()
+        .map(|(label, name, datatype, is_multiple, display)| {
+            let display: Value = serde_json::from_str(display).unwrap_or_default();
+            json!({
+                "label": label,
+                "name": name,
+                "datatype": datatype,
+                "is_multiple": is_multiple,
+                "choices": display["enum_values"],
+            })
+        })
+        .collect();
+
     Ok(Json(json!({
         "id": row.id,
+        "can_write": role != "read",
+        "custom_columns": columns,
         "library_id": row.library_id,
         "title": row.title,
         "title_sort": row.title_sort,
@@ -354,6 +390,7 @@ async fn book_detail(
         "isbn": row.isbn,
         "comments": row.comments,
         "has_cover": row.has_cover,
+        "can_download": can_download,
         "authors": row.authors,
         "tags": row.tags,
         "languages": row.languages,
@@ -368,11 +405,12 @@ async fn book_cover(
     user: AuthUser,
     Path(book_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
-    let row: Option<(Uuid, Option<String>)> =
-        sqlx::query_as("SELECT library_id, cover_object_key FROM books WHERE id = $1")
-            .bind(book_id)
-            .fetch_optional(&state.pool)
-            .await?;
+    let row: Option<(Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT library_id, cover_object_key FROM books WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(book_id)
+    .fetch_optional(&state.pool)
+    .await?;
     let (library_id, cover) =
         row.ok_or_else(|| AppError::BadRequest("livre introuvable".to_string()))?;
     auth::library_access(&state.pool, &user, library_id).await?;
@@ -395,15 +433,77 @@ fn content_type(format: &str) -> &'static str {
     }
 }
 
+/// Downloads a file. Requires the download right.
 async fn download_format(
     State(state): State<AppState>,
     user: AuthUser,
     Path((book_id, format)): Path<(Uuid, String)>,
 ) -> Result<Response, AppError> {
+    let file = open_format(&state, &user, book_id, &format).await?;
+    if !file.can_download {
+        return Err(AppError::Forbidden);
+    }
+    file.into_response(&state, "attachment")
+}
+
+/// Serves a file to the online reader. Library access is enough.
+///
+/// The browser has to receive the content to display it, so the download right
+/// controls the download feature; it is not copy protection.
+async fn read_format(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((book_id, format)): Path<(Uuid, String)>,
+) -> Result<Response, AppError> {
+    open_format(&state, &user, book_id, &format)
+        .await?
+        .into_response(&state, "inline")
+}
+
+/// A stored file the user may at least read.
+pub struct FormatFile {
+    pub format: String,
+    object_key: Option<String>,
+    original_name: String,
+    can_download: bool,
+}
+
+impl FormatFile {
+    /// Name of the file in object storage.
+    pub fn stored_key(&self) -> Result<String, AppError> {
+        self.object_key
+            .clone()
+            .ok_or_else(|| AppError::BadRequest("fichier non stocké".to_string()))
+    }
+
+    fn into_response(self, state: &AppState, disposition: &str) -> Result<Response, AppError> {
+        let key = self.stored_key()?;
+        let bytes = state.store.load(&key)?;
+        let filename = format!("{}.{}", self.original_name, self.format.to_lowercase());
+        let disposition = format!("{disposition}; filename=\"{}\"", filename.replace('"', ""));
+        Ok((
+            [
+                (header::CONTENT_TYPE, content_type(&self.format).to_string()),
+                (header::CONTENT_DISPOSITION, disposition),
+            ],
+            bytes,
+        )
+            .into_response())
+    }
+}
+
+/// Finds a file and checks that the user has access to its library.
+pub async fn open_format(
+    state: &AppState,
+    user: &AuthUser,
+    book_id: Uuid,
+    format: &str,
+) -> Result<FormatFile, AppError> {
     let fmt = format.to_uppercase();
     let row: Option<(Uuid, Option<String>, String)> = sqlx::query_as(
         "SELECT b.library_id, bf.object_key, bf.original_name FROM book_formats bf \
-         JOIN books b ON b.id = bf.book_id WHERE bf.book_id = $1 AND bf.format = $2",
+         JOIN books b ON b.id = bf.book_id \
+         WHERE bf.book_id = $1 AND bf.format = $2 AND b.deleted_at IS NULL",
     )
     .bind(book_id)
     .bind(&fmt)
@@ -413,22 +513,112 @@ async fn download_format(
     let (library_id, object_key, original_name) =
         row.ok_or_else(|| AppError::BadRequest("format introuvable".to_string()))?;
 
-    let (_role, can_download) = auth::library_access(&state.pool, &user, library_id).await?;
-    if !can_download {
-        return Err(AppError::Forbidden);
+    let (_role, can_download) = auth::library_access(&state.pool, user, library_id).await?;
+    Ok(FormatFile {
+        format: fmt,
+        object_key,
+        original_name,
+        can_download,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::json;
+    use sqlx::PgPool;
+    use uuid::Uuid;
+
+    use crate::test_support::TestApp;
+
+    #[sqlx::test]
+    async fn roles_limit_what_members_can_change(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "PDF", b"existing").await;
+
+        for (role, writes, manages) in [
+            ("read", false, false),
+            ("read_write", true, false),
+            ("admin", true, true),
+        ] {
+            let member = app.member(library, role, false).await;
+            let refused = StatusCode::FORBIDDEN;
+
+            // Changing books
+            let upload = app
+                .upload(&member, library, "new.pdf", role.as_bytes())
+                .await;
+            assert_eq!(upload, if writes { StatusCode::OK } else { refused });
+            // Without an AI key, an authorised request stops at the configuration.
+            let enrich = app
+                .post(&member, &format!("/books/{book}/enrich"), json!({}))
+                .await;
+            let unconfigured = StatusCode::BAD_REQUEST;
+            assert_eq!(enrich, if writes { unconfigured } else { refused });
+
+            // Managing the library
+            let base = format!("/libraries/{library}");
+            let (members, _) = app.get(&member, &format!("{base}/members")).await;
+            assert_eq!(members, if manages { StatusCode::OK } else { refused });
+            let import = app
+                .post(
+                    &member,
+                    &format!("{base}/import"),
+                    json!({ "path": "/missing" }),
+                )
+                .await;
+            assert_eq!(import, if manages { unconfigured } else { refused });
+            if !manages {
+                for (path, body) in [
+                    (
+                        "members",
+                        json!({ "user_id": Uuid::new_v4(), "role": "admin" }),
+                    ),
+                    ("export", json!({ "path": "/missing" })),
+                    ("index", json!({})),
+                ] {
+                    let status = app.post(&member, &format!("{base}/{path}"), body).await;
+                    assert_eq!(status, refused, "{role} on {path}");
+                }
+            }
+        }
     }
 
-    let key = object_key.ok_or_else(|| AppError::BadRequest("fichier non stocké".to_string()))?;
-    let bytes = state.store.load(&key)?;
+    #[sqlx::test]
+    async fn reading_does_not_need_the_download_right(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "PDF", b"%PDF-content").await;
+        let reader = app.member(library, "read", false).await;
+        let downloader = app.member(library, "read", true).await;
+        let stranger = app.user().await;
 
-    let filename = format!("{}.{}", original_name, fmt.to_lowercase());
-    let disposition = format!("attachment; filename=\"{}\"", filename.replace('"', ""));
-    Ok((
-        [
-            (header::CONTENT_TYPE, content_type(&fmt).to_string()),
-            (header::CONTENT_DISPOSITION, disposition),
-        ],
-        bytes,
-    )
-        .into_response())
+        let download = format!("/books/{book}/formats/PDF");
+        let read = format!("{download}/read");
+        for (who, path, expected) in [
+            (&reader, &read, StatusCode::OK),
+            (&reader, &download, StatusCode::FORBIDDEN),
+            (&downloader, &read, StatusCode::OK),
+            (&downloader, &download, StatusCode::OK),
+            (&stranger, &read, StatusCode::FORBIDDEN),
+            (&stranger, &download, StatusCode::FORBIDDEN),
+        ] {
+            let (status, body) = app.get(who, path).await;
+            assert_eq!(status, expected, "{path}");
+            if expected == StatusCode::OK {
+                assert_eq!(body, b"%PDF-content");
+            }
+        }
+
+        for (who, expected) in [(&reader, false), (&downloader, true)] {
+            let detail = app.get_json(who, &format!("/books/{book}")).await;
+            assert_eq!(detail["can_download"], expected);
+
+            let (_, feed) = app.get(who, &format!("/opds/libraries/{library}")).await;
+            let feed = String::from_utf8(feed).unwrap();
+            assert!(feed.contains("<entry>"));
+            assert_eq!(feed.contains("opds-spec.org/acquisition"), expected);
+        }
+    }
 }

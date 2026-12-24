@@ -1,4 +1,4 @@
-//! Lot 3 — annotations (surlignages + notes) et appréciations (note + critique).
+//! Highlights, notes and bookmarks.
 
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, put};
@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use super::books::book_library;
 use super::AppState;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
@@ -21,21 +22,6 @@ pub fn routes() -> Router<AppState> {
             "/annotations/:id",
             put(update_annotation).delete(delete_annotation),
         )
-        .route(
-            "/books/:id/appreciation",
-            get(my_appreciation)
-                .put(set_appreciation)
-                .delete(delete_appreciation),
-        )
-        .route("/books/:id/appreciations", get(book_appreciations))
-}
-
-async fn book_library(pool: &sqlx::PgPool, book_id: Uuid) -> Result<Uuid, AppError> {
-    sqlx::query_scalar("SELECT library_id FROM books WHERE id = $1")
-        .bind(book_id)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| AppError::BadRequest("livre introuvable".to_string()))
 }
 
 /// Accès en lecture au livre (appartenance à la bibliothèque).
@@ -49,14 +35,27 @@ fn parse_json(s: &str) -> Value {
     serde_json::from_str::<Value>(s).unwrap_or(Value::Null)
 }
 
-// ----- Annotations ------------------------------------------------------
-
 #[derive(Deserialize)]
 struct FormatFilter {
     format: Option<String>,
 }
 
-#[allow(clippy::type_complexity)]
+#[derive(sqlx::FromRow)]
+struct Annotation {
+    id: Uuid,
+    mine: bool,
+    user: Option<String>,
+    format: String,
+    location: String,
+    excerpt: Option<String>,
+    note: Option<String>,
+    color: String,
+    shared: bool,
+    created_at: String,
+    updated_at: String,
+}
+
+/// The user's own annotations, and apart from them the ones other members share.
 async fn list_annotations(
     State(state): State<AppState>,
     user: AuthUser,
@@ -64,23 +63,13 @@ async fn list_annotations(
     Query(q): Query<FormatFilter>,
 ) -> Result<Json<Value>, AppError> {
     ensure_access(&state, &user, book_id).await?;
-    let rows = sqlx::query_as::<
-        _,
-        (
-            Uuid,
-            String,
-            String,
-            Option<String>,
-            Option<String>,
-            String,
-            String,
-            String,
-        ),
-    >(
-        "SELECT id, format, location::text, excerpt, note, color, \
-         created_at::text, updated_at::text FROM annotations \
-         WHERE user_id = $1 AND book_id = $2 AND ($3::text IS NULL OR format = $3) \
-         ORDER BY created_at",
+    let rows: Vec<Annotation> = sqlx::query_as(
+        "SELECT a.id, a.user_id = $1 AS mine, u.name AS user, a.format, \
+         a.location::text, a.excerpt, a.note, a.color, a.shared, \
+         a.created_at::text, a.updated_at::text \
+         FROM annotations a JOIN users u ON u.id = a.user_id \
+         WHERE a.book_id = $2 AND (a.user_id = $1 OR a.shared) \
+         AND ($3::text IS NULL OR a.format = $3) ORDER BY a.created_at",
     )
     .bind(user.id)
     .bind(book_id)
@@ -88,24 +77,27 @@ async fn list_annotations(
     .fetch_all(&state.pool)
     .await?;
 
-    let items: Vec<Value> = rows
-        .into_iter()
-        .map(
-            |(id, format, location, excerpt, note, color, created, updated)| {
-                json!({
-                    "id": id,
-                    "format": format,
-                    "location": parse_json(&location),
-                    "excerpt": excerpt,
-                    "note": note,
-                    "color": color,
-                    "created_at": created,
-                    "updated_at": updated,
-                })
-            },
-        )
-        .collect();
-    Ok(Json(json!({ "annotations": items })))
+    let (mut own, mut others) = (Vec::new(), Vec::new());
+    for a in rows {
+        let mut item = json!({
+            "id": a.id,
+            "format": a.format,
+            "location": parse_json(&a.location),
+            "excerpt": a.excerpt,
+            "note": a.note,
+            "color": a.color,
+            "created_at": a.created_at,
+            "updated_at": a.updated_at,
+        });
+        if a.mine {
+            item["shared"] = json!(a.shared);
+            own.push(item);
+        } else {
+            item["user"] = json!(a.user);
+            others.push(item);
+        }
+    }
+    Ok(Json(json!({ "annotations": own, "shared": others })))
 }
 
 #[derive(Deserialize)]
@@ -115,6 +107,8 @@ struct NewAnnotation {
     excerpt: Option<String>,
     note: Option<String>,
     color: Option<String>,
+    #[serde(default)]
+    shared: bool,
 }
 
 async fn create_annotation(
@@ -125,8 +119,8 @@ async fn create_annotation(
 ) -> Result<Json<Value>, AppError> {
     ensure_access(&state, &user, book_id).await?;
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO annotations (user_id, book_id, format, location, excerpt, note, color) \
-         VALUES ($1, $2, $3, $4::jsonb, $5, $6, COALESCE($7, 'yellow')) RETURNING id",
+        "INSERT INTO annotations (user_id, book_id, format, location, excerpt, note, color, shared) \
+         VALUES ($1, $2, $3, $4::jsonb, $5, $6, COALESCE($7, 'yellow'), $8) RETURNING id",
     )
     .bind(user.id)
     .bind(book_id)
@@ -135,6 +129,7 @@ async fn create_annotation(
     .bind(body.excerpt)
     .bind(body.note)
     .bind(body.color)
+    .bind(body.shared)
     .fetch_one(&state.pool)
     .await?;
     Ok(Json(json!({ "id": id, "status": "créée" })))
@@ -144,6 +139,8 @@ async fn create_annotation(
 struct EditAnnotation {
     note: Option<String>,
     color: Option<String>,
+    /// Unchanged when missing.
+    shared: Option<bool>,
 }
 
 async fn update_annotation(
@@ -153,13 +150,15 @@ async fn update_annotation(
     Json(body): Json<EditAnnotation>,
 ) -> Result<Json<Value>, AppError> {
     let affected = sqlx::query(
-        "UPDATE annotations SET note = $3, color = COALESCE($4, color), updated_at = now() \
+        "UPDATE annotations SET note = $3, color = COALESCE($4, color), \
+         shared = COALESCE($5, shared), updated_at = now() \
          WHERE id = $1 AND user_id = $2",
     )
     .bind(id)
     .bind(user.id)
     .bind(body.note)
     .bind(body.color)
+    .bind(body.shared)
     .execute(&state.pool)
     .await?
     .rows_affected();
@@ -186,107 +185,80 @@ async fn delete_annotation(
     Ok(Json(json!({ "status": "supprimée" })))
 }
 
-// ----- Appréciations ----------------------------------------------------
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use sqlx::PgPool;
 
-async fn my_appreciation(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(book_id): Path<Uuid>,
-) -> Result<Json<Value>, AppError> {
-    ensure_access(&state, &user, book_id).await?;
-    let row = sqlx::query_as::<_, (i16, Option<String>, String)>(
-        "SELECT rating, review, updated_at::text FROM appreciations \
-         WHERE user_id = $1 AND book_id = $2",
-    )
-    .bind(user.id)
-    .bind(book_id)
-    .fetch_optional(&state.pool)
-    .await?;
-    let appreciation = row.map(|(rating, review, updated)| {
-        json!({ "rating": rating, "review": review, "updated_at": updated })
-    });
-    Ok(Json(json!({ "appreciation": appreciation })))
-}
+    use super::*;
+    use crate::test_support::TestApp;
 
-#[derive(Deserialize)]
-struct SetAppreciation {
-    rating: i16,
-    review: Option<String>,
-}
+    #[sqlx::test]
+    async fn annotations_are_private_until_shared(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", b"x").await;
+        let author = app.member(library, "read", false).await;
+        let reader = app.member(library, "read", false).await;
+        let name = json!({ "name": " Ada " });
+        assert_eq!(app.patch(&author, "/me", name).await, StatusCode::OK);
+        let list = format!("/books/{book}/annotations");
+        let new = json!({ "format": "EPUB", "location": { "cfi": "x" }, "note": "Mine" });
+        app.post(&author, &list, new).await;
 
-async fn set_appreciation(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(book_id): Path<Uuid>,
-    Json(body): Json<SetAppreciation>,
-) -> Result<Json<Value>, AppError> {
-    ensure_access(&state, &user, book_id).await?;
-    if !(1..=5).contains(&body.rating) {
-        return Err(AppError::BadRequest(
-            "la note doit être comprise entre 1 et 5".to_string(),
-        ));
+        let own = app.get_json(&author, &list).await;
+        assert_eq!(own["annotations"][0]["shared"], false);
+        assert_eq!(own["shared"], json!([]));
+        let nothing = json!({ "annotations": [], "shared": [] });
+        assert_eq!(app.get_json(&reader, &list).await, nothing);
+
+        let one = format!(
+            "/annotations/{}",
+            own["annotations"][0]["id"].as_str().unwrap()
+        );
+        let share = json!({ "note": "Mine", "shared": true });
+        let refused = app.put_json(&reader, &one, share.clone()).await;
+        assert_eq!(refused, StatusCode::BAD_REQUEST);
+        app.put_json(&author, &one, share).await;
+        // Editing the note leaves the sharing as it is.
+        app.put_json(&author, &one, json!({ "note": "Ours" })).await;
+        let seen = app.get_json(&reader, &list).await;
+        assert_eq!(seen["annotations"], json!([]));
+        assert_eq!(seen["shared"][0]["note"], "Ours");
+        assert_eq!(seen["shared"][0]["user"], "Ada");
+        assert!(!seen.to_string().contains("@example.org"), "{seen}");
+
+        let undo = json!({ "note": "Ours", "shared": false });
+        app.put_json(&author, &one, undo).await;
+        assert_eq!(app.get_json(&reader, &list).await, nothing);
     }
-    sqlx::query(
-        "INSERT INTO appreciations (user_id, book_id, rating, review) VALUES ($1, $2, $3, $4) \
-         ON CONFLICT (user_id, book_id) \
-         DO UPDATE SET rating = EXCLUDED.rating, review = EXCLUDED.review, updated_at = now()",
-    )
-    .bind(user.id)
-    .bind(book_id)
-    .bind(body.rating)
-    .bind(body.review)
-    .execute(&state.pool)
-    .await?;
-    Ok(Json(json!({ "status": "enregistrée" })))
-}
 
-async fn delete_appreciation(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(book_id): Path<Uuid>,
-) -> Result<Json<Value>, AppError> {
-    sqlx::query("DELETE FROM appreciations WHERE user_id = $1 AND book_id = $2")
-        .bind(user.id)
-        .bind(book_id)
-        .execute(&state.pool)
-        .await?;
-    Ok(Json(json!({ "status": "supprimée" })))
-}
+    #[sqlx::test]
+    async fn leaving_a_library_ends_sharing(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", b"x").await;
+        let author = app.member(library, "read", false).await;
+        let admin = app.member(library, "admin", false).await;
+        let list = format!("/books/{book}/annotations");
+        let new = json!({ "format": "EPUB", "location": {}, "shared": true });
+        app.post(&author, &list, new).await;
+        let rating = json!({ "rating": 5, "shared": true });
+        app.put_json(&author, &format!("/books/{book}/appreciation"), rating)
+            .await;
+        let shared = app.get_json(&admin, &list).await;
+        assert_eq!(shared["shared"].as_array().unwrap().len(), 1);
 
-/// Appréciations de tous les membres de la bibliothèque : moyenne, nombre, et
-/// critiques (avec l'e-mail de l'auteur, visible entre membres d'une même bibliothèque).
-async fn book_appreciations(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(book_id): Path<Uuid>,
-) -> Result<Json<Value>, AppError> {
-    ensure_access(&state, &user, book_id).await?;
-    let (count, average) = sqlx::query_as::<_, (i64, Option<f64>)>(
-        "SELECT count(*), avg(rating)::float8 FROM appreciations WHERE book_id = $1",
-    )
-    .bind(book_id)
-    .fetch_one(&state.pool)
-    .await?;
-
-    let rows = sqlx::query_as::<_, (String, i16, Option<String>, String)>(
-        "SELECT u.email, a.rating, a.review, a.updated_at::text FROM appreciations a \
-         JOIN users u ON u.id = a.user_id WHERE a.book_id = $1 \
-         ORDER BY a.updated_at DESC",
-    )
-    .bind(book_id)
-    .fetch_all(&state.pool)
-    .await?;
-
-    let reviews: Vec<Value> = rows
-        .into_iter()
-        .map(|(email, rating, review, updated)| {
-            json!({ "user": email, "rating": rating, "review": review, "updated_at": updated })
-        })
-        .collect();
-
-    Ok(Json(json!({
-        "count": count,
-        "average": average,
-        "reviews": reviews,
-    })))
+        let me = app.get_json(&author, "/me").await;
+        let member = format!(
+            "/libraries/{library}/members/{}",
+            me["id"].as_str().unwrap()
+        );
+        assert_eq!(app.delete(&admin, &member).await, StatusCode::OK);
+        assert_eq!(app.get_json(&admin, &list).await["shared"], json!([]));
+        let ratings = app
+            .get_json(&admin, &format!("/books/{book}/appreciations"))
+            .await;
+        assert_eq!(ratings, json!({ "averages": [], "reviews": [] }));
+    }
 }

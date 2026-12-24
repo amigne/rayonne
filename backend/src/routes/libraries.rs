@@ -126,11 +126,22 @@ async fn remove_member(
     Path((library_id, user_id)): Path<(uuid::Uuid, uuid::Uuid)>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
-    sqlx::query("DELETE FROM library_members WHERE library_id = $1 AND user_id = $2")
-        .bind(library_id)
-        .bind(user_id)
-        .execute(&state.pool)
-        .await?;
+    let mut tx = state.pool.begin().await?;
+    // What they shared goes back to private: they could no longer undo it.
+    for query in [
+        "UPDATE annotations SET shared = false WHERE shared AND user_id = $2 \
+         AND book_id IN (SELECT id FROM books WHERE library_id = $1)",
+        "UPDATE appreciations SET shared = false WHERE shared AND user_id = $2 \
+         AND book_id IN (SELECT id FROM books WHERE library_id = $1)",
+        "DELETE FROM library_members WHERE library_id = $1 AND user_id = $2",
+    ] {
+        sqlx::query(query)
+            .bind(library_id)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
     Ok(Json(json!({ "status": "accès retiré" })))
 }
 
@@ -201,7 +212,7 @@ async fn import_library(
         (_, Some(source)) => {
             let (tmp, lib) = crate::webdav::fetch_metadata(source)
                 .await
-                .map_err(|e| AppError::BadRequest(format!("import WebDAV : {e}")))?;
+                .map_err(|e| AppError::BadRequest(format!("import WebDAV : {e:#}")))?;
 
             if !req.commit {
                 let report = crate::import::report(&state.pool, library_id, &lib).await?;
@@ -212,7 +223,7 @@ async fn import_library(
 
             crate::webdav::fetch_referenced(source, &tmp, &lib)
                 .await
-                .map_err(|e| AppError::BadRequest(format!("import WebDAV : {e}")))?;
+                .map_err(|e| AppError::BadRequest(format!("import WebDAV : {e:#}")))?;
             let outcome =
                 crate::import::import(&state.pool, &state.store, library_id, &lib).await?;
             Ok(Json(

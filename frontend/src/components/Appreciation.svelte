@@ -1,77 +1,84 @@
 <script lang="ts">
-  import { api } from '../lib/api';
+  import { api, type RatingTarget } from '../lib/api';
   import { t } from '../lib/i18n';
+  import RatingRow from './RatingRow.svelte';
 
-  let { bookId }: { bookId: string } = $props();
+  let { bookId, formats }: { bookId: string; formats: string[] } = $props();
 
-  let rating = $state(0);
-  let review = $state('');
-  let agg = $state<any>(null);
-  let status = $state('');
+  let mine = $state<any[] | null>(null);
+  let all = $state<any>(null);
   let error = $state('');
 
-  async function load(): Promise<void> {
-    error = '';
-    try {
-      const mine = await api.myAppreciation(bookId);
-      if (mine.appreciation) {
-        rating = mine.appreciation.rating;
-        review = mine.appreciation.review ?? '';
-      }
-      agg = await api.appreciations(bookId);
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'erreur';
-    }
+  const targets = $derived<RatingTarget[]>([
+    { criterion: 'overall' },
+    { criterion: 'writing' },
+    { criterion: 'content' },
+    ...formats.map((format) => ({ criterion: 'ebook' as const, format })),
+  ]);
+
+  const rows = $derived(
+    targets.map((target) => ({
+      target,
+      id: key(target),
+      saved: mine?.find((a) => key(a) === key(target)),
+      average: all?.averages.find((a: any) => key(a) === key(target)),
+    })),
+  );
+
+  function key(a: RatingTarget): string {
+    return `${a.criterion}:${a.format ?? ''}`;
+  }
+
+  function label(a: RatingTarget): string {
+    return $t(`rate_${a.criterion}`) + (a.format ? ` ${a.format}` : '');
+  }
+
+  async function loadAll(): Promise<void> {
+    all = await api.appreciations(bookId);
   }
 
   $effect(() => {
-    load();
+    mine = null;
+    Promise.all([api.myAppreciations(bookId).then((r) => (mine = r.appreciations)), loadAll()]).catch(
+      (e) => (error = e instanceof Error ? e.message : $t('error_generic')),
+    );
   });
-
-  async function save(): Promise<void> {
-    if (rating < 1) return;
-    status = '';
-    try {
-      await api.setAppreciation(bookId, rating, review || undefined);
-      status = $t('saved');
-      agg = await api.appreciations(bookId);
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'erreur';
-    }
-  }
-
-  const stars = [1, 2, 3, 4, 5];
 </script>
 
 <div class="appreciation">
   <h3>{$t('your_rating')}</h3>
-  {#if error}<p class="error">{error}</p>{/if}
-  <div class="stars" role="radiogroup" aria-label={$t('your_rating')}>
-    {#each stars as s (s)}
-      <button
-        type="button"
-        class={s <= rating ? 'star on' : 'star'}
-        aria-label={`${s}`}
-        onclick={() => (rating = s)}>★</button>
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if mine}
+    {#each rows as { target, id, saved } (id)}
+      <RatingRow
+        {bookId}
+        {target}
+        label={label(target)}
+        initial={saved}
+        onSaved={() => loadAll().catch(() => {})}
+      />
     {/each}
-  </div>
-  <textarea bind:value={review} placeholder={$t('review_ph')} rows="3"></textarea>
-  <div class="row">
-    <button onclick={save} disabled={rating < 1}>{$t('save')}</button>
-    {#if status}<span class="muted">{status}</span>{/if}
-  </div>
+  {/if}
 
-  {#if agg}
+  {#if all}
     <h3>{$t('community')}</h3>
-    {#if agg.count > 0}
-      <p class="muted">
-        {$t('average')} : {agg.average?.toFixed(1)} / 5 ({agg.count})
-      </p>
+    <p class="muted hint">{$t('shared_only')}</p>
+    {#if all.averages.length}
+      <dl class="averages">
+        {#each rows as { target, id, average } (id)}
+          {#if average}
+            <dt>{label(target)}</dt>
+            <dd>{average.average.toFixed(1)} / 5 <span class="muted">({average.count})</span></dd>
+          {/if}
+        {/each}
+      </dl>
       <ul class="reviews">
-        {#each agg.reviews as r (r.user + r.updated_at)}
+        {#each all.reviews.filter((r: any) => r.review) as r}
           <li>
-            <span class="rev-head">{'★'.repeat(r.rating)}<span class="muted"> · {r.user}</span></span>
-            {#if r.review}<p>{r.review}</p>{/if}
+            <span class="rev-head">
+              {'★'.repeat(r.rating)}<span class="muted"> · {label(r)} · {r.user ?? $t('a_reader')}</span>
+            </span>
+            <p>{r.review}</p>
           </li>
         {/each}
       </ul>
@@ -80,3 +87,24 @@
     {/if}
   {/if}
 </div>
+
+<style>
+  .averages {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: var(--space-1) var(--space-4);
+    margin: 0;
+  }
+  .hint {
+    margin-top: 0;
+    font-size: var(--text-sm);
+  }
+  dd {
+    margin: 0;
+  }
+  .reviews p {
+    margin: var(--space-1) 0 0;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+  }
+</style>

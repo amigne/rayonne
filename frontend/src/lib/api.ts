@@ -50,14 +50,31 @@ export async function authBlob(path: string): Promise<Blob> {
   const headers: Record<string, string> = {};
   if (token) headers['Authorization'] = `Bearer ${token}`;
   const res = await fetch(`/api${path}`, { headers });
-  if (!res.ok) throw new ApiError(res.status, 'téléchargement échoué');
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(res.status, data?.error ?? 'téléchargement échoué');
+  }
   return res.blob();
 }
 
 export interface User {
   id: string;
   email: string;
+  /** Shown to other members with what the user shares. */
+  name: string | null;
   is_global_admin: boolean;
+}
+
+export interface ReaderSettings {
+  double_page: boolean;
+  /** Pages go from right to left, as in manga. */
+  rtl: boolean;
+}
+
+/** What a rating is about: the book, or one of its files for `ebook`. */
+export interface RatingTarget {
+  criterion: 'overall' | 'writing' | 'content' | 'ebook';
+  format?: string;
 }
 
 export const api = {
@@ -69,6 +86,9 @@ export const api = {
   },
   me(): Promise<User> {
     return request('/me');
+  },
+  updateMe(name: string): Promise<User> {
+    return request('/me', { method: 'PATCH', body: JSON.stringify({ name }) });
   },
   logout(): Promise<any> {
     return request('/auth/logout', { method: 'POST' });
@@ -165,6 +185,47 @@ export const api = {
   book(id: string): Promise<any> {
     return request(`/books/${id}`);
   },
+  /** Changes the given fields only; an empty value clears a field. */
+  editBook(id: string, fields: Record<string, unknown>): Promise<any> {
+    return request(`/books/${id}`, { method: 'PATCH', body: JSON.stringify(fields) });
+  },
+  replaceCover(id: string, jpeg: Blob): Promise<any> {
+    return request(`/books/${id}/cover`, {
+      method: 'PUT',
+      body: jpeg,
+      headers: { 'Content-Type': 'image/jpeg' },
+    });
+  },
+  trash(libraryId: string): Promise<{ books: any[] }> {
+    return request(`/libraries/${libraryId}/trash`);
+  },
+  trashBook(id: string): Promise<any> {
+    return request(`/books/${id}/trash`, { method: 'POST' });
+  },
+  restoreBook(id: string): Promise<any> {
+    return request(`/books/${id}/restore`, { method: 'POST' });
+  },
+  /** Permanently deletes a book that is in the trash. */
+  purgeBook(id: string): Promise<any> {
+    return request(`/books/${id}`, { method: 'DELETE' });
+  },
+  suggestions(libraryId: string, field: string, q: string): Promise<{ values: string[] }> {
+    const qs = new URLSearchParams({ field, q }).toString();
+    return request(`/libraries/${libraryId}/suggestions?${qs}`);
+  },
+  /** Number of pages of a comic (CBZ or CBR). */
+  comicPages(id: string, format: string): Promise<{ pages: number }> {
+    return request(`/books/${id}/formats/${format}/pages`);
+  },
+  readerSettings(id: string): Promise<{ settings: ReaderSettings | null }> {
+    return request(`/books/${id}/reader-settings`);
+  },
+  saveReaderSettings(id: string, settings: ReaderSettings): Promise<any> {
+    return request(`/books/${id}/reader-settings`, {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    });
+  },
   getPosition(id: string, format: string): Promise<any> {
     return request(`/books/${id}/position?format=${encodeURIComponent(format)}`);
   },
@@ -172,6 +233,8 @@ export const api = {
     return request(`/books/${id}/position`, {
       method: 'PUT',
       body: JSON.stringify({ format, position }),
+      // Lets the request finish when the page is being closed.
+      keepalive: true,
     });
   },
   annotations(id: string, format?: string): Promise<any> {
@@ -187,14 +250,22 @@ export const api = {
   deleteAnnotation(id: string): Promise<any> {
     return request(`/annotations/${id}`, { method: 'DELETE' });
   },
-  myAppreciation(id: string): Promise<any> {
+  myAppreciations(id: string): Promise<{ appreciations: any[] }> {
     return request(`/books/${id}/appreciation`);
   },
-  setAppreciation(id: string, rating: number, review?: string): Promise<any> {
+  setAppreciation(
+    id: string,
+    target: RatingTarget,
+    value: { rating: number; review: string; shared: boolean },
+  ): Promise<any> {
     return request(`/books/${id}/appreciation`, {
       method: 'PUT',
-      body: JSON.stringify({ rating, review }),
+      body: JSON.stringify({ ...target, ...value }),
     });
+  },
+  deleteAppreciation(id: string, target: RatingTarget): Promise<any> {
+    const qs = new URLSearchParams({ ...target }).toString();
+    return request(`/books/${id}/appreciation?${qs}`, { method: 'DELETE' });
   },
   appreciations(id: string): Promise<any> {
     return request(`/books/${id}/appreciations`);

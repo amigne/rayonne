@@ -1,21 +1,28 @@
 <script lang="ts">
-  import { api, authBlob } from '../lib/api';
+  import { onDestroy } from 'svelte';
+  import { api, authBlob, type ReaderSettings } from '../lib/api';
   import { t } from '../lib/i18n';
   import { theme } from '../lib/theme';
   import ePub from 'epubjs';
-  import JSZip from 'jszip';
+  import ComicPages from './ComicPages.svelte';
 
   let { bookId, format, onBack }: { bookId: string; format: string; onBack: () => void } = $props();
 
-  type Kind = 'epub' | 'pdf' | 'cbz' | 'other';
+  type Kind = 'epub' | 'pdf' | 'comic' | 'other';
 
   let container = $state<HTMLDivElement | null>(null);
   let kind = $state<Kind>('other');
   let error = $state('');
-  let images = $state<string[]>([]);
+  // Comics: number of pages, and first and last pages on screen.
+  let pageCount = $state(0);
   let page = $state(0);
+  let lastPage = $state(0);
+  let startPage = $state(0);
+  let comic = $state<ComicPages>();
+  let settings = $state<ReaderSettings>({ double_page: false, rtl: false });
   let pdfUrl = $state('');
   let annotations = $state<any[]>([]);
+  let sharedByOthers = $state<any[]>([]);
   let showPanel = $state(false);
 
   let rendition: any = null;
@@ -48,12 +55,22 @@
     }
   }
 
+  let unsaved: unknown = null;
+
   function savePos(pos: unknown): void {
+    unsaved = pos;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      api.putPosition(bookId, format.toUpperCase(), pos).catch(() => {});
-    }, 800);
+    saveTimer = setTimeout(flushPos, 800);
   }
+
+  /** Saves the position now, for instance before the page is closed. */
+  function flushPos(): void {
+    clearTimeout(saveTimer);
+    if (unsaved === null) return;
+    api.putPosition(bookId, format.toUpperCase(), unsaved).catch(() => {});
+    unsaved = null;
+  }
+  onDestroy(flushPos);
 
   async function waitContainer(): Promise<HTMLElement> {
     for (let i = 0; i < 60; i++) {
@@ -67,8 +84,10 @@
     try {
       const r = await api.annotations(bookId, fmt);
       annotations = r.annotations ?? [];
+      sharedByOthers = r.shared ?? [];
     } catch {
       annotations = [];
+      sharedByOthers = [];
     }
   }
 
@@ -90,7 +109,11 @@
   async function openEpub(buf: ArrayBuffer, saved: any): Promise<void> {
     epubBook = ePub(buf);
     const el = await waitContainer();
-    rendition = epubBook.renderTo(el, { width: '100%', height: '100%', spread: 'auto' });
+    rendition = epubBook.renderTo(el, {
+      width: '100%',
+      height: '100%',
+      spread: settings.double_page ? 'auto' : 'none',
+    });
     applyEpubTheme();
     // Réappliquer le thème EPUB quand l'utilisateur change de thème.
     unsubTheme = theme.subscribe(() => applyEpubTheme());
@@ -127,22 +150,6 @@
     pdfUrl = url + (saved?.page ? `#page=${saved.page}` : '');
   }
 
-  async function openCbz(buf: ArrayBuffer, saved: any): Promise<void> {
-    const zip = await JSZip.loadAsync(buf);
-    const names = Object.keys(zip.files)
-      .filter((n) => /\.(jpe?g|png|gif|webp)$/i.test(n) && !zip.files[n].dir)
-      .sort();
-    const urls: string[] = [];
-    for (const n of names) {
-      const b = await zip.files[n].async('blob');
-      const u = URL.createObjectURL(b);
-      urls.push(u);
-      objectUrls.push(u);
-    }
-    images = urls;
-    page = Math.min(saved?.page ?? 0, Math.max(0, urls.length - 1));
-  }
-
   async function addHighlight(cfi: string, excerpt: string): Promise<void> {
     try {
       const r = await api.createAnnotation(bookId, {
@@ -153,7 +160,7 @@
       });
       annotations = [
         ...annotations,
-        { id: r.id, format: format.toUpperCase(), location: { cfi }, excerpt, note: null, color: 'yellow' },
+        { id: r.id, format: format.toUpperCase(), location: { cfi }, excerpt, note: null, color: 'yellow', shared: false },
       ];
       applyHighlight(cfi);
     } catch (e) {
@@ -170,7 +177,7 @@
       });
       annotations = [
         ...annotations,
-        { id: r.id, format: format.toUpperCase(), location: { page }, excerpt: null, note: null, color: 'blue' },
+        { id: r.id, format: format.toUpperCase(), location: { page }, excerpt: null, note: null, color: 'blue', shared: false },
       ];
     } catch (e) {
       error = e instanceof Error ? e.message : 'erreur';
@@ -180,9 +187,8 @@
   function goTo(a: any): void {
     if (kind === 'epub' && a.location?.cfi) {
       rendition?.display(a.location.cfi);
-    } else if (kind === 'cbz' && typeof a.location?.page === 'number') {
-      page = Math.min(a.location.page, Math.max(0, images.length - 1));
-      savePos({ page });
+    } else if (kind === 'comic' && typeof a.location?.page === 'number') {
+      void comic?.show(a.location.page);
     }
   }
 
@@ -207,25 +213,48 @@
     api.updateAnnotation(a.id, { note, color: a.color }).catch(() => {});
   }
 
+  async function share(a: any, box: HTMLInputElement): Promise<void> {
+    const shared = box.checked;
+    error = '';
+    try {
+      await api.updateAnnotation(a.id, { note: a.note, color: a.color, shared });
+      a.shared = shared;
+    } catch (e) {
+      box.checked = !shared;
+      error = e instanceof Error ? e.message : $t('error_generic');
+    }
+  }
+
   $effect(() => {
     let cancelled = false;
     const fmt = format.toUpperCase();
-    kind = fmt === 'EPUB' ? 'epub' : fmt === 'PDF' ? 'pdf' : fmt === 'CBZ' ? 'cbz' : 'other';
+    kind = fmt === 'EPUB' ? 'epub' : fmt === 'PDF' ? 'pdf' : fmt === 'CBZ' || fmt === 'CBR' ? 'comic' : 'other';
 
     (async () => {
       if (kind === 'other') return;
       try {
-        const blob = await authBlob(`/books/${bookId}/formats/${fmt}`);
-        const saved = await api
-          .getPosition(bookId, fmt)
-          .then((r) => r.position)
-          .catch(() => null);
+        const [content, saved, kept] = await Promise.all([
+          kind === 'comic'
+            ? api.comicPages(bookId, fmt)
+            : authBlob(`/books/${bookId}/formats/${fmt}/read`),
+          api
+            .getPosition(bookId, fmt)
+            .then((r) => r.position)
+            .catch(() => null),
+          api
+            .readerSettings(bookId)
+            .then((r) => r.settings)
+            .catch(() => null),
+        ]);
         if (cancelled) return;
+        settings = kept ?? { double_page: kind === 'epub', rtl: false };
         await loadAnnotations(fmt);
         if (cancelled) return;
-        if (kind === 'epub') await openEpub(await blob.arrayBuffer(), saved);
-        else if (kind === 'pdf') openPdf(blob, saved);
-        else if (kind === 'cbz') await openCbz(await blob.arrayBuffer(), saved);
+        if (!(content instanceof Blob)) {
+          startPage = Math.min(saved?.page ?? 0, content.pages - 1);
+          pageCount = content.pages;
+        } else if (kind === 'epub') await openEpub(await content.arrayBuffer(), saved);
+        else openPdf(content, saved);
       } catch (e) {
         if (!cancelled) error = e instanceof Error ? e.message : 'erreur';
       }
@@ -246,35 +275,71 @@
     };
   });
 
-  function cbzPrev(): void {
-    if (page > 0) {
-      page -= 1;
-      savePos({ page });
-    }
+  function turnPage(forward: boolean): void {
+    if (kind === 'epub') void (forward ? rendition?.next?.() : rendition?.prev?.());
+    else if (kind === 'comic') void (forward ? comic?.next() : comic?.previous());
   }
-  function cbzNext(): void {
-    if (page < images.length - 1) {
-      page += 1;
-      savePos({ page });
+
+  function onKeydown(e: KeyboardEvent): void {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.target instanceof HTMLInputElement) return;
+    turnPage((e.key === 'ArrowRight') !== (kind === 'comic' && settings.rtl));
+  }
+
+  function changeSettings(change: Partial<ReaderSettings>): void {
+    settings = { ...settings, ...change };
+    api.saveReaderSettings(bookId, settings).catch(() => {});
+    if (kind === 'epub' && rendition) {
+      const cfi = rendition.location?.start?.cfi;
+      rendition.spread(settings.double_page ? 'auto' : 'none');
+      // As epub.js itself does when the direction changes.
+      rendition.manager?.clear();
+      void rendition.display(cfi);
     }
   }
 </script>
+
+<svelte:window onkeydown={onKeydown} onpagehide={flushPos} />
+
+{#snippet jump(a: any)}
+  <button class="anno-go" onclick={() => goTo(a)}>
+    {#if a.excerpt}“{a.excerpt.slice(0, 80)}”{:else if typeof a.location?.page === 'number'}★ {$t('page')} {a.location.page + 1}{:else}↪{/if}
+  </button>
+{/snippet}
 
 <section class="reader">
   <div class="reader__bar">
     <button onclick={onBack}>← {$t('back')}</button>
     {#if kind === 'epub'}
-      <button onclick={() => rendition?.prev?.()}>{$t('prev')}</button>
-      <button onclick={() => rendition?.next?.()}>{$t('next')}</button>
+      <button onclick={() => turnPage(false)}>{$t('prev')}</button>
+      <button onclick={() => turnPage(true)}>{$t('next')}</button>
       <span class="muted hint">{$t('select_to_highlight')}</span>
-    {:else if kind === 'cbz' && images.length}
-      <button onclick={cbzPrev} disabled={page <= 0}>{$t('prev')}</button>
-      <span>{$t('page')} {page + 1} / {images.length}</span>
-      <button onclick={cbzNext} disabled={page >= images.length - 1}>{$t('next')}</button>
+    {:else if kind === 'comic' && pageCount}
+      <button onclick={() => turnPage(false)} disabled={page <= 0}>{$t('prev')}</button>
+      <span>{$t('page')} {page + 1}{lastPage > page ? `–${lastPage + 1}` : ''} / {pageCount}</span>
+      <button onclick={() => turnPage(true)} disabled={lastPage >= pageCount - 1}>{$t('next')}</button>
       <button onclick={bookmarkPage}>★ {$t('bookmark_page')}</button>
     {/if}
-    {#if kind === 'epub' || kind === 'cbz'}
+    {#if kind === 'epub' || (kind === 'comic' && pageCount)}
       <span class="spacer"></span>
+      <button
+        class={settings.double_page ? 'active' : ''}
+        aria-pressed={settings.double_page}
+        onclick={() => changeSettings({ double_page: !settings.double_page })}
+      >
+        {$t('double_page')}
+      </button>
+      {#if kind === 'comic'}
+        <button
+          class={settings.rtl ? 'active' : ''}
+          aria-pressed={settings.rtl}
+          title={$t('manga_hint')}
+          onclick={() => changeSettings({ rtl: !settings.rtl })}
+        >
+          {$t('manga')}
+        </button>
+      {/if}
       <button class={showPanel ? 'active' : ''} onclick={() => (showPanel = !showPanel)}>
         {$t('annotations')} ({annotations.length})
       </button>
@@ -289,14 +354,29 @@
         <div class="reader__epub" bind:this={container}></div>
       {:else if kind === 'pdf'}
         {#if pdfUrl}<iframe class="reader__pdf" src={pdfUrl} title="PDF"></iframe>{/if}
-      {:else if kind === 'cbz'}
-        {#if images.length}<img class="reader__page" src={images[page]} alt={`${$t('page')} ${page + 1}`} />{/if}
+      {:else if kind === 'comic'}
+        {#if pageCount}
+          <ComicPages
+            bind:this={comic}
+            {bookId}
+            format={format.toUpperCase()}
+            count={pageCount}
+            start={startPage}
+            double={settings.double_page}
+            rtl={settings.rtl}
+            onTurn={(from, to) => {
+              page = from;
+              lastPage = to;
+              savePos({ page });
+            }}
+          />
+        {/if}
       {:else}
         <p class="muted">{$t('cannot_read')}</p>
       {/if}
     </div>
 
-    {#if showPanel && (kind === 'epub' || kind === 'cbz')}
+    {#if showPanel && (kind === 'epub' || kind === 'comic')}
       <aside class="reader__panel">
         <h3>{$t('annotations')}</h3>
         {#if annotations.length === 0}
@@ -305,15 +385,29 @@
           <ul>
             {#each annotations as a (a.id)}
               <li>
-                <button class="anno-go" onclick={() => goTo(a)}>
-                  {#if a.excerpt}“{a.excerpt.slice(0, 80)}”{:else if typeof a.location?.page === 'number'}★ {$t('page')} {a.location.page + 1}{:else}↪{/if}
-                </button>
+                {@render jump(a)}
                 <input
                   class="anno-note"
                   placeholder={$t('note_ph')}
                   value={a.note ?? ''}
                   onchange={(e) => saveNote(a, (e.currentTarget as HTMLInputElement).value)} />
+                <label class="anno-share">
+                  <input type="checkbox" checked={a.shared} onchange={(e) => share(a, e.currentTarget)} />
+                  {$t('share')}
+                </label>
                 <button class="ghost" onclick={() => removeAnnotation(a)}>{$t('delete')}</button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        {#if sharedByOthers.length}
+          <h3 class="anno-others">{$t('shared_by_others')}</h3>
+          <ul>
+            {#each sharedByOthers as a (a.id)}
+              <li>
+                {@render jump(a)}
+                {#if a.note}<span class="anno-text">{a.note}</span>{/if}
+                <span class="muted anno-text">{a.user ?? $t('a_reader')}</span>
               </li>
             {/each}
           </ul>

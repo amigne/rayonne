@@ -20,7 +20,7 @@ pub fn routes() -> Router<AppState> {
         .route("/auth/logout", post(logout))
         .route("/auth/totp/setup", post(totp_setup))
         .route("/auth/totp/verify", post(totp_verify))
-        .route("/me", get(me))
+        .route("/me", get(me).patch(update_me))
 }
 
 #[derive(Deserialize)]
@@ -314,13 +314,43 @@ async fn logout(
     Ok(Json(json!({ "status": "déconnecté" })))
 }
 
-/// Renvoie l'utilisateur authentifié courant.
-async fn me(user: AuthUser) -> Json<Value> {
-    Json(json!({
+/// The signed-in user.
+async fn me(State(state): State<AppState>, user: AuthUser) -> Result<Json<Value>, AppError> {
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM users WHERE id = $1")
+        .bind(user.id)
+        .fetch_one(&state.pool)
+        .await?;
+    Ok(Json(json!({
         "id": user.id,
         "email": user.email,
+        "name": name,
         "is_global_admin": user.is_global_admin,
-    }))
+    })))
+}
+
+const MAX_NAME_CHARS: usize = 100;
+
+#[derive(Deserialize)]
+struct UpdateMe {
+    name: String,
+}
+
+/// Changes the name shown to other members; an empty one removes it.
+async fn update_me(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<UpdateMe>,
+) -> Result<Json<Value>, AppError> {
+    let name = req.name.trim();
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Err(AppError::BadRequest("nom trop long".to_string()));
+    }
+    sqlx::query("UPDATE users SET name = NULLIF($1, '') WHERE id = $2")
+        .bind(name)
+        .bind(user.id)
+        .execute(&state.pool)
+        .await?;
+    me(State(state), user).await
 }
 
 /// Démarre l'enrôlement TOTP : génère un secret en attente et renvoie l'URL otpauth.

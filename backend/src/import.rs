@@ -3,11 +3,11 @@
 //! Les doublons (même uuid Calibre déjà présent dans la bibliothèque cible) sont
 //! ignorés. Chaque fichier est chiffré puis stocké sous un nom d'objet neutre.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use anyhow::Result;
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
 use uuid::Uuid;
 
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
@@ -110,24 +110,35 @@ pub async fn create_book_from_upload(
 pub struct ImportOutcome {
     pub imported: usize,
     pub skipped_duplicates: usize,
+    /// Books that are in the trash. They stay there: importing a whole library
+    /// again must not undo deletions.
+    pub skipped_trashed: usize,
     pub formats_stored: usize,
     pub covers_stored: usize,
 }
 
-async fn existing_uuids(pool: &PgPool, library_id: Uuid) -> Result<HashSet<String>> {
-    let rows: Vec<(String,)> = sqlx::query_as(
-        "SELECT calibre_uuid FROM books WHERE library_id = $1 AND calibre_uuid IS NOT NULL",
+/// Calibre identifiers of the library's books, and whether each is in the trash.
+async fn existing_uuids(pool: &PgPool, library_id: Uuid) -> Result<HashMap<String, bool>> {
+    let rows: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT calibre_uuid, deleted_at IS NOT NULL FROM books \
+         WHERE library_id = $1 AND calibre_uuid IS NOT NULL",
     )
     .bind(library_id)
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(|(u,)| u).collect())
+    Ok(rows.into_iter().collect())
 }
 
 /// Rapport avant écriture : ne modifie rien.
 pub async fn report(pool: &PgPool, library_id: Uuid, lib: &CalibreLibrary) -> Result<ImportReport> {
     let existing = existing_uuids(pool, library_id).await?;
-    Ok(lib.report(&existing))
+    let mut report = lib.report(&existing.keys().cloned().collect());
+    report.trashed_books = lib
+        .books
+        .iter()
+        .filter(|b| existing.get(&b.uuid) == Some(&true))
+        .count();
+    Ok(report)
 }
 
 /// Importe effectivement la bibliothèque dans la bibliothèque Rayonne cible.
@@ -142,8 +153,12 @@ pub async fn import(
 
     let mut out = ImportOutcome::default();
     for book in &lib.books {
-        if !book.uuid.is_empty() && existing.contains(&book.uuid) {
-            out.skipped_duplicates += 1;
+        match existing.get(&book.uuid) {
+            Some(true) => out.skipped_trashed += 1,
+            Some(false) => out.skipped_duplicates += 1,
+            None => {}
+        }
+        if existing.contains_key(&book.uuid) {
             continue;
         }
         import_book(pool, store, library_id, lib, book, &columns, &mut out).await?;
@@ -152,7 +167,12 @@ pub async fn import(
     Ok(out)
 }
 
-async fn upsert_named(pool: &PgPool, table: &str, library_id: Uuid, name: &str) -> Result<Uuid> {
+pub async fn upsert_named(
+    db: impl PgExecutor<'_>,
+    table: &str,
+    library_id: Uuid,
+    name: &str,
+) -> Result<Uuid> {
     // `table` provient d'une liste fixe interne, jamais d'une entrée utilisateur.
     let sql = format!(
         "INSERT INTO {table} (library_id, name) VALUES ($1, $2) \
@@ -161,18 +181,22 @@ async fn upsert_named(pool: &PgPool, table: &str, library_id: Uuid, name: &str) 
     Ok(sqlx::query_scalar(&sql)
         .bind(library_id)
         .bind(name)
-        .fetch_one(pool)
+        .fetch_one(db)
         .await?)
 }
 
-async fn upsert_language(pool: &PgPool, library_id: Uuid, code: &str) -> Result<Uuid> {
+pub async fn upsert_language(
+    db: impl PgExecutor<'_>,
+    library_id: Uuid,
+    code: &str,
+) -> Result<Uuid> {
     Ok(sqlx::query_scalar(
         "INSERT INTO languages (library_id, code) VALUES ($1, $2) \
          ON CONFLICT (library_id, code) DO UPDATE SET code = EXCLUDED.code RETURNING id",
     )
     .bind(library_id)
     .bind(code)
-    .fetch_one(pool)
+    .fetch_one(db)
     .await?)
 }
 

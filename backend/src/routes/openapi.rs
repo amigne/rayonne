@@ -137,7 +137,11 @@ fn spec() -> Value {
             },
             "/me": {
                 "get": { "summary": "Utilisateur courant", "security": secured(),
-                    "responses": { "200": obj("Profil"), "401": obj("Non authentifié") } }
+                    "responses": { "200": obj("Profil"), "401": obj("Non authentifié") } },
+                "patch": { "summary": "Change the name shown to other members", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
+                        "required": ["name"], "properties": { "name": { "type": "string", "maxLength": 100 } } } } } },
+                    "responses": { "200": obj("Profile"), "400": obj("Name too long") } }
             },
             "/libraries": {
                 "get": { "summary": "Bibliothèques accessibles", "security": secured(),
@@ -159,7 +163,7 @@ fn spec() -> Value {
                     "responses": { "200": obj("Liste paginée"), "403": obj("Accès refusé") }
                 },
                 "post": {
-                    "summary": "Téléverser un fichier comme nouveau livre (admin de la bibliothèque)",
+                    "summary": "Upload a file as a new book (write access)",
                     "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "multipart/form-data": { "schema": {
@@ -172,19 +176,99 @@ fn spec() -> Value {
                     }}}},
                     "responses": {
                         "200": obj("{ status: importé|doublon, book_id, format, title }"),
-                        "403": obj("Réservé aux administrateurs de la bibliothèque")
+                        "403": obj("Write access required")
                     }
                 }
             },
             "/books/{id}": {
                 "get": { "summary": "Détail d'un livre", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("Métadonnées complètes"), "403": obj("Accès refusé") } }
+                    "responses": { "200": obj("Métadonnées complètes"), "403": obj("Accès refusé") } },
+                "delete": { "summary": "Permanently delete a trashed book and its files (library admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Deleted"), "400": obj("Not in the trash"), "403": obj("Library admin required") } },
+                "patch": { "summary": "Edit metadata (write access); absent fields are kept, empty ones cleared", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "properties": {
+                            "title": { "type": "string" },
+                            "authors": { "type": "array", "items": { "type": "string" } },
+                            "series": { "type": "string" },
+                            "series_index": { "type": "number" },
+                            "publisher": { "type": "string" },
+                            "pubdate": { "type": "string", "format": "date" },
+                            "languages": { "type": "array", "items": { "type": "string" } },
+                            "tags": { "type": "array", "items": { "type": "string" } },
+                            "identifiers": { "type": "array", "items": { "type": "object",
+                                "properties": { "type": { "type": "string" }, "val": { "type": "string" } } } },
+                            "comments": { "type": "string" },
+                            "custom": { "type": "object", "description": "Values by custom column label",
+                                "additionalProperties": { "type": "array", "items": { "type": "string" } } }
+                        }
+                    }}}},
+                    "responses": { "200": obj("Saved"), "400": obj("Invalid value"), "403": obj("Write access required") } }
+            },
+            "/books/{id}/trash": {
+                "post": { "summary": "Move a book to the trash (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Moved"), "403": obj("Write access required") } }
+            },
+            "/books/{id}/restore": {
+                "post": { "summary": "Take a book out of the trash (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Restored"), "403": obj("Write access required") } }
+            },
+            "/libraries/{id}/trash": {
+                "get": { "summary": "Trashed books (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ books }"), "403": obj("Write access required") } }
+            },
+            "/libraries/{id}/suggestions": {
+                "get": { "summary": "Values already used in a library", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "field", "in": "query", "required": true, "schema": { "type": "string", "enum": ["authors", "series", "tags", "publishers"] } },
+                        { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } }
+                    ],
+                    "responses": { "200": obj("{ values }") } }
             },
             "/books/{id}/cover": {
                 "get": { "summary": "Couverture (image déchiffrée)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("image/jpeg"), "404": obj("Pas de couverture") } }
+                    "responses": { "200": obj("image/jpeg"), "404": obj("Pas de couverture") } },
+                "put": { "summary": "Replace the cover with a JPEG image (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "image/jpeg": {} } },
+                    "responses": { "200": obj("Saved"), "403": obj("Write access required") } }
+            },
+            "/books/{id}/formats/{format}/pages": {
+                "get": { "summary": "Number of pages of a comic", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "format", "in": "path", "required": true, "schema": { "type": "string", "enum": ["CBZ", "CBR"] } }
+                    ],
+                    "responses": { "200": obj("{ pages }"), "400": obj("Unreadable archive") } }
+            },
+            "/books/{id}/formats/{format}/pages/{page}": {
+                "get": { "summary": "Image of a comic page, counted from 0", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "format", "in": "path", "required": true, "schema": { "type": "string", "enum": ["CBZ", "CBR"] } },
+                        { "name": "page", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 0 } }
+                    ],
+                    "responses": { "200": obj("Image"), "400": obj("Unreadable or missing page") } }
+            },
+            "/books/{id}/reader-settings": {
+                "get": { "summary": "The user's reading mode for this book, or null", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ settings: { double_page, rtl } }") } },
+                "put": { "summary": "Save the user's reading mode for this book", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
+                        "required": ["double_page", "rtl"],
+                        "properties": { "double_page": { "type": "boolean" }, "rtl": { "type": "boolean" } } } } } },
+                    "responses": { "200": obj("Saved") } }
             },
             "/books/{id}/formats/{format}": {
                 "get": { "summary": "Télécharger un format (déchiffré)", "security": secured(),
@@ -193,6 +277,14 @@ fn spec() -> Value {
                         { "name": "format", "in": "path", "required": true, "schema": { "type": "string" } }
                     ],
                     "responses": { "200": obj("Flux du fichier"), "403": obj("Téléchargement non autorisé") } }
+            },
+            "/books/{id}/formats/{format}/read": {
+                "get": { "summary": "Read a format online (no download right needed)", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "format", "in": "path", "required": true, "schema": { "type": "string" } }
+                    ],
+                    "responses": { "200": obj("File content"), "403": obj("No access to the library") } }
             },
             "/books/{id}/position": {
                 "get": { "summary": "Position de lecture", "security": secured(),
@@ -376,25 +468,39 @@ fn spec() -> Value {
                     "responses": { "200": obj("{ summary, tags, applied }"), "400": obj("IA non configurée") } }
             },
             "/books/{id}/annotations": {
-                "get": { "summary": "Annotations de l'utilisateur pour ce livre", "security": secured(),
+                "get": { "summary": "The user's annotations of this book, and those other members share", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ annotations }") } },
-                "post": { "summary": "Créer une annotation (surlignage/signet)", "security": secured(),
+                    "responses": { "200": obj("{ annotations, shared }") } },
+                "post": { "summary": "Create an annotation (highlight or bookmark); private unless `shared` is true", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("{ id }") } }
             },
             "/books/{id}/appreciation": {
-                "get": { "summary": "Appréciation personnelle", "security": secured(),
+                "get": { "summary": "The user's ratings of this book, by criterion", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ appreciation }") } },
-                "put": { "summary": "Noter (1–5) et commenter", "security": secured(),
+                    "responses": { "200": obj("{ appreciations: [{ criterion, format, rating, review, shared, updated_at }] }") } },
+                "put": { "summary": "Rate one criterion, with an optional review", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("Enregistrée") } }
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
+                        "required": ["rating"],
+                        "properties": {
+                            "criterion": { "type": "string", "enum": ["overall", "writing", "content", "ebook"], "default": "overall" },
+                            "format": { "type": "string", "description": "The file rated; required for `ebook`, refused for the others" },
+                            "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
+                            "review": { "type": "string" },
+                            "shared": { "type": "boolean", "description": "Show it to the library; private by default, unchanged when missing" }
+                        } } } } },
+                    "responses": { "200": obj("Saved"), "400": obj("Invalid rating, criterion or format") } },
+                "delete": { "summary": "Remove the user's rating of one criterion", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "criterion", "in": "query", "schema": { "type": "string", "default": "overall" } },
+                        { "name": "format", "in": "query", "schema": { "type": "string" } } ],
+                    "responses": { "200": obj("Removed") } }
             },
             "/books/{id}/appreciations": {
-                "get": { "summary": "Appréciations agrégées du livre", "security": secured(),
+                "get": { "summary": "Ratings shared with the library, and their averages by criterion", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ count, average, reviews }") } }
+                    "responses": { "200": obj("{ averages: [{ criterion, format, count, average }], reviews }") } }
             },
             "/health": {
                 "get": { "summary": "État du service et de la base", "responses": { "200": obj("ok") } }

@@ -23,14 +23,14 @@ async fn enrich_book(
     Path(book_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     let (library_id, title, comments) = sqlx::query_as::<_, (Uuid, String, Option<String>)>(
-        "SELECT library_id, title, comments FROM books WHERE id = $1",
+        "SELECT library_id, title, comments FROM books WHERE id = $1 AND deleted_at IS NULL",
     )
     .bind(book_id)
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::BadRequest("livre introuvable".to_string()))?;
 
-    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    auth::ensure_library_write(&state.pool, &user, library_id).await?;
 
     let cfg = AiConfig::resolve(&state.settings).await.ok_or_else(|| {
         AppError::BadRequest(

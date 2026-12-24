@@ -14,6 +14,7 @@
 //! - les fichiers distants manquants sont tolérés (échecs partiels).
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use reqwest::Url;
@@ -131,6 +132,10 @@ fn sanitize(e: &reqwest::Error) -> String {
 fn client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .user_agent("Rayonne")
+        // A redirect could lead to plain HTTP or to an internal address.
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(60))
         .build()
         .context("initialisation du client WebDAV")
 }

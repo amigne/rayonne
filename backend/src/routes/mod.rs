@@ -1,20 +1,25 @@
 mod admin;
 mod annotations;
+mod appreciations;
 mod auth;
 mod books;
+mod edit;
 mod enrich;
 mod health;
 mod libraries;
 mod opds;
 mod openapi;
+mod reader;
 mod search;
 mod tokens;
+mod trash;
 
 use axum::Router;
 use sqlx::PgPool;
 use std::sync::Arc;
 
 use crate::calibre_dir::CalibreDir;
+use crate::comic::ComicCache;
 use crate::ratelimit::RateLimiter;
 use crate::settings::Settings;
 use crate::storage::EncryptedStore;
@@ -27,6 +32,7 @@ pub struct AppState {
     pub limiter: Arc<RateLimiter>,
     pub store: Arc<EncryptedStore>,
     pub settings: Arc<Settings>,
+    pub comics: Arc<ComicCache>,
     /// Taille maximale d'un upload de livre, en octets (pour les messages d'erreur).
     pub max_upload_bytes: usize,
     /// Folder allowed for Calibre imports and exports by server path, if enabled.
@@ -46,6 +52,7 @@ pub fn router(
         limiter: Arc::new(RateLimiter::new()),
         store,
         settings,
+        comics: Arc::default(),
         max_upload_bytes,
         calibre_dir,
     };
@@ -56,7 +63,11 @@ pub fn router(
         .merge(admin::routes())
         .merge(libraries::routes())
         .merge(books::routes(max_upload_bytes))
+        .merge(edit::routes())
+        .merge(trash::routes())
+        .merge(reader::routes())
         .merge(annotations::routes())
+        .merge(appreciations::routes())
         .merge(tokens::routes())
         .merge(opds::routes())
         .merge(openapi::routes())

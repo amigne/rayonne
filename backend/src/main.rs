@@ -5,6 +5,7 @@ mod ai;
 mod auth;
 mod calibre;
 mod calibre_dir;
+mod comic;
 mod config;
 mod db;
 mod embed;
@@ -18,6 +19,8 @@ mod routes;
 mod s3;
 mod settings;
 mod storage;
+#[cfg(test)]
+mod test_support;
 mod web;
 mod webdav;
 
