@@ -3,7 +3,7 @@
 use std::io::Read;
 use std::ops::Range;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -67,7 +67,7 @@ async fn upload_book(
         }
     };
 
-    let mut data: Option<Vec<u8>> = None;
+    let mut data: Option<Bytes> = None;
     let mut filename = String::new();
     let mut fmt_hint: Option<String> = None;
 
@@ -78,7 +78,7 @@ async fn upload_book(
                     filename = fname.to_string();
                     audit::target("book", None, &filename);
                 }
-                data = Some(field.bytes().await.map_err(&map_mp)?.to_vec());
+                data = Some(field.bytes().await.map_err(&map_mp)?);
             }
             Some("format") => {
                 fmt_hint = Some(
@@ -95,12 +95,12 @@ async fn upload_book(
     }
 
     let data = data.ok_or_else(|| AppError::BadRequest("champ « file » manquant".to_string()))?;
-    let format = fmt_hint
-        .map(|s| s.to_uppercase())
+    let claimed = fmt_hint
         .or_else(|| ext_format(&filename))
-        .ok_or_else(|| AppError::BadRequest("format indéterminé".to_string()))?;
+        .unwrap_or_default();
+    let format = metadata::supported(&claimed)?;
 
-    audit::detail("format", format.as_str());
+    audit::detail("format", format);
 
     let sha = hex::encode(Sha256::digest(&data));
 
@@ -134,14 +134,14 @@ async fn upload_book(
         .rsplit_once('.')
         .map(|(s, _)| s.to_string())
         .unwrap_or_else(|| filename.clone());
-    let meta = metadata::extract(&format, &filename, &data);
+    let (format, meta) = metadata::inspect(format, &filename, data.clone()).await?;
     let title = meta.title.clone();
     let book_id = import::create_book_from_upload(
         &state.pool,
         &state.store,
         library_id,
         &meta,
-        &format,
+        format,
         &stem,
         &data,
         &sha,
@@ -684,7 +684,12 @@ mod tests {
 
             // Changing books
             let upload = app
-                .upload(&member, library, "new.pdf", role.as_bytes())
+                .upload(
+                    &member,
+                    library,
+                    "new.pdf",
+                    format!("%PDF-{role}").as_bytes(),
+                )
                 .await;
             assert_eq!(upload, if writes { StatusCode::OK } else { refused });
             // Without an AI key, an authorised request stops at the configuration.

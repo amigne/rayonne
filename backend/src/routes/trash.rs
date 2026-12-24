@@ -294,14 +294,14 @@ mod tests {
         let app = TestApp::new(pool);
         let library = app.library().await;
         let writer = app.member(library, "read_write", false).await;
-        app.upload(&writer, library, "a.pdf", b"same").await;
+        app.upload(&writer, library, "a.pdf", b"%PDF-same").await;
         let list = format!("/libraries/{library}/books");
         let before = app.get_json(&writer, &list).await;
         let id = before["books"][0]["id"].as_str().unwrap().to_string();
         app.post(&writer, &format!("/books/{id}/trash"), EMPTY)
             .await;
         assert_eq!(app.get_json(&writer, &list).await["total"], 0);
-        app.upload(&writer, library, "a.pdf", b"same").await;
+        app.upload(&writer, library, "a.pdf", b"%PDF-same").await;
         assert_eq!(app.get_json(&writer, &list).await, before);
     }
 
