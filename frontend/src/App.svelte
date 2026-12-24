@@ -17,6 +17,8 @@
   let user = $state<User | null>(null);
   let ready = $state(false);
   let prefsOpen = $state(false);
+  /** The book shown in the right-side drawer, over the browse grid. */
+  let drawerBook = $state<string | null>(null);
 
   // Lien d'invitation : ?invite=<jeton> ouvre la page publique d'acceptation.
   let inviteToken = $state(new URLSearchParams(window.location.search).get('invite') ?? '');
@@ -29,7 +31,6 @@
 
   type View =
     | { name: 'browse' }
-    | { name: 'detail'; bookId: string }
     // With `passage`, comes from the search and goes back to it.
     | { name: 'reader'; bookId: string; format: string; passage?: Passage }
     | { name: 'admin' };
@@ -61,6 +62,7 @@
     }
     setToken(null);
     user = null;
+    drawerBook = null;
     forgetBrowsing();
   }
 </script>
@@ -73,10 +75,22 @@
     onAdmin={() => (view = { name: 'admin' })}
     onLogout={logout}
     onPreferences={() => (prefsOpen = true)}
-    onOpen={(id) => (view = { name: 'detail', bookId: id })}
+    onOpen={(id) => (drawerBook = id)}
     onRead={(id, passage) =>
       (view = { name: 'reader', bookId: id, format: passage.format, passage })}
   />
+  {#if drawerBook}
+    <!-- La fiche livre s'ouvre en tiroir latéral, par-dessus la grille. -->
+    <Detail
+      bookId={drawerBook}
+      onRead={(id, format) => {
+        drawerBook = null;
+        view = { name: 'reader', bookId: id, format };
+      }}
+      onClose={() => (drawerBook = null)}
+      onOpen={(id) => (drawerBook = id)}
+    />
+  {/if}
 {:else}
   <div class="app">
     <header class="appbar">
@@ -103,13 +117,6 @@
         <AcceptInvitation token={inviteToken} onDone={clearInvite} />
       {:else if !user}
         <Login {onLogin} />
-      {:else if view.name === 'detail'}
-        <Detail
-          bookId={view.bookId}
-          onRead={(id, format) => (view = { name: 'reader', bookId: id, format })}
-          onBack={() => (view = { name: 'browse' })}
-          onOpen={(id) => (view = { name: 'detail', bookId: id })}
-        />
       {:else if view.name === 'reader'}
         <Reader
           bookId={view.bookId}
@@ -117,7 +124,10 @@
           passage={view.passage}
           onBack={() => {
             if (view.name !== 'reader') return;
-            view = view.passage ? { name: 'browse' } : { name: 'detail', bookId: view.bookId };
+            const { bookId, passage } = view;
+            view = { name: 'browse' };
+            // Back from a search goes to the grid; otherwise the drawer reopens.
+            drawerBook = passage ? null : bookId;
           }}
         />
       {:else if view.name === 'admin'}
