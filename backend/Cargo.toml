@@ -24,6 +24,7 @@ hex = "0.4"
 uuid = { version = "1", features = ["v4", "serde"] }
 totp-rs = { version = "5", features = ["otpauth", "gen_secret"] }
 aes-gcm = "0.10"
+qrcodegen = "1.8"
 x-wing = { version = "0.1.1", features = ["getrandom", "zeroize"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 rusqlite = { version = "0.32", features = ["bundled"] }

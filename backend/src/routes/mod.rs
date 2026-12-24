@@ -14,6 +14,7 @@ pub mod openapi;
 mod personal;
 mod reader;
 mod search;
+mod second_factor;
 mod tokens;
 mod trash;
 
@@ -74,6 +75,7 @@ pub fn router(
         .merge(opds::routes())
         .merge(openapi::routes())
         .merge(search::routes())
+        .merge(second_factor::routes())
         .merge(enrich::routes())
         .merge(export::routes())
         .route_layer(middleware::from_fn_with_state(

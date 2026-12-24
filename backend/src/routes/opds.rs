@@ -3,18 +3,16 @@
 //! Authentification : Bearer (session ou jeton d'API) ou Basic dont le mot de
 //! passe est un jeton d'API personnel (les lecteurs OPDS externes utilisent Basic).
 
-use axum::extract::{FromRequestParts, Path, State};
-use axum::http::request::Parts;
-use axum::http::{header, StatusCode};
+use axum::extract::{Path, State};
+use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
-use base64::Engine;
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::AppState;
-use crate::auth::{self, token_hash, AuthUser};
+use crate::auth::{self, ReaderUser};
 use crate::error::AppError;
 
 const NAV: &str = "application/atom+xml;profile=opds-catalog;kind=navigation";
@@ -24,63 +22,6 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/opds", get(root))
         .route("/opds/libraries/:id", get(library_feed))
-}
-
-struct OpdsUser(AuthUser);
-
-#[axum::async_trait]
-impl FromRequestParts<AppState> for OpdsUser {
-    type Rejection = Response;
-
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
-        let header_val = parts
-            .headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .map(|s| s.to_string());
-
-        if let Some(h) = header_val {
-            if h.starts_with("Bearer ") {
-                if let Ok(u) = AuthUser::from_request_parts(parts, state).await {
-                    return Ok(OpdsUser(u));
-                }
-            } else if let Some(b64) = h.strip_prefix("Basic ") {
-                if let Ok(dec) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
-                    if let Ok(s) = String::from_utf8(dec) {
-                        let pass = s.split_once(':').map(|x| x.1).unwrap_or("");
-                        if let Ok(Some(u)) = lookup_token(state, pass).await {
-                            return Ok(OpdsUser(u));
-                        }
-                    }
-                }
-            }
-        }
-        Err(unauthorized())
-    }
-}
-
-fn unauthorized() -> Response {
-    (
-        StatusCode::UNAUTHORIZED,
-        [(header::WWW_AUTHENTICATE, "Basic realm=\"Rayonne OPDS\"")],
-        "non autorisé",
-    )
-        .into_response()
-}
-
-async fn lookup_token(state: &AppState, token: &str) -> Result<Option<AuthUser>, AppError> {
-    let row: Option<(Uuid, String, bool)> = sqlx::query_as(
-        "SELECT u.id, u.email::text, u.is_global_admin FROM api_tokens t \
-         JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1 AND NOT t.revoked",
-    )
-    .bind(token_hash(token))
-    .fetch_optional(&state.pool)
-    .await?;
-    Ok(row.map(|(id, email, is_global_admin)| AuthUser {
-        id,
-        email,
-        is_global_admin,
-    }))
 }
 
 fn esc(s: &str) -> String {
@@ -120,8 +61,10 @@ fn content_type(format: &str) -> &'static str {
     }
 }
 
-async fn root(State(state): State<AppState>, user: OpdsUser) -> Result<Response, AppError> {
-    let OpdsUser(user) = user;
+async fn root(
+    State(state): State<AppState>,
+    ReaderUser(user): ReaderUser,
+) -> Result<Response, AppError> {
     let libs: Vec<(Uuid, String)> = if user.is_global_admin {
         sqlx::query_as("SELECT id, name FROM libraries ORDER BY name")
             .fetch_all(&state.pool)
@@ -177,10 +120,9 @@ struct FeedBook {
 
 async fn library_feed(
     State(state): State<AppState>,
-    user: OpdsUser,
+    ReaderUser(user): ReaderUser,
     Path(library_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
-    let OpdsUser(user) = user;
     let (_role, can_download) = auth::library_access(&state.pool, &user, library_id).await?;
 
     let name: String = sqlx::query_scalar("SELECT name FROM libraries WHERE id = $1")

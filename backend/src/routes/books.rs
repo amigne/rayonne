@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::AppState;
 use crate::audit;
-use crate::auth::{self, AuthUser};
+use crate::auth::{self, AuthUser, ReaderUser};
 use crate::comic::blocking;
 use crate::error::AppError;
 use crate::sealed::Plain;
@@ -424,7 +424,7 @@ async fn book_detail(
 
 async fn book_cover(
     State(state): State<AppState>,
-    user: AuthUser,
+    ReaderUser(user): ReaderUser,
     Path(book_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     let row: Option<(Uuid, Option<String>)> = sqlx::query_as(
@@ -458,7 +458,7 @@ fn content_type(format: &str) -> &'static str {
 /// Downloads a file. Requires the download right.
 async fn download_format(
     State(state): State<AppState>,
-    user: AuthUser,
+    ReaderUser(user): ReaderUser,
     Path((book_id, format)): Path<(Uuid, String)>,
 ) -> Result<Response, AppError> {
     let file = open_format(&state, &user, book_id, &format).await?;

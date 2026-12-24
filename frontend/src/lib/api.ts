@@ -24,6 +24,20 @@ export interface ExportState {
   missing: string[];
 }
 
+export interface SecondFactorSetup {
+  secret: string;
+  otpauth_url: string;
+  qr_svg: string;
+}
+
+export interface ApiToken {
+  id: string;
+  name: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked: boolean;
+}
+
 export class ApiError extends Error {
   status: number;
   /** Why a file was refused, for the interface to translate. */
@@ -150,6 +164,33 @@ export const api = {
   },
   updateMe(name: string): Promise<User> {
     return request('/me', { method: 'PATCH', body: JSON.stringify({ name }) });
+  },
+  secondFactor(): Promise<{ enabled: boolean; recovery_codes: number }> {
+    return request('/auth/totp');
+  },
+  setUpSecondFactor(password: string): Promise<SecondFactorSetup> {
+    return request('/auth/totp/setup', { method: 'POST', body: JSON.stringify({ password }) });
+  },
+  verifySecondFactor(code: string): Promise<{ recovery_codes: string[] }> {
+    return request('/auth/totp/verify', { method: 'POST', body: JSON.stringify({ code }) });
+  },
+  disableSecondFactor(password: string): Promise<unknown> {
+    return request('/auth/totp/disable', { method: 'POST', body: JSON.stringify({ password }) });
+  },
+  renewRecoveryCodes(password: string): Promise<{ recovery_codes: string[] }> {
+    return request('/auth/totp/recovery-codes', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+  },
+  tokens(): Promise<{ tokens: ApiToken[] }> {
+    return request('/tokens');
+  },
+  createToken(name: string): Promise<{ id: string; name: string; token: string }> {
+    return request('/tokens', { method: 'POST', body: JSON.stringify({ name }) });
+  },
+  revokeToken(id: string): Promise<unknown> {
+    return request(`/tokens/${id}`, { method: 'DELETE' });
   },
   logout(): Promise<any> {
     return request('/auth/logout', { method: 'POST' });
