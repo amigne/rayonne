@@ -60,6 +60,8 @@ export async function authBlob(path: string): Promise<Blob> {
 export interface User {
   id: string;
   email: string;
+  /** Shown to other members with what the user shares. */
+  name: string | null;
   is_global_admin: boolean;
 }
 
@@ -84,6 +86,9 @@ export const api = {
   },
   me(): Promise<User> {
     return request('/me');
+  },
+  updateMe(name: string): Promise<User> {
+    return request('/me', { method: 'PATCH', body: JSON.stringify({ name }) });
   },
   logout(): Promise<any> {
     return request('/auth/logout', { method: 'POST' });
@@ -248,10 +253,14 @@ export const api = {
   myAppreciations(id: string): Promise<{ appreciations: any[] }> {
     return request(`/books/${id}/appreciation`);
   },
-  setAppreciation(id: string, target: RatingTarget, rating: number, review: string): Promise<any> {
+  setAppreciation(
+    id: string,
+    target: RatingTarget,
+    value: { rating: number; review: string; shared: boolean },
+  ): Promise<any> {
     return request(`/books/${id}/appreciation`, {
       method: 'PUT',
-      body: JSON.stringify({ ...target, rating, review }),
+      body: JSON.stringify({ ...target, ...value }),
     });
   },
   deleteAppreciation(id: string, target: RatingTarget): Promise<any> {

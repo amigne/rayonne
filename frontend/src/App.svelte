@@ -95,8 +95,8 @@
     {/if}
   </header>
 
-  {#if prefsOpen}
-    <PreferencesDialog onClose={() => (prefsOpen = false)} />
+  {#if prefsOpen && user}
+    <PreferencesDialog {user} onUser={(u) => (user = u)} onClose={() => (prefsOpen = false)} />
   {/if}
 
   <main class="content">

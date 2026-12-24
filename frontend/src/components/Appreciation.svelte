@@ -54,8 +54,7 @@
         {bookId}
         {target}
         label={label(target)}
-        initial={saved?.rating ?? 0}
-        initialReview={saved?.review ?? ''}
+        initial={saved}
         onSaved={() => loadAll().catch(() => {})}
       />
     {/each}
@@ -63,6 +62,7 @@
 
   {#if all}
     <h3>{$t('community')}</h3>
+    <p class="muted hint">{$t('shared_only')}</p>
     {#if all.averages.length}
       <dl class="averages">
         {#each rows as { target, id, average } (id)}
@@ -73,10 +73,10 @@
         {/each}
       </dl>
       <ul class="reviews">
-        {#each all.reviews.filter((r: any) => r.review) as r (r.user + key(r))}
+        {#each all.reviews.filter((r: any) => r.review) as r}
           <li>
             <span class="rev-head">
-              {'★'.repeat(r.rating)}<span class="muted"> · {label(r)} · {r.user}</span>
+              {'★'.repeat(r.rating)}<span class="muted"> · {label(r)} · {r.user ?? $t('a_reader')}</span>
             </span>
             <p>{r.review}</p>
           </li>
@@ -94,6 +94,10 @@
     grid-template-columns: auto 1fr;
     gap: var(--space-1) var(--space-4);
     margin: 0;
+  }
+  .hint {
+    margin-top: 0;
+    font-size: var(--text-sm);
   }
   dd {
     margin: 0;

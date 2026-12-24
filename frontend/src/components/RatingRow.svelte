@@ -2,27 +2,35 @@
   import { api, type RatingTarget } from '../lib/api';
   import { t } from '../lib/i18n';
 
+  interface Value {
+    rating: number;
+    review: string;
+    shared: boolean;
+  }
+
   // One criterion. Changes are saved as they are made.
   let {
     bookId,
     target,
     label,
     initial,
-    initialReview,
     onSaved,
   }: {
     bookId: string;
     target: RatingTarget;
     label: string;
-    initial: number;
-    initialReview: string;
+    initial?: Value;
     onSaved: () => void;
   } = $props();
 
+  const none: Value = { rating: 0, review: '', shared: false };
   // svelte-ignore state_referenced_locally
-  let rating = $state(initial);
-  // svelte-ignore state_referenced_locally
-  let review = $state(initialReview);
+  let saved: Value = {
+    rating: initial?.rating ?? 0,
+    review: initial?.review ?? '',
+    shared: initial?.shared ?? false,
+  };
+  let value = $state<Value>({ ...saved });
   let status = $state('');
   let error = $state('');
 
@@ -30,23 +38,25 @@
   let queue: Promise<void> = Promise.resolve();
   let last = 0;
 
-  function save(next: number): void {
-    rating = next;
-    if (!next) review = '';
+  function save(change: Partial<Value> = {}): void {
+    value = { ...value, ...change };
+    const next = { ...value };
     status = '';
     error = '';
-    const text = review;
     const mine = ++last;
     queue = queue.then(async () => {
       try {
-        if (next) await api.setAppreciation(bookId, target, next, text);
+        if (next.rating) await api.setAppreciation(bookId, target, next);
         else await api.deleteAppreciation(bookId, target);
+        saved = next;
         if (mine === last) {
           status = $t('saved');
           onSaved();
         }
       } catch (e) {
         error = e instanceof Error ? e.message : $t('error_generic');
+        // Never show as private what is still shared. Keep the text typed.
+        if (mine === last) value = { ...saved, review: value.review || saved.review };
       }
     });
   }
@@ -59,28 +69,36 @@
       {#each [1, 2, 3, 4, 5] as s (s)}
         <button
           type="button"
-          class={s <= rating ? 'star on' : 'star'}
+          class={s <= value.rating ? 'star on' : 'star'}
           aria-label={`${s} / 5`}
-          aria-pressed={s === rating}
-          onclick={() => save(s)}>★</button
+          aria-pressed={s === value.rating}
+          onclick={() => save({ rating: s })}>★</button
         >
       {/each}
     </div>
-    {#if rating}
-      <button type="button" class="ghost clear" onclick={() => save(0)}>
+    {#if value.rating}
+      <button type="button" class="ghost clear" onclick={() => save(none)}>
         {$t('clear_rating')}
       </button>
     {/if}
     <span class="muted" role="status">{status}</span>
   </div>
-  {#if rating}
+  {#if value.rating}
     <textarea
-      bind:value={review}
-      onchange={() => save(rating)}
+      bind:value={value.review}
+      onchange={() => save()}
       placeholder={$t('review_ph')}
       aria-label={`${$t('review_ph')} — ${label}`}
       rows="2"
     ></textarea>
+    <label class="share">
+      <input
+        type="checkbox"
+        checked={value.shared}
+        onchange={(e) => save({ shared: e.currentTarget.checked })}
+      />
+      {$t('share')}
+    </label>
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 </div>
@@ -107,5 +125,12 @@
   }
   textarea {
     margin-top: var(--space-2);
+  }
+  .share {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: fit-content;
+    font-size: var(--text-sm);
   }
 </style>

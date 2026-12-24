@@ -122,11 +122,22 @@ async fn remove_member(
     Path((library_id, user_id)): Path<(uuid::Uuid, uuid::Uuid)>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
-    sqlx::query("DELETE FROM library_members WHERE library_id = $1 AND user_id = $2")
-        .bind(library_id)
-        .bind(user_id)
-        .execute(&state.pool)
-        .await?;
+    let mut tx = state.pool.begin().await?;
+    // What they shared goes back to private: they could no longer undo it.
+    for query in [
+        "UPDATE annotations SET shared = false WHERE shared AND user_id = $2 \
+         AND book_id IN (SELECT id FROM books WHERE library_id = $1)",
+        "UPDATE appreciations SET shared = false WHERE shared AND user_id = $2 \
+         AND book_id IN (SELECT id FROM books WHERE library_id = $1)",
+        "DELETE FROM library_members WHERE library_id = $1 AND user_id = $2",
+    ] {
+        sqlx::query(query)
+            .bind(library_id)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
     Ok(Json(json!({ "status": "accès retiré" })))
 }
 

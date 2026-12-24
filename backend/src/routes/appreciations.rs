@@ -81,6 +81,7 @@ struct Mine {
     format: Option<String>,
     rating: i16,
     review: Option<String>,
+    shared: bool,
     updated_at: String,
 }
 
@@ -91,7 +92,7 @@ async fn my_appreciations(
 ) -> Result<Json<Value>, AppError> {
     ensure_access(&state, &user, book_id).await?;
     let mine: Vec<Mine> = sqlx::query_as(
-        "SELECT criterion, format, rating, review, updated_at::text FROM appreciations \
+        "SELECT criterion, format, rating, review, shared, updated_at::text FROM appreciations \
          WHERE user_id = $1 AND book_id = $2 ORDER BY criterion, format",
     )
     .bind(user.id)
@@ -107,6 +108,8 @@ struct SetAppreciation {
     target: Target,
     rating: i16,
     review: Option<String>,
+    /// Unchanged when missing; a new rating is private.
+    shared: Option<bool>,
 }
 
 async fn set_appreciation(
@@ -135,10 +138,11 @@ async fn set_appreciation(
         }
     }
     sqlx::query(
-        "INSERT INTO appreciations (user_id, book_id, criterion, format, rating, review) \
-         VALUES ($1, $2, $3, $4, $5, NULLIF(trim($6), '')) \
+        "INSERT INTO appreciations (user_id, book_id, criterion, format, rating, review, shared) \
+         VALUES ($1, $2, $3, $4, $5, NULLIF(trim($6), ''), COALESCE($7, false)) \
          ON CONFLICT (user_id, book_id, criterion, format) \
-         DO UPDATE SET rating = EXCLUDED.rating, review = EXCLUDED.review, updated_at = now()",
+         DO UPDATE SET rating = EXCLUDED.rating, review = EXCLUDED.review, \
+         shared = COALESCE($7, appreciations.shared), updated_at = now()",
     )
     .bind(user.id)
     .bind(book_id)
@@ -146,6 +150,7 @@ async fn set_appreciation(
     .bind(format)
     .bind(body.rating)
     .bind(body.review)
+    .bind(body.shared)
     .execute(&state.pool)
     .await?;
     Ok(Json(json!({ "status": "enregistrée" })))
@@ -180,7 +185,7 @@ struct Average {
 
 #[derive(Serialize, sqlx::FromRow)]
 struct Review {
-    user: String,
+    user: Option<String>,
     criterion: String,
     format: Option<String>,
     rating: i16,
@@ -188,8 +193,8 @@ struct Review {
     updated_at: String,
 }
 
-/// Averages by criterion, and the ratings of all members of the library with
-/// the email address of their author.
+/// The ratings shared with the library, and their averages by criterion.
+/// Private ratings count nowhere: an average of one or two would reveal them.
 async fn book_appreciations(
     State(state): State<AppState>,
     user: AuthUser,
@@ -198,15 +203,16 @@ async fn book_appreciations(
     ensure_access(&state, &user, book_id).await?;
     let averages: Vec<Average> = sqlx::query_as(
         "SELECT criterion, format, count(*), avg(rating)::float8 AS average FROM appreciations \
-         WHERE book_id = $1 GROUP BY criterion, format ORDER BY criterion, format",
+         WHERE book_id = $1 AND shared GROUP BY criterion, format ORDER BY criterion, format",
     )
     .bind(book_id)
     .fetch_all(&state.pool)
     .await?;
     let reviews: Vec<Review> = sqlx::query_as(
-        "SELECT u.email::text AS user, a.criterion, a.format, a.rating, a.review, \
+        "SELECT u.name AS user, a.criterion, a.format, a.rating, a.review, \
          a.updated_at::text FROM appreciations a \
-         JOIN users u ON u.id = a.user_id WHERE a.book_id = $1 ORDER BY a.updated_at DESC",
+         JOIN users u ON u.id = a.user_id WHERE a.book_id = $1 AND a.shared \
+         ORDER BY a.updated_at DESC",
     )
     .bind(book_id)
     .fetch_all(&state.pool)
@@ -237,7 +243,10 @@ mod tests {
         let one = app.member(library, "read", false).await;
         let two = app.member(library, "read", false).await;
         let path = format!("/books/{book}/appreciation");
-        let rate = |criterion: &str, format: Option<&str>, rating: i16, review: &str| json!({ "criterion": criterion, "format": format, "rating": rating, "review": review });
+        let rate = |criterion: &str, format: Option<&str>, rating: i16, review: &str| {
+            json!({ "criterion": criterion, "format": format, "rating": rating,
+                "review": review, "shared": true })
+        };
         for body in [
             rate("overall", None, 1, "first thought"),
             rate("overall", None, 5, "Great"),
@@ -289,6 +298,38 @@ mod tests {
         let left = app.get_json(&one, &path).await;
         assert_eq!(left["appreciations"].as_array().unwrap().len(), 3);
         assert_eq!(left["appreciations"][0]["format"], "PDF");
+    }
+
+    #[sqlx::test]
+    async fn ratings_are_private_until_shared(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", b"x").await;
+        let author = app.member(library, "read", false).await;
+        let reader = app.member(library, "read", false).await;
+        let path = format!("/books/{book}/appreciation");
+        let all = format!("{path}s");
+        let nothing = json!({ "averages": [], "reviews": [] });
+
+        let private = json!({ "rating": 2, "review": "Secret" });
+        app.put_json(&author, &path, private.clone()).await;
+        assert_eq!(app.get_json(&reader, &all).await, nothing);
+        let mine = app.get_json(&author, &path).await;
+        assert_eq!(mine["appreciations"][0]["shared"], false);
+
+        let share = json!({ "rating": 2, "review": "Public", "shared": true });
+        app.put_json(&author, &path, share).await;
+        app.put_json(&reader, &path, json!({ "rating": 5 })).await;
+        let seen = app.get_json(&reader, &all).await;
+        assert_eq!(seen["averages"][0]["count"], 1);
+        assert_eq!(seen["averages"][0]["average"], 2.0);
+        assert_eq!(seen["reviews"][0]["review"], "Public");
+        assert_eq!(seen["reviews"][0]["user"], Value::Null);
+        assert!(!seen.to_string().contains("@example.org"), "{seen}");
+
+        let undo = json!({ "rating": 2, "review": "Public", "shared": false });
+        app.put_json(&author, &path, undo).await;
+        assert_eq!(app.get_json(&reader, &all).await, nothing);
     }
 
     #[sqlx::test]

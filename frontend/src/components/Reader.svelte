@@ -22,6 +22,7 @@
   let settings = $state<ReaderSettings>({ double_page: false, rtl: false });
   let pdfUrl = $state('');
   let annotations = $state<any[]>([]);
+  let sharedByOthers = $state<any[]>([]);
   let showPanel = $state(false);
 
   let rendition: any = null;
@@ -83,8 +84,10 @@
     try {
       const r = await api.annotations(bookId, fmt);
       annotations = r.annotations ?? [];
+      sharedByOthers = r.shared ?? [];
     } catch {
       annotations = [];
+      sharedByOthers = [];
     }
   }
 
@@ -157,7 +160,7 @@
       });
       annotations = [
         ...annotations,
-        { id: r.id, format: format.toUpperCase(), location: { cfi }, excerpt, note: null, color: 'yellow' },
+        { id: r.id, format: format.toUpperCase(), location: { cfi }, excerpt, note: null, color: 'yellow', shared: false },
       ];
       applyHighlight(cfi);
     } catch (e) {
@@ -174,7 +177,7 @@
       });
       annotations = [
         ...annotations,
-        { id: r.id, format: format.toUpperCase(), location: { page }, excerpt: null, note: null, color: 'blue' },
+        { id: r.id, format: format.toUpperCase(), location: { page }, excerpt: null, note: null, color: 'blue', shared: false },
       ];
     } catch (e) {
       error = e instanceof Error ? e.message : 'erreur';
@@ -208,6 +211,18 @@
   function saveNote(a: any, note: string): void {
     a.note = note;
     api.updateAnnotation(a.id, { note, color: a.color }).catch(() => {});
+  }
+
+  async function share(a: any, box: HTMLInputElement): Promise<void> {
+    const shared = box.checked;
+    error = '';
+    try {
+      await api.updateAnnotation(a.id, { note: a.note, color: a.color, shared });
+      a.shared = shared;
+    } catch (e) {
+      box.checked = !shared;
+      error = e instanceof Error ? e.message : $t('error_generic');
+    }
   }
 
   $effect(() => {
@@ -287,6 +302,12 @@
 
 <svelte:window onkeydown={onKeydown} onpagehide={flushPos} />
 
+{#snippet jump(a: any)}
+  <button class="anno-go" onclick={() => goTo(a)}>
+    {#if a.excerpt}“{a.excerpt.slice(0, 80)}”{:else if typeof a.location?.page === 'number'}★ {$t('page')} {a.location.page + 1}{:else}↪{/if}
+  </button>
+{/snippet}
+
 <section class="reader">
   <div class="reader__bar">
     <button onclick={onBack}>← {$t('back')}</button>
@@ -364,15 +385,29 @@
           <ul>
             {#each annotations as a (a.id)}
               <li>
-                <button class="anno-go" onclick={() => goTo(a)}>
-                  {#if a.excerpt}“{a.excerpt.slice(0, 80)}”{:else if typeof a.location?.page === 'number'}★ {$t('page')} {a.location.page + 1}{:else}↪{/if}
-                </button>
+                {@render jump(a)}
                 <input
                   class="anno-note"
                   placeholder={$t('note_ph')}
                   value={a.note ?? ''}
                   onchange={(e) => saveNote(a, (e.currentTarget as HTMLInputElement).value)} />
+                <label class="anno-share">
+                  <input type="checkbox" checked={a.shared} onchange={(e) => share(a, e.currentTarget)} />
+                  {$t('share')}
+                </label>
                 <button class="ghost" onclick={() => removeAnnotation(a)}>{$t('delete')}</button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        {#if sharedByOthers.length}
+          <h3 class="anno-others">{$t('shared_by_others')}</h3>
+          <ul>
+            {#each sharedByOthers as a (a.id)}
+              <li>
+                {@render jump(a)}
+                {#if a.note}<span class="anno-text">{a.note}</span>{/if}
+                <span class="muted anno-text">{a.user ?? $t('a_reader')}</span>
               </li>
             {/each}
           </ul>
