@@ -15,16 +15,19 @@ many, on your own server.
 
 The interface is in French and in English.
 
-## Installing
-
-Rayonne runs with Docker Compose, on amd64 and arm64. See
-[docs/deployment.md](docs/deployment.md) for installing, backups and upgrades.
-
 ## Documentation
+
+- [Guides for users and administrators](docs/users/en/README.md)
+- [Guides pour les utilisateurs et les administrateurs](docs/users/fr/README.md)
+
+Rayonne runs with Docker Compose, on amd64 and arm64: start with
+[Installing and configuring](docs/users/en/admin-installation.md).
+
+These pages explain how the features work, and their limits:
 
 | Subject | Page |
 |---|---|
-| Accounts, second factor, API tokens, reading applications | [account-security.md](docs/account-security.md) |
+| Accounts, second factor, API tokens | [account-security.md](docs/account-security.md) |
 | Adding books | [uploads.md](docs/uploads.md) |
 | Calibre: import and export | [calibre.md](docs/calibre.md) |
 | Browsing, filters and saved views | [browsing.md](docs/browsing.md) |
@@ -34,6 +37,7 @@ Rayonne runs with Docker Compose, on amd64 and arm64. See
 | Recommendations | [recommendations.md](docs/recommendations.md) |
 | Storage, encryption and recovery key | [encryption.md](docs/encryption.md) |
 | Audit log | [audit.md](docs/audit.md) |
+| Building the image, and releases | [deployment.md](docs/deployment.md) |
 
 The server describes its API at `/api/docs`.
 

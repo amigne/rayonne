@@ -1,0 +1,73 @@
+# Ajouter et compléter des livres
+
+- [Ajouter des fichiers](#ajouter-des-fichiers)
+- [Importer une bibliothèque Calibre](#importer-une-bibliothèque-calibre)
+- [Modifier une fiche](#modifier-une-fiche)
+- [Compléter une fiche](#compléter-une-fiche)
+- [Compléter plusieurs livres](#compléter-plusieurs-livres)
+- [Harmoniser les noms](#harmoniser-les-noms)
+
+## Ajouter des fichiers
+
+1. Ouvrez une bibliothèque où vous pouvez écrire, puis choisissez **Ajouter**.
+2. Glissez vos fichiers EPUB, PDF, CBZ ou CBR, ou choisissez **Choisir des fichiers**.
+
+Rayonne lit dans chaque fichier le titre, les auteurs, la couverture et le reste. Pour
+chaque fichier, vous voyez :
+
+- **Importé** : le livre est dans la bibliothèque ;
+- **Doublon** : le même fichier y était déjà ;
+- **Restauré depuis la corbeille** : il était dans la corbeille, et retrouve sa place ;
+- **Échec** : la raison est indiquée.
+
+## Importer une bibliothèque Calibre
+
+Il faut être administrateur de la bibliothèque.
+
+1. Choisissez **Importer**.
+2. Donnez l'adresse WebDAV de votre serveur de fichiers, par exemple Nextcloud, et le
+   dossier qui contient `metadata.db`. Votre mot de passe n'est pas enregistré. Utilisez
+   de préférence un mot de passe d'application.
+3. **Analyser** indique ce que l'import ferait, sans rien écrire.
+4. **Confirmer l’import** le lance. Les livres déjà présents sont laissés de côté : un import
+   peut être recommencé.
+
+Si l'administrateur du serveur l'a permis, **Chemin serveur** lit un dossier du
+serveur lui-même.
+
+## Modifier une fiche
+
+**Modifier les métadonnées**, sur la fiche d'un livre, change tout ce qu'elle contient, y compris la
+couverture. Pendant la saisie, les auteurs, séries et étiquettes déjà utilisés dans la
+bibliothèque sont proposés.
+
+## Compléter une fiche
+
+**Compléter la fiche** cherche ce qui manque auprès de sources publiques et, si
+l'administrateur l'a configurée, d'une IA.
+
+1. Choisissez les sources, puis **Chercher**.
+2. Comparez les propositions avec la fiche. Vous pouvez corriger une valeur avant de la
+   prendre.
+3. **Enregistrer la sélection** n'écrit que ce que vous avez choisi.
+
+Une valeur marquée « IA seule, à vérifier » ne vient d'aucune source publique : une IA
+peut se tromper, surtout sur les dates, les éditeurs et les ISBN. Le texte de vos livres
+n'est jamais envoyé.
+
+## Compléter plusieurs livres
+
+**Compléter**, dans **Gérer**, fait la même recherche pour tous les livres affichés, ou pour
+ceux que vous avez désignés avec **Choisir des livres**.
+
+1. Vérifiez le nombre de livres et le coût estimé de l'IA, puis choisissez
+   **Lancer**. Vous pouvez fermer la page : le travail continue.
+2. Plus tard, **Relire les propositions** vous présente les livres un par un.
+
+Rien n'est enregistré avant votre relecture.
+
+## Harmoniser les noms
+
+**Harmoniser**, dans **Gérer**, trouve les auteurs, séries, éditeurs et étiquettes écrits de
+plusieurs façons, comme « Jules Verne » et « Verne, Jules ». Choisissez le nom à garder,
+puis **Fusionner**. Une fusion ne peut pas être annulée.

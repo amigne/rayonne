@@ -1,0 +1,40 @@
+# Résoudre un problème
+
+Commencez par regarder l'état des services et leurs messages :
+
+```bash
+docker compose ps
+docker compose logs --tail 100 app worker
+```
+
+`http://localhost:8080/api/health` indique si le serveur et sa base de données répondent.
+
+| Problème | Que faire |
+|---|---|
+| Rayonne ne démarre pas, et demande `RAYONNE_MASTER_KEY` | Ajoutez la clé à `.env`. Remettez **la même** si des livres sont déjà enregistrés |
+| Les livres ne s'ouvrent plus après une restauration | La clé de `.env` n'est pas celle de la sauvegarde. Retrouvez-la, ou utilisez la [clé de récupération](../../encryption.md#recover-files-after-losing-the-master-key) |
+| Un invité ne reçoit rien | Vérifiez **Serveur d’e-mail** et les messages de `app`. En attendant, transmettez-lui le lien affiché |
+| Les codes de double authentification sont toujours refusés | Réglez l'heure du serveur et celle du téléphone |
+| Quelqu'un a perdu son téléphone et ses codes de secours | Voir [plus bas](#désactiver-la-double-authentification-de-quelquun) |
+| Un gros fichier est refusé | Vérifiez la limite de votre proxy. Celle de Rayonne est de 200 Mo |
+| La recherche ne trouve pas un nouveau livre | Attendez la fin de l'indexation, visible dans **Gérer**, puis **Indexation** |
+| Un PDF n'a pas de texte | Il contient sans doute des images de pages : il n'y a rien à indexer |
+
+## Désactiver la double authentification de quelqu'un
+
+Vérifiez d'abord que la demande vient bien de cette personne. Remplacez l'adresse, puis
+lancez :
+
+```bash
+docker compose exec db psql -U rayonne -c \
+  "UPDATE users SET totp_secret = NULL, totp_last_step = NULL WHERE email = 'ada@example.org'"
+```
+
+La réponse `UPDATE 1` confirme le changement. La personne se connecte ensuite avec son
+seul mot de passe, et peut réactiver la double authentification.
+
+## Signaler un défaut
+
+Ouvrez une [issue](https://github.com/amigne/rayonne/issues), sans mot de passe, clé ni
+adresse. Pour une faille de sécurité, utilisez plutôt
+[le formulaire privé](https://github.com/amigne/rayonne/security/advisories/new).

@@ -1,0 +1,55 @@
+# Accounts and registration
+
+- [Sending email](#sending-email)
+- [Inviting](#inviting)
+- [Opening registration](#opening-registration)
+- [Managing accounts](#managing-accounts)
+- [Audit log](#audit-log)
+
+Everything is in the account menu, under **Administration**, in tabs.
+
+## Sending email
+
+Invitations go through your mail server. Under **Email server**, give the host, the port,
+the user name, the password and the sender. The password is encrypted, and never shown
+again.
+
+Without a mail server, pass on the link shown after each invitation yourself.
+
+## Inviting
+
+Under **Invitations**, give the address of the person. You can open a library to them at
+once, with a role. Choose **Invite**.
+
+The link works once, for seven days. A new invitation to the same address replaces the
+former one. Someone who already has an account does not need an invitation:
+[share a library with them](libraries.md#sharing-it).
+
+**Global admin** gives all rights, also on all libraries. A reader does not need it.
+
+## Opening registration
+
+At first, only people who are invited can create an account. Under **Registration**,
+**Let anyone create an account** lets everyone who reaches the server register. They see no existing
+library, but can create their own and upload files to them.
+
+If the server can be reached from the Internet, also turn on **Require a captcha (Cloudflare Turnstile)**, with the
+two keys of a widget of your Cloudflare account.
+
+## Managing accounts
+
+Under **Accounts**, **Edit** changes the name, the address and the
+rights of a person. You can also:
+
+- **Deactivate**: the person can no longer sign in, and their API tokens are
+  refused, but nothing is erased. **Activate again** gives them everything back;
+- **Delete account**: their annotations, ratings and other personal data are erased, and
+  so are the libraries that nobody else administers. The screen lists these libraries and
+  the people who will lose access to them. To keep one, give it another administrator
+  first.
+
+## Audit log
+
+**Audit log** lists the sign-ins and the changes to accounts,
+access, settings and books. It does not tell what people read, annotate or rate. Entries
+are kept for a year.
