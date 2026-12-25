@@ -1,14 +1,14 @@
 # Display modes
 
-| Mode | What it is for |
-|---|---|
-| List | A table. Choose its columns, and sort with its headers |
-| Grid | Covers, in the size you like |
-| Shelves | Spines, in the colour of the covers and as thick as the books are long |
-| Carousel | One cover at a time, among its neighbours |
+| Mode     | What it is for                                                         |
+| -------- | ---------------------------------------------------------------------- |
+| List     | A table. Choose its columns, and sort with its headers                 |
+| Grid     | Covers, in the size you like                                           |
+| Shelves  | Spines, in the colour of the covers and as thick as the books are long |
+| Carousel | One cover at a time, among its neighbours                              |
 
-The mode, the sorting, the columns and the size of the covers are kept for each
-user on the server (`/me/display`), and found again on any device.
+The mode, the sorting, the columns, the size of the covers and the inertia are kept for
+each user on the server (`/me/display`), and found again on any device.
 
 ## Shelves
 
@@ -19,13 +19,17 @@ asks for reduced motion, the cover appears without moving.
 
 ## Carousel
 
-| | |
-|---|---|
-| Keyboard | ← → one book, Page Up and Page Down ten books, Home and End, Enter to open |
-| Mouse | Pull the covers, or click one: it comes to the middle, then opens |
-| Touch | Swipe |
+|          |                                                                               |
+| -------- | ----------------------------------------------------------------------------- |
+| Keyboard | ← → one book, Page Up and Page Down ten books, Home and End, Enter to open    |
+| Mouse    | Pull the covers, or throw them. Click one: it comes to the middle, then opens |
+| Touch    | Swipe                                                                         |
 
-Covers do not turn if the system asks for reduced motion.
+Thrown covers go on at the speed of the mouse, slow down and stop with one in the
+middle. A press stops them at once. **Inertia**, in the display options, sets how long
+this lasts, from none to about four seconds.
+
+Covers neither turn nor go on by themselves if the system asks for reduced motion.
 
 ## Colour and length
 

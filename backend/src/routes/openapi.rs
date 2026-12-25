@@ -139,7 +139,8 @@ fn display() -> Value {
             "sort": { "type": "string", "enum": ["title", "author", "series", "publisher", "published", "added", "pages", "rating", "status"] },
             "order": { "type": "string", "enum": ["asc", "desc"] },
             "columns": { "type": "array", "description": "Of the list, next to the title", "items": { "type": "string", "enum": ["author", "series", "tags", "publisher", "published", "language", "format", "pages", "rating", "status", "added", "library"] } },
-            "cover_size": { "type": "integer", "minimum": 80, "maximum": 300, "description": "Width of the covers in the grid, in pixels" }
+            "cover_size": { "type": "integer", "minimum": 80, "maximum": 300, "description": "Width of the covers in the grid, in pixels" },
+            "inertia": { "type": "integer", "minimum": 0, "maximum": 100, "default": 50, "description": "How long the carousel goes on when it is thrown with the mouse, 0 for not at all" }
         }
     })
 }
@@ -526,7 +527,7 @@ pub fn spec() -> Value {
             },
             "/me/display": {
                 "get": { "summary": "How the user last displayed books", "security": secured(),
-                    "responses": { "200": obj("{ display: {mode,sort,order,columns,cover_size} | null }") } },
+                    "responses": { "200": obj("{ display: {mode,sort,order,columns,cover_size,inertia} | null }") } },
                 "put": { "summary": "Remember how the user displays books", "security": secured(),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": display() }}},
                     "responses": { "200": obj("{ ok }"), "400": obj("Bad cover size") } }

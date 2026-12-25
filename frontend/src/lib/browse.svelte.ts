@@ -1,6 +1,7 @@
 /** What the library shows. It lives here to be found again after reading a book. */
 
 import type { Suggestions } from './api';
+import { INERTIA } from './glide';
 
 export type ViewMode = 'list' | 'grid' | 'shelves' | 'carousel';
 export type Status = 'unread' | 'reading' | 'read';
@@ -95,6 +96,8 @@ const initial = () => ({
   /** The library is only shown if there are several. */
   columns: ['author', 'series', 'rating', 'status', 'added', 'library'] as Column[],
   coverSize: 150,
+  /** How long the carousel goes on after a throw. */
+  inertia: INERTIA.usual,
   /** The display that the server knows, or '' until it is asked. */
   savedDisplay: '',
   /** The latest suggestions, to show them at once when coming back. */
@@ -110,6 +113,8 @@ export interface Display {
   order: 'asc' | 'desc';
   columns: Column[];
   cover_size: number;
+  /** Missing from what was saved before it existed. */
+  inertia?: number;
 }
 
 export function currentDisplay(): Display {
@@ -119,19 +124,21 @@ export function currentDisplay(): Display {
     order: browse.descending ? 'desc' : 'asc',
     columns: columns.filter((column) => browse.columns.includes(column)),
     cover_size: browse.coverSize,
+    inertia: browse.inertia,
   };
 }
 
 /** Shows books as the user last did, if they ever did. */
 export function restoreDisplay(display: Display | null): void {
   if (display) {
-    const { mode, sort, order, columns, cover_size } = display;
+    const { mode, sort, order, columns, cover_size, inertia } = display;
     Object.assign(browse, {
       mode,
       sort,
       descending: order === 'desc',
       columns,
       coverSize: cover_size,
+      inertia: inertia ?? INERTIA.usual,
     });
   }
   browse.savedDisplay = JSON.stringify(currentDisplay());
