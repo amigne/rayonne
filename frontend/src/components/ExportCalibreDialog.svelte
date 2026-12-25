@@ -113,7 +113,7 @@
   .actions {
     display: flex;
     justify-content: flex-end;
-    gap: 0.5rem;
+    gap: var(--space-2);
     margin-top: var(--space-4);
   }
 </style>

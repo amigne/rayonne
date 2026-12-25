@@ -83,42 +83,42 @@
   .auth {
     display: flex;
     justify-content: center;
-    padding: 2rem 1rem;
+    padding: var(--space-6) var(--space-4);
   }
   .card {
     width: 100%;
     max-width: 22rem;
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
-    padding: 1.5rem;
-    background: var(--surface, #fff);
-    border: 1px solid var(--line, #ddd);
-    border-radius: 12px;
+    gap: var(--space-3);
+    padding: var(--space-5);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
   }
   .card h1 {
     margin: 0;
-    font-size: 1.4rem;
+    font-size: var(--text-xl);
   }
   form {
     display: flex;
     flex-direction: column;
-    gap: 0.6rem;
+    gap: var(--space-2);
   }
   label {
     display: flex;
     flex-direction: column;
-    gap: 0.3rem;
+    gap: var(--space-1);
   }
   label span {
-    font-size: 0.85rem;
-    color: var(--muted, #666);
+    font-size: var(--text-sm);
+    color: var(--muted);
   }
   .ok {
-    color: var(--ink, inherit);
-    font-weight: 600;
+    color: var(--ink);
+    font-weight: var(--weight-medium);
   }
   .error {
-    color: var(--danger, #c0392b);
+    color: var(--danger);
   }
 </style>

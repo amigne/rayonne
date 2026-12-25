@@ -489,7 +489,7 @@
     width: 28px;
     height: 42px;
     padding: 0;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
   }
   .name button {
     padding: 0;
@@ -508,7 +508,7 @@
   .shelf {
     display: flex;
     align-items: flex-end;
-    gap: 2px;
+    gap: var(--space-0);
     padding: 0 var(--space-4);
     border: 1px solid var(--line);
     border-bottom: 10px solid var(--shelf);
@@ -524,11 +524,11 @@
     height: 212px;
     padding: var(--space-2) 0;
     border: none;
-    border-radius: 3px 3px 0 0;
+    border-radius: var(--radius-xs) var(--radius-xs) 0 0;
     /* Round edges; the middle, where the text is, keeps its colour. */
-    background: var(--line) linear-gradient(to right, #0004, #0000 18%, #0000 82%, #0005);
+    background: var(--line) var(--spine-shade);
     font-size: var(--text-xs);
-    line-height: 1.2;
+    line-height: var(--leading-tight);
     writing-mode: vertical-rl;
     white-space: nowrap;
     transition: transform 0.15s ease;

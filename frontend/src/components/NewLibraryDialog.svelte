@@ -46,25 +46,25 @@
   .form {
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: var(--space-3);
   }
   .field {
     display: flex;
     flex-direction: column;
-    gap: 0.35rem;
+    gap: var(--space-1);
   }
   .field span {
-    font-size: 0.85rem;
-    color: var(--muted, #666);
+    font-size: var(--text-sm);
+    color: var(--muted);
   }
   .actions {
     display: flex;
     justify-content: flex-end;
-    gap: 0.5rem;
-    margin-top: 0.25rem;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
   }
   .error {
     margin: 0;
-    color: var(--danger, #c0392b);
+    color: var(--danger);
   }
 </style>

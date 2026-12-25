@@ -307,21 +307,21 @@
   .admin {
     max-width: 50rem;
     margin: 0 auto;
-    padding: 1rem;
+    padding: var(--space-4);
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: var(--space-3);
   }
   .admin__head {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    gap: var(--space-3);
   }
   .admin__head h2 {
     margin: 0;
   }
   h3 {
-    margin: 0.5rem 0 0;
+    margin: var(--space-2) 0 0;
   }
   .grid {
     width: 100%;
@@ -329,8 +329,8 @@
   }
   .grid th,
   .grid td {
-    padding: 0.4rem 0.5rem;
-    border-bottom: 1px solid var(--line, #ddd);
+    padding: var(--space-2) var(--space-2);
+    border-bottom: 1px solid var(--line);
     text-align: left;
     vertical-align: middle;
     /* A long address must not make the page wider than a phone. */
@@ -340,38 +340,38 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
-    margin-top: 0.5rem;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
   }
   .add .dl {
     display: inline-flex;
     align-items: center;
-    gap: 0.35rem;
+    gap: var(--space-1);
   }
   .error {
-    color: var(--danger, #c0392b);
+    color: var(--danger);
   }
   .smtp {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: var(--space-2);
     max-width: 26rem;
   }
   .smtp label {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: var(--space-1);
   }
   .smtp label span {
-    font-size: 0.82rem;
-    color: var(--muted, #666);
+    font-size: var(--text-sm);
+    color: var(--muted);
   }
   .smtp__hint {
-    font-size: 0.8rem;
+    font-size: var(--text-sm);
   }
   .ok {
-    color: var(--ink, inherit);
-    font-weight: 600;
+    color: var(--ink);
+    font-weight: var(--weight-medium);
   }
   code {
     word-break: break-all;

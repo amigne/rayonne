@@ -492,7 +492,7 @@
   }
   legend {
     padding: 0 var(--space-1);
-    font-weight: 600;
+    font-weight: var(--weight-medium);
   }
   .candidate {
     display: flex;
@@ -540,7 +540,7 @@
     font-style: italic;
   }
   .correct {
-    padding-left: var(--space-5, 1.5rem);
+    padding-left: var(--space-5);
     font-size: var(--text-sm);
     color: var(--muted);
   }

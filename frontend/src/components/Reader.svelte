@@ -49,7 +49,9 @@
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let unsubTheme: (() => void) | undefined;
 
-  const HIGHLIGHT_FILL = '#ffd54a';
+  /** A color of `app.css`, for the pages of an EPUB, which cannot read it there. */
+  const color = (token: string): string =>
+    getComputedStyle(document.documentElement).getPropertyValue(token).trim();
 
   /**
    * Applique le thème actif au contenu EPUB (rendu dans une iframe isolée qui
@@ -58,10 +60,7 @@
    */
   function applyEpubTheme(): void {
     if (!rendition?.themes) return;
-    const cs = getComputedStyle(document.documentElement);
-    const ink = cs.getPropertyValue('--ink').trim() || '#26201a';
-    const bg = cs.getPropertyValue('--surface').trim() || '#ffffff';
-    const accent = cs.getPropertyValue('--accent').trim() || '#8d5a3b';
+    const [ink, bg, accent] = ['--ink', '--surface', '--accent'].map(color);
     try {
       rendition.themes.register('rayonne', {
         body: { color: `${ink} !important`, background: `${bg} !important` },
@@ -123,7 +122,7 @@
   function applyHighlight(cfi: string): void {
     try {
       rendition?.annotations?.add('highlight', cfi, {}, undefined, 'rayonne-hl', {
-        fill: HIGHLIGHT_FILL,
+        fill: color('--highlight'),
         'fill-opacity': '0.35',
       });
     } catch {

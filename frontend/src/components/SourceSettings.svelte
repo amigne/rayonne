@@ -78,34 +78,34 @@
 
 <style>
   h3 {
-    margin: 0.5rem 0 0;
+    margin: var(--space-2) 0 0;
   }
   form,
   label {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: var(--space-2);
     max-width: 26rem;
   }
   label {
-    gap: 0.25rem;
+    gap: var(--space-1);
   }
   .check {
     flex-direction: row;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--space-2);
   }
   label span,
   .muted {
     margin: 0;
-    font-size: 0.82rem;
+    font-size: var(--text-sm);
     color: var(--muted);
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--space-2);
   }
   .error {
     color: var(--danger);

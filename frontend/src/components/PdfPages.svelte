@@ -398,7 +398,7 @@
     position: absolute;
     inset: 0;
     overflow: auto;
-    background: var(--surface-2, var(--line));
+    background: var(--surface-2);
   }
   form {
     display: flex;
@@ -415,7 +415,7 @@
   }
   .scroll :global(.marks div) {
     position: absolute;
-    background: #ffd54a;
+    background: var(--highlight);
     opacity: 0.45;
   }
   .scroll :global(.found div) {

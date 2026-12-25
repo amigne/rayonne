@@ -65,8 +65,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 1rem;
-    background: rgba(0, 0, 0, 0.45);
+    padding: var(--space-4);
+    background: var(--scrim);
   }
   .dialog {
     display: flex;
@@ -74,11 +74,11 @@
     width: 100%;
     max-width: 26rem;
     max-height: 100%;
-    background: var(--surface, #fff);
-    color: var(--ink, inherit);
-    border: 1px solid var(--line, #ddd);
-    border-radius: 12px;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-lg);
     overflow: hidden;
   }
   .dialog.wide {
@@ -88,25 +88,25 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
-    padding: 0.75rem 1rem;
-    border-bottom: 1px solid var(--line, #ddd);
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid var(--line);
   }
   .head h2 {
     margin: 0;
-    font-size: 1.1rem;
+    font-size: var(--text-lg);
   }
   .x {
-    padding: 0.2rem 0.4rem;
+    padding: var(--space-0) var(--space-2);
     background: transparent;
     border: none;
-    color: var(--muted, #666);
-    font-size: 1rem;
+    color: var(--muted);
+    font-size: var(--text-base);
     line-height: 1;
     cursor: pointer;
   }
   .body {
-    padding: 1rem;
+    padding: var(--space-4);
     overflow-y: auto;
   }
 </style>
