@@ -28,6 +28,9 @@ replacing the recovery codes ask for the password again.
   hashes are stored, so they cannot be shown again, but they can be replaced.
 - Five wrong attempts block the account, or the confirmation, for 15 minutes.
 
+The secret shared with the app is encrypted in the database with the master key of
+the server: see [encryption.md](encryption.md).
+
 Those who lost both their device and their recovery codes
 [need an administrator](users/en/admin-troubleshooting.md#turning-off-someones-two-factor-authentication)
 who has access to the database.

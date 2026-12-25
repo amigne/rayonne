@@ -320,7 +320,8 @@ async fn login(
             }
             Some(code) => {
                 audit::detail("reason", "second_factor");
-                match use_code(&state.pool, user.id, secret, code).await? {
+                let master = state.settings.master_key();
+                match use_code(&state.pool, master, user.id, secret, code).await? {
                     Some(Used::App) => {}
                     Some(Used::RecoveryCode) => audit::detail("recovery_code", true),
                     None => {

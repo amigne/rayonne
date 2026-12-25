@@ -72,6 +72,10 @@ impl Settings {
         Self { pool, master }
     }
 
+    pub fn master_key(&self) -> &[u8; 32] {
+        &self.master
+    }
+
     /// Reads a value that is not secret.
     pub async fn get_text(&self, key: &str) -> Result<Option<String>, AppError> {
         let v: Option<Option<String>> =

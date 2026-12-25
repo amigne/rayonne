@@ -1,4 +1,5 @@
 pub mod bootstrap;
+pub mod totp_secret;
 
 use std::sync::LazyLock;
 
