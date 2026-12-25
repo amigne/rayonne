@@ -76,8 +76,8 @@ test('the footer stays at the bottom of the other screens', async ({ page, langu
   await page.goto('/');
   await atBottom(page);
   await person.signIn(administrator());
-  await person.menu('account', 'admin');
-  await expect(page.getByRole('heading', { name: person.t('invitations') })).toBeVisible();
+  await person.administer('audit');
+  await expect(page.getByRole('tabpanel').locator('li').first()).toBeVisible();
   await atBottom(page);
   await toEnd(page);
   await atBottom(page);

@@ -84,6 +84,11 @@ export class Person {
     await this.page.getByRole('menuitem', { name: this.t(item), exact: true }).click();
   }
 
+  async administer(tab: string): Promise<void> {
+    await this.menu('account', 'admin');
+    await this.page.getByRole('tab', { name: this.t(`tab_${tab}`), exact: true }).click();
+  }
+
   /** The list of libraries slides over the page on a small screen. */
   async openSidebar(): Promise<void> {
     const toggle = this.page.locator('.nav-toggle');

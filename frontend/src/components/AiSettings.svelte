@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type AiSettings, type Provider } from '../lib/api';
   import { explain, t } from '../lib/i18n';
+  import { follow } from '../lib/unsaved.svelte';
 
   let settings = $state<AiSettings | null>(null);
   let provider = $state<Provider>('anthropic');
@@ -15,6 +16,14 @@
   let busy = $state(false);
   let saved = $state(false);
   let error = $state('');
+  const draft = follow(() => [
+    provider,
+    url,
+    model,
+    key,
+    price.input ?? null,
+    price.output ?? null,
+  ]);
 
   const keySet = $derived(settings?.[`${provider}_key_set`]);
 
@@ -23,6 +32,7 @@
     provider = s.provider;
     url = s.openai_url ?? '';
     pick();
+    draft.saved();
   }
 
   /** Each provider has its own key and model. */

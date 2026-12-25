@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type Registration } from '../lib/api';
   import { explain, t } from '../lib/i18n';
+  import { follow } from '../lib/unsaved.svelte';
 
   let loaded = $state(false);
   let open = $state(false);
@@ -11,6 +12,7 @@
   let busy = $state(false);
   let saved = $state(false);
   let error = $state('');
+  const draft = follow(() => [open, captcha, siteKey, secret]);
 
   function show(s: Registration): void {
     open = s.registration_mode === 'open';
@@ -19,6 +21,7 @@
     secretSet = s.captcha_secret_set;
     secret = '';
     loaded = true;
+    draft.saved();
   }
 
   function fail(e: unknown): void {
