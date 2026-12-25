@@ -3,7 +3,7 @@
 *[English](../en/README.md)*
 
 Rayonne range vos ebooks, vous les fait lire dans le navigateur et vous aide à les
-retrouver.
+retrouver. Vous débutez ? Suivez le [tutoriel](tutorial.md).
 
 ## Pour les lecteurs
 

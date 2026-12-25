@@ -113,6 +113,8 @@ trace kept in `frontend/test-results/`; CI keeps them as an artifact of the run.
   its documentation and an entry in `CHANGELOG.md` under *Unreleased*.
 - `docs/users/` has the same pages in French and in English, changed together. Names of
   buttons are in bold, and are those of the interface: a test compares them.
+  `pnpm run docs:images` makes their illustrations again, with the setup of the
+  browser tests: run it when a screen that they show changes, and look at the result.
 - Never change a migration that has been merged: `sqlx` stores its checksum, and
   servers refuse to start when it differs. Add a new one.
 - Routes check the rights of the caller themselves. Test that others are refused.

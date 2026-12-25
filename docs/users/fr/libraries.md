@@ -41,6 +41,8 @@ lit, annote ou note n'y figure pas.
 choisissez **Combiner des bibliothèques…**. Si vous donnez un nom à cet ensemble, il devient un
 catalogue et reste dans la barre de gauche.
 
+![La fenêtre qui combine des bibliothèques, avec un nom de catalogue](images/catalogue.png)
+
 Un catalogue est personnel. Le crayon à côté de son nom permet de le modifier ou de le
 supprimer, ce qui ne touche pas aux livres.
 

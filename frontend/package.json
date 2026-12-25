@@ -12,6 +12,7 @@
     "lint": "prettier --check . && eslint --max-warnings 0 --report-unused-disable-directives .",
     "format": "prettier --write .",
     "test": "vitest run",
+    "docs:images": "vite build && cargo build --locked --manifest-path ../backend/Cargo.toml && playwright test --config playwright.guide.config.ts --project fr && playwright test --config playwright.guide.config.ts --project en",
     "test:e2e": "vite build && cargo build --locked --manifest-path ../backend/Cargo.toml && playwright test"
   },
   "dependencies": {

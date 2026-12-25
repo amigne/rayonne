@@ -18,6 +18,8 @@ In **Shelves**, leave the pointer on a book: it comes off the shelf and shows it
 cover. In **Carousel**, use the arrow keys, the mouse or your finger. You
 can also throw the covers with the mouse: **Inertia** sets how long they keep moving.
 
+![The Shelves mode: a book comes off the shelf and shows its cover](images/shelves.png)
+
 Your choice is found again on all your devices.
 
 ## Sorting and filtering
