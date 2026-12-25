@@ -166,6 +166,21 @@ impl TestApp {
         self.exchange(who, request, Body::empty()).await
     }
 
+    /// Sends any text as JSON to a path below `/api`.
+    pub async fn raw(
+        &self,
+        who: &Token,
+        method: axum::http::Method,
+        path: &str,
+        body: &str,
+    ) -> (StatusCode, Vec<u8>) {
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("/api{path}"))
+            .header(header::CONTENT_TYPE, "application/json");
+        self.send(who, request, Body::from(body.to_string())).await
+    }
+
     /// Sends a JSON POST request to a path below `/api`.
     pub async fn post(&self, who: &Token, path: &str, body: Value) -> StatusCode {
         let request =

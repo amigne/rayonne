@@ -4,7 +4,7 @@
   import { coverVersions } from '../lib/books.svelte';
   import type { Status } from '../lib/browse.svelte';
   import { holdPage, keepFocus } from '../lib/focus';
-  import { languageName, locale, t } from '../lib/i18n';
+  import { explain, languageName, locale, t } from '../lib/i18n';
   import { paragraphs } from '../lib/text';
   import ChipSelect from './ChipSelect.svelte';
   import Cover from './Cover.svelte';
@@ -90,7 +90,7 @@
     api
       .book(bookId)
       .then((b) => (book = b))
-      .catch((e) => (error = e instanceof Error ? e.message : 'erreur'));
+      .catch((e) => (error = $explain(e)));
   });
 
   async function onSaved(): Promise<void> {
@@ -111,7 +111,7 @@
       onChanged();
     } catch (e) {
       book.status = before;
-      error = e instanceof Error ? e.message : $t('error_generic');
+      error = $explain(e);
     }
   }
 
@@ -122,7 +122,7 @@
       onChanged();
       onClose();
     } catch (e) {
-      error = e instanceof Error ? e.message : $t('error_generic');
+      error = $explain(e);
       trashing = false;
     }
   }
@@ -150,7 +150,7 @@
       const blob = await authBlob(`/books/${bookId}/formats/${format}`);
       saveBlob(blob, `${book.title}.${format.toLowerCase()}`);
     } catch (e) {
-      error = e instanceof Error ? e.message : 'erreur';
+      error = $explain(e);
     }
   }
 

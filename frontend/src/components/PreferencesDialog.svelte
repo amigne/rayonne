@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type User } from '../lib/api';
-  import { t, locale, setLocale, type Locale } from '../lib/i18n';
+  import { explain, locale, type Locale, setLocale, t } from '../lib/i18n';
   import ApiTokens from './ApiTokens.svelte';
   import Modal from './Modal.svelte';
   import PersonalExport from './PersonalExport.svelte';
@@ -24,7 +24,7 @@
       onUser(updated);
       status = $t('saved');
     } catch (err) {
-      error = err instanceof Error ? err.message : $t('error_generic');
+      error = $explain(err);
     }
   }
 

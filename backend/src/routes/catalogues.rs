@@ -43,7 +43,7 @@ fn name_taken() -> AppError {
 }
 
 fn not_found() -> AppError {
-    AppError::BadRequest("introuvable".to_string())
+    AppError::rejected("catalogue_not_found", "no such catalogue or view")
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -254,7 +254,10 @@ async fn put_display(
     Json(display): Json<Display>,
 ) -> Result<Json<Value>, AppError> {
     if !(80..=300).contains(&display.cover_size) || display.columns.len() > 12 {
-        return Err(AppError::BadRequest("affichage invalide".to_string()));
+        return Err(AppError::rejected(
+            "display_invalid",
+            "invalid display settings",
+        ));
     }
     sqlx::query("UPDATE users SET display = $2 WHERE id = $1")
         .bind(user.id)

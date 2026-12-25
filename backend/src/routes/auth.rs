@@ -72,7 +72,7 @@ async fn verify_captcha(state: &AppState, token: Option<&str>) -> Result<(), App
         .unwrap_or_else(|| "https://challenges.cloudflare.com/turnstile/v0/siteverify".to_string());
     let token = token.unwrap_or_default();
     if token.is_empty() {
-        return Err(AppError::BadRequest("captcha requis".to_string()));
+        return Err(AppError::rejected("captcha_needed", "a captcha is needed"));
     }
     let resp = reqwest::Client::new()
         .post(url)
@@ -87,7 +87,10 @@ async fn verify_captcha(state: &AppState, token: Option<&str>) -> Result<(), App
     if body.get("success").and_then(Value::as_bool) == Some(true) {
         Ok(())
     } else {
-        Err(AppError::BadRequest("captcha invalide".to_string()))
+        Err(AppError::rejected(
+            "captcha_refused",
+            "the captcha is refused",
+        ))
     }
 }
 
@@ -125,7 +128,9 @@ async fn register(
     .fetch_optional(&state.pool)
     .await?;
 
-    let id = id.ok_or_else(|| AppError::BadRequest("e-mail déjà utilisé".to_string()))?;
+    let id = id.ok_or_else(|| {
+        AppError::rejected("email_taken", "this email address already has an account")
+    })?;
     state.limiter.reset(&key);
     audit::actor(id, &req.email);
     audit::target("user", Some(id), &req.email);
@@ -184,10 +189,12 @@ async fn accept_invitation(
 ) -> Result<Json<Value>, AppError> {
     let inv = load_invitation(&state.pool, &req.token)
         .await?
-        .ok_or_else(|| AppError::BadRequest("invitation invalide ou expirée".to_string()))?;
+        .ok_or_else(|| {
+            AppError::rejected("invitation_invalid", "unknown, used or expired invitation")
+        })?;
 
     if req.name.trim().is_empty() {
-        return Err(AppError::BadRequest("le nom est requis".to_string()));
+        return Err(AppError::rejected("name_needed", "a name is needed"));
     }
     settings::validate_password(&req.password)?;
     let hash = auth::hash_password(&req.password)?;
@@ -203,7 +210,9 @@ async fn accept_invitation(
     .bind(req.name.trim())
     .fetch_optional(&mut *tx)
     .await?;
-    let id = id.ok_or_else(|| AppError::BadRequest("e-mail déjà utilisé".to_string()))?;
+    let id = id.ok_or_else(|| {
+        AppError::rejected("email_taken", "this email address already has an account")
+    })?;
 
     if let (Some(library_id), Some(role)) = (inv.library_id, inv.library_role.as_deref()) {
         sqlx::query(
@@ -283,7 +292,7 @@ async fn login(
     }
     let Some(user) = user.filter(|u| auth::verify_password(&req.password, &u.password_hash)) else {
         state.limiter.record_failure(&key);
-        return Err(AppError::Unauthorized);
+        return Err(AppError::WrongCredentials);
     };
 
     // Second facteur : si le TOTP est activé, un code valide est exigé.
@@ -303,7 +312,7 @@ async fn login(
                     Some(Used::RecoveryCode) => audit::detail("recovery_code", true),
                     None => {
                         state.limiter.record_failure(&key);
-                        return Err(AppError::Unauthorized);
+                        return Err(AppError::WrongCredentials);
                     }
                 }
             }
@@ -351,7 +360,7 @@ async fn logout(
         audit::actor(id, &email);
     }
 
-    Ok(Json(json!({ "status": "déconnecté" })))
+    Ok(Json(json!({ "status": "signed_out" })))
 }
 
 /// The signed-in user.
@@ -383,7 +392,7 @@ async fn update_me(
 ) -> Result<Json<Value>, AppError> {
     let name = req.name.trim();
     if name.chars().count() > MAX_NAME_CHARS {
-        return Err(AppError::BadRequest("nom trop long".to_string()));
+        return Err(AppError::rejected("name_too_long", "the name is too long"));
     }
     sqlx::query("UPDATE users SET name = NULLIF($1, '') WHERE id = $2")
         .bind(name)

@@ -102,7 +102,7 @@ async fn dismiss_absent(
     let texts = book.authors.iter().chain(&book.series).chain([&book.title]);
     let too_long = |text: &String| text.chars().count() > 1000;
     if source.len() > 40 || id.len() > 40 || book.authors.len() > 100 || { texts }.any(too_long) {
-        return Err(AppError::BadRequest("this is not a book".to_string()));
+        return Err(AppError::rejected("book_not_found", "this is not a book"));
     }
     sqlx::query(
         "INSERT INTO absent_dismissals (user_id, source, source_id, title, authors, series) \

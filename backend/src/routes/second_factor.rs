@@ -121,8 +121,12 @@ async fn verify(
             .bind(user.id)
             .fetch_one(&mut *tx)
             .await?;
-    let secret =
-        secret.ok_or_else(|| AppError::BadRequest("aucun enrôlement TOTP en cours".to_string()))?;
+    let secret = secret.ok_or_else(|| {
+        AppError::rejected(
+            "second_factor_not_started",
+            "the second factor is not being set up",
+        )
+    })?;
     let Some(step) = auth::totp_step(&secret, &normalized(&req.code)) else {
         let message = "wrong code".to_string();
         return Err(AppError::Rejected("wrong_code", message));
@@ -172,7 +176,7 @@ async fn renew_codes(
     confirm(&state, &user, &req.password).await?;
     if !is_on(&state.pool, user.id).await? {
         let message = "the second factor is off".to_string();
-        return Err(AppError::BadRequest(message));
+        return Err(AppError::Rejected("second_factor_off", message));
     }
     let mut tx = state.pool.begin().await?;
     let codes = new_codes(&mut tx, user.id).await?;

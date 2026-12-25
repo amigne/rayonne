@@ -32,7 +32,33 @@ async fn openapi_docs() -> Html<&'static str> {
 }
 
 async fn openapi_json() -> Json<Value> {
-    Json(spec())
+    Json(with_errors(spec()))
+}
+
+/// Describes the errors, which all operations share.
+fn with_errors(mut spec: Value) -> Value {
+    spec["components"]["schemas"]["Error"] = json!({
+        "type": "object",
+        "required": ["error", "code"],
+        "properties": {
+            "error": { "type": "string", "description": "In English, for programs and logs. It can change" },
+            "code": { "type": "string", "enum": crate::error::CODES, "description": "Does not change. New ones may come" },
+            "params": { "type": "object", "description": "Values for a text about the code, such as a limit" }
+        }
+    });
+    let error = json!({
+        "description": "An error",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+    });
+    let paths = spec["paths"].as_object_mut().into_iter().flatten();
+    for (_, operations) in paths {
+        for (_, operation) in operations.as_object_mut().into_iter().flatten() {
+            if let Some(responses) = operation["responses"].as_object_mut() {
+                responses.insert("default".to_string(), error.clone());
+            }
+        }
+    }
+    spec
 }
 
 fn obj(description: &str) -> Value {
@@ -337,7 +363,7 @@ pub fn spec() -> Value {
                         }
                     }}}},
                     "responses": {
-                        "200": obj("{ status: importé|doublon|restauré, book_id, format, title }"),
+                        "200": obj("{ status: added|duplicate|restored, book_id, format, title }"),
                         "400": obj("Refused: { error, code }, with code: unsupported_format, wrong_content, damaged, archive_limits, no_images or volumes"),
                         "403": obj("Write access required")
                     }

@@ -14,7 +14,8 @@ test('signing in and out', async ({ page, language, newAccount }) => {
   await page.goto('/');
 
   await person.fillSignIn({ ...account, password: newPassword() });
-  await expect(page.locator('.error')).toBeVisible();
+  // Before signing in, the interface is in French.
+  await expect(page.locator('.error')).toHaveText(person.t('rejected_wrong_credentials', 'fr'));
   await expect(page.getByRole('heading', { name: person.t('libraries') })).toBeHidden();
 
   await person.fillSignIn(account);

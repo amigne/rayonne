@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, ApiError, setToken, type User } from '../lib/api';
-  import { t } from '../lib/i18n';
+  import { explain, t } from '../lib/i18n';
 
   let { onLogin }: { onLogin: (u: User) => void } = $props();
 
@@ -31,7 +31,7 @@
     } catch (err) {
       const refused = needTotp && err instanceof ApiError && err.status === 401;
       if (refused) error = $t('rejected_wrong_code');
-      else error = err instanceof Error ? err.message : $t('error_generic');
+      else error = $explain(err);
     }
     busy = false;
   }
@@ -117,7 +117,7 @@
       // A captcha is only valid once: ask for a new one before the next try.
       captchaToken = '';
       if (captchaWidget) window.turnstile?.reset(captchaWidget);
-      error = err instanceof Error ? err.message : $t('error_generic');
+      error = $explain(err);
     }
     busy = false;
   }

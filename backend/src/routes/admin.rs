@@ -121,11 +121,14 @@ async fn set_ai_settings(
     let s = &state.settings;
     let url = req.openai_url.as_deref().and_then(opt);
     if url.is_some_and(|url| !url.starts_with("http://") && !url.starts_with("https://")) {
-        return Err(AppError::BadRequest("adresse invalide".to_string()));
+        return Err(AppError::rejected(
+            "address_invalid",
+            "not an http or https address",
+        ));
     }
     if let Some(name) = req.provider.as_deref() {
         let Some(provider) = Provider::parse(name) else {
-            return Err(AppError::BadRequest("fournisseur inconnu".to_string()));
+            return Err(AppError::rejected("provider_unknown", "unknown provider"));
         };
         audit::detail("provider", provider.name());
         s.set_text(settings::AI_PROVIDER, Some(provider.name()))
@@ -155,7 +158,7 @@ async fn set_ai_settings(
     if let Some(price) = req.price {
         let valid = |amount: f64| (0.0..=100_000.0).contains(&amount);
         if !valid(price.input) || !valid(price.output) {
-            return Err(AppError::BadRequest("prix invalide".to_string()));
+            return Err(AppError::rejected("price_invalid", "invalid price"));
         }
         if let Some(model) = Model::resolve(s).await? {
             ai::set_price(s, &model.name, Some(price)).await?;
@@ -247,7 +250,7 @@ async fn set_absent(
     auth::ensure_global_admin(&user)?;
     let s = &state.settings;
     if req.share.is_some_and(|share| share > 100) {
-        return Err(AppError::BadRequest("100 % at most".to_string()));
+        return Err(AppError::rejected("share_invalid", "100 % at most"));
     }
     if let Some(shops) = req.shops {
         shops::set(s, shops).await?;
@@ -316,8 +319,9 @@ async fn check_captcha(s: &settings::Settings, req: &RegistrationSettings) -> Re
         None => s.is_secret_set(settings::CAPTCHA_SECRET).await?,
     };
     if enabled && !(site_key && secret) {
-        return Err(AppError::BadRequest(
-            "le captcha nécessite une clé du site et une clé secrète".to_string(),
+        return Err(AppError::rejected(
+            "captcha_keys",
+            "the captcha needs a site key and a secret key",
         ));
     }
     Ok(())
@@ -341,8 +345,9 @@ async fn set_registration(
     let s = &state.settings;
     if let Some(mode) = req.mode.as_deref() {
         if !matches!(mode, "locked" | "open") {
-            return Err(AppError::BadRequest(
-                "mode d'inscription invalide".to_string(),
+            return Err(AppError::rejected(
+                "mode_unknown",
+                "unknown registration mode",
             ));
         }
     }
@@ -404,7 +409,9 @@ async fn create_user(
     .fetch_optional(&state.pool)
     .await?;
 
-    let id = id.ok_or_else(|| AppError::BadRequest("e-mail déjà utilisé".to_string()))?;
+    let id = id.ok_or_else(|| {
+        AppError::rejected("email_taken", "this email address already has an account")
+    })?;
     audit::target("user", Some(id), &req.email);
     Ok(Json(json!({ "id": id, "email": req.email })))
 }
@@ -515,11 +522,7 @@ async fn create_invitation(
 
     let role = match (&req.library_id, req.role.as_deref()) {
         (Some(_), Some(r)) if matches!(r, "read" | "read_write" | "admin") => Some(r.to_string()),
-        (Some(_), _) => {
-            return Err(AppError::BadRequest(
-                "rôle invalide pour la bibliothèque".to_string(),
-            ))
-        }
+        (Some(_), _) => return Err(AppError::rejected("role_unknown", "unknown role")),
         (None, _) => None,
     };
     if let (Some(library_id), Some(role)) = (req.library_id, &role) {

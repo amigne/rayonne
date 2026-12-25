@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type BookRecord } from '../lib/api';
-  import { t } from '../lib/i18n';
+  import { explain, t } from '../lib/i18n';
   import ListInput from './ListInput.svelte';
   import Modal from './Modal.svelte';
 
@@ -113,7 +113,7 @@
       if (cover) await api.replaceCover(original.id, cover);
       onSaved();
     } catch (err) {
-      error = err instanceof Error ? err.message : $t('error_generic');
+      error = $explain(err);
     }
     busy = false;
   }

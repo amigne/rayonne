@@ -71,7 +71,7 @@ impl FromRequestParts<AppState> for Scope {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
         let user = AuthUser::from_request_parts(parts, state).await?;
-        let wrong = |e: &dyn std::fmt::Display| AppError::BadRequest(e.to_string());
+        let wrong = |e: &dyn std::fmt::Display| AppError::malformed(e);
         let path = RawPathParams::from_request_parts(parts, state)
             .await
             .map_err(|e| wrong(&e))?;

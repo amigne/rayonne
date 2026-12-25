@@ -57,9 +57,10 @@ struct Names {
 impl Names {
     fn check(&self) -> Result<Field, AppError> {
         if self.names.is_empty() || self.names.len() > MAX_NAMES {
-            return Err(AppError::BadRequest("noms invalides".to_string()));
+            return Err(AppError::rejected("names_invalid", "invalid names"));
         }
-        Field::parse(&self.field).ok_or_else(|| AppError::BadRequest("champ inconnu".to_string()))
+        Field::parse(&self.field)
+            .ok_or_else(|| AppError::rejected("field_unknown", "unknown field"))
     }
 }
 
@@ -81,7 +82,7 @@ async fn merge(
     let field = request.old.check()?;
     let into = request.into.trim();
     if into.is_empty() || into.chars().count() > MAX_NAME_CHARS {
-        return Err(AppError::BadRequest("nom invalide".to_string()));
+        return Err(AppError::rejected("name_invalid", "invalid name"));
     }
     audit::target(field.name(), None, into);
     // Merging cannot be undone: the log tells what there was.

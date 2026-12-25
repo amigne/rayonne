@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from '../lib/api';
-  import { t } from '../lib/i18n';
+  import { explain, t } from '../lib/i18n';
 
   let { token, onDone }: { token: string; onDone: () => void } = $props();
 
@@ -38,7 +38,7 @@
       await api.acceptInvitation(token, name.trim(), password);
       done = true;
     } catch (err) {
-      error = err instanceof Error ? err.message : $t('error_generic');
+      error = $explain(err);
     }
     busy = false;
   }

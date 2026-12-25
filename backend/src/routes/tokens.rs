@@ -94,9 +94,9 @@ async fn revoke_token(
     .bind(user.id)
     .fetch_optional(&state.pool)
     .await?;
-    let name = name.ok_or_else(|| AppError::BadRequest("jeton introuvable".to_string()))?;
+    let name = name.ok_or_else(|| AppError::rejected("token_not_found", "no such token"))?;
     audit::target("token", Some(id), &name);
-    Ok(Json(json!({ "status": "révoqué" })))
+    Ok(Json(json!({ "status": "revoked" })))
 }
 
 #[cfg(test)]

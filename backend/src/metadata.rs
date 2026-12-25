@@ -48,10 +48,7 @@ pub fn supported(format: &str) -> Result<&'static str, AppError> {
         Some(format) => Ok(format),
         None => reject(
             "unsupported_format",
-            format!(
-                "format non pris en charge (formats acceptés : {})",
-                FORMATS.join(", ")
-            ),
+            format!("format not accepted, use one of: {}", FORMATS.join(", ")),
         ),
     }
 }
@@ -71,7 +68,7 @@ pub async fn inspect(
         _ => {
             return reject(
                 "wrong_content",
-                format!("le contenu du fichier n'est pas au format {claimed}"),
+                format!("the content of the file is not {claimed}"),
             )
         }
     };

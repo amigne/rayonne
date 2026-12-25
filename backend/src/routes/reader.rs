@@ -35,8 +35,9 @@ async fn open_comic(
 ) -> Result<Arc<Comic>, AppError> {
     let file = open_format(state, user, book_id, format).await?;
     if !matches!(file.format.as_str(), "CBZ" | "CBR") {
-        return Err(AppError::BadRequest(
-            "ce format n'est pas une bande dessinée".to_string(),
+        return Err(AppError::rejected(
+            "not_a_comic",
+            "this format is not a comic",
         ));
     }
     let key = file.stored_key()?;
@@ -146,7 +147,8 @@ mod tests {
         let path = format!("/books/{broken}/formats/CBR/pages");
         let (status, body) = app.get(&reader, &path).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert!(String::from_utf8(body).unwrap().contains("corrompue"));
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(answer["code"], "damaged");
     }
 
     #[sqlx::test]

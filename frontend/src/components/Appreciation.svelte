@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type Average, type MyRating, type RatingTarget, type Review } from '../lib/api';
-  import { t } from '../lib/i18n';
+  import { explain, t } from '../lib/i18n';
   import RatingRow from './RatingRow.svelte';
 
   let { bookId, formats, onChanged }: { bookId: string; formats: string[]; onChanged: () => void } =
@@ -43,7 +43,7 @@
     Promise.all([
       api.myAppreciations(bookId).then((r) => (mine = r.appreciations)),
       loadAll(),
-    ]).catch((e) => (error = e instanceof Error ? e.message : $t('error_generic')));
+    ]).catch((e) => (error = $explain(e)));
   });
 </script>
 

@@ -129,7 +129,7 @@ async fn library_feed(
         .bind(library_id)
         .fetch_optional(&state.pool)
         .await?
-        .ok_or_else(|| AppError::BadRequest("bibliothèque introuvable".to_string()))?;
+        .ok_or_else(|| AppError::rejected("library_not_found", "no such library"))?;
 
     let books: Vec<FeedBook> = sqlx::query_as(
         "SELECT b.id, b.title, b.comments, b.has_cover, \

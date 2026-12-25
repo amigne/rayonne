@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, ApiError } from '../lib/api';
+  import { api } from '../lib/api';
   import { explain, t } from '../lib/i18n';
   import Modal from './Modal.svelte';
 
@@ -36,16 +36,15 @@
       try {
         const r = await api.uploadBook(libraryId, file);
         const next: Item =
-          r?.status === 'doublon'
+          r?.status === 'duplicate'
             ? { ...item, state: 'duplicate' }
-            : r?.status === 'restauré'
+            : r?.status === 'restored'
               ? { ...item, state: 'restored', title: r.title }
               : { ...item, state: 'imported', title: r?.title ?? file.name };
         items = items.map((it, i) => (i === idx ? next : it));
         didUpload = true;
       } catch (err) {
-        const message =
-          err instanceof ApiError && err.status === 413 ? $t('upload_too_large') : $explain(err);
+        const message = $explain(err);
         items = items.map((it, i) => (i === idx ? { ...item, state: 'error', message } : it));
       }
     }

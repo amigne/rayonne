@@ -103,10 +103,13 @@ impl Request {
     /// The sources asked for, if all of them can be.
     async fn sources(&self, state: &AppState) -> Result<Vec<Source>, AppError> {
         if !is_language(&self.language) {
-            return Err(AppError::BadRequest("langue invalide".to_string()));
+            return Err(AppError::rejected(
+                "language_invalid",
+                "not an ISO 639 code",
+            ));
         }
         if self.books.as_ref().is_some_and(|b| b.len() > MAX_CHOSEN) {
-            return Err(AppError::BadRequest("trop de livres".to_string()));
+            return Err(AppError::rejected("too_many_chosen", "too many books"));
         }
         let mut sources = Source::all(&state.settings).await?;
         sources.retain(|s| s.can_be_kept() && self.sources.iter().any(|id| id == s.id()));
@@ -240,7 +243,11 @@ async fn start(
     if books == 0 || books > MAX_BOOKS {
         return Err(match books {
             0 => AppError::Rejected("batch_empty", "no book to ask about".to_string()),
-            _ => AppError::Rejected("batch_too_big", format!("more than {MAX_BOOKS} books")),
+            _ => AppError::RejectedWith(
+                "batch_too_big",
+                format!("more than {MAX_BOOKS} books"),
+                json!({ "max": MAX_BOOKS }),
+            ),
         });
     }
     sqlx::query("UPDATE batches SET books = $2 WHERE id = $1")
@@ -329,7 +336,7 @@ async fn writable_batch(state: &AppState, user: &AuthUser, id: Uuid) -> Result<U
         .bind(id)
         .fetch_optional(&state.pool)
         .await?;
-    let library = library.ok_or_else(|| AppError::BadRequest("lot introuvable".to_string()))?;
+    let library = library.ok_or_else(|| AppError::rejected("batch_not_found", "no such batch"))?;
     audit::library(library);
     auth::ensure_library_write(&state.pool, user, library).await?;
     Ok(library)

@@ -10,21 +10,21 @@ pub const MAX_ENTRIES: usize = 20_000;
 pub const MAX_UNPACKED_BYTES: u64 = 4 << 30;
 
 pub fn damaged() -> AppError {
-    AppError::Rejected("damaged", "archive illisible ou corrompue".to_string())
+    AppError::Rejected("damaged", "the archive cannot be read".to_string())
 }
 
 pub fn too_large() -> AppError {
-    let message = "archive trop volumineuse une fois décompressée";
+    let message = "the archive is too large once unpacked";
     AppError::Rejected("archive_limits", message.to_string())
 }
 
 pub fn too_many_files() -> AppError {
-    let message = "archive contenant trop de fichiers";
+    let message = "the archive has too many files";
     AppError::Rejected("archive_limits", message.to_string())
 }
 
 pub fn encrypted() -> AppError {
-    let message = "archive protégée par un mot de passe";
+    let message = "the archive is protected by a password";
     AppError::Rejected("encrypted", message.to_string())
 }
 
@@ -34,7 +34,7 @@ pub fn zip_error(error: zip::result::ZipError) -> AppError {
         ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED) => encrypted(),
         ZipError::UnsupportedArchive(_) => AppError::Rejected(
             "unsupported_archive",
-            "compression ZIP non prise en charge".to_string(),
+            "unsupported ZIP compression".to_string(),
         ),
         _ => damaged(),
     }
