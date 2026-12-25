@@ -84,6 +84,7 @@
   let showReview = $state(false);
   let showNames = $state(false);
   let showMembers = $state(false);
+  let bookFilters = $state<BookFilters>();
   let recommendations = $state<Recommendations>();
 
   /** The sidebar is narrowed to a rail, or slid over on a small screen. */
@@ -144,12 +145,13 @@
   async function onLibraryCreated(lib: { id: string }): Promise<void> {
     showNewLibrary = false;
     await loadLibraries();
-    if (lib?.id) chooseLibraries([lib.id], '');
+    if (lib?.id) pick([lib.id], '');
   }
 
   /** Shows what changed in the books, at the same place in the list. */
   export async function refresh(): Promise<void> {
     if (canWrite) void countReviews(library);
+    bookFilters?.refresh();
     await loadBooks();
     await recommendations?.load();
   }
@@ -558,7 +560,7 @@
               </button>
             </span>
           {/if}
-          <BookFilters libraries={browse.libraries} />
+          <BookFilters bind:this={bookFilters} libraries={browse.libraries} />
           <div class="display">
             <ViewPicker onShow={() => (q = browse.query = '')} />
             {#if !q.trim()}<DisplayOptions />{/if}
@@ -630,6 +632,7 @@
     }}
     onSaved={(id) => {
       catDialog = '';
+      navOpen = false;
       void loadLibraries(id);
     }}
   />
