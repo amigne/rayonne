@@ -1,0 +1,150 @@
+import { crc32, deflateSync } from 'node:zlib';
+
+/** What a browser needs to choose a file. */
+export interface Sample {
+  name: string;
+  mimeType: string;
+  buffer: Buffer;
+}
+
+/** A ZIP archive, without compression. */
+function zip(files: [string, string | Buffer][]): Buffer {
+  const parts: Buffer[] = [];
+  const index: Buffer[] = [];
+  let offset = 0;
+  for (const [name, text] of files) {
+    const content = Buffer.from(text as string);
+    const fields = Buffer.alloc(26);
+    fields.writeUInt16LE(20, 0);
+    fields.writeUInt16LE(0x21, 8); // 1 January 1980
+    fields.writeUInt32LE(crc32(content), 10);
+    fields.writeUInt32LE(content.length, 14);
+    fields.writeUInt32LE(content.length, 18);
+    fields.writeUInt16LE(name.length, 22);
+    const local = Buffer.concat([Buffer.from('PK\x03\x04'), fields, Buffer.from(name), content]);
+
+    const place = Buffer.alloc(14);
+    place.writeUInt32LE(offset, 10);
+    index.push(
+      Buffer.concat([Buffer.from('PK\x01\x02\x14\x00'), fields, place, Buffer.from(name)]),
+    );
+    parts.push(local);
+    offset += local.length;
+  }
+  const size = index.reduce((sum, entry) => sum + entry.length, 0);
+  const end = Buffer.alloc(22);
+  end.write('PK\x05\x06', 'latin1');
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(size, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, ...index, end]);
+}
+
+/** A PNG image of one colour. */
+function png(width: number, height: number, colour: [number, number, number]): Buffer {
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2], 8);
+  const line = Buffer.concat([Buffer.from([0]), Buffer.alloc(width * 3, Buffer.from(colour))]);
+  const pixels = Buffer.concat(Array<Buffer>(height).fill(line));
+  return Buffer.concat([
+    Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(pixels)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/** An EPUB with short chapters: "Chapter 1", "Chapter 2"… */
+export function epub(title: string, author: string, chapters = 4): Sample {
+  const numbers = Array.from({ length: chapters }, (_, i) => i + 1);
+  const page = (body: string): string =>
+    `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head><title>${title}</title></head><body>${body}</body></html>`;
+  const links = numbers.map((n) => `<li><a href="c${n}.xhtml">Chapter ${n}</a></li>`).join('');
+  const content = `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:identifier id="id">${title}</dc:identifier><dc:title>${title}</dc:title>
+<dc:creator>${author}</dc:creator><dc:language>en</dc:language>
+<meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata>
+<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+${numbers.map((n) => `<item id="c${n}" href="c${n}.xhtml" media-type="application/xhtml+xml"/>`).join('')}
+</manifest><spine>${numbers.map((n) => `<itemref idref="c${n}"/>`).join('')}</spine></package>`;
+  return {
+    name: `${title}.epub`,
+    mimeType: 'application/epub+zip',
+    buffer: zip([
+      ['mimetype', 'application/epub+zip'],
+      [
+        'META-INF/container.xml',
+        `<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>
+<rootfile full-path="book.opf" media-type="application/oebps-package+xml"/>
+</rootfiles></container>`,
+      ],
+      ['book.opf', content],
+      ['nav.xhtml', page(`<nav epub:type="toc"><ol>${links}</ol></nav>`)],
+      ...numbers.map((n): [string, string] => [
+        `c${n}.xhtml`,
+        page(`<h1>Chapter ${n}</h1><p>Text of the chapter.</p>`),
+      ]),
+    ]),
+  };
+}
+
+/** A PDF with one line per page: "Sheet 1", "Sheet 2"… */
+export function pdf(title: string, pages = 4): Sample {
+  const numbers = Array.from({ length: pages }, (_, i) => i);
+  const objects = [
+    '<</Type/Catalog/Pages 2 0 R>>',
+    `<</Type/Pages/Kids[${numbers.map((n) => `${5 + 2 * n} 0 R`).join(' ')}]/Count ${pages}>>`,
+    '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
+    `<</Title(${title})>>`,
+    ...numbers.flatMap((n) => {
+      const text = `BT /F1 24 Tf 50 700 Td (Sheet ${n + 1}) Tj ET`;
+      return [
+        `<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents ${6 + 2 * n} 0 R` +
+          '/Resources<</Font<</F1 3 0 R>>>>>>',
+        `<</Length ${text.length}>>stream\n${text}\nendstream`,
+      ];
+    }),
+  ];
+  let out = '%PDF-1.4\n';
+  const places = objects.map((object, i) => {
+    const place = out.length;
+    out += `${i + 1} 0 obj${object}endobj\n`;
+    return place;
+  });
+  const table = places.map((place) => `${String(place).padStart(10, '0')} 00000 n \n`).join('');
+  const size = objects.length + 1;
+  out +=
+    `xref\n0 ${size}\n0000000000 65535 f \n${table}` +
+    `trailer<</Size ${size}/Root 1 0 R/Info 4 0 R>>\nstartxref\n${out.length}\n%%EOF\n`;
+  return { name: `${title}.pdf`, mimeType: 'application/pdf', buffer: Buffer.from(out, 'latin1') };
+}
+
+/** A comic, with pages of different colours. */
+export function comic(title: string, pages = 4): Sample {
+  return {
+    name: `${title}.cbz`,
+    mimeType: 'application/vnd.comicbook+zip',
+    buffer: zip(
+      Array.from({ length: pages }, (_, i): [string, Buffer] => [
+        `${i + 1}.png`,
+        png(200, 300, [60 * i, 90, 160]),
+      ]),
+    ),
+  };
+}
