@@ -241,6 +241,7 @@
           <Cover bookId={book.id} hasCover={book.has_cover} alt="" />
           <button
             class="card__title"
+            data-book={book.id}
             aria-pressed={selected?.has(book.id)}
             onclick={() => onOpen(book.id)}>{book.title}</button
           >
@@ -265,6 +266,7 @@
         {const look = $derived(spine(book))}
         {const by = $derived(book.authors.join(', '))}
         <button
+          data-book={book.id}
           class={['spine', selected?.has(book.id) && 'selected']}
           aria-pressed={selected?.has(book.id)}
           style:background-color={look.color}
@@ -331,6 +333,7 @@
           {const book = $derived(books.get(index))}
           {#if book}
             <button
+              data-book={book.id}
               class={['card', selected?.has(book.id) && 'selected']}
               aria-pressed={selected?.has(book.id)}
               onclick={() => onOpen(book.id)}

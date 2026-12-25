@@ -24,6 +24,9 @@ export interface Book {
   rating: number | null;
 }
 
+/** Goes up when the cover of a book is replaced: its address stays the same. */
+export const coverVersions = new SvelteMap<string, number>();
+
 const PAGE = 100;
 
 /** A list of books, loaded by parts as they are needed. */

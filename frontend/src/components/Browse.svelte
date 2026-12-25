@@ -1,13 +1,12 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { api } from '../lib/api';
+  import { api, type User } from '../lib/api';
   import {
     browse,
     countFilters,
     currentDisplay,
     filterParams,
-    noFilters,
     place,
     restoreDisplay,
     sortBy,
@@ -19,13 +18,16 @@
   import { BookPages } from '../lib/books.svelte';
   import { countBooks, explain, locale, t } from '../lib/i18n';
   import type { Passage, SearchResult } from '../lib/search';
+  import ThemeToggle from './ThemeToggle.svelte';
+  import AccountMenu from './AccountMenu.svelte';
+  import Footer from './Footer.svelte';
   import BookFilters from './BookFilters.svelte';
   import BookList from './BookList.svelte';
   import CoverFlow from './CoverFlow.svelte';
   import DisplayOptions from './DisplayOptions.svelte';
-  import LibraryPicker from './LibraryPicker.svelte';
   import ViewPicker from './ViewPicker.svelte';
   import SearchResults from './SearchResults.svelte';
+  import CatalogueDialog from './CatalogueDialog.svelte';
   import NewLibraryDialog from './NewLibraryDialog.svelte';
   import ExportCalibreDialog from './ExportCalibreDialog.svelte';
   import ImportCalibreDialog from './ImportCalibreDialog.svelte';
@@ -34,6 +36,7 @@
   import BatchDialog from './BatchDialog.svelte';
   import IndexDialog from './IndexDialog.svelte';
   import LibraryMembers from './LibraryMembers.svelte';
+  import Menu, { type MenuItem } from './Menu.svelte';
   import Modal from './Modal.svelte';
   import NamesDialog from './NamesDialog.svelte';
   import Recommendations from './Recommendations.svelte';
@@ -43,9 +46,17 @@
   let {
     onOpen,
     onRead,
+    user,
+    onAdmin,
+    onLogout,
+    onPreferences,
   }: {
     onOpen: (bookId: string) => void;
     onRead: (bookId: string, passage: Passage) => void;
+    user: User;
+    onAdmin: () => void;
+    onLogout: () => void;
+    onPreferences: () => void;
   } = $props();
 
   /** Books shown by a search, which only gives the best ones. */
@@ -75,6 +86,14 @@
   let showMembers = $state(false);
   let recommendations = $state<Recommendations>();
 
+  /** The sidebar is narrowed to a rail, or slid over on a small screen. */
+  let rail = $state(false);
+  let navOpen = $state(false);
+
+  /** The dialog that combines libraries into a catalogue, or edits one. */
+  let catDialog = $state<'' | 'new' | 'edit'>('');
+  let editing = $state<Catalogue | undefined>(undefined);
+
   /** The only library on screen, or '': what follows is about one at a time. */
   const library = $derived(browse.libraries.length === 1 ? browse.libraries[0] : '');
   // The user's role in this library: writers add books, admins import.
@@ -83,6 +102,23 @@
   /** Where each book comes from, when several libraries are on screen. */
   const origins = $derived(library ? null : names);
   const canWrite = $derived(currentRole === 'read_write' || currentRole === 'admin');
+
+  /** Title of the page: the catalogue, the library, or the selection. */
+  const title = $derived.by(() => {
+    if (browse.catalogue === 'all') return $t('all_libraries');
+    const cat = catalogues.find((c) => c.id === browse.catalogue);
+    if (cat) return cat.name;
+    if (library) return names.get(library) ?? $t('libraries');
+    if (browse.libraries.length) return `${browse.libraries.length} ${$t('some_libraries')}`;
+    return $t('libraries');
+  });
+
+  /** A stable colour for a library's dot, from its id. */
+  function dot(id: string): string {
+    let h = 0;
+    for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 360;
+    return `hsl(${h} 42% 48%)`;
+  }
 
   /** Books with proposals to review. */
   let toReview = $state(0);
@@ -111,12 +147,19 @@
     if (lib?.id) chooseLibraries([lib.id], '');
   }
 
-  async function onImported(): Promise<void> {
+  /** Shows what changed in the books, at the same place in the list. */
+  export async function refresh(): Promise<void> {
+    if (canWrite) void countReviews(library);
     await loadBooks();
     await recommendations?.load();
   }
 
-  const modes: ViewMode[] = ['list', 'grid', 'shelves', 'carousel'];
+  const modes: { mode: ViewMode; icon: string }[] = [
+    { mode: 'grid', icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z' },
+    { mode: 'list', icon: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01' },
+    { mode: 'shelves', icon: 'M4 4v16M8 4v16M12 6v14M20 20L16 5l-3 .8L17 20z' },
+    { mode: 'carousel', icon: 'M8 5h8v14H8zM4 8v8M20 8v8' },
+  ];
 
   /** Loads the libraries, then shows `catalogue` or what was on screen. */
   async function loadLibraries(catalogue = browse.catalogue): Promise<void> {
@@ -151,6 +194,21 @@
     browse.catalogue = catalogue;
     const chosen = libraries.map((l) => l.id).filter((id) => ids.includes(id));
     if (chosen.join() !== browse.libraries.join()) browse.libraries = chosen;
+  }
+
+  /** Picks from the sidebar, and closes it when it is slid over. */
+  function pick(ids: string[], catalogue: string): void {
+    chooseLibraries(ids, catalogue);
+    navOpen = false;
+  }
+
+  function combineLibraries(): void {
+    editing = undefined;
+    catDialog = 'new';
+  }
+  function editCatalogue(c: Catalogue): void {
+    editing = c;
+    catDialog = 'edit';
   }
 
   /** Everything that decides which books are shown, and in which order. */
@@ -250,6 +308,32 @@
     return () => clearTimeout(timer);
   });
 
+  const canSelect = $derived(canWrite && !shownQuery && browse.mode !== 'carousel');
+  /** What the user may do with the library as a whole. */
+  const manageItems = $derived<MenuItem[]>([
+    ...(canSelect && books?.total && !selected
+      ? [{ label: $t('select_books'), run: () => (selected = new SvelteSet()) }]
+      : []),
+    ...(canWrite
+      ? [
+          {
+            label: $t('batch') + (toReview ? ` (${toReview})` : ''),
+            run: () => (showBatch = true),
+          },
+          { label: $t('names'), run: () => (showNames = true) },
+        ]
+      : []),
+    ...(currentRole === 'admin'
+      ? [
+          { label: $t('share_access'), run: () => (showMembers = true) },
+          { label: $t('export'), run: () => (showExport = true) },
+          { label: $t('index'), run: () => (showIndex = true) },
+          { label: $t('audit'), run: () => (showAudit = true) },
+        ]
+      : []),
+    ...(canWrite ? [{ label: $t('trash'), run: () => (showTrash = true) }] : []),
+  ]);
+
   /** "1 book", "50,000 books". */
   const counted = $derived.by(() => {
     const number = shownQuery ? results.length : (books?.total ?? 0);
@@ -258,134 +342,286 @@
     }
     return $countBooks(number);
   });
-
 </script>
 
 <svelte:window onscroll={onScroll} onpagehide={saveDisplay} />
 
-<section class="browse">
-  <div class="toolbar">
-    <LibraryPicker {libraries} {catalogues} onChoose={chooseLibraries} onSaved={loadLibraries} />
-    <button class="new-lib" onclick={() => (showNewLibrary = true)} title={$t('new_library')}>
-      ＋ {$t('new_library')}
-    </button>
-    {#if canWrite}
-      <button onclick={() => (showAddBook = true)} title={$t('add_book')}>
-        ＋ {$t('add_book')}
+<div class={['shell', rail && 'rail', navOpen && 'nav-open']}>
+  <!-- Barre latérale : marque + navigation des bibliothèques (fixe à gauche). -->
+  <aside class="sidebar">
+    <div class="sidebar__brand">
+      <button class="brand" onclick={() => (q = browse.query = '')} aria-label="Rayonne">
+        <span class="brand__mark" aria-hidden="true">R</span>
+        <span class="brand__name">Rayonne</span>
       </button>
-      <button onclick={() => (showTrash = true)}>🗑 {$t('trash')}</button>
-      <button onclick={() => (showBatch = true)}>
-        ✨ {$t('batch')}{toReview ? ` (${toReview})` : ''}
+      <button
+        class="rail-btn ghost"
+        onclick={() => (rail = !rail)}
+        aria-label={$t('libraries')}
+        title={$t('libraries')}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d={rail ? 'M9 6l6 6-6 6' : 'M15 6l-6 6 6 6'} />
+        </svg>
       </button>
-      <button onclick={() => (showNames = true)}>{$t('names')}</button>
-    {/if}
-    {#if currentRole === 'admin'}
-      <button onclick={() => (showImport = true)} title={$t('import_calibre')}>
-        ⇪ {$t('import')}
-      </button>
-      <button onclick={() => (showExport = true)} title={$t('export_calibre')}>
-        ⇩ {$t('export')}
-      </button>
-      <button onclick={() => (showIndex = true)}>{$t('index')}</button>
-      <button onclick={() => (showAudit = true)}>{$t('audit')}</button>
-      <button onclick={() => (showMembers = true)} title={$t('share_library')}>
-        ⚇ {$t('share_access')}
-      </button>
-    {/if}
+    </div>
 
-    <input class="search" type="search" placeholder={$t('search')} bind:value={q} oninput={onSearch} />
-    <button
-      class={filterCount ? 'active' : ''}
-      onclick={() => (browse.showFilters = !browse.showFilters)}
-      aria-expanded={browse.showFilters}
-    >
-      {$t('filters')}{filterCount ? ` (${filterCount})` : ''}
-    </button>
-    <ViewPicker onShow={() => (q = browse.query = '')} />
-    {#if !q.trim()}
-      <span class="sort">
-        <select bind:value={() => browse.sort, sortBy} aria-label={$t('sort')}>
-          {#each sorts as sort (sort)}<option value={sort}>{$t(`sort_${sort}`)}</option>{/each}
-        </select>
+    <nav class="nav" aria-label={$t('libraries')}>
+      {#if libraries.length > 1 || browse.catalogue === 'all'}
         <button
-          onclick={() => (browse.descending = !browse.descending)}
-          title={$t(browse.descending ? 'descending' : 'ascending')}
-          aria-label={$t(browse.descending ? 'descending' : 'ascending')}
+          class={['nav__item', browse.catalogue === 'all' && 'active']}
+          onclick={() => pick(libraries.map((l) => l.id), 'all')}
         >
-          {browse.descending ? '↓' : '↑'}
+          <svg class="nav__icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 19V6a2 2 0 012-2h5v15M13 19V4h5a2 2 0 012 2v13M4 19h16" />
+          </svg>
+          <span class="txt">{$t('all_libraries')}</span>
         </button>
-      </span>
+      {/if}
 
-      <div class="modes">
-        {#each modes as m (m)}
-          <button class={browse.mode === m ? 'active' : ''} onclick={() => (browse.mode = m)}>
-            {$t('view_' + m)}
+      {#if catalogues.length}
+        <div class="nav__label">{$t('catalogues')}</div>
+        {#each catalogues as catalogue (catalogue.id)}
+          <button
+            class={['nav__item', browse.catalogue === catalogue.id && 'active']}
+            onclick={() => pick(catalogue.libraries, catalogue.id)}
+            title={catalogue.name}
+          >
+            <svg class="nav__icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h10" />
+            </svg>
+            <span class="txt">{catalogue.name}</span>
+            <span
+              class="nav__edit"
+              role="button"
+              tabindex="0"
+              aria-label={$t('edit_catalogue')}
+              title={$t('edit_catalogue')}
+              onclick={(e) => {
+                e.stopPropagation();
+                editCatalogue(catalogue);
+              }}
+              onkeydown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  editCatalogue(catalogue);
+                }
+              }}>✎</span
+            >
           </button>
         {/each}
-      </div>
-      <DisplayOptions />
-    {/if}
-  </div>
-
-  {#if browse.showFilters && browse.libraries.length}
-    <BookFilters libraries={browse.libraries} />
-  {/if}
-
-  {#if error}<p class="error">{error}</p>{/if}
-
-  {#if !q.trim() && !filterCount && books?.total && !selected}
-    <Recommendations
-      bind:this={recommendations}
-      libraries={libraries.length > 1 ? names : null}
-      {onOpen}
-    />
-  {/if}
-
-  {#if browse.libraries.length && (books || shownQuery)}
-    <p class="count muted">
-      <span role="status">{counted}</span>
-      {#if filterCount}
-        <button onclick={() => (browse.filters = noFilters())}>{$t('clear_filters')}</button>
       {/if}
-      {#if canWrite && !shownQuery && browse.mode !== 'carousel'}
-        {#if selected}
+
+      <div class="nav__label">{$t('libraries')}</div>
+      {#each libraries as lib (lib.id)}
+        <button
+          class={['nav__item', library === lib.id && 'active']}
+          onclick={() => pick([lib.id], '')}
+          title={lib.name}
+        >
+          <span class="lib-dot" style:background-color={dot(lib.id)}></span>
+          <span class="txt">{lib.name}</span>
+        </button>
+      {/each}
+
+      <button class="nav__item nav__muted" onclick={() => (showNewLibrary = true)}>
+        <svg class="nav__icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+        <span class="txt">{$t('new_library')}</span>
+      </button>
+      {#if libraries.length > 1}
+        <button class="nav__item nav__muted" onclick={combineLibraries}>
+          <svg class="nav__icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8 6h9a3 3 0 010 6H8m0 0H6m2 0v6M8 12l-3-3m3 3l-3 3" />
+          </svg>
+          <span class="txt">{$t('combine_libraries')}</span>
+        </button>
+      {/if}
+    </nav>
+  </aside>
+
+  <div class="main-col">
+    <!-- Top bar : garde la classe .appbar, que BookList mesure pour son en-tête collant. -->
+    <header class="appbar">
+      <button
+        class="nav-toggle ghost"
+        onclick={() => (navOpen = !navOpen)}
+        aria-label={$t('libraries')}
+        aria-expanded={navOpen}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+      </button>
+
+      <div class="search">
+        <svg class="search__icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" /><path d="M21 21l-4-4" />
+        </svg>
+        <input
+          class="search__input"
+          type="search"
+          placeholder={$t('search')}
+          bind:value={q}
+          oninput={onSearch}
+          aria-label={$t('search')}
+        />
+      </div>
+
+      <div class="spacer"></div>
+
+      {#if currentRole === 'admin'}
+        <button class="pill" onclick={() => (showImport = true)} title={$t('import_calibre')}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3v11M8 10l4 4 4-4M5 16v3a2 2 0 002 2h10a2 2 0 002-2v-3" />
+          </svg>
+          <span class="txt">{$t('import')}</span>
+        </button>
+      {/if}
+      {#if canWrite}
+        <button class="pill primary" onclick={() => (showAddBook = true)} title={$t('add_book')}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          <span class="txt">{$t('add')}</span>
+        </button>
+      {/if}
+      <ThemeToggle />
+      <AccountMenu {user} {onAdmin} {onLogout} {onPreferences} />
+    </header>
+
+    <main class="main">
+      <div class="page-head">
+        <h1>{title}</h1>
+        {#if browse.libraries.length && (books || shownQuery)}
+          <span class="sub" role="status">{counted}</span>
+        {/if}
+        <div class="spacer"></div>
+        {#if manageItems.length}
+          <Menu
+            label={toReview ? `${$t('manage')} (${toReview})` : $t('manage')}
+            class="chip"
+            items={manageItems}
+          >
+            {#snippet trigger()}
+              <svg class="gear" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
+                <circle cx="16" cy="7" r="2.5" /><circle cx="8" cy="17" r="2.5" />
+              </svg>
+              {$t('manage')}
+              {#if toReview}<span class="badge">{toReview}</span>{/if}
+            {/snippet}
+          </Menu>
+        {/if}
+        {#if !q.trim()}
+          <div class="modes">
+            {#each modes as { mode, icon } (mode)}
+              <button
+                class={browse.mode === mode ? 'active' : ''}
+                aria-pressed={browse.mode === mode}
+                aria-label={$t(`view_${mode}`)}
+                title={$t(`view_${mode}`)}
+                onclick={() => (browse.mode = mode)}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>
+                <span class="txt">{$t(`view_${mode}`)}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+
+      {#if browse.libraries.length}
+        <div class="toolrow">
+          {#if !q.trim()}
+            <span class="sort">
+              <select class="chip on" bind:value={() => browse.sort, sortBy} aria-label={$t('sort')}>
+                {#each sorts as sort (sort)}<option value={sort}>{$t(`sort_${sort}`)}</option>{/each}
+              </select>
+              <button
+                class="chip"
+                onclick={() => (browse.descending = !browse.descending)}
+                title={$t(browse.descending ? 'descending' : 'ascending')}
+                aria-label={$t(browse.descending ? 'descending' : 'ascending')}
+              >
+                {browse.descending ? '↓' : '↑'}
+              </button>
+            </span>
+          {/if}
+          <BookFilters libraries={browse.libraries} />
+          <div class="display">
+            <ViewPicker onShow={() => (q = browse.query = '')} />
+            {#if !q.trim()}<DisplayOptions />{/if}
+          </div>
+        </div>
+      {/if}
+
+      {#if error}<p class="error">{error}</p>{/if}
+
+      {#if !q.trim() && !filterCount && books?.total && !selected}
+        <Recommendations
+          bind:this={recommendations}
+          libraries={libraries.length > 1 ? names : null}
+          {onOpen}
+        />
+      {/if}
+
+      {#if selected && canSelect}
+        <p class="count muted">
           <span role="status">{$t('selected')} {$countBooks(selected.size)}</span>
           <button disabled={!selected.size} onclick={() => (showBatch = true)}>
             ✨ {$t('batch')}
           </button>
           <button onclick={() => (selected = null)}>{$t('cancel')}</button>
-        {:else}
-          <button onclick={() => (selected = new SvelteSet())}>{$t('select_books')}</button>
-        {/if}
+        </p>
       {/if}
-    </p>
-  {/if}
 
-  <!-- Books stay on screen while others are being looked for. -->
-  <div class={loading ? 'outdated' : ''} aria-busy={loading}>
-    {#if librariesLoaded && !browse.libraries.length}
-      <p class="muted">{$t(libraries.length ? 'catalogue_empty' : 'no_libraries')}</p>
-    {:else if shownQuery}
-      {#if meaningFailed}<p class="muted">{$t('meaning_failed')}</p>{/if}
-      {#if results.length === 0}
-        {#if !loading}<p class="muted">{$t('no_results')}</p>{/if}
-      {:else}
-        <SearchResults {results} {origins} {onOpen} {onRead} />
-      {/if}
-    {:else if books?.total}
-      {#if books.error}<p class="error" role="alert">{$explain(books.error)}</p>{/if}
-      {#if browse.mode === 'carousel'}
-        <CoverFlow {books} {origins} {onOpen} />
-      {:else}
-        <BookList {books} {origins} {selected} onOpen={selected ? choose : onOpen} />
-      {/if}
-    {:else if books}
-      <p class="muted">{$t(filterCount ? 'no_match' : 'no_books')}</p>
-    {:else if loading}
-      <p class="muted">{$t('loading')}</p>
-    {/if}
+      <!-- Books stay on screen while others are being looked for. -->
+      <div class={loading ? 'outdated' : ''} aria-busy={loading}>
+        {#if librariesLoaded && !browse.libraries.length}
+          <p class="muted">{$t(libraries.length ? 'catalogue_empty' : 'no_libraries')}</p>
+        {:else if shownQuery}
+          {#if meaningFailed}<p class="muted">{$t('meaning_failed')}</p>{/if}
+          {#if results.length === 0}
+            {#if !loading}<p class="muted">{$t('no_results')}</p>{/if}
+          {:else}
+            <SearchResults {results} {origins} {onOpen} {onRead} />
+          {/if}
+        {:else if books?.total}
+          {#if books.error}<p class="error" role="alert">{$explain(books.error)}</p>{/if}
+          {#if browse.mode === 'carousel'}
+            <CoverFlow {books} {origins} {onOpen} />
+          {:else}
+            <BookList {books} {origins} {selected} onOpen={selected ? choose : onOpen} />
+          {/if}
+        {:else if books}
+          <p class="muted">{$t(filterCount ? 'no_match' : 'no_books')}</p>
+        {:else if loading}
+          <p class="muted">{$t('loading')}</p>
+        {/if}
+      </div>
+
+      <Footer />
+    </main>
   </div>
-</section>
+
+  <!-- Voile qui ferme la barre latérale glissée sur petit écran. -->
+  <button class="nav-scrim" aria-label={$t('cancel')} onclick={() => (navOpen = false)}></button>
+</div>
+
+{#if catDialog}
+  <CatalogueDialog
+    {libraries}
+    catalogue={catDialog === 'edit' ? editing : undefined}
+    onClose={() => (catDialog = '')}
+    onShow={(chosen) => {
+      catDialog = '';
+      pick(chosen, '');
+    }}
+    onSaved={(id) => {
+      catDialog = '';
+      void loadLibraries(id);
+    }}
+  />
+{/if}
 
 {#if showNewLibrary}
   <NewLibraryDialog onClose={() => (showNewLibrary = false)} onCreated={onLibraryCreated} />
@@ -396,7 +632,7 @@
     libraryId={library}
     {serverPaths}
     onClose={() => (showImport = false)}
-    onImported={onImported}
+    onImported={refresh}
   />
 {/if}
 
@@ -408,7 +644,7 @@
   <AddBookDialog
     libraryId={library}
     onClose={() => (showAddBook = false)}
-    onUploaded={onImported}
+    onUploaded={refresh}
   />
 {/if}
 
@@ -474,11 +710,317 @@
     libraryId={library}
     canPurge={currentRole === 'admin'}
     onClose={() => (showTrash = false)}
-    onRestored={onImported}
+    onRestored={refresh}
   />
 {/if}
 
 <style>
+  /* ============ Shell : grille fixe à gauche, contenu qui défile (fenêtre) ============ */
+  .shell {
+    --sidebar-w: 252px;
+    --top-h: 3.9rem;
+  }
+  .shell.rail {
+    --sidebar-w: 74px;
+  }
+
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 30;
+    width: var(--sidebar-w);
+    display: flex;
+    flex-direction: column;
+    background: var(--surface-2);
+    border-right: 1px solid var(--line);
+    transition:
+      width 0.26s var(--ease),
+      transform 0.26s var(--ease);
+  }
+  .sidebar__brand {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--top-h);
+    padding: 0 var(--space-4);
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .rail-btn {
+    margin-left: auto;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+    border-radius: var(--radius-sm);
+  }
+  .rail-btn svg {
+    width: 1.1rem;
+    height: 1.1rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .shell.rail .brand__name {
+    display: none;
+  }
+  .shell.rail .rail-btn {
+    margin: 0 auto;
+  }
+
+  .nav {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--space-3) var(--space-2);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .nav__label {
+    padding: var(--space-3) var(--space-3) var(--space-1);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-medium);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+  .shell.rail .nav__label {
+    height: 0.6rem;
+    padding: var(--space-2) 0;
+    overflow: hidden;
+    color: transparent;
+  }
+  .nav__item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    width: 100%;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--ink);
+    text-align: left;
+    position: relative;
+  }
+  .nav__item:hover:not(:disabled) {
+    background: var(--surface-3);
+    border-color: transparent;
+  }
+  .nav__item.active {
+    background: var(--surface);
+    color: var(--accent);
+    box-shadow: var(--shadow-sm);
+    font-weight: var(--weight-medium);
+  }
+  .nav__item.active::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 20%;
+    bottom: 20%;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--accent);
+  }
+  .nav__muted {
+    color: var(--muted);
+  }
+  .nav__icon {
+    flex: 0 0 auto;
+    width: 1.15rem;
+    height: 1.15rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    color: var(--muted);
+  }
+  .nav__item.active .nav__icon {
+    color: var(--accent);
+  }
+  .lib-dot {
+    flex: 0 0 auto;
+    width: 0.6rem;
+    height: 0.6rem;
+    margin: 0 0.27rem;
+    border-radius: var(--radius-pill);
+  }
+  .nav__item .txt {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nav__edit {
+    flex: 0 0 auto;
+    opacity: 0;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    padding: 0 0.2rem;
+    border-radius: var(--radius-sm);
+  }
+  .nav__item:hover .nav__edit,
+  .nav__item:focus-within .nav__edit {
+    opacity: 1;
+  }
+  .nav__edit:hover {
+    color: var(--accent);
+  }
+  .shell.rail .nav__item {
+    justify-content: center;
+    padding: var(--space-2);
+  }
+  .shell.rail .nav__item .txt,
+  .shell.rail .nav__edit {
+    display: none;
+  }
+
+  /* ============ Colonne principale (défile avec la fenêtre) ============ */
+  .main-col {
+    margin-left: var(--sidebar-w);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    transition: margin-left 0.26s var(--ease);
+  }
+  .main {
+    flex: 1;
+    padding: var(--space-5) var(--space-6) var(--space-8);
+  }
+
+  /* La top bar réutilise .appbar (globale) ; on règle juste sa hauteur et le menu. */
+  .appbar :global(.theme-toggle) {
+    color: var(--muted);
+  }
+  .nav-toggle {
+    display: none;
+    width: 2.4rem;
+    height: 2.4rem;
+    padding: 0;
+    place-items: center;
+    color: var(--muted);
+    border-radius: var(--radius-sm);
+  }
+  .nav-toggle svg {
+    width: 1.3rem;
+    height: 1.3rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* Recherche en pilule avec icône. */
+  .search {
+    position: relative;
+    flex: 1;
+    max-width: 560px;
+  }
+  .search__icon {
+    position: absolute;
+    left: var(--space-3);
+    top: 50%;
+    transform: translateY(-50%);
+    width: 1.1rem;
+    height: 1.1rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    color: var(--faint);
+    pointer-events: none;
+  }
+  .search__input {
+    width: 100%;
+    border-radius: var(--radius-pill);
+    padding-left: 2.5rem;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    border-radius: var(--radius-pill);
+    padding-inline: var(--space-4);
+    white-space: nowrap;
+  }
+  .pill svg,
+  .gear {
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .gear {
+    margin-right: var(--space-2);
+  }
+  .badge {
+    margin-left: var(--space-2);
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-size: var(--text-xs);
+    line-height: 1.5;
+  }
+  .primary {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: var(--accent);
+    font-weight: var(--weight-medium);
+  }
+  .primary:hover:not(:disabled) {
+    background: var(--accent-2);
+    border-color: var(--accent-2);
+    color: var(--accent-ink);
+  }
+
+  /* ============ En-tête de page ============ */
+  .page-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+    margin-bottom: var(--space-4);
+  }
+  .page-head h1 {
+    margin: 0;
+    font-family: var(--font-serif);
+    font-weight: var(--weight-medium);
+    font-size: var(--text-2xl);
+    letter-spacing: 0.2px;
+  }
+  .page-head .sub {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .page-head .spacer {
+    flex: 1;
+  }
+
+  .toolrow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin-bottom: var(--space-5);
+  }
+  .display {
+    display: flex;
+    gap: var(--space-2);
+    margin-left: auto;
+  }
+
   .outdated {
     opacity: 0.6;
   }
@@ -492,5 +1034,79 @@
     flex-wrap: wrap;
     gap: var(--space-2) var(--space-3);
     margin: 0 0 var(--space-3);
+  }
+
+  /* Voile de la barre latérale (petit écran seulement). */
+  .nav-scrim {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    border: none;
+    border-radius: 0;
+  }
+  /* It is a button, but does not look like one, even when hovered. */
+  .nav-scrim,
+  .nav-scrim:is(:hover, :active):not(:disabled) {
+    background: rgba(25, 15, 6, 0.45);
+    transform: none;
+  }
+
+  /* ============ Petit écran : barre latérale glissante ============ */
+  @media (max-width: 820px) {
+    .main {
+      padding-inline: var(--space-4);
+    }
+    /* Icons are enough: the names are still there for screen readers. */
+    .pill .txt,
+    .modes .txt {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .pill {
+      padding-inline: var(--space-3);
+    }
+    .display {
+      margin-left: 0;
+    }
+    .appbar {
+      gap: var(--space-2);
+      padding-inline: var(--space-3);
+    }
+    .appbar .spacer {
+      display: none;
+    }
+    .main-col {
+      margin-left: 0;
+    }
+    .sidebar {
+      transform: translateX(-100%);
+      box-shadow: var(--shadow-lg);
+    }
+    .shell.nav-open .sidebar {
+      transform: none;
+    }
+    .shell.nav-open .nav-scrim {
+      display: block;
+    }
+    .nav-toggle {
+      display: grid;
+    }
+    /* Le rail n'a pas de sens quand la barre est un panneau glissant. */
+    .shell.rail {
+      --sidebar-w: 252px;
+    }
+    .shell.rail .brand__name {
+      display: inline;
+    }
+    .shell.rail .nav__item .txt,
+    .shell.rail .nav__label {
+      display: revert;
+      color: var(--faint);
+      height: auto;
+    }
   }
 </style>

@@ -59,7 +59,7 @@
   }
 </script>
 
-<select value={shown?.id ?? ''} onchange={choose} aria-label={$t('views')}>
+<select class={['chip', shown && 'on']} value={shown?.id ?? ''} onchange={choose} aria-label={$t('views')}>
   <option value="">{$t('views')}</option>
   {#each views as view (view.id)}
     <option value={view.id}>{view.name}</option>
@@ -98,9 +98,6 @@
 {/if}
 
 <style>
-  select {
-    max-width: 10rem;
-  }
   label {
     font-size: var(--text-sm);
     color: var(--muted);

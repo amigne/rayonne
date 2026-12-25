@@ -17,6 +17,9 @@
   let user = $state<User | null>(null);
   let ready = $state(false);
   let prefsOpen = $state(false);
+  /** The book shown in the right-side drawer, over the browse grid. */
+  let drawerBook = $state<string | null>(null);
+  let browseView = $state<Browse>();
 
   // Lien d'invitation : ?invite=<jeton> ouvre la page publique d'acceptation.
   let inviteToken = $state(new URLSearchParams(window.location.search).get('invite') ?? '');
@@ -29,7 +32,6 @@
 
   type View =
     | { name: 'browse' }
-    | { name: 'detail'; bookId: string }
     // With `passage`, comes from the search and goes back to it.
     | { name: 'reader'; bookId: string; format: string; passage?: Passage }
     | { name: 'admin' };
@@ -61,66 +63,84 @@
     }
     setToken(null);
     user = null;
+    drawerBook = null;
     forgetBrowsing();
   }
 </script>
 
-<div class="app">
-  <header class="appbar">
-    <button class="brand" onclick={() => (view = { name: 'browse' })} aria-label="Rayonne">
-      <span class="brand__mark" aria-hidden="true">R</span>
-      <span class="brand__name">Rayonne</span>
-    </button>
-    <div class="spacer"></div>
-    <ThemeToggle />
-    {#if user}
-      {#if user.is_global_admin}
-        <button
-          class={view.name === 'admin' ? 'active' : ''}
-          onclick={() => (view = { name: 'admin' })}>{$t('admin')}</button>
-      {/if}
-      <AccountMenu {user} onLogout={logout} onPreferences={() => (prefsOpen = true)} />
-    {/if}
-  </header>
-
-  {#if prefsOpen && user}
-    <PreferencesDialog {user} onUser={(u) => (user = u)} onClose={() => (prefsOpen = false)} />
+{#if ready && user && view.name === 'browse'}
+  <!-- La vue principale occupe tout l'écran avec son shell (barre latérale + top bar). -->
+  <Browse
+    bind:this={browseView}
+    {user}
+    onAdmin={() => (view = { name: 'admin' })}
+    onLogout={logout}
+    onPreferences={() => (prefsOpen = true)}
+    onOpen={(id) => (drawerBook = id)}
+    onRead={(id, passage) =>
+      (view = { name: 'reader', bookId: id, format: passage.format, passage })}
+  />
+  {#if drawerBook}
+    <!-- La fiche livre s'ouvre en tiroir latéral, par-dessus la grille. -->
+    <Detail
+      bookId={drawerBook}
+      onRead={(id, format) => {
+        drawerBook = null;
+        view = { name: 'reader', bookId: id, format };
+      }}
+      onClose={() => (drawerBook = null)}
+      onChanged={() => void browseView?.refresh()}
+      onOpen={(id) => (drawerBook = id)}
+    />
   {/if}
+{:else}
+  <div class="app">
+    <header class="appbar">
+      <button class="brand" onclick={() => (view = { name: 'browse' })} aria-label="Rayonne">
+        <span class="brand__mark" aria-hidden="true">R</span>
+        <span class="brand__name">Rayonne</span>
+      </button>
+      <div class="spacer"></div>
+      <ThemeToggle />
+      {#if user}
+        <AccountMenu
+          {user}
+          onAdmin={() => (view = { name: 'admin' })}
+          onLogout={logout}
+          onPreferences={() => (prefsOpen = true)}
+        />
+      {/if}
+    </header>
 
-  <main class="content">
-    {#if !ready}
-      <p class="muted">{$t('loading')}</p>
-    {:else if inviteToken && !user}
-      <AcceptInvitation token={inviteToken} onDone={clearInvite} />
-    {:else if !user}
-      <Login {onLogin} />
-    {:else if view.name === 'browse'}
-      <Browse
-        onOpen={(id) => (view = { name: 'detail', bookId: id })}
-        onRead={(id, passage) =>
-          (view = { name: 'reader', bookId: id, format: passage.format, passage })}
-      />
-    {:else if view.name === 'detail'}
-      <Detail
-        bookId={view.bookId}
-        onRead={(id, format) => (view = { name: 'reader', bookId: id, format })}
-        onBack={() => (view = { name: 'browse' })}
-        onOpen={(id) => (view = { name: 'detail', bookId: id })}
-      />
-    {:else if view.name === 'reader'}
-      <Reader
-        bookId={view.bookId}
-        format={view.format}
-        passage={view.passage}
-        onBack={() => {
-          if (view.name !== 'reader') return;
-          view = view.passage ? { name: 'browse' } : { name: 'detail', bookId: view.bookId };
-        }}
-      />
-    {:else if view.name === 'admin'}
-      <AdminView {user} onBack={() => (view = { name: 'browse' })} />
-    {/if}
-  </main>
+    <main class="content">
+      {#if !ready}
+        <p class="muted">{$t('loading')}</p>
+      {:else if inviteToken && !user}
+        <AcceptInvitation token={inviteToken} onDone={clearInvite} />
+      {:else if !user}
+        <Login {onLogin} />
+      {:else if view.name === 'reader'}
+        <Reader
+          bookId={view.bookId}
+          format={view.format}
+          passage={view.passage}
+          onBack={() => {
+            if (view.name !== 'reader') return;
+            const { bookId, passage } = view;
+            view = { name: 'browse' };
+            // Back from a search goes to the grid; otherwise the drawer reopens.
+            drawerBook = passage ? null : bookId;
+          }}
+        />
+      {:else if view.name === 'admin'}
+        <AdminView {user} onBack={() => (view = { name: 'browse' })} />
+      {/if}
+    </main>
 
-  <Footer />
-</div>
+    <Footer />
+  </div>
+{/if}
+
+{#if prefsOpen && user}
+  <PreferencesDialog {user} onUser={(u) => (user = u)} onClose={() => (prefsOpen = false)} />
+{/if}

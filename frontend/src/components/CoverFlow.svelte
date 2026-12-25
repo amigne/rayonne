@@ -228,6 +228,8 @@
 
 <style>
   .covers {
+    /* The covers are stacked among themselves, not above menus and panels. */
+    isolation: isolate;
     padding: var(--space-3) 0;
     overflow: auto hidden;
     cursor: grab;
