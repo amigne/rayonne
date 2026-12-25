@@ -156,8 +156,9 @@ test('a book comes off its shelf with its cover', async ({ person }) => {
     held = [];
   };
   const show = async () => {
+    // The page that goes away may still ask for some.
+    await page.reload({ waitUntil: 'commit' });
     asked.length = 0;
-    await page.reload();
     await expect(page.locator('#for-you')).toBeVisible();
     await expect(page.locator('.spine')).toHaveCount(4);
   };
