@@ -55,6 +55,7 @@ async fn propose(
     tracing::info!(%book_id, user = %user.id, source = source.name(), "asking for metadata");
     let lookup = Lookup {
         pool: &state.pool,
+        user: Some(user.id),
         pace: &state.pace,
         record: &record,
         language: code,

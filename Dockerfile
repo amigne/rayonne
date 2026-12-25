@@ -36,7 +36,12 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=backend /app/backend/target/release/rayonne /usr/local/bin/rayonne
 COPY --from=frontend /app/frontend/dist ./frontend/dist
+# With a fixed number, so that volumes keep their owner from one image to the next.
+# A new volume takes the owner of the folder that it covers.
+RUN useradd --system --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin rayonne \
+    && install -d -o rayonne -g rayonne /data /data/objects
 ENV RAYONNE_BIND=0.0.0.0:8080
 ENV RAYONNE_STATIC_DIR=/app/frontend/dist
 EXPOSE 8080
+USER rayonne
 CMD ["rayonne"]

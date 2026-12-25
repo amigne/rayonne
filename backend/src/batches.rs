@@ -33,6 +33,7 @@ pub struct Batches {
 struct Batch {
     id: Uuid,
     library_id: Uuid,
+    started_by: Option<Uuid>,
     sources: Vec<String>,
     language: String,
 }
@@ -79,7 +80,7 @@ impl Batches {
                AND EXISTS (SELECT FROM batch_books q JOIN books ON books.id = q.book_id \
                  WHERE q.batch_id = b.id AND q.state = 'waiting' AND books.deleted_at IS NULL) \
                ORDER BY worked_at NULLS FIRST, created_at LIMIT 1) \
-             RETURNING id, library_id, sources, language",
+             RETURNING id, library_id, started_by, sources, language",
         )
         .fetch_optional(&self.pool)
         .await?;
@@ -156,6 +157,7 @@ impl Batches {
         let record = proposals::record(&self.pool, gathered.book).await?;
         let lookup = Lookup {
             pool: &self.pool,
+            user: batch.started_by,
             pace: &self.pace,
             record: &record,
             language: &batch.language,
@@ -179,7 +181,7 @@ impl Batches {
                     json!(found)
                 }
                 Err(AppError::Rejected(code, _)) => match code {
-                    "source_busy" | "source_key" | "ai_busy" | "ai_key" => {
+                    "source_busy" | "source_key" | "ai_busy" | "ai_key" | "ai_limit" => {
                         problem = Some(code);
                         continue;
                     }

@@ -3,6 +3,7 @@
 
 mod absent;
 mod ai;
+mod allowance;
 mod archive;
 mod audit;
 mod auth;

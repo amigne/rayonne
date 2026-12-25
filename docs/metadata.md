@@ -64,6 +64,21 @@ when they change, the administrator gives the price of the model in the
 administration screen (0 for a server of one's own). The invoice of the provider is
 the only reference.
 
+### Limits of the AI
+
+Each user can use 2 million tokens a month, about a thousand books, and all of them
+together 10 million. The administrator changes these limits, or removes them, next to
+the price of the model. Months are those of the calendar, in UTC.
+
+- Batches and questions about a single book count, also when the batch is given up or
+  the answer is of no use.
+- When a limit is reached, batches wait. They go on by themselves the next month, or
+  when the limit is raised.
+- Before each question, the most that it can take is set aside: about 17,000 tokens.
+  So work stops a little before the limit.
+- When a server does not tell what it used, an estimate from the length of the texts
+  is counted.
+
 ## One spelling for each name
 
 What sources propose is written as the library already does, whatever the case,

@@ -28,6 +28,9 @@ la fiche, jamais le texte du livre.
 3. Pour un modèle dont Rayonne ne connaît pas le prix, indiquez-le : il sert à estimer le
    coût avant chaque demande groupée.
 
+Des limites mensuelles, en jetons, plafonnent l'usage de l'IA par utilisateur et pour tout
+le serveur. Une fois une limite atteinte, les demandes s'arrêtent jusqu'au mois suivant.
+
 Ce service est payant chez la plupart des fournisseurs. Fixez aussi une limite de dépense
 dans votre compte chez eux.
 

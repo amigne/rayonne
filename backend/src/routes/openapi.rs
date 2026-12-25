@@ -1,12 +1,14 @@
 //! OpenAPI 3.1 description, at `/api/openapi.json`, and its documentation (Redoc), at
 //! `/api/docs`.
 
-use axum::response::Html;
+use axum::http::header;
+use axum::response::{Html, IntoResponse};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use super::AppState;
+use crate::web;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -14,9 +16,11 @@ pub fn routes() -> Router<AppState> {
         .route("/docs", get(openapi_docs))
 }
 
-async fn openapi_docs() -> Html<&'static str> {
-    Html(
-        r#"<!doctype html>
+/// Shows the description. The program that does so comes from another site, so it
+/// must be exactly this version, and the page is kept apart from the interface: in
+/// its own origin, it cannot read the session.
+async fn openapi_docs() -> impl IntoResponse {
+    const PAGE: &str = r#"<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -24,11 +28,27 @@ async fn openapi_docs() -> Html<&'static str> {
     <title>API of Rayonne</title>
   </head>
   <body>
-    <redoc spec-url="/api/openapi.json"></redoc>
-    <script src="https://cdn.redoc.ly/redoc/latest/bundles/redoc.standalone.js"></script>
+    <div id="docs"></div>
+    <script id="spec" type="application/json">SPEC</script>
+    <script
+      src="https://cdn.redoc.ly/redoc/v2.5.2/bundles/redoc.standalone.js"
+      integrity="sha384-70P5pmIdaQdVbxvjhrcTDv1uKcKqalZ3OHi7S2J+uzDl0PW8dO6L+pHOpm9EEjGJ"
+      crossorigin="anonymous"
+    ></script>
+    <script>Redoc.init(JSON.parse(document.getElementById('spec').textContent), {}, document.getElementById('docs'));</script>
   </body>
-</html>"#,
-    )
+</html>"#;
+    let policy = format!(
+        "sandbox allow-scripts allow-popups; default-src 'none'; \
+         script-src https://cdn.redoc.ly/redoc/v2.5.2/{}; worker-src blob:; \
+         style-src 'unsafe-inline'; img-src data: https://cdn.redoc.ly; \
+         base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        web::script_hashes(PAGE)
+    );
+    // The description must not be able to close its element.
+    let spec = spec().to_string().replace('<', "\\u003c");
+    let headers = [(header::CONTENT_SECURITY_POLICY, policy)];
+    (headers, Html(PAGE.replace("SPEC", &spec)))
 }
 
 async fn openapi_json() -> Json<Value> {
@@ -778,7 +798,7 @@ pub fn spec() -> Value {
             },
             "/admin/settings/ai": {
                 "get": { "summary": "Settings of the AI, without the keys (global administrators)", "security": secured(),
-                    "responses": { "200": obj("{ embeddings, provider, ready, anthropic_key_set, anthropic_model, openai_url, openai_key_set, openai_model, price, voyage_key_set, voyage_model }"), "403": obj("Only for global administrators") } },
+                    "responses": { "200": obj("{ embeddings, provider, ready, anthropic_key_set, anthropic_model, openai_url, openai_key_set, openai_model, price, limits, used, voyage_key_set, voyage_model }"), "403": obj("Only for global administrators") } },
                 "put": {
                     "summary": "Change the keys and models of the AI (global administrators)",
                     "security": secured(),
@@ -793,7 +813,8 @@ pub fn spec() -> Value {
                             "openai_url": { "type": "string", "description": "https://api.openai.com/v1 if empty" },
                             "openai_api_key": { "type": "string", "description": "Empty to delete it, absent to leave it" },
                             "openai_model": { "type": "string" },
-                            "price": { "type": "object", "description": "Of the model in use, in US dollars for a million tokens", "properties": { "input": { "type": "number" }, "output": { "type": "number" } } }
+                            "price": { "type": "object", "description": "Of the model in use, in US dollars for a million tokens", "properties": { "input": { "type": "number" }, "output": { "type": "number" } } },
+                            "limits": { "type": "object", "description": "In tokens for a calendar month (UTC). Null is no limit", "properties": { "user": { "type": ["integer", "null"] }, "server": { "type": ["integer", "null"] } } }
                         }
                     }}}},
                     "responses": { "200": obj("The new settings, without the keys"), "403": obj("Only for global administrators, and not with an API token") }

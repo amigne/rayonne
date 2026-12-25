@@ -13,6 +13,7 @@ use super::edit::writable_book;
 use super::proposals::is_language;
 use super::AppState;
 use crate::ai::{self, Usage};
+use crate::allowance::{self, Limits};
 use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::batches;
@@ -182,6 +183,9 @@ async fn estimate(
             "tokens": usage.input + usage.output,
             "dollars": price.map(|price| price.of(usage)),
             "measured": is_measured,
+            // What the limits allow this month, or null.
+            "left": allowance::left(&state.pool, Limits::load(&state.settings).await?, user.id)
+                .await?,
         });
     }
     Ok(Json(json!({
@@ -202,6 +206,10 @@ async fn start(
     auth::ensure_library_write(&state.pool, &user, library).await?;
     let sources = request.sources(&state).await?;
     let ids: Vec<&str> = sources.iter().map(Source::id).collect();
+    if ids.contains(&"ai") {
+        let limits = Limits::load(&state.settings).await?;
+        allowance::ensure_some_left(&state.pool, limits, user.id).await?;
+    }
     audit::detail("sources", ids.clone());
 
     let mut tx = state.pool.begin().await?;
@@ -629,6 +637,65 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn the_ai_stops_at_the_limit(pool: PgPool) {
+        let s = Setting::new(pool).await;
+        let (app, writer) = (&s.app, &s.writer);
+        let mut books = Vec::new();
+        for title in ["One", "Two", "Three", "Four", "Five"] {
+            books.push(s.book(json!({ "title": title })).await);
+        }
+        let limit = async |user: i64| {
+            let limits = Limits {
+                user: Some(user),
+                server: None,
+            };
+            limits.save(&s.settings).await.unwrap();
+        };
+        // Each question sets about 17,000 tokens aside, and takes 1,100.
+        limit(20_000).await;
+        let request = json!({ "sources": ["ai"], "language": "fr" });
+        app.post_json(writer, &s.path("batches"), request.clone())
+            .await;
+        for _ in 0..5 {
+            s.worker.next().await.unwrap();
+            sqlx::query("UPDATE batches SET resume_at = NULL")
+                .execute(&app.pool)
+                .await
+                .unwrap();
+        }
+        let asked = s.fake.lock().unwrap().asked.len();
+        assert!((1..5).contains(&asked), "{asked}");
+        let batch = s.batch().await;
+        assert_eq!(batch["problem"], "ai_limit");
+        // The books are not at fault: they still wait.
+        assert_eq!(batch["waiting"], 5 - asked);
+        assert_eq!(batch["failed"], 0);
+
+        // Neither a question about one book nor giving the batch up helps.
+        let path = format!("/books/{}/proposals", books[4]);
+        let one = json!({ "source": "ai", "language": "fr" });
+        limit(1000).await;
+        let (status, answer) = app.post_any(writer, &path, one.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(answer["code"], "ai_limit");
+        let id = batch["id"].as_str().unwrap();
+        app.delete(writer, &format!("/batches/{id}")).await;
+        let (_, answer) = app
+            .post_any(writer, &s.path("batches"), request.clone())
+            .await;
+        assert_eq!(answer["code"], "ai_limit");
+        assert_eq!(s.fake.lock().unwrap().asked.len(), asked);
+
+        // Others have their own limit, and a higher one applies at once.
+        limit(100_000).await;
+        let estimate = app
+            .post_json(writer, &s.path("batches/estimate"), request)
+            .await;
+        assert_eq!(estimate["cost"]["left"], 100_000 - 1100 * asked as i64);
+        assert_eq!(app.post(writer, &path, one).await, StatusCode::OK);
+    }
+
+    #[sqlx::test]
     async fn batches_only_write_what_someone_accepts(pool: PgPool) {
         let s = Setting::new(pool).await;
         let (app, writer) = (&s.app, &s.writer);
@@ -660,7 +727,7 @@ mod tests {
         let answer = app.post_json(writer, &path, request.clone()).await;
         assert_eq!(
             answer["cost"],
-            json!({ "model": "small", "tokens": 6000, "dollars": 0.0276, "measured": false })
+            json!({ "model": "small", "tokens": 6000, "dollars": 0.0276, "measured": false, "left": 2_000_000 })
         );
         assert!(s.fake.lock().unwrap().asked.is_empty());
 

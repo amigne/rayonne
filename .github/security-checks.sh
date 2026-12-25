@@ -21,11 +21,10 @@ dependencies() {
 }
 
 # Dangerous code, and workflows that could be abused. The rules of ESLint complete
-# them, above all for Svelte, which Semgrep does not read. Hadolint reads the
-# Dockerfile.
+# them, above all for Svelte, which Semgrep does not read.
 code() {
   tool "$semgrep" semgrep scan --metrics off --error --severity WARNING --severity ERROR \
-    --exclude node_modules --exclude target --exclude dist --exclude Dockerfile \
+    --exclude node_modules --exclude target --exclude dist \
     --config p/default --config p/rust --config p/typescript --config p/security-audit .
   tool "$zizmor" --offline --min-severity medium .github/workflows
 }

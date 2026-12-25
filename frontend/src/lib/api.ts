@@ -224,7 +224,14 @@ export interface BatchEstimate {
   /** Left out, since they already wait for an answer or a review. */
   queued: number;
   max: number;
-  cost: { model: string; tokens: number; dollars: number | null; measured: boolean } | null;
+  cost: {
+    model: string;
+    tokens: number;
+    dollars: number | null;
+    measured: boolean;
+    /** What the monthly limits still allow, if there are any. */
+    left: number | null;
+  } | null;
 }
 
 export type NameField = 'authors' | 'series' | 'publishers' | 'tags';
@@ -340,6 +347,9 @@ export interface AiSettings {
   price: { input: number; output: number } | null;
   /** What computes the vectors of the search by meaning. */
   embeddings: 'local' | 'voyage' | null;
+  /** In tokens for a month. Null is no limit. */
+  limits: { user: number | null; server: number | null };
+  used: number;
   voyage_key_set: boolean;
   voyage_model: string | null;
   anthropic_key_set: boolean;

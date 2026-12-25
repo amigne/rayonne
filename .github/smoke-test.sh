@@ -26,6 +26,17 @@ errors=$(compose run --rm --no-deps app rayonne generate-recovery-key 2>&1 >/dev
 if [ -n "$errors" ]; then echo "$errors"; exit 1; fi
 compose run --rm --no-deps app sh -c 'pdftotext -v 2>&1 | head -1; uname -m'
 
+echo "User of the image"
+[ "$(compose run --rm --no-deps app id -u)" = 10001 ]
+
+echo "Volume of an older image"
+as_root() { compose run --rm --no-deps --user root --cap-add CHOWN --cap-add DAC_READ_SEARCH app "$@"; }
+as_root sh -c 'chown -R root:root /data/objects && install -d -m 755 /data/objects/ab'
+if compose run --rm --no-deps app touch /data/objects/ab/new 2>/dev/null; then exit 1; fi
+# As in docs/deployment.md.
+as_root chown -R rayonne:rayonne /data/objects
+compose run --rm --no-deps app touch /data/objects/ab/new
+
 echo "Server"
 compose up -d app worker
 for _ in $(seq 60); do
@@ -35,6 +46,7 @@ done
 echo
 grep -q '"database":"up"' <<<"$(curl -fsS "$url/api/health")"
 grep -q '<div id="app"' <<<"$(curl -fsS "$url/")"
+grep -qi '^content-security-policy: .*sha256-' <<<"$(curl -fsS -D - -o /dev/null "$url/")"
 
 echo "Sign-in"
 body="{\"email\":\"$RAYONNE_ADMIN_EMAIL\",\"password\":\"$RAYONNE_ADMIN_PASSWORD\"}"

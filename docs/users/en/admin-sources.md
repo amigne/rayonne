@@ -28,6 +28,9 @@ never the text of the book.
 3. For a model whose price Rayonne does not know, give it: it is used to estimate the cost
    before each request about many books.
 
+Monthly limits, in tokens, cap the use of the AI for each user and for the whole server.
+Once one is reached, requests stop until the next month.
+
 Most providers charge for this service. Also set a spending limit in your account with
 them.
 

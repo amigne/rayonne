@@ -61,6 +61,8 @@ books.example.org {
 Si votre proxy limite la taille des envois ou la durée des réponses, relevez ces limites :
 un livre peut peser 200 Mo, et l'export d'une bibliothèque peut durer longtemps.
 
+Rayonne envoie ses propres en-têtes de sécurité : le proxy ne doit pas les remplacer.
+
 Fermez le port 8080 aux autres machines avec votre pare-feu.
 
 ## Réglages
@@ -76,6 +78,7 @@ relancez `docker compose up -d`.
 | `RAYONNE_RECOVERY_PUBLIC_KEY` | Voir [Stockage et clés](admin-storage.md) |
 | `RAYONNE_S3_…` | Voir [Stockage et clés](admin-storage.md#utiliser-un-stockage-s3) |
 | `RAYONNE_AUDIT_RETENTION_DAYS` | Durée de conservation du journal d'audit, 365 jours par défaut |
+| `RAYONNE_WEBDAV_LOCAL_HOSTS` | Serveurs de fichiers du réseau local que les imports peuvent lire, par exemple `nas.example.org`. Les autres doivent être joignables sur Internet |
 
 Le reste se règle dans l'interface : menu du compte, puis **Administration**. Ces changements
 s'appliquent tout de suite.

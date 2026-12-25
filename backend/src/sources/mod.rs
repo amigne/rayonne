@@ -18,6 +18,7 @@ use sqlx::PgPool;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+use uuid::Uuid;
 
 use crate::ai::{Model, Usage};
 use crate::error::AppError;
@@ -107,6 +108,8 @@ pub struct Matched {
 
 pub struct Lookup<'a> {
     pub pool: &'a PgPool,
+    /// Who asks, if the account still exists.
+    pub user: Option<Uuid>,
     pub pace: &'a Pace,
     pub record: &'a Record,
     /// Language of what a model writes.

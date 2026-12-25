@@ -12,6 +12,13 @@ The guides for administrators explain how to
 [back it up, restore it and upgrade it](users/en/admin-backup.md). This page has the
 rest.
 
+## HTTPS
+
+Rayonne speaks plain HTTP. Put a proxy such as Caddy, nginx or Traefik in front of it
+to serve it over HTTPS, and have it add `Strict-Transport-Security`. Rayonne sends the
+other security headers itself, among which `Content-Security-Policy`: the proxy must
+not replace them. Other sites cannot show Rayonne in a frame.
+
 ## Upgrading
 
 The database is brought up to date when the server starts. `docker-compose.yml` changes
@@ -31,6 +38,22 @@ applied the former files. To update such a database:
 
 The command only accepts the exact files that were translated. It changes nothing if
 another migration differs, and can be run again without harm.
+
+### Volumes from before 0.0.0
+
+Rayonne runs in its container as the user `rayonne` (10001), without privileges.
+Images built from the sources before 0.0.0 ran as `root`, who owns the files of their
+volume. Give them to the new user once, with the server stopped:
+
+```bash
+docker compose down
+docker compose run --rm --no-deps --user root --cap-add CHOWN --cap-add DAC_READ_SEARCH \
+  app chown -R rayonne:rayonne /data/objects
+docker compose up -d
+```
+
+A folder of the server used instead of a volume, and that of `RAYONNE_CALIBRE_DIR`,
+must be open to this user too: to read, and also to write for the stored files.
 
 ## Building from the sources
 
