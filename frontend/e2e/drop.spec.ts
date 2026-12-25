@@ -103,6 +103,7 @@ test('books cannot be dropped where one can only read', async ({
   // With a library of one's own, only that one is offered.
   const own = unique('Own');
   await reader.createLibrary(own);
+  await reader.openSidebar();
   await entry(reader, reader.t('all_libraries')).click();
   await drop(reader.page, main, [epub('Emma', 'Jane Austen')]);
   const card = reader.dialog(reader.t('drop_choose'));
