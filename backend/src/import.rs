@@ -222,7 +222,7 @@ pub async fn import(
              link = CASE WHEN {table}.link = '' THEN EXCLUDED.link ELSE {table}.link END",
             table = n.table
         );
-        let query = sqlx::query(&sql)
+        let query = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(library_id)
             .bind(&n.name)
             .bind(&n.link);
@@ -261,7 +261,7 @@ pub async fn upsert_named(
         "INSERT INTO {table} (library_id, name) VALUES ($1, $2) \
          ON CONFLICT (library_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id"
     );
-    Ok(sqlx::query_scalar(&sql)
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(library_id)
         .bind(name)
         .fetch_one(db)

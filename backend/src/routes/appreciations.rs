@@ -367,12 +367,12 @@ mod tests {
             let sql: Vec<_> = migrations
                 .iter()
                 .filter(|m| (from..=to).contains(&m.version))
-                .map(|m| m.sql.to_string())
+                .map(|m| m.sql.clone())
                 .collect();
             let pool = pool.clone();
             async move {
                 for sql in sql {
-                    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+                    sqlx::raw_sql(sql).execute(&pool).await.unwrap();
                 }
             }
         };

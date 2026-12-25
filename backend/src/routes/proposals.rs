@@ -193,7 +193,10 @@ mod tests {
             "audit_log",
         ] {
             let query = format!("SELECT t::text FROM {table} t ORDER BY 1");
-            let rows: Vec<String> = sqlx::query_scalar(&query).fetch_all(pool).await.unwrap();
+            let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
+                .fetch_all(pool)
+                .await
+                .unwrap();
             all.extend(rows);
         }
         all

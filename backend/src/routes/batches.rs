@@ -76,7 +76,7 @@ enum Lacking {
 
 impl Request {
     /// Adds the conditions on `books b`.
-    fn push(&self, scope: &Scope, query: &mut QueryBuilder<'_, Postgres>) {
+    fn push(&self, scope: &Scope, query: &mut QueryBuilder<Postgres>) {
         scope.push(query);
         if let Some(books) = &self.books {
             query.push(" AND b.id = ANY(").push_bind(books.clone());
@@ -611,7 +611,7 @@ mod tests {
             let mut all = Vec::new();
             for table in ["books", "tags", "book_tags", "authors", "book_authors"] {
                 let query = format!("SELECT t::text FROM {table} t ORDER BY 1");
-                let rows: Vec<String> = sqlx::query_scalar(&query)
+                let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
                     .fetch_all(&self.app.pool)
                     .await
                     .unwrap();

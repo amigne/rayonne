@@ -118,13 +118,13 @@ async fn in_use(
     field: Field,
     library: Uuid,
 ) -> sqlx::Result<Vec<(String, i64)>> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT v.name, count(*) FROM {} v {} \
          WHERE v.library_id = $1 AND b.deleted_at IS NULL \
          GROUP BY v.name ORDER BY count(*) DESC, v.name",
         field.name(),
         field.join()
-    ))
+    )))
     .bind(library)
     .fetch_all(db)
     .await
@@ -235,10 +235,10 @@ pub async fn merge(
 ) -> anyhow::Result<u64> {
     let table = field.name();
     // Books that get one of these names from now on wait for the end.
-    let old: Vec<Uuid> = sqlx::query_scalar(&format!(
+    let old: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT id FROM {table} WHERE library_id = $1 AND name = ANY($2) AND name <> $3 \
          ORDER BY id FOR UPDATE"
-    ))
+    )))
     .bind(library)
     .bind(names)
     .bind(into)
@@ -248,11 +248,11 @@ pub async fn merge(
         return Ok(0);
     }
     let new = upsert_named(&mut **tx, table, library, into).await?;
-    let books: Vec<Uuid> = sqlx::query_scalar(&format!(
+    let books: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "UPDATE books SET last_modified = now() WHERE id IN \
          (SELECT b.id FROM {table} v {} WHERE v.id = ANY($1)) RETURNING id",
         field.join()
-    ))
+    )))
     .bind(&old)
     .fetch_all(&mut **tx)
     .await?;
@@ -278,10 +278,12 @@ pub async fn merge(
         .bind(new)
         .execute(&mut **tx)
         .await?;
-    sqlx::query(&format!("DELETE FROM {table} WHERE id = ANY($1)"))
-        .bind(&old)
-        .execute(&mut **tx)
-        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM {table} WHERE id = ANY($1)"
+    )))
+    .bind(&old)
+    .execute(&mut **tx)
+    .await?;
     if field == Field::Authors {
         sort_by_authors(tx, &books).await?;
     }

@@ -355,16 +355,17 @@ impl Shelf {
             .flat_map(|work| &work.authors)
             .map(|name| Field::Authors.key(name))
             .collect();
-        let authors: Vec<(Uuid, String)> = sqlx::query_as(&format!("{AUTHORS}{KNOWN})"))
-            .bind(user)
-            .fetch_all(pool)
-            .await?;
+        let authors: Vec<(Uuid, String)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("{AUTHORS}{KNOWN})")))
+                .bind(user)
+                .fetch_all(pool)
+                .await?;
         let authors: Vec<Uuid> = authors
             .into_iter()
             .filter(|(_, name)| wanted.contains(&Field::Authors.key(name)))
             .map(|(id, _)| id)
             .collect();
-        let owned: Vec<Owned> = sqlx::query_as(&format!(
+        let owned: Vec<Owned> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "WITH known AS ({KNOWN}) SELECT b.title, \
                ARRAY(SELECT v.name FROM book_authors l JOIN authors v ON v.id = l.author_id \
                  WHERE l.book_id = b.id) AS authors, \
@@ -379,7 +380,7 @@ impl Shelf {
                  WHERE m.library_id = b.library_id AND m.user_id = $1)) \
              UNION ALL SELECT title, authors, series, 0, FALSE, TRUE FROM absent_dismissals \
              WHERE user_id = $1"
-        ))
+        )))
         .bind(user)
         .bind(authors)
         .fetch_all(pool)
@@ -391,7 +392,7 @@ impl Shelf {
         }
         let isbns: HashSet<&String> = works.flat_map(|work| &work.isbns).collect();
         let isbns: Vec<&String> = isbns.into_iter().collect();
-        let isbns: Vec<String> = sqlx::query_scalar(&format!(
+        let isbns: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "WITH own AS ( \
                SELECT b.id, regexp_replace(upper(i.val), '[^0-9X]', '', 'g') AS isbn \
                FROM book_identifiers i JOIN books b ON b.id = i.book_id \
@@ -399,7 +400,7 @@ impl Shelf {
                  SELECT 1 FROM library_members m \
                  WHERE m.library_id = b.library_id AND m.user_id = $1))) \
              SELECT DISTINCT isbn FROM own WHERE isbn = ANY($2)"
-        ))
+        )))
         .bind(user)
         .bind(isbns)
         .fetch_all(pool)

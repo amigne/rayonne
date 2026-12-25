@@ -6,3 +6,6 @@ allowBuilds:
   core-js: true
   es5-ext: true
   esbuild: true
+# epubjs asks for a version with known vulnerabilities.
+overrides:
+  "epubjs>@xmldom/xmldom": ^0.8.15
