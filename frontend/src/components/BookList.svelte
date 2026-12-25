@@ -11,6 +11,7 @@
     type ViewMode,
   } from '../lib/browse.svelte';
   import type { Book, BookPages } from '../lib/books.svelte';
+  import { covers } from '../lib/covers';
   import { languageName, locale, t } from '../lib/i18n';
   import { spine, SPINE, THINNEST } from '../lib/looks';
   import type { Box } from '../lib/taken';
@@ -189,24 +190,48 @@
   /** It has left its place, which looks empty. */
   let out = $state(false);
   let back = $state(false);
-  /** What to take once the pointer stays, and once the other book is back. */
-  let next: { book: Book; button: HTMLElement } | null = null;
+  /** What to take once the pointer stays, its cover is there, and the other book is back. */
+  interface Next {
+    book: Book;
+    button: HTMLElement;
+    ready: boolean;
+  }
+  let next: Next | null = null;
   let waiting: ReturnType<typeof setTimeout> | undefined;
 
   /** So that a pointer that only crosses the shelf does not take every book. */
   const DELAY = 120;
+  /** After this time, a book comes without its cover. */
+  const PATIENCE = 1000;
 
   function take(book: Book, button: HTMLElement): void {
     if (taken?.button === button && !back) return;
-    next = { book, button };
-    clearTimeout(waiting);
-    waiting = setTimeout(takeNext, DELAY);
+    forgetNext();
+    const wanted: Next = { book, button, ready: !book.has_cover };
+    next = wanted;
+    waiting = setTimeout(() => {
+      waiting = undefined;
+      takeNext();
+    }, DELAY);
+    if (book.has_cover) {
+      const enough = new Promise((resolve) => setTimeout(resolve, PATIENCE));
+      void Promise.race([covers.first(book.id), enough]).then(() => {
+        wanted.ready = true;
+        takeNext();
+      });
+    }
     if (taken) back = true;
   }
 
-  function takeNext(): void {
+  function forgetNext(): void {
+    clearTimeout(waiting);
     waiting = undefined;
-    if (taken || !next?.button.isConnected) return;
+    if (next && next.book !== taken?.book) covers.release(next.book.id);
+    next = null;
+  }
+
+  function takeNext(): void {
+    if (waiting || taken || !next?.ready || !next.button.isConnected) return;
     const { book, button } = next;
     next = null;
     const { left, top, width, height } = button.getBoundingClientRect();
@@ -230,8 +255,7 @@
   /** The pointer or the focus goes elsewhere, for instance to the cover itself. */
   function putBack(to: EventTarget | null = null): void {
     if (to instanceof Element && (to === taken?.button || to.closest('.taken'))) return;
-    next = null;
-    clearTimeout(waiting);
+    forgetNext();
     if (taken) back = true;
   }
 
@@ -239,7 +263,7 @@
     taken = null;
     out = back = false;
     // It waited for this one.
-    if (next && !waiting) takeNext();
+    takeNext();
   }
 
   /** The shelf moves under the book, which would no longer be in front of its place. */
@@ -247,8 +271,7 @@
     const focused = document.activeElement;
     const again = taken?.button === focused || next?.button === focused;
     const book = taken?.book ?? next?.book;
-    next = null;
-    clearTimeout(waiting);
+    forgetNext();
     taken = null;
     out = back = false;
     // The focus may have moved the page: the book comes once this is over.
@@ -256,13 +279,35 @@
       take(book, focused);
     }
   }
-  $effect(() => () => clearTimeout(waiting));
+  $effect(() => forgetNext);
   // The books or the mode are no longer the same.
   $effect(() => {
     void books;
     if (browse.mode !== 'shelves') untrack(drop);
     return () => untrack(drop);
   });
+
+  // Covers of the shelves on screen, then of those around, for the books to come off with
+  // them. Nothing is loaded for shelves that go past, nor where there is only a finger.
+  const hovers = matchMedia('(any-hover: hover)').matches;
+  const QUIET = 250;
+  const ahead = $derived.by((): Book[] => {
+    if (!hovers || browse.mode !== 'shelves' || leaving) return [];
+    const seen = (index: number) => {
+      const line = Math.floor(index / layout.perLine);
+      return (line + 1) * step > position && line * step < position + viewport;
+    };
+    return [...places.filter(seen), ...places.filter((index) => !seen(index))]
+      .map((index) => books.get(index))
+      .filter((book) => book !== undefined);
+  });
+  $effect(() => {
+    const now = ahead;
+    covers.keep(new Set(now.map((book) => book.id)));
+    const timer = setTimeout(() => covers.want(now), QUIET);
+    return () => clearTimeout(timer);
+  });
+  $effect(() => () => covers.want([]));
 
   const number = $derived(new Intl.NumberFormat($locale, { maximumFractionDigits: 1 }));
   const day = $derived(new Intl.DateTimeFormat($locale, { dateStyle: 'medium' }));

@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { Book } from '../lib/books.svelte';
+  import { covers } from '../lib/covers';
   import { spine as look } from '../lib/looks';
   import { coverBox, type Box } from '../lib/taken';
   import Cover from './Cover.svelte';
@@ -42,6 +43,14 @@
   /** The book is drawn at the size of its cover, then made as small as its spine. */
   const scale = from.height / cover.height;
   const thickness = from.width / scale;
+
+  // It is there already, unless it takes too long: it is then shown when it arrives.
+  let image = $state(untrack(() => covers.get(book.id)));
+  untrack(() => {
+    if (book.has_cover) void covers.first(book.id).then((url) => (image = url));
+    const { id } = book;
+    onDestroy(() => covers.release(id));
+  });
 
   let box = $state<HTMLElement>();
   let turning: Animation | undefined;
@@ -110,7 +119,7 @@
       <span>{book.title}</span>
     </div>
     <div class={['front', selected && 'selected']} style:background-color={color}>
-      <Cover bookId={book.id} hasCover={book.has_cover} alt={book.title} />
+      <Cover bookId={book.id} hasCover={book.has_cover} alt={book.title} loaded={image} />
     </div>
   </div>
 </div>

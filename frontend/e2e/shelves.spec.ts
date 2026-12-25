@@ -1,4 +1,4 @@
-import { epub } from './books';
+import { comic, epub } from './books';
 import { expect, test, unique } from './fixtures';
 
 test('a book shows its cover when it is taken off the shelf', async ({ person }) => {
@@ -134,6 +134,104 @@ test('a book goes back to its shelf the way it came out', async ({ person }) => 
   const blurred = follow('focusout');
   await page.evaluate(() => (document.activeElement as HTMLElement).blur());
   check(await blurred);
+});
+
+test('a book comes off its shelf with its cover', async ({ person }) => {
+  const { page } = person;
+  await person.createLibrary(unique('Shelves'));
+  await person.addBooks(comic('Alpha', 1), comic('Beta', 2), comic('Gamma', 3), epub('Zeta', 'Z'));
+  await expect(person.books).toHaveCount(4);
+
+  // Covers wait here until they are let through.
+  let held: (() => void)[] = [];
+  let holding = false;
+  const asked: string[] = [];
+  await page.route('**/books/*/cover', async (route) => {
+    asked.push(route.request().url());
+    if (holding) await new Promise<void>((resolve) => held.push(resolve));
+    await route.continue().catch(() => undefined);
+  });
+  const letThrough = () => {
+    for (const go of held) go();
+    held = [];
+  };
+  const show = async () => {
+    asked.length = 0;
+    await page.reload();
+    await expect(page.locator('#for-you')).toBeVisible();
+    await expect(page.locator('.spine')).toHaveCount(4);
+  };
+  const spine = (title: string) => page.locator('.spine').filter({ hasText: title });
+  const taken = page.locator('.taken');
+  const image = taken.locator('.front img');
+  await person.button('view_shelves').click();
+  await expect(page.locator('.spine')).toHaveCount(4);
+
+  if (test.info().project.name === 'mobile') {
+    await show();
+    await page.waitForTimeout(1000);
+    expect(asked).toEqual([]);
+    return;
+  }
+
+  // They are all there before the pointer comes, and only once.
+  await show();
+  await expect.poll(() => asked.length).toBe(3);
+  await page.waitForTimeout(500);
+  const withCover = page.evaluate(
+    () =>
+      new Promise<boolean>((resolve) => {
+        const watch = () => {
+          const front = document.querySelector('.taken .front');
+          if (!front) return void requestAnimationFrame(watch);
+          const cover = front.querySelector('img');
+          resolve(!!cover?.complete && cover.naturalWidth > 0);
+        };
+        watch();
+      }),
+  );
+  await spine('Alpha').hover();
+  // From the first moment.
+  expect(await withCover).toBe(true);
+  await page.mouse.move(5, 5);
+  await expect(taken).toHaveCount(0);
+  await spine('Alpha').hover();
+  await expect(image).toBeVisible();
+  expect(asked).toHaveLength(3);
+
+  // Without a cover, a book does not wait.
+  holding = true;
+  await show();
+  await spine('Zeta').hover();
+  await expect(taken).toHaveCount(1, { timeout: 900 });
+  await page.mouse.move(5, 5);
+  await expect(taken).toHaveCount(0);
+
+  // It stays on its shelf until its cover comes, or for good if the pointer leaves.
+  await spine('Beta').hover();
+  await page.waitForTimeout(400);
+  await expect(taken).toHaveCount(0);
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(1300);
+  await expect(taken).toHaveCount(0);
+  await spine('Beta').hover();
+  await page.waitForTimeout(300);
+  await expect(taken).toHaveCount(0);
+  letThrough();
+  await expect(image).toBeVisible();
+  await page.mouse.move(5, 5);
+  await expect(taken).toHaveCount(0);
+
+  // After a while, it comes all the same, and its cover later.
+  await show();
+  await spine('Gamma').hover();
+  await expect(taken).toHaveCount(1);
+  await expect(image).toHaveCount(0);
+  letThrough();
+  await expect(image).toBeVisible();
+  await taken.click();
+  await expect(person.dialog('Gamma')).toBeVisible();
+  letThrough();
 });
 
 test('a cover appears without moving for those who asked for it', async ({ person }) => {

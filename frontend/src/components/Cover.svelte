@@ -8,6 +8,7 @@
     hasCover,
     alt,
     wait = false,
+    loaded,
   }: {
     bookId?: string;
     /** If it is not that of a book of a library. */
@@ -16,6 +17,8 @@
     alt: string;
     /** Goes past too fast to be worth asking for. */
     wait?: boolean;
+    /** The address of the image, for a cover that is loaded elsewhere: null until then. */
+    loaded?: string | null;
   } = $props();
 
   let url = $state('');
@@ -23,6 +26,7 @@
   // each time that the list is.
   const address = $derived(path);
   const wanted = $derived(hasCover);
+  const elsewhere = $derived(loaded !== undefined);
   const version = $derived(bookId ? (coverVersions.get(bookId) ?? 0) : 0);
 
   /** Once it is asked for, it stays. */
@@ -33,7 +37,7 @@
 
   $effect(() => {
     void version;
-    if (!wanted || !started) return;
+    if (!wanted || !started || elsewhere) return;
     // Covers that leave the screen before they arrive are not worth waiting for.
     const request = new AbortController();
     let current = '';
@@ -52,7 +56,10 @@
   });
 </script>
 
-{#if url}
+{#if loaded}
+  <!-- Drawn with what is around it, and not a moment later. -->
+  <img class="cover" src={loaded} {alt} decoding="sync" />
+{:else if url}
   <img class="cover" src={url} {alt} loading="lazy" />
 {:else}
   <div class="cover cover--empty"><span>{alt}</span></div>
