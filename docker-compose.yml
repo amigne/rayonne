@@ -1,6 +1,6 @@
 # Needs RAYONNE_MASTER_KEY (32 bytes in hexadecimal) in the environment or in
 # `.env`. Create it once with `openssl rand -hex 32` and keep it safe: without it,
-# stored files cannot be read. See docs/deployment.md for installing and upgrading.
+# stored files cannot be read. See docs/users/en/admin-installation.md.
 
 x-rayonne: &rayonne
   image: ghcr.io/amigne/rayonne:${RAYONNE_VERSION:-latest}

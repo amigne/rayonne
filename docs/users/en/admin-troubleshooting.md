@@ -1,0 +1,39 @@
+# Solving a problem
+
+Start with the state of the services and their messages:
+
+```bash
+docker compose ps
+docker compose logs --tail 100 app worker
+```
+
+`http://localhost:8080/api/health` tells whether the server and its database answer.
+
+| Problem | What to do |
+|---|---|
+| Rayonne does not start, and asks for `RAYONNE_MASTER_KEY` | Add the key to `.env`. Use **the same one** if books are already stored |
+| Books no longer open after a restoration | The key in `.env` is not that of the backup. Find it, or use the [recovery key](../../encryption.md#recover-files-after-losing-the-master-key) |
+| Someone who is invited receives nothing | Check **Email server** and the messages of `app`. Meanwhile, pass on the link that is shown |
+| The codes of the second factor are always refused | Set the time of the server and that of the phone |
+| Someone lost both their phone and their recovery codes | See [below](#turning-off-someones-two-factor-authentication) |
+| A large file is refused | Check the limit of your proxy. That of Rayonne is 200 MB |
+| The search does not find a new book | Wait for the end of the indexing, shown in **Manage**, then **Indexing** |
+| A PDF has no text | It probably holds pictures of pages: there is nothing to index |
+
+## Turning off someone's two-factor authentication
+
+First make sure that the request comes from this person. Replace the address, then run:
+
+```bash
+docker compose exec db psql -U rayonne -c \
+  "UPDATE users SET totp_secret = NULL, totp_last_step = NULL WHERE email = 'ada@example.org'"
+```
+
+The answer `UPDATE 1` confirms the change. The person then signs in with their password
+alone, and can turn two-factor authentication on again.
+
+## Reporting a defect
+
+Open an [issue](https://github.com/amigne/rayonne/issues), without any password, key or
+address. For a security flaw, use the
+[private form](https://github.com/amigne/rayonne/security/advisories/new) instead.

@@ -1,0 +1,57 @@
+# Comptes et inscriptions
+
+- [Envoyer des e-mails](#envoyer-des-e-mails)
+- [Inviter](#inviter)
+- [Ouvrir les inscriptions](#ouvrir-les-inscriptions)
+- [Gérer les comptes](#gérer-les-comptes)
+- [Journal d'audit](#journal-daudit)
+
+Tout se trouve dans le menu du compte, sous **Administration**, dans des onglets.
+
+## Envoyer des e-mails
+
+Les invitations partent par votre serveur d'e-mail. Sous **Serveur d’e-mail**, donnez
+l'hôte, le port, l'identifiant, le mot de passe et l'expéditeur. Le mot de passe est
+chiffré, et n'est plus jamais affiché.
+
+Sans serveur d'e-mail, transmettez vous-même le lien affiché après chaque invitation.
+
+## Inviter
+
+Sous **Invitations**, donnez l'adresse de la personne. Vous pouvez lui ouvrir tout de
+suite une bibliothèque, avec un rôle. Choisissez **Inviter**.
+
+Le lien sert une fois, pendant sept jours. Une nouvelle invitation à la même adresse
+remplace la précédente. Une personne qui a déjà un compte n'a pas besoin d'invitation :
+[partagez-lui une bibliothèque](libraries.md#la-partager).
+
+**Admin global** donne tous les droits, y compris sur toutes les bibliothèques. Un
+lecteur n'en a pas besoin.
+
+## Ouvrir les inscriptions
+
+Au départ, seules les personnes invitées peuvent créer un compte. Sous **Inscription**,
+**Permettre à chacun de créer son compte** permet à tous ceux qui atteignent le serveur de s'inscrire. Ils ne
+voient aucune bibliothèque existante, mais peuvent créer les leurs et y envoyer des
+fichiers.
+
+Si le serveur est accessible depuis Internet, activez aussi **Demander un captcha (Cloudflare Turnstile)**, avec les
+deux clés d'un widget de votre compte Cloudflare.
+
+## Gérer les comptes
+
+Sous **Comptes**, **Modifier** change le nom, l'adresse et les droits
+d'une personne. Vous pouvez aussi :
+
+- **Désactiver** : la personne ne peut plus se connecter, et ses jetons d'API sont
+  refusés, mais rien n'est effacé. **Réactiver** lui rend tout ;
+- **Supprimer le compte** : ses annotations, ses notes et ses autres données personnelles sont
+  effacées, ainsi que les bibliothèques qu'elle est seule à administrer. L'écran liste
+  ces bibliothèques et les personnes qui en perdront l'accès. Pour en garder une,
+  donnez-lui d'abord un autre administrateur.
+
+## Journal d'audit
+
+**Journal d’audit** liste les connexions et les changements de comptes, d'accès,
+de réglages et de livres. Il ne dit pas ce que les personnes lisent, annotent ou notent.
+Les entrées sont conservées un an.

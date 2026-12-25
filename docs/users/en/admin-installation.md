@@ -1,0 +1,80 @@
+# Installing and configuring
+
+- [What you need](#what-you-need)
+- [Installing](#installing)
+- [Serving over HTTPS](#serving-over-https)
+- [Settings](#settings)
+
+## What you need
+
+- A Linux server, amd64 or arm64, with Docker and Docker Compose.
+- Room for the books, and about 2 GB for the images and the search model.
+- A domain name and an HTTPS proxy, if the server can be reached from the Internet.
+
+## Installing
+
+1. Create a folder and download the Docker Compose file into it:
+
+   ```bash
+   mkdir rayonne && cd rayonne
+   curl -fO https://raw.githubusercontent.com/amigne/rayonne/master/docker-compose.yml
+   ```
+
+2. Create the configuration, with a new master key:
+
+   ```bash
+   (umask 077 && echo "RAYONNE_MASTER_KEY=$(openssl rand -hex 32)" > .env)
+   ```
+
+3. Add your account to `.env`. Choose a password of at least 8 characters:
+
+   ```bash
+   RAYONNE_ADMIN_EMAIL=you@example.org
+   RAYONNE_ADMIN_PASSWORD=
+   ```
+
+4. Start Rayonne:
+
+   ```bash
+   docker compose up -d
+   ```
+
+5. Open `http://localhost:8080` and sign in. Then remove these two lines from `.env`:
+   they are only used to create the account.
+
+**Keep a copy of `RAYONNE_MASTER_KEY` somewhere other than the server.** Without it, the
+books cannot be read. Also create a [recovery key](admin-storage.md#creating-a-recovery-key)
+before you add your books.
+
+## Serving over HTTPS
+
+Rayonne answers over HTTP. Put a proxy that adds HTTPS in front of it. With
+[Caddy](https://caddyserver.com), this configuration is enough:
+
+```
+books.example.org {
+    reverse_proxy localhost:8080
+}
+```
+
+If your proxy limits the size of uploads or the duration of responses, raise these
+limits: a book can be 200 MB, and the export of a library can take long.
+
+Close port 8080 to other machines with your firewall.
+
+## Settings
+
+They are in `.env`, next to `docker-compose.yml`. After a change, run
+`docker compose up -d` again.
+
+| Variable | Role |
+|---|---|
+| `RAYONNE_VERSION` | Version to run. Without it, the latest |
+| `RAYONNE_PORT` | Port of the server, 8080 by default |
+| `RAYONNE_MASTER_KEY` | Key that protects the files. Required |
+| `RAYONNE_RECOVERY_PUBLIC_KEY` | See [Storage and keys](admin-storage.md) |
+| `RAYONNE_S3_…` | See [Storage and keys](admin-storage.md#using-s3-storage) |
+| `RAYONNE_AUDIT_RETENTION_DAYS` | How long the audit log is kept, 365 days by default |
+
+The rest is set in the interface: account menu, then **Administration**. These changes apply at
+once.

@@ -1,26 +1,15 @@
 # Account security
 
-Users manage their own account in their preferences.
+How accounts and access work. The guides explain how to use them:
+[your account](users/en/account.md), [accounts and registration](users/en/admin-accounts.md)
+and [reading with an application](users/en/reading-apps.md).
 
-## Inviting someone
+## Deactivated and deleted accounts
 
-Nobody can create an account alone, unless the administrator opens registration. To
-invite someone, a global administrator gives their address and their rights in the
-administration page. The link that Rayonne sends works once, for seven days. Inviting
-the same address again replaces the former link and its rights.
-
-## Managing accounts
-
-Global administrators change the name, the address and the rights of an account in
-the administration page. They can also:
-
-- **deactivate** it: nobody can sign in with it, its sessions are closed and its API
-  tokens are refused, but nothing is deleted. Once it is activated again, it finds
-  its libraries, its data and its tokens as they were;
-- **delete** it, with its notes, its reviews and its other personal data. The
-  libraries that nobody else administers are deleted too, with their books. A screen
-  lists these libraries and the people who lose access to them. If the list changes
-  before the confirmation, nothing is deleted, and the new list is shown.
+A deactivated account loses its sessions, and its API tokens are refused, but everything
+is kept for when it is activated again. Deleting an account also deletes the libraries
+that nobody else administers. If the list of these changes before the confirmation,
+nothing is deleted, and the new list is shown.
 
 There is always at least one active global administrator. The files of deleted
 libraries are removed at once; if storage does not answer, the server tries again
@@ -39,12 +28,9 @@ replacing the recovery codes ask for the password again.
   hashes are stored, so they cannot be shown again, but they can be replaced.
 - Five wrong attempts block the account, or the confirmation, for 15 minutes.
 
-Those who lost both their device and their recovery codes need someone who has
-access to the database:
-
-```sql
-UPDATE users SET totp_secret = NULL, totp_last_step = NULL WHERE email = 'ada@example.org';
-```
+Those who lost both their device and their recovery codes
+[need an administrator](users/en/admin-troubleshooting.md#turning-off-someones-two-factor-authentication)
+who has access to the database.
 
 ## API tokens
 

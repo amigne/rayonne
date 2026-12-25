@@ -1,4 +1,4 @@
-# Installing and upgrading
+# Deployment
 
 Images for `linux/amd64` and `linux/arm64` are published at
 `ghcr.io/amigne/rayonne`. Docker takes the right one by itself, and nothing is
@@ -7,60 +7,15 @@ compiled on the server.
 There is no image before the first release. Until then, build it from the sources
 (see below).
 
-## Installing
-
-Only `docker-compose.yml` and a file named `.env` next to it are needed.
-
-```bash
-curl -fO https://raw.githubusercontent.com/amigne/rayonne/master/docker-compose.yml
-```
-
-`.env`:
-
-```bash
-# Create it with `openssl rand -hex 32`, and keep a copy elsewhere: without it, the
-# stored books cannot be read.
-RAYONNE_MASTER_KEY=
-# The version to run.
-RAYONNE_VERSION=1.0.0
-# The first account, a global administrator. Can be removed once it exists.
-RAYONNE_ADMIN_EMAIL=
-RAYONNE_ADMIN_PASSWORD=
-```
-
-Then:
-
-```bash
-docker compose up -d
-```
-
-Rayonne answers on port 8080, or `RAYONNE_PORT`. Without `RAYONNE_VERSION`, the
-latest version runs. Create a recovery key too: see
-[encryption.md](encryption.md).
-
-## Backups
-
-Three things are needed to restore Rayonne, preferably from the same moment:
-
-- the database: `docker compose exec -T db pg_dump -U rayonne -Fc rayonne > rayonne.dump`
-- the files, in the volume `objects`, unless they are in an S3 bucket;
-- the master key, kept apart from the rest.
+The guides for administrators explain how to
+[install and configure](users/en/admin-installation.md) Rayonne, and how to
+[back it up, restore it and upgrade it](users/en/admin-backup.md). This page has the
+rest.
 
 ## Upgrading
 
-1. Read the notes of the release, and make a backup.
-2. Change `RAYONNE_VERSION` in `.env`.
-3. Download the image and restart:
-
-```bash
-docker compose pull && docker compose up -d
-```
-
-The database is brought up to date when the server starts. There is no way back:
-to return to the previous version, restore the backup.
-
-`docker-compose.yml` changes at times. The notes of the release say when to
-download it again.
+The database is brought up to date when the server starts. `docker-compose.yml` changes
+at times: the notes of the release say when to download it again.
 
 ### Databases created before the first release
 

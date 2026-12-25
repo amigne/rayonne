@@ -1,0 +1,54 @@
+# Parcourir et chercher
+
+- [Modes d'affichage](#modes-daffichage)
+- [Trier et filtrer](#trier-et-filtrer)
+- [Enregistrer une vue](#enregistrer-une-vue)
+- [Chercher](#chercher)
+
+## Modes d'affichage
+
+| Mode | Utile pour |
+|---|---|
+| **Liste** | comparer les livres dans un tableau, dont vous choisissez les colonnes |
+| **Grille** | reconnaître les couvertures, à la taille qui vous plaît |
+| **Rayons** | flâner devant des dos de livres, aussi épais que les livres sont longs |
+| **Carrousel** | feuilleter les couvertures une à une |
+
+Dans **Rayons**, laissez le pointeur sur un livre : il sort du rayon et montre sa
+couverture. Dans **Carrousel**, utilisez les flèches du clavier, la souris ou le
+doigt. Vous pouvez aussi lancer les couvertures avec la souris : **Inertie** règle combien
+de temps elles continuent.
+
+Votre choix est retrouvé sur tous vos appareils.
+
+## Trier et filtrer
+
+Choisissez l'ordre avec le bouton de tri. Le bouton voisin l'inverse.
+
+**Filtres** ajoute des critères : auteur, série, étiquette, éditeur, langue, format,
+statut de lecture, note ou date d'ajout. Un livre doit remplir tous les critères, mais
+une seule des valeurs de chacun : *auteur* Hugo ou Dumas, **et** *format* EPUB.
+**Effacer les filtres** les retire tous.
+
+## Enregistrer une vue
+
+Une vue retient le mode d'affichage, les filtres et le tri. Ouvrez **Vues**, puis
+**Enregistrer ou gérer les vues…**, et donnez-lui un nom. Elle fonctionne avec toutes vos bibliothèques.
+
+## Chercher
+
+Le champ de recherche regarde les titres, les auteurs et les séries, même mal
+orthographiés, les descriptions, et le texte des livres EPUB et PDF.
+
+| Vous saisissez | Rayonne trouve |
+|---|---|
+| `verne lune` | les deux mots, dans la fiche ou dans un même passage |
+| `"vingt mille lieues"` | cette expression exacte |
+| `lune -mars` | les livres avec le premier mot, sans le second |
+| `une histoire de baleine géante` | les livres qui en parlent, même avec d'autres mots ou dans une autre langue |
+
+La dernière forme dépend de la configuration du serveur, et du temps que lui prend
+l'indexation des nouveaux livres.
+
+Choisissez un extrait pour ouvrir le livre à cet endroit. Votre place dans le livre est
+gardée : **Reprendre ma lecture** vous y ramène.
