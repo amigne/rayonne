@@ -38,7 +38,9 @@ describe('styles', () => {
   it('only use tokens that exist', () => {
     const known = new Set([...tokens.matchAll(/(--[\w-]+):/g)].map((match) => match[1]));
     const missing = styles.flatMap(([name, style]) => {
-      const local = new Set([...style.matchAll(/(--[\w-]+):/g)].map((match) => match[1]));
+      // Some are set by the component itself, from what it measures.
+      const set = name === 'app.css' ? style : readFileSync(join(source, name), 'utf-8');
+      const local = new Set([...set.matchAll(/(--[\w-]+)[:=]/g)].map((match) => match[1]));
       return [...style.matchAll(/var\((--[\w-]+)/g)]
         .map((match) => match[1])
         .filter((token) => !known.has(token) && !local.has(token))

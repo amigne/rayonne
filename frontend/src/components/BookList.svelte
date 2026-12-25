@@ -13,7 +13,9 @@
   import type { Book, BookPages } from '../lib/books.svelte';
   import { languageName, locale, t } from '../lib/i18n';
   import { spine, SPINE, THINNEST } from '../lib/looks';
+  import type { Box } from '../lib/taken';
   import Cover from './Cover.svelte';
+  import TakenBook from './TakenBook.svelte';
 
   // Shows a list of any length. Only the books on screen, and a few around, are in
   // the page: their sizes are known, so that the others only take up space.
@@ -176,6 +178,92 @@
 
   $effect(() => books.show(first, last));
 
+  // The book that is taken off its shelf to show its cover, one at a time.
+  interface Taken {
+    book: Book;
+    button: HTMLElement;
+    spine: Box;
+    room: Box;
+  }
+  let taken = $state.raw<Taken | null>(null);
+  /** It has left its place, which looks empty. */
+  let out = $state(false);
+  let back = $state(false);
+  /** What to take once the pointer stays, and once the other book is back. */
+  let next: { book: Book; button: HTMLElement } | null = null;
+  let waiting: ReturnType<typeof setTimeout> | undefined;
+
+  /** So that a pointer that only crosses the shelf does not take every book. */
+  const DELAY = 120;
+
+  function take(book: Book, button: HTMLElement): void {
+    if (taken?.button === button && !back) return;
+    next = { book, button };
+    clearTimeout(waiting);
+    waiting = setTimeout(takeNext, DELAY);
+    if (taken) back = true;
+  }
+
+  function takeNext(): void {
+    waiting = undefined;
+    if (taken || !next?.button.isConnected) return;
+    const { book, button } = next;
+    next = null;
+    const { left, top, width, height } = button.getBoundingClientRect();
+    const around = button.closest('.booklist')!.getBoundingClientRect();
+    const foot = document.querySelector<HTMLElement>('.footer')?.offsetHeight ?? 0;
+    const above = barHeight();
+    out = back = false;
+    taken = {
+      book,
+      button,
+      spine: { left, top, width, height },
+      room: {
+        left: around.left,
+        top: above,
+        width: around.width,
+        height: window.innerHeight - foot - above,
+      },
+    };
+  }
+
+  /** The pointer or the focus goes elsewhere, for instance to the cover itself. */
+  function putBack(to: EventTarget | null = null): void {
+    if (to instanceof Element && (to === taken?.button || to.closest('.taken'))) return;
+    next = null;
+    clearTimeout(waiting);
+    if (taken) back = true;
+  }
+
+  function isBack(): void {
+    taken = null;
+    out = back = false;
+    // It waited for this one.
+    if (next && !waiting) takeNext();
+  }
+
+  /** The shelf moves under the book, which would no longer be in front of its place. */
+  function drop(): void {
+    const focused = document.activeElement;
+    const again = taken?.button === focused || next?.button === focused;
+    const book = taken?.book ?? next?.book;
+    next = null;
+    clearTimeout(waiting);
+    taken = null;
+    out = back = false;
+    // The focus may have moved the page: the book comes once this is over.
+    if (again && book && focused instanceof HTMLElement && focused.matches(':focus-visible')) {
+      take(book, focused);
+    }
+  }
+  $effect(() => () => clearTimeout(waiting));
+  // The books or the mode are no longer the same.
+  $effect(() => {
+    void books;
+    if (browse.mode !== 'shelves') untrack(drop);
+    return () => untrack(drop);
+  });
+
   const number = $derived(new Intl.NumberFormat($locale, { maximumFractionDigits: 1 }));
   const day = $derived(new Intl.DateTimeFormat($locale, { dateStyle: 'medium' }));
   // Publication days are the same everywhere.
@@ -211,7 +299,16 @@
   }
 </script>
 
-<svelte:window onscroll={look} onresize={look} />
+<svelte:window
+  onscroll={() => {
+    drop();
+    look();
+  }}
+  onresize={() => {
+    drop();
+    look();
+  }}
+/>
 
 {#snippet status(book: Book)}
   {#if book.status !== 'unread'}
@@ -280,7 +377,11 @@
         {const by = $derived(book.authors.join(', '))}
         <button
           data-book={book.id}
-          class={['spine', selected?.has(book.id) && 'selected']}
+          class={[
+            'spine',
+            selected?.has(book.id) && 'selected',
+            out && taken?.book.id === book.id && 'out',
+          ]}
           aria-pressed={selected?.has(book.id)}
           style:background-color={look.color}
           style:color={look.ink}
@@ -289,6 +390,15 @@
           style:min-width="{THINNEST}px"
           style:max-width="{look.width * 1.6}px"
           onclick={() => onOpen(book.id)}
+          onpointerenter={(e) => {
+            // A finger opens the book at once.
+            if (e.pointerType !== 'touch') take(book, e.currentTarget);
+          }}
+          onpointerleave={(e) => putBack(e.relatedTarget)}
+          onfocus={(e) => {
+            if (e.currentTarget.matches(':focus-visible')) take(book, e.currentTarget);
+          }}
+          onblur={(e) => putBack(e.relatedTarget)}
           title={[book.title, by, origins?.get(book.library_id)].filter(Boolean).join(' — ')}
         >
           <span class="card__title">{book.title}</span>
@@ -300,6 +410,22 @@
     {/each}
   </div>
 {/snippet}
+
+{#if taken}
+  {#key taken}
+    <TakenBook
+      book={taken.book}
+      spine={taken.spine}
+      room={taken.room}
+      selected={selected?.has(taken.book.id) ?? false}
+      {back}
+      onOut={() => (out = true)}
+      onBack={isBack}
+      onOpen={() => taken?.button.click()}
+      onLeave={putBack}
+    />
+  {/key}
+{/if}
 
 <div
   class={['booklist', browse.mode, tooWide && 'wide']}
@@ -531,18 +657,10 @@
     line-height: var(--leading-tight);
     writing-mode: vertical-rl;
     white-space: nowrap;
-    transition: transform 0.15s ease;
   }
-  .spine:is(:hover, :focus-visible) {
-    transform: translateY(-6px);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .spine {
-      transition: none;
-    }
-    .spine:is(:hover, :focus-visible) {
-      transform: none;
-    }
+  /* Its place stays there, for the pointer too. */
+  .spine.out {
+    opacity: 0;
   }
   .spine span {
     min-height: 0;
