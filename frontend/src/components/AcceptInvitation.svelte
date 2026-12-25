@@ -44,81 +44,38 @@
   }
 </script>
 
-<div class="auth">
-  <div class="card">
+{#if loading || done || !valid}
+  <div class="login">
     <h1>Rayonne</h1>
     {#if loading}
       <p class="muted">{$t('loading')}</p>
     {:else if done}
       <p class="ok">{$t('account_ready')}</p>
       <button class="primary" onclick={onDone}>{$t('sign_in')}</button>
-    {:else if !valid}
-      <p class="error">{$t('invitation_invalid')}</p>
-      <button onclick={onDone}>{$t('back')}</button>
     {:else}
-      <p class="muted">{$t('accept_intro')} <strong>{email}</strong></p>
-      <form onsubmit={submit}>
-        <label>
-          <span>{$t('your_name')}</span>
-          <input bind:value={name} required autocomplete="name" />
-        </label>
-        <label>
-          <span>{$t('password')}</span>
-          <input type="password" bind:value={password} required autocomplete="new-password" />
-        </label>
-        <label>
-          <span>{$t('password_confirm')}</span>
-          <input type="password" bind:value={confirm} required autocomplete="new-password" />
-        </label>
-        {#if error}<p class="error">{error}</p>{/if}
-        <button type="submit" class="primary" disabled={busy || !name.trim() || !password}>
-          {busy ? $t('creating') : $t('create_account')}
-        </button>
-      </form>
+      <p class="error" role="alert">{$t('invitation_invalid')}</p>
+      <button onclick={onDone}>{$t('back')}</button>
     {/if}
   </div>
-</div>
-
-<style>
-  .auth {
-    display: flex;
-    justify-content: center;
-    padding: var(--space-6) var(--space-4);
-  }
-  .card {
-    width: 100%;
-    max-width: 22rem;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-    padding: var(--space-5);
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-  }
-  .card h1 {
-    margin: 0;
-    font-size: var(--text-xl);
-  }
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-  }
-  label span {
-    font-size: var(--text-sm);
-    color: var(--muted);
-  }
-  .ok {
-    color: var(--ink);
-    font-weight: var(--weight-medium);
-  }
-  .error {
-    color: var(--danger);
-  }
-</style>
+{:else}
+  <form class="login" onsubmit={submit}>
+    <h1>Rayonne</h1>
+    <p class="tagline">{$t('accept_intro')} <strong>{email}</strong></p>
+    <label>
+      {$t('your_name')}
+      <input bind:value={name} required autocomplete="name" />
+    </label>
+    <label>
+      {$t('password')}
+      <input type="password" bind:value={password} required autocomplete="new-password" />
+    </label>
+    <label>
+      {$t('password_confirm')}
+      <input type="password" bind:value={confirm} required autocomplete="new-password" />
+    </label>
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    <button type="submit" class="primary" disabled={busy || !name.trim() || !password}>
+      {busy ? $t('creating') : $t('create_account')}
+    </button>
+  </form>
+{/if}

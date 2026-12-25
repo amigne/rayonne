@@ -167,9 +167,6 @@
   .small {
     font-size: var(--text-sm);
   }
-  .danger {
-    color: var(--danger);
-  }
   .new {
     margin-bottom: var(--space-3);
     padding: var(--space-3);

@@ -201,9 +201,6 @@
   p:empty {
     display: none;
   }
-  .error {
-    color: var(--danger);
-  }
   ul {
     display: flex;
     gap: var(--space-3);

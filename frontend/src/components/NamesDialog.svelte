@@ -253,7 +253,4 @@
     margin: 0;
     font-size: var(--text-base);
   }
-  .error {
-    color: var(--danger);
-  }
 </style>

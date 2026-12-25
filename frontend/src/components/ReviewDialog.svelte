@@ -144,7 +144,4 @@
   p {
     margin: 0;
   }
-  .error {
-    color: var(--danger);
-  }
 </style>
