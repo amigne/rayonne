@@ -27,7 +27,8 @@ test('editing a catalogue from the sidebar, the keyboard and the page', async ({
   if (isMobile) {
     await expect(edit).toHaveCSS('opacity', '1');
     const { width, height } = (await edit.boundingBox())!;
-    expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+    // Browsers may measure 43.99999.
+    expect(Math.round(Math.min(width, height))).toBeGreaterThanOrEqual(44);
     await edit.tap();
   } else {
     await page.getByRole('button', { name: 'Both', exact: true }).focus();
