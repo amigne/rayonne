@@ -1,0 +1,32 @@
+# Changelog
+
+Changes that matter to those who use or run Rayonne. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+What 0.0.0, the first release, will contain.
+
+### Added
+
+- Libraries: create them, share them with roles, and add, edit, move to the trash
+  and delete books.
+- Import from and export to Calibre, from the browser, over WebDAV or from a folder
+  of the server.
+- Reading EPUB, PDF, CBZ and CBR in the browser, resuming where the reader stopped,
+  with annotations.
+- Browsing as a list, a grid, a carousel or shelves, with filters, saved views and
+  combined catalogues.
+- Search in the records and inside the books, by words and by meaning, with
+  embeddings computed locally.
+- Metadata from public sources or from an AI, always validated by a person.
+- Ratings by criterion, reviews, and explained recommendations.
+- Accounts by invitation or open registration, two-factor authentication, API
+  tokens, an OPDS catalogue and an audit log.
+- Encrypted storage of files, on the local disk or in an S3-compatible bucket, with
+  an offline recovery key.
+- Interface in French and English, with a light and a dark theme.
+- Docker images for amd64 and arm64.
+
+[Unreleased]: https://github.com/amigne/rayonne/commits/dev-0.0.0
