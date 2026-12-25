@@ -2,6 +2,7 @@
   import { api } from '../lib/api';
   import { currentView, sameView, showView, type View } from '../lib/browse.svelte';
   import { explain, t } from '../lib/i18n';
+  import ChipSelect from './ChipSelect.svelte';
   import Modal from './Modal.svelte';
 
   // Goes back to a saved mode, with its filters and sorting.
@@ -59,18 +60,20 @@
   }
 </script>
 
-<select
-  class={['chip', shown && 'on']}
-  value={shown?.id ?? ''}
-  onchange={choose}
-  aria-label={$t('views')}
->
-  <option value="">{$t('views')}</option>
-  {#each views as view (view.id)}
-    <option value={view.id}>{view.name}</option>
-  {/each}
-  <option value="manage">{$t('manage_views')}</option>
-</select>
+<ChipSelect>
+  <select
+    class={['chip', shown && 'on']}
+    value={shown?.id ?? ''}
+    onchange={choose}
+    aria-label={$t('views')}
+  >
+    <option value="">{$t('views')}</option>
+    {#each views as view (view.id)}
+      <option value={view.id}>{view.name}</option>
+    {/each}
+    <option value="manage">{$t('manage_views')}</option>
+  </select>
+</ChipSelect>
 
 {#if managing}
   <Modal title={$t('views')} onClose={() => (managing = false)}>
