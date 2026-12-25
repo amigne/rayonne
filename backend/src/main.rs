@@ -13,6 +13,7 @@ mod comic;
 mod config;
 mod cover;
 mod db;
+mod discarded;
 mod embed;
 mod error;
 mod excerpt;
@@ -96,6 +97,7 @@ async fn main() -> anyhow::Result<()> {
 
     let days = audit::retention_days().context("configuration invalide")?;
     tokio::spawn(audit::keep_retention(pool.clone(), days));
+    tokio::spawn(discarded::keep_removing(pool.clone(), store.clone()));
 
     match &config.calibre_dir {
         Some(dir) => {

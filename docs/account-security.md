@@ -1,6 +1,23 @@
 # Account security
 
-Users manage all of this in their preferences.
+Users manage their own account in their preferences.
+
+## Managing accounts
+
+Global administrators change the name, the address and the rights of an account in
+the administration page. They can also:
+
+- **deactivate** it: nobody can sign in with it, its sessions are closed and its API
+  tokens are refused, but nothing is deleted. Once it is activated again, it finds
+  its libraries, its data and its tokens as they were;
+- **delete** it, with its notes, its reviews and its other personal data. The
+  libraries that nobody else administers are deleted too, with their books. A screen
+  lists these libraries and the people who lose access to them. If the list changes
+  before the confirmation, nothing is deleted, and the new list is shown.
+
+There is always at least one active global administrator. The files of deleted
+libraries are removed at once; if storage does not answer, the server tries again
+every hour.
 
 ## Two-factor authentication
 

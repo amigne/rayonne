@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type Account, type User } from '../lib/api';
+  import AccountDialog from './AccountDialog.svelte';
   import RegistrationSettings from './RegistrationSettings.svelte';
   import type { Library } from '../lib/browse.svelte';
   import { explain, t } from '../lib/i18n';
@@ -15,6 +16,7 @@
   let adminLibs = $state<Library[]>([]);
   let selectedLib = $state('');
   let error = $state('');
+  let editing = $state<Account | null>(null);
 
   function fail(e: unknown): void {
     error = $explain(e);
@@ -151,11 +153,31 @@
     <h3>{$t('admin_accounts')}</h3>
     <table class="grid">
       <thead>
-        <tr><th>{$t('account_email')}</th><th>{$t('global_admin')}</th></tr>
+        <tr>
+          <th>{$t('account_email')}</th>
+          <th>{$t('global_admin')}</th>
+          <th aria-label={$t('account_actions')}></th>
+        </tr>
       </thead>
       <tbody>
         {#each users as u (u.id)}
-          <tr><td>{u.email}</td><td>{u.is_global_admin ? '✓' : '—'}</td></tr>
+          <tr class={{ off: !u.active }}>
+            <td>
+              {u.email}
+              {#if u.name}<span class="muted">{u.name}</span>{/if}
+              {#if !u.active}<strong>({$t('account_off')})</strong>{/if}
+            </td>
+            <td>{u.is_global_admin ? '✓' : '—'}</td>
+            <td class="act">
+              <button
+                class="ghost"
+                aria-label="{$t('account_edit')} {u.email}"
+                onclick={() => (editing = u)}
+              >
+                {$t('account_edit_short')}
+              </button>
+            </td>
+          </tr>
         {/each}
       </tbody>
     </table>
@@ -261,7 +283,27 @@
   {/if}
 </section>
 
+{#if editing}
+  <AccountDialog
+    account={editing}
+    own={editing.id === user.id}
+    onClose={() => (editing = null)}
+    onChanged={() => {
+      editing = null;
+      loadUsers();
+      // Some may have been deleted with the account.
+      loadLibs();
+    }}
+  />
+{/if}
+
 <style>
+  .off td {
+    color: var(--muted);
+  }
+  .act {
+    text-align: right !important;
+  }
   .admin {
     max-width: 50rem;
     margin: 0 auto;
@@ -291,6 +333,8 @@
     border-bottom: 1px solid var(--line, #ddd);
     text-align: left;
     vertical-align: middle;
+    /* A long address must not make the page wider than a phone. */
+    overflow-wrap: anywhere;
   }
   .add {
     display: flex;

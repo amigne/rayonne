@@ -1,3 +1,4 @@
+mod accounts;
 mod admin;
 mod annotations;
 mod appreciations;
@@ -77,6 +78,7 @@ pub fn router(
     let api = Router::new()
         .merge(health::routes())
         .merge(auth::routes())
+        .merge(accounts::routes())
         .merge(admin::routes())
         .merge(audit::routes())
         .merge(libraries::routes())

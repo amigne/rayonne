@@ -660,6 +660,39 @@ pub fn spec() -> Value {
                 "post": { "summary": "Créer un utilisateur (admin global)", "security": secured(),
                     "responses": { "200": obj("Utilisateur créé"), "403": obj("Réservé à l'admin global") } }
             },
+            "/admin/users/{id}": {
+                "patch": {
+                    "summary": "Change, deactivate or activate an account (global administrators, with a session)",
+                    "security": secured(), "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "description": "What is absent does not change",
+                        "properties": {
+                            "name": { "type": "string" },
+                            "email": { "type": "string", "format": "email" },
+                            "is_global_admin": { "type": "boolean" },
+                            "active": { "type": "boolean", "description": "false closes the sessions and refuses the API tokens, and deletes nothing" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("{ id }"), "400": obj("Code account_not_found, email_taken or last_global_admin") }
+                },
+                "delete": {
+                    "summary": "Delete an account, its personal data and the libraries that nobody else administers",
+                    "security": secured(), "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["confirmation"],
+                        "properties": { "confirmation": { "type": "string", "description": "Given with the list of what will be deleted" } }
+                    }}}},
+                    "responses": { "200": obj("{ id, libraries }"), "400": obj("Code deletion_changed when the list is no longer the same, account_not_found or last_global_admin") }
+                }
+            },
+            "/admin/users/{id}/deletion": {
+                "get": {
+                    "summary": "What deleting an account would delete, and who would lose access",
+                    "security": secured(), "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ libraries: [{ id, name, books, people }], confirmation }") }
+                }
+            },
             "/admin/invitations": {
                 "post": {
                     "summary": "Créer une invitation et envoyer le lien par e-mail (admin global)",

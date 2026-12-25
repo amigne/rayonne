@@ -1,0 +1,170 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import { api, ApiError, type Account, type Deletion } from '../lib/api';
+  import { countBooks, explain, t } from '../lib/i18n';
+  import Modal from './Modal.svelte';
+
+  let {
+    account,
+    own,
+    onClose,
+    onChanged,
+  }: {
+    account: Account;
+    /** The account of the person who is here: they cannot shut themselves out. */
+    own: boolean;
+    onClose: () => void;
+    onChanged: () => void;
+  } = $props();
+
+  let email = $state(untrack(() => account.email));
+  let name = $state(untrack(() => account.name ?? ''));
+  let admin = $state(untrack(() => account.is_global_admin));
+  let deletion = $state<Deletion | null>(null);
+  let busy = $state(false);
+  let error = $state('');
+
+  async function run(action: () => Promise<unknown>): Promise<void> {
+    if (busy) return;
+    busy = true;
+    error = '';
+    try {
+      await action();
+    } catch (e) {
+      error = $explain(e);
+    }
+    busy = false;
+  }
+
+  async function change(changes: Partial<Account>): Promise<void> {
+    await run(async () => {
+      await api.changeAccount(account.id, changes);
+      onChanged();
+    });
+  }
+
+  function save(e: Event): void {
+    e.preventDefault();
+    change({ email: email.trim(), name: name.trim(), is_global_admin: admin });
+  }
+
+  async function show(): Promise<void> {
+    deletion = await api.accountDeletion(account.id);
+  }
+
+  async function remove(): Promise<void> {
+    if (!deletion) return;
+    const { confirmation } = deletion;
+    await run(async () => {
+      try {
+        await api.deleteAccount(account.id, confirmation);
+      } catch (e) {
+        // To decide again, with what would be deleted now.
+        if (e instanceof ApiError && e.code === 'deletion_changed') await show();
+        throw e;
+      }
+      onChanged();
+    });
+  }
+</script>
+
+<Modal title={$t(deletion ? 'account_delete' : 'account_edit')} {onClose}>
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if deletion}
+    <p>{$t('account_delete_warning')} <strong>{account.email}</strong></p>
+    {#if deletion.libraries.length}
+      <p>{$t('account_delete_libraries')}</p>
+      <ul>
+        {#each deletion.libraries as library (library.id)}
+          <li>
+            <strong>{library.name}</strong> ({$countBooks(library.books)})
+            <div class="muted">
+              {#if library.people.length}
+                {$t('account_delete_people')} {library.people.join(', ')}
+              {:else}
+                {$t('account_delete_nobody')}
+              {/if}
+            </div>
+          </li>
+        {/each}
+      </ul>
+      <p class="muted">{$t('account_delete_tip')}</p>
+    {:else}
+      <p>{$t('account_delete_no_library')}</p>
+    {/if}
+    <div class="actions">
+      <button class="ghost" disabled={busy} onclick={() => (deletion = null)}>
+        {$t('cancel')}
+      </button>
+      <button class="danger" disabled={busy} onclick={remove}>
+        {$t('account_delete')}
+      </button>
+    </div>
+  {:else}
+    <form onsubmit={save}>
+      <label>
+        <span>{$t('account_email')}</span>
+        <input type="email" bind:value={email} required autocomplete="off" />
+      </label>
+      <label>
+        <span>{$t('account_name')}</span>
+        <input bind:value={name} maxlength="200" autocomplete="off" />
+      </label>
+      <label class="check">
+        <input type="checkbox" bind:checked={admin} disabled={own} />
+        {$t('global_admin')}
+      </label>
+      <div class="actions">
+        <button type="submit" class="primary" disabled={busy || !email.trim()}>{$t('save')}</button>
+      </div>
+    </form>
+    {#if !own}
+      <hr />
+      <p class="muted">{$t('account_deactivate_hint')}</p>
+      <div class="actions">
+        <button disabled={busy} onclick={() => change({ active: !account.active })}>
+          {$t(account.active ? 'account_deactivate' : 'account_activate')}
+        </button>
+        <button class="danger" disabled={busy} onclick={() => run(show)}>
+          {$t('account_delete')}…
+        </button>
+      </div>
+    {/if}
+  {/if}
+</Modal>
+
+<style>
+  form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .check {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+  hr {
+    margin: var(--space-4) 0;
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+  li {
+    margin-bottom: var(--space-2);
+    overflow-wrap: anywhere;
+  }
+  .danger {
+    color: var(--danger);
+  }
+</style>
