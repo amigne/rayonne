@@ -124,6 +124,23 @@ impl TestApp {
         token
     }
 
+    /// Gives someone a role in a library, or another one.
+    pub async fn join(&self, library: Uuid, who: &Token, role: &str, can_download: bool) {
+        let id = self.get_json(who, "/me").await["id"].clone();
+        sqlx::query(
+            "INSERT INTO library_members (user_id, library_id, role, can_download) \
+             VALUES ($1::uuid, $2, $3::library_role, $4) ON CONFLICT (user_id, library_id) \
+             DO UPDATE SET role = EXCLUDED.role, can_download = EXCLUDED.can_download",
+        )
+        .bind(id.as_str().unwrap())
+        .bind(library)
+        .bind(role)
+        .bind(can_download)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
     /// Creates a book with one stored file.
     pub async fn book(&self, library: Uuid, format: &str, content: &[u8]) -> Uuid {
         let book: Uuid = sqlx::query_scalar(

@@ -5,12 +5,9 @@
 
   let {
     libraryId,
-    suggestions = [],
     onChanged = () => {},
   }: {
     libraryId: string;
-    // Email addresses to offer, for those allowed to list the accounts.
-    suggestions?: string[];
     onChanged?: () => void;
   } = $props();
 
@@ -28,8 +25,6 @@
   draft.saved();
 
   const roles: Role[] = ['read', 'read_write', 'admin'];
-  const uid = $props.id();
-  const candidates = $derived(suggestions.filter((s) => !members?.some((m) => m.email === s)));
 
   $effect(() => {
     members = null;
@@ -143,19 +138,8 @@
   <form onsubmit={add}>
     <label class="field">
       <span>{$t('account_email')}</span>
-      <input
-        type="email"
-        bind:value={email}
-        required
-        autocomplete="off"
-        list={candidates.length ? `${uid}-accounts` : undefined}
-      />
+      <input type="email" bind:value={email} required autocomplete="off" />
     </label>
-    {#if candidates.length}
-      <datalist id="{uid}-accounts">
-        {#each candidates as c (c)}<option value={c}></option>{/each}
-      </datalist>
-    {/if}
     <label class="field">
       <span>{$t('role')}</span>
       <select bind:value={role}>{@render roleOptions()}</select>

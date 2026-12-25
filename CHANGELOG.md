@@ -24,7 +24,8 @@ What 0.0.0, the first release, will contain.
 - Metadata from public sources or from an AI, always validated by a person.
 - Ratings by criterion, reviews, and explained recommendations.
 - Accounts by invitation or open registration, that administrators can edit,
-  deactivate and delete.
+  deactivate and delete. They have no rights on the libraries that nobody shared with
+  them: those who used a version from before 0.0.0 lose this access.
 - Two-factor authentication, API tokens, an OPDS catalogue and an audit log.
 - Settings of the server in the administration page. Keys and passwords are never
   shown again: asterisks tell that one is saved.

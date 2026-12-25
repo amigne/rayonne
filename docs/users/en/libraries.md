@@ -8,8 +8,8 @@
 ## Creating a library
 
 In the bar on the left, choose **New library** and give it a name. You are its
-administrator, and nobody else sees it until you share it. The administrators of the
-server have access to all libraries, though.
+administrator, and nobody else sees it until you share it, not even the administrators of
+the server.
 
 On a small screen, the button at the top left opens this bar.
 

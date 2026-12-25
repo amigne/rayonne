@@ -86,6 +86,7 @@
     {$t('send_invite')}
   </button>
 </form>
+<p class="muted">{$t('invite_libraries_hint')}</p>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if link}
   <p class="muted" role="status">{$t('invite_sent')} <code>{link}</code></p>

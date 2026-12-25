@@ -65,19 +65,13 @@ async fn root(
     State(state): State<AppState>,
     ReaderUser(user): ReaderUser,
 ) -> Result<Response, AppError> {
-    let libs: Vec<(Uuid, String)> = if user.is_global_admin {
-        sqlx::query_as("SELECT id, name FROM libraries ORDER BY name")
-            .fetch_all(&state.pool)
-            .await?
-    } else {
-        sqlx::query_as(
-            "SELECT l.id, l.name FROM libraries l \
-             JOIN library_members m ON m.library_id = l.id WHERE m.user_id = $1 ORDER BY l.name",
-        )
-        .bind(user.id)
-        .fetch_all(&state.pool)
-        .await?
-    };
+    let libs: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT l.id, l.name FROM libraries l \
+         JOIN library_members m ON m.library_id = l.id WHERE m.user_id = $1 ORDER BY l.name",
+    )
+    .bind(user.id)
+    .fetch_all(&state.pool)
+    .await?;
 
     let now = now_iso(&state.pool).await?;
     let mut x = String::new();

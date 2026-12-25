@@ -21,14 +21,16 @@ Sans serveur d'e-mail, transmettez vous-même le lien affiché après chaque inv
 ## Inviter
 
 Sous **Invitations**, donnez l'adresse de la personne. Vous pouvez lui ouvrir tout de
-suite une bibliothèque, avec un rôle. Choisissez **Inviter**.
+suite une bibliothèque, avec un rôle, si vous en êtes l'administrateur. Choisissez
+**Inviter**.
 
 Le lien sert une fois, pendant sept jours. Une nouvelle invitation à la même adresse
 remplace la précédente. Une personne qui a déjà un compte n'a pas besoin d'invitation :
 [partagez-lui une bibliothèque](libraries.md#la-partager).
 
-**Admin global** donne tous les droits, y compris sur toutes les bibliothèques. Un
-lecteur n'en a pas besoin.
+**Admin global** permet de gérer le serveur : comptes, invitations et réglages. Il ne
+donne aucun droit sur les bibliothèques des autres : seuls leurs administrateurs
+[les partagent](libraries.md#la-partager).
 
 ## Ouvrir les inscriptions
 
@@ -46,11 +48,12 @@ Sous **Comptes**, **Modifier** change le nom, l'adresse et les droits
 d'une personne. Vous pouvez aussi :
 
 - **Désactiver** : la personne ne peut plus se connecter, et ses jetons d'API sont
-  refusés, mais rien n'est effacé. **Réactiver** lui rend tout ;
+  refusés, mais rien n'est effacé. **Réactiver** lui rend tout. D'ici là, personne ne
+  peut partager ou gérer les bibliothèques qu'elle est seule à administrer ;
 - **Supprimer le compte** : ses annotations, ses notes et ses autres données personnelles sont
   effacées, ainsi que les bibliothèques qu'elle est seule à administrer. L'écran liste
   ces bibliothèques et les personnes qui en perdront l'accès. Pour en garder une,
-  donnez-lui d'abord un autre administrateur.
+  demandez d'abord à son propriétaire de lui donner un autre administrateur.
 
 ## Journal d'audit
 
