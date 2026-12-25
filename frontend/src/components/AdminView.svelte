@@ -2,7 +2,7 @@
   import { api, type Account, type User } from '../lib/api';
   import RegistrationSettings from './RegistrationSettings.svelte';
   import type { Library } from '../lib/browse.svelte';
-  import { t } from '../lib/i18n';
+  import { explain, t } from '../lib/i18n';
   import AiSettings from './AiSettings.svelte';
   import AuditLog from './AuditLog.svelte';
   import AbsentSettings from './AbsentSettings.svelte';
@@ -17,7 +17,7 @@
   let error = $state('');
 
   function fail(e: unknown): void {
-    error = e instanceof Error ? e.message : $t('error_generic');
+    error = $explain(e);
   }
 
   async function loadUsers(): Promise<void> {

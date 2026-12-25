@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type Role } from '../lib/api';
-  import { t } from '../lib/i18n';
+  import { explain, t } from '../lib/i18n';
 
   let {
     libraryId,
@@ -45,7 +45,7 @@
   }
 
   function fail(e: unknown): void {
-    error = e instanceof Error ? e.message : $t('error_generic');
+    error = $explain(e);
   }
 
   async function run(action: () => Promise<unknown>): Promise<void> {

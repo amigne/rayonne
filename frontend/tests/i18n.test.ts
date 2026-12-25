@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { get } from 'svelte/store';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ApiError } from '../src/lib/api';
@@ -40,6 +42,33 @@ describe('explain', () => {
     setLocale('en');
     const error = new ApiError(422, 'illisible', 'damaged');
     expect(get(explain)(error)).toBe(messages.en.rejected_damaged);
+  });
+
+  it('puts the values of the server in the text', () => {
+    const params = { max: 1200 };
+    const error = new ApiError(413, 'the file is larger', 'file_too_large', params);
+    expect(get(explain)(error)).toContain('1\u202f200 Mo');
+    setLocale('en');
+    expect(get(explain)(error)).toContain('1,200 MB');
+  });
+
+  it('never shows what the server writes', () => {
+    const generic = messages.fr.error_generic;
+    expect(get(explain)(new ApiError(502, 'Bad Gateway'))).toBe(generic);
+    expect(get(explain)(new ApiError(400, 'new', 'a_code_from_the_future'))).toBe(generic);
+    expect(get(explain)(new Error('internal details'))).toBe(generic);
+    expect(get(explain)(new TypeError('Failed to fetch'))).toBe(messages.fr.error_network);
+  });
+
+  it('has a text for every code of the server, in both languages', () => {
+    const errors = readFileSync(join(import.meta.dirname, '../../backend/src/error.rs'), 'utf-8');
+    const list = /const CODES: &\[&str\] = &\[([^\]]+)\]/;
+    const codes = [...list.exec(errors)![1].matchAll(/"(\w+)"/g)].map((match) => match[1]);
+    expect(codes.length).toBeGreaterThan(50);
+    for (const language of ['fr', 'en'] as const) {
+      const texts = messages[language];
+      expect(codes.filter((code) => !texts[`rejected_${code}`])).toEqual([]);
+    }
   });
 
   it('has a text for what is not an error', () => {

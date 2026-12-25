@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type IndexState, type Progress } from '../lib/api';
-  import { t } from '../lib/i18n';
+  import { explain, t } from '../lib/i18n';
   import Modal from './Modal.svelte';
 
   let { libraryId, onClose }: { libraryId: string; onClose: () => void } = $props();
@@ -15,7 +15,7 @@
       index = await api.indexState(libraryId);
       error = '';
     } catch (e) {
-      error = e instanceof Error ? e.message : $t('error_generic');
+      error = $explain(e);
     }
   }
 
@@ -32,7 +32,7 @@
       confirming = false;
       await load();
     } catch (e) {
-      error = e instanceof Error ? e.message : $t('error_generic');
+      error = $explain(e);
     }
     busy = false;
   }

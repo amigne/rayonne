@@ -29,7 +29,7 @@ async fn trashed_book_library(pool: &sqlx::PgPool, book_id: Uuid) -> Result<Uuid
 }
 
 fn not_in_trash() -> AppError {
-    AppError::BadRequest("ce livre n'est pas dans la corbeille".to_string())
+    AppError::rejected("not_in_trash", "this book is not in the trash")
 }
 
 async fn list_trash(

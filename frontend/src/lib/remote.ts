@@ -1,6 +1,6 @@
 // Reads large files piece by piece.
 
-import { ApiError, getToken } from './api';
+import { ApiError, getToken, refusal } from './api';
 
 /** A file whose parts can be read separately. */
 export interface PartialFile {
@@ -57,9 +57,6 @@ async function get(
   // The file may have been replaced since the first part was read.
   if (etag) headers['If-Match'] = etag;
   const response = await fetch(`/api${path}`, { headers, signal, cache: 'no-store' });
-  if (!response.ok) {
-    const data = await response.json().catch(() => null);
-    throw new ApiError(response.status, data?.error ?? `HTTP ${response.status}`);
-  }
+  if (!response.ok) throw await refusal(response);
   return response;
 }

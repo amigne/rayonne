@@ -44,7 +44,10 @@ async fn propose(
     let library_id = writable_book(&state, &user, book_id).await?;
     let code = request.language.trim();
     if !is_language(code) {
-        return Err(AppError::BadRequest("langue invalide".to_string()));
+        return Err(AppError::rejected(
+            "language_invalid",
+            "not an ISO 639 code",
+        ));
     }
     let source = source(&state, &request.source).await?;
 

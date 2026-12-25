@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type TrashedBook } from '../lib/api';
-  import { t } from '../lib/i18n';
+  import { explain, t } from '../lib/i18n';
   import Modal from './Modal.svelte';
 
   let {
@@ -28,7 +28,7 @@
   });
 
   function fail(e: unknown): void {
-    error = e instanceof Error ? e.message : $t('error_generic');
+    error = $explain(e);
   }
 
   async function remove(id: string, action: (id: string) => Promise<unknown>): Promise<boolean> {

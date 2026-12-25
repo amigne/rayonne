@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, type Batch, type BatchEstimate, type BatchRequest } from '../lib/api';
-  import { countBooks, explain, locale, t } from '../lib/i18n';
+  import { countBooks, explain, fill, locale, t } from '../lib/i18n';
   import Modal from './Modal.svelte';
   import SourceChoice, { answerLanguage, preferredLanguage } from './SourceChoice.svelte';
 
@@ -242,7 +242,7 @@
               <span>({$t('batch_queued')} {number.format(estimate.queued)})</span>
             {/if}
             {#if estimate.books > estimate.max}
-              <p class="error">{$t('rejected_batch_too_big')}</p>
+              <p class="error">{$fill($t('rejected_batch_too_big'), { max: estimate.max })}</p>
             {:else if estimate.books && estimate.cost}
               <p>
                 {$t('batch_cost')}

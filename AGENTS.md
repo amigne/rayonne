@@ -114,6 +114,9 @@ trace kept in `frontend/test-results/`; CI keeps them as an artifact of the run.
 - Never change a migration that has been merged: `sqlx` stores its checksum, and
   servers refuse to start when it differs. Add a new one.
 - Routes check the rights of the caller themselves. Test that others are refused.
+- What the server refuses has a code, listed in `CODES` (`backend/src/error.rs`), and
+  a message in English for programs and logs. The interface shows its own text,
+  `rejected_<code>`, never the message. Do not rename a code after a release.
 - Lock files are committed, and versions of tools are pinned.
 
 ## Secrets

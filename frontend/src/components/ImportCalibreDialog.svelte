@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type ImportAnswer, type ImportOutcome, type ImportReport } from '../lib/api';
-  import { t } from '../lib/i18n';
+  import { explain, t } from '../lib/i18n';
   import Modal from './Modal.svelte';
 
   let {
@@ -73,7 +73,7 @@
       const r = await runImport(false);
       report = r.report ?? null;
     } catch (err) {
-      error = err instanceof Error ? err.message : $t('error_generic');
+      error = $explain(err);
     }
     busy = false;
   }
@@ -87,7 +87,7 @@
       outcome = r.outcome ?? null;
       onImported();
     } catch (err) {
-      error = err instanceof Error ? err.message : $t('error_generic');
+      error = $explain(err);
     }
     busy = false;
   }

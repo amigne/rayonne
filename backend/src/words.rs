@@ -108,10 +108,11 @@ pub async fn set_limits(db: &mut PgConnection) -> Result<(), sqlx::Error> {
 pub fn error(e: sqlx::Error) -> AppError {
     let code = e.as_database_error().and_then(|e| e.code());
     match code.as_deref() {
-        Some("57014") => {
-            AppError::BadRequest("recherche trop vaste, ajoutez un mot plus rare".to_string())
-        }
-        Some("22007" | "22008") => AppError::BadRequest("date invalide".to_string()),
+        Some("57014") => AppError::rejected(
+            "search_too_wide",
+            "the search takes too long: add a rarer word",
+        ),
+        Some("22007" | "22008") => AppError::rejected("date_invalid", "not a date"),
         _ => e.into(),
     }
 }

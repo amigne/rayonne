@@ -119,7 +119,7 @@ impl Exports {
 }
 
 fn expired() -> AppError {
-    AppError::BadRequest("lien d'export expiré ou déjà utilisé".to_string())
+    AppError::rejected("export_expired", "the export link has expired or was used")
 }
 
 async fn prepare(

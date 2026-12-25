@@ -46,7 +46,11 @@ pub async fn all(s: &Settings) -> Result<Vec<Shop>, AppError> {
 
 pub async fn set(s: &Settings, mut shops: Vec<Shop>) -> Result<(), AppError> {
     if shops.len() > MAX_SHOPS {
-        return Err(AppError::BadRequest(format!("{MAX_SHOPS} shops at most")));
+        return Err(AppError::RejectedWith(
+            "too_many_shops",
+            format!("{MAX_SHOPS} shops at most"),
+            serde_json::json!({ "max": MAX_SHOPS }),
+        ));
     }
     for shop in &mut shops {
         shop.name = shop.name.trim().to_string();

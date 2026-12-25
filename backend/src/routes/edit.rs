@@ -129,7 +129,7 @@ async fn apply(
     if let Some(title) = &edit.title {
         let title = title.trim();
         if title.is_empty() {
-            return Err(AppError::BadRequest("titre obligatoire".to_string()));
+            return Err(AppError::rejected("title_needed", "a title is needed"));
         }
         sqlx::query("UPDATE books SET title = $2, title_sort = $3 WHERE id = $1")
             .bind(book_id)
@@ -193,8 +193,9 @@ async fn apply(
     if let Some(date) = &edit.pubdate {
         let date = date.trim();
         if !date.is_empty() && !is_date(date) {
-            return Err(AppError::BadRequest(
-                "date invalide (AAAA-MM-JJ)".to_string(),
+            return Err(AppError::rejected(
+                "date_invalid",
+                "not a date (YYYY-MM-DD)",
             ));
         }
         sqlx::query(
@@ -305,17 +306,19 @@ async fn set_custom(
     .bind(label)
     .fetch_optional(&mut *db)
     .await?;
-    let invalid = |why: &str| AppError::BadRequest(format!("colonne « {label} » : {why}"));
+    let invalid = |code: &'static str, why: &str| {
+        AppError::RejectedWith(code, format!("{label}: {why}"), json!({ "column": label }))
+    };
     let (column_id, datatype, is_multiple, display) =
-        column.ok_or_else(|| invalid("introuvable"))?;
+        column.ok_or_else(|| invalid("column_not_found", "no such column"))?;
 
     let values = clean_list(values);
     if values.len() > 1 && !is_multiple {
-        return Err(invalid("une seule valeur possible"));
+        return Err(invalid("column_single", "only one value"));
     }
     let display: Value = serde_json::from_str(&display).unwrap_or_default();
     if !values.iter().all(|v| fits(&datatype, &display, v)) {
-        return Err(invalid("valeur invalide"));
+        return Err(invalid("column_value", "the value does not suit it"));
     }
 
     sqlx::query("DELETE FROM custom_column_values WHERE column_id = $1 AND book_id = $2")
@@ -396,8 +399,9 @@ async fn replace_cover(
 ) -> Result<Json<Value>, AppError> {
     writable_book(&state, &user, book_id).await?;
     if !image.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return Err(AppError::BadRequest(
-            "la couverture doit être une image JPEG".to_string(),
+        return Err(AppError::rejected(
+            "cover_not_jpeg",
+            "the cover must be a JPEG image",
         ));
     }
 
@@ -412,7 +416,7 @@ async fn replace_cover(
     let Some(old_key) = old_key else {
         // Trashed or purged in the meantime: do not leave the new file behind.
         state.store.delete(&new_key)?;
-        return Err(AppError::BadRequest("livre introuvable".to_string()));
+        return Err(AppError::rejected("book_not_found", "no such book"));
     };
     sqlx::query(
         "UPDATE books SET cover_object_key = $2, has_cover = true, last_modified = now() \
@@ -473,7 +477,7 @@ async fn suggestions(
              JOIN books b ON b.id = f.book_id WHERE b.deleted_at IS NULL)",
             "SELECT 1",
         ),
-        _ => return Err(AppError::BadRequest("champ inconnu".to_string())),
+        _ => return Err(AppError::rejected("field_unknown", "unknown field")),
     };
     // There are few enough of these to choose from a whole list.
     let limit = match query.field.as_str() {

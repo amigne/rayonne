@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { api, type AuditEntry } from '../lib/api';
-  import { locale, t } from '../lib/i18n';
+  import { explain, locale, t } from '../lib/i18n';
 
   // Without a library, shows the whole log.
   let { libraryId }: { libraryId?: string } = $props();
@@ -42,7 +42,7 @@
       days = r.retention_days;
     } catch (e) {
       if (request !== latest) return;
-      error = e instanceof Error ? e.message : $t('error_generic');
+      error = $explain(e);
     }
     busy = false;
   }

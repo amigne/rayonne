@@ -1,6 +1,6 @@
 <script lang="ts">
   import { authBlob, saveBlob } from '../lib/api';
-  import { locale, t } from '../lib/i18n';
+  import { explain, locale, t } from '../lib/i18n';
 
   // Exports what the user wrote, about one book or all of them.
   let { bookId, name }: { bookId?: string; name?: string } = $props();
@@ -22,7 +22,7 @@
       const file = [$t('export_file'), title].filter(Boolean).join(' - ');
       saveBlob(blob, `${file}.${format === 'json' ? 'json' : 'md'}`);
     } catch (e) {
-      error = e instanceof Error ? e.message : $t('error_generic');
+      error = $explain(e);
     } finally {
       busy = false;
     }

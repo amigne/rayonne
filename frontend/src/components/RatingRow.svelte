@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type RatingTarget } from '../lib/api';
-  import { t } from '../lib/i18n';
+  import { explain, t } from '../lib/i18n';
 
   interface Value {
     rating: number;
@@ -54,7 +54,7 @@
           onSaved();
         }
       } catch (e) {
-        error = e instanceof Error ? e.message : $t('error_generic');
+        error = $explain(e);
         // Never show as private what is still shared. Keep the text typed.
         if (mine === last) value = { ...saved, review: value.review || saved.review };
       }

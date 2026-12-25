@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { api, authBlob, type Annotation, type Place, type ReaderSettings } from '../lib/api';
-  import { t } from '../lib/i18n';
+  import { explain, t } from '../lib/i18n';
   import { passageRange, type Passage } from '../lib/search';
   import { openPartially, type PartialFile } from '../lib/remote';
   import { theme } from '../lib/theme';
@@ -255,7 +255,7 @@
       ];
       return true;
     } catch (e) {
-      error = e instanceof Error ? e.message : $t('error_generic');
+      error = $explain(e);
       return false;
     }
   }
@@ -290,7 +290,7 @@
         }
       }
     } catch (e) {
-      error = e instanceof Error ? e.message : 'erreur';
+      error = $explain(e);
     }
   }
 
@@ -307,7 +307,7 @@
       a.shared = shared;
     } catch (e) {
       box.checked = !shared;
-      error = e instanceof Error ? e.message : $t('error_generic');
+      error = $explain(e);
     }
   }
 
@@ -355,7 +355,7 @@
           pageCount = content.pages;
         }
       } catch (e) {
-        if (!cancelled) error = e instanceof Error ? e.message : 'erreur';
+        if (!cancelled) error = $explain(e);
       }
     })();
 

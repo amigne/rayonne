@@ -49,9 +49,9 @@ fn rar_error(error: rar_reader::Error) -> AppError {
         Error::Unsupported(Unsupported::EncryptedData | Unsupported::EncryptedHeaders) => {
             encrypted()
         }
-        Error::Unsupported(_) => unsupported("variante de RAR non prise en charge"),
+        Error::Unsupported(_) => unsupported("unsupported RAR variant"),
         Error::MissingVolume(_) | Error::NotFirstVolume => {
-            AppError::Rejected("volumes", "archive RAR en plusieurs parties".to_string())
+            AppError::Rejected("volumes", "RAR archive in several parts".to_string())
         }
         Error::Limit(_) => too_large(),
         _ => damaged(),
@@ -102,7 +102,7 @@ impl Comic {
         if images.is_empty() {
             return Err(AppError::Rejected(
                 "no_images",
-                "aucune image dans cette archive".to_string(),
+                "no image in this archive".to_string(),
             ));
         }
         images.sort_by(|(a, _), (b, _)| natural_order(a, b));
@@ -123,7 +123,7 @@ impl Comic {
         let page = self
             .pages
             .get(number)
-            .ok_or_else(|| AppError::BadRequest("page introuvable".to_string()))?;
+            .ok_or_else(|| AppError::rejected("page_not_found", "no such page"))?;
         Ok((page.content_type, self.entry(page.entry)?))
     }
 
@@ -186,7 +186,7 @@ fn open_rar(data: Bytes) -> Result<(Archive, Vec<String>), AppError> {
         e.is_file() && e.solid && e.unpack_version < 50 && e.method != rar_reader::Method::Store
     };
     if rar.entries().iter().any(solid) {
-        return Err(unsupported("archive RAR 4 « solide » non prise en charge"));
+        return Err(unsupported("unsupported solid RAR 4 archive"));
     }
     Ok((Archive::Rar(Box::new(rar)), names))
 }
@@ -363,7 +363,7 @@ mod tests {
 
     fn message<T>(result: Result<T, AppError>) -> String {
         match result {
-            Err(AppError::BadRequest(message) | AppError::Rejected(_, message)) => message,
+            Err(AppError::Rejected(_, message)) => message,
             Err(other) => panic!("{other:?}"),
             Ok(_) => panic!("accepted"),
         }
@@ -396,7 +396,7 @@ mod tests {
                     ("image/png", b"5".to_vec()),
                 ]
             );
-            assert_eq!(message(comic.page(5)), "page introuvable");
+            assert_eq!(message(comic.page(5)), "no such page");
         }
     }
 
@@ -435,7 +435,7 @@ mod tests {
         );
         assert_eq!(
             message(Comic::open(zip(&[("a.txt", b"x")]))),
-            "aucune image dans cette archive"
+            "no image in this archive"
         );
         for data in [zip(pages), rar(pages)] {
             assert!(Comic::open(data[..data.len() / 2].to_vec())
@@ -447,7 +447,7 @@ mod tests {
             damaged[at] ^= 1;
             let comic = Comic::open(damaged).unwrap();
             assert_eq!(comic.page(0).unwrap().1, b"first page");
-            assert_eq!(message(comic.page(1)), "archive illisible ou corrompue");
+            assert_eq!(message(comic.page(1)), "the archive cannot be read");
         }
     }
 
@@ -457,7 +457,7 @@ mod tests {
         let data = zip(&[("1.jpg", &huge)]);
         assert!(data.len() < 1 << 20);
         let comic = Comic::open(data).unwrap();
-        assert!(message(comic.page(0)).contains("trop volumineuse"));
+        assert!(message(comic.page(0)).contains("too large"));
     }
 
     #[test]

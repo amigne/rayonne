@@ -132,7 +132,7 @@ async fn create_annotation(
     .bind(body.shared)
     .fetch_one(&state.pool)
     .await?;
-    Ok(Json(json!({ "id": id, "status": "créée" })))
+    Ok(Json(json!({ "id": id, "status": "created" })))
 }
 
 #[derive(Deserialize)]
@@ -163,9 +163,12 @@ async fn update_annotation(
     .await?
     .rows_affected();
     if affected == 0 {
-        return Err(AppError::BadRequest("annotation introuvable".to_string()));
+        return Err(AppError::rejected(
+            "annotation_not_found",
+            "no such annotation",
+        ));
     }
-    Ok(Json(json!({ "status": "modifiée" })))
+    Ok(Json(json!({ "status": "changed" })))
 }
 
 async fn delete_annotation(
@@ -180,9 +183,12 @@ async fn delete_annotation(
         .await?
         .rows_affected();
     if affected == 0 {
-        return Err(AppError::BadRequest("annotation introuvable".to_string()));
+        return Err(AppError::rejected(
+            "annotation_not_found",
+            "no such annotation",
+        ));
     }
-    Ok(Json(json!({ "status": "supprimée" })))
+    Ok(Json(json!({ "status": "deleted" })))
 }
 
 #[cfg(test)]

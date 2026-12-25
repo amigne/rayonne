@@ -42,13 +42,22 @@ export interface ApiToken {
 
 export class ApiError extends Error {
   status: number;
-  /** Why a file was refused, for the interface to translate. */
+  /** What the interface translates. The message is for developers. */
   code?: string;
-  constructor(status: number, message: string, code?: string) {
+  /** Values for the translated text. */
+  params?: Record<string, string | number>;
+  constructor(status: number, message: string, code?: string, params?: ApiError['params']) {
     super(message);
     this.status = status;
     this.code = code;
+    this.params = params;
   }
+}
+
+/** The error in an answer. A proxy may have written something else than JSON. */
+export async function refusal(answer: Response): Promise<ApiError> {
+  const data = await answer.json().catch(() => null);
+  return new ApiError(answer.status, data?.error ?? answer.statusText, data?.code, data?.params);
 }
 
 /** The caller says what the server answers: it is not checked. */
@@ -62,17 +71,8 @@ async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
 
   const res = await fetch(`/api${path}`, { ...opts, headers });
   if (!res.ok) {
-    let message = res.statusText;
-    let code: string | undefined;
-    try {
-      const data = await res.json();
-      if (data && typeof data.error === 'string') message = data.error;
-      if (typeof data?.code === 'string') code = data.code;
-    } catch {
-      /* corps non JSON */
-    }
     if (res.status === 401) setToken(null);
-    throw new ApiError(res.status, message, code);
+    throw await refusal(res);
   }
   const ct = res.headers.get('content-type') ?? '';
   return ct.includes('application/json') ? res.json() : (res as T);
@@ -84,10 +84,7 @@ export async function authBlob(path: string, signal?: AbortSignal): Promise<Blob
   const headers: Record<string, string> = {};
   if (token) headers['Authorization'] = `Bearer ${token}`;
   const res = await fetch(`/api${path}`, { headers, signal });
-  if (!res.ok) {
-    const data = await res.json().catch(() => null);
-    throw new ApiError(res.status, data?.error ?? 'téléchargement échoué', data?.code);
-  }
+  if (!res.ok) throw await refusal(res);
   return res.blob();
 }
 

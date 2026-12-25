@@ -1,20 +1,137 @@
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use serde_json::json;
+use serde_json::{json, Value};
 
 /// Erreur applicative convertie en réponse HTTP JSON.
+///
+/// Answers have a `code` that does not change, for interfaces to translate, and an
+/// `error` in English, for programs and people who write them. [`CODES`] lists the
+/// codes, and the interface has a text for each.
 #[derive(Debug)]
 pub enum AppError {
+    /// No session, or it is over.
     Unauthorized,
+    /// At sign-in. Does not tell what is wrong.
+    WrongCredentials,
     Forbidden,
     TooManyRequests,
-    PayloadTooLarge(String),
-    BadRequest(String),
-    /// A file that is not accepted. Interfaces translate the code.
+    /// With the size that is accepted, in bytes.
+    FileTooLarge(usize),
+    /// Something that cannot be done as it was asked.
     Rejected(&'static str, String),
+    /// Same, with values for the translated text.
+    RejectedWith(&'static str, String, Value),
     Database(sqlx::Error),
     Internal(String),
+}
+
+/// Every `code` of the API.
+pub const CODES: &[&str] = &[
+    "address_invalid",
+    "ai_busy",
+    "ai_failed",
+    "ai_key",
+    "ai_refused",
+    "already_member",
+    "already_on",
+    "annotation_not_found",
+    "archive_limits",
+    "bad_request",
+    "batch_empty",
+    "batch_not_found",
+    "batch_too_big",
+    "book_not_found",
+    "captcha_keys",
+    "captcha_needed",
+    "captcha_refused",
+    "catalogue_not_found",
+    "column_not_found",
+    "column_single",
+    "column_value",
+    "cover_not_jpeg",
+    "damaged",
+    "date_invalid",
+    "display_invalid",
+    "email_invalid",
+    "email_taken",
+    "encrypted",
+    "export_expired",
+    "field_unknown",
+    "file_missing",
+    "file_needed",
+    "file_too_large",
+    "folder_not_found",
+    "forbidden",
+    "format_not_found",
+    "import_failed",
+    "import_source_needed",
+    "internal",
+    "invitation_invalid",
+    "language_invalid",
+    "last_admin",
+    "library_not_found",
+    "member_needed",
+    "mode_unknown",
+    "name",
+    "name_invalid",
+    "name_needed",
+    "name_taken",
+    "name_too_long",
+    "names_invalid",
+    "no_cover",
+    "no_images",
+    "no_library",
+    "no_such_account",
+    "not_a_comic",
+    "not_found",
+    "not_in_trash",
+    "page_not_found",
+    "password_too_short",
+    "price_invalid",
+    "provider_unknown",
+    "rating_invalid",
+    "rating_needs_format",
+    "rating_without_format",
+    "role_unknown",
+    "search_too_wide",
+    "second_factor_not_started",
+    "second_factor_off",
+    "server_paths_off",
+    "share_invalid",
+    "shop_invalid",
+    "source_busy",
+    "source_failed",
+    "source_key",
+    "source_not_configured",
+    "title_needed",
+    "token_name",
+    "token_not_found",
+    "too_large",
+    "too_many_chosen",
+    "too_many_exports",
+    "too_many_requests",
+    "too_many_shops",
+    "unauthorized",
+    "unsupported_archive",
+    "unsupported_format",
+    "volumes",
+    "wrong_code",
+    "wrong_content",
+    "wrong_credentials",
+    "wrong_password",
+];
+
+impl AppError {
+    pub fn rejected(code: &'static str, message: &str) -> Self {
+        AppError::Rejected(code, message.to_string())
+    }
+
+    /// A request that is not well formed, which the interface never sends.
+    pub fn malformed(reason: impl ToString) -> Self {
+        AppError::Rejected("bad_request", reason.to_string())
+    }
 }
 
 impl From<sqlx::Error> for AppError {
@@ -29,36 +146,180 @@ impl From<anyhow::Error> for AppError {
     }
 }
 
+fn answer(status: StatusCode, code: &str, message: &str) -> Response {
+    (status, Json(json!({ "error": message, "code": code }))).into_response()
+}
+
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        if let AppError::Rejected(code, message) = self {
-            let body = Json(json!({ "error": message, "code": code }));
-            return (StatusCode::BAD_REQUEST, body).into_response();
-        }
-        let (status, message) = match self {
-            AppError::Unauthorized => (StatusCode::UNAUTHORIZED, "non autorisé".to_string()),
-            AppError::Forbidden => (StatusCode::FORBIDDEN, "accès refusé".to_string()),
-            AppError::TooManyRequests => (
-                StatusCode::TOO_MANY_REQUESTS,
-                "trop de tentatives, réessayez plus tard".to_string(),
+        const REFUSED: StatusCode = StatusCode::BAD_REQUEST;
+        match self {
+            AppError::Unauthorized => answer(
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "a valid session or token is needed",
             ),
-            AppError::PayloadTooLarge(m) => (StatusCode::PAYLOAD_TOO_LARGE, m),
-            AppError::BadRequest(m) | AppError::Rejected(_, m) => (StatusCode::BAD_REQUEST, m),
+            AppError::WrongCredentials => answer(
+                StatusCode::UNAUTHORIZED,
+                "wrong_credentials",
+                "wrong email address, password or code",
+            ),
+            AppError::Forbidden => answer(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "this account is not allowed to do this",
+            ),
+            AppError::TooManyRequests => answer(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_requests",
+                "too many attempts, try again later",
+            ),
+            AppError::FileTooLarge(max) => {
+                let max = max / (1024 * 1024);
+                let body = json!({
+                    "error": format!("the file is larger than {max} MiB"),
+                    "code": "file_too_large",
+                    "params": { "max": max },
+                });
+                (StatusCode::PAYLOAD_TOO_LARGE, Json(body)).into_response()
+            }
+            AppError::Rejected(code, message) => answer(REFUSED, code, &message),
+            AppError::RejectedWith(code, message, params) => {
+                let body = json!({ "error": message, "code": code, "params": params });
+                (REFUSED, Json(body)).into_response()
+            }
             AppError::Database(e) => {
-                tracing::error!(error = %e, "erreur base de données");
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "erreur base de données".to_string(),
-                )
+                tracing::error!(error = %e, "database error");
+                internal()
             }
             AppError::Internal(m) => {
-                tracing::error!(error = %m, "erreur interne");
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "erreur interne".to_string(),
-                )
+                tracing::error!(error = %m, "internal error");
+                internal()
             }
-        };
-        (status, Json(json!({ "error": message }))).into_response()
+        }
+    }
+}
+
+fn internal() -> Response {
+    let message = "the server met an error, which is in its log";
+    answer(StatusCode::INTERNAL_SERVER_ERROR, "internal", message)
+}
+
+/// Gives a code to the errors that come from the framework, which are only text:
+/// JSON that cannot be read, an identifier that is not one, an unknown method.
+pub async fn with_code(response: Response) -> Response {
+    let status = response.status();
+    let kind = response.headers().get(header::CONTENT_TYPE);
+    let json = kind.is_some_and(|kind| kind.as_bytes().starts_with(b"application/json"));
+    let code = match status {
+        _ if json => return response,
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => "not_found",
+        StatusCode::PAYLOAD_TOO_LARGE => "too_large",
+        // Tells the size of the file, for the next request.
+        StatusCode::RANGE_NOT_SATISFIABLE => return response,
+        _ if status.is_client_error() => "bad_request",
+        _ if status.is_server_error() => "internal",
+        _ => return response,
+    };
+    let (mut head, body) = response.into_parts();
+    let text = axum::body::to_bytes(body, 4096).await.unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    let message = match text.trim() {
+        "" => status.canonical_reason().unwrap_or("error"),
+        text => text,
+    };
+    let body = json!({ "error": message, "code": code }).to_string();
+    head.headers.remove(header::CONTENT_LENGTH);
+    let json = header::HeaderValue::from_static("application/json");
+    head.headers.insert(header::CONTENT_TYPE, json);
+    Response::from_parts(head, Body::from(body))
+}
+
+pub async fn no_route() -> StatusCode {
+    StatusCode::NOT_FOUND
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::Method;
+    use sqlx::PgPool;
+
+    use super::*;
+    use crate::test_support::{TestApp, Token};
+
+    /// The text of all sources, without this file.
+    fn sources(folder: &str, all: &mut String) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.to_str().unwrap();
+            if path.is_dir() {
+                sources(name, all);
+            } else if !name.ends_with("src/error.rs") {
+                all.push_str(&std::fs::read_to_string(&path).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn all_codes_are_listed() {
+        let mut all = String::new();
+        sources(concat!(env!("CARGO_MANIFEST_DIR"), "/src"), &mut all);
+        let mut used = 0;
+        for start in ["Rejected(", "RejectedWith(", "rejected(", "reject("] {
+            for (at, _) in all.match_indices(start) {
+                let rest = all[at + start.len()..].trim_start();
+                // Others are patterns, or pass a code on.
+                let Some(code) = rest.strip_prefix('"').and_then(|r| r.split('"').next()) else {
+                    continue;
+                };
+                assert!(CODES.contains(&code), "{code} is not in CODES");
+                used += 1;
+            }
+        }
+        assert!(used > 50, "{used}");
+        assert!(CODES.is_sorted(), "sort the codes");
+    }
+
+    #[sqlx::test]
+    async fn every_error_has_a_code(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let who = app.user().await;
+        let nobody = Token(String::new());
+        let library = app.library().await;
+        let (list, books) = ("/libraries", format!("/libraries/{library}/books"));
+        for (who, method, path, body, status, code) in [
+            (&nobody, Method::GET, "/me", "", 401, "unauthorized"),
+            (
+                &nobody,
+                Method::POST,
+                "/auth/login",
+                r#"{"email":"a@example.org","password":"p"}"#,
+                401,
+                "wrong_credentials",
+            ),
+            (&who, Method::GET, &books, "", 403, "forbidden"),
+            (
+                &who,
+                Method::GET,
+                "/books/not-an-id",
+                "",
+                400,
+                "bad_request",
+            ),
+            (&who, Method::POST, list, "{", 400, "bad_request"),
+            (&who, Method::POST, list, "{}", 422, "bad_request"),
+            (&who, Method::PATCH, list, "{}", 405, "not_found"),
+            (&who, Method::GET, "/nothing/here", "", 404, "not_found"),
+        ] {
+            let (found, body) = app.raw(who, method, path, body).await;
+            let answer: Value = serde_json::from_slice(&body).expect(path);
+            assert_eq!(
+                (found.as_u16(), &answer["code"]),
+                (status, &json!(code)),
+                "{path}"
+            );
+            assert!(CODES.contains(&code));
+            assert!(answer["error"].is_string());
+        }
     }
 }

@@ -58,12 +58,14 @@ impl Target {
     fn format(&self) -> Result<Option<String>, AppError> {
         match (&self.format, self.criterion) {
             (Some(format), Criterion::Ebook) => Ok(Some(format.to_uppercase())),
-            (None, Criterion::Ebook) => Err(AppError::BadRequest(
-                "précisez le format dont vous notez la qualité".to_string(),
+            (None, Criterion::Ebook) => Err(AppError::rejected(
+                "rating_needs_format",
+                "this criterion needs a format",
             )),
             (None, _) => Ok(None),
-            (Some(_), _) => Err(AppError::BadRequest(
-                "ce critère porte sur le livre, pas sur un format".to_string(),
+            (Some(_), _) => Err(AppError::rejected(
+                "rating_without_format",
+                "this criterion is about the book, not a format",
             )),
         }
     }
@@ -120,8 +122,9 @@ async fn set_appreciation(
 ) -> Result<Json<Value>, AppError> {
     ensure_access(&state, &user, book_id).await?;
     if !(1..=5).contains(&body.rating) {
-        return Err(AppError::BadRequest(
-            "la note doit être comprise entre 1 et 5".to_string(),
+        return Err(AppError::rejected(
+            "rating_invalid",
+            "a rating goes from 1 to 5",
         ));
     }
     let format = body.target.format()?;
@@ -134,7 +137,10 @@ async fn set_appreciation(
         .fetch_one(&state.pool)
         .await?;
         if !exists {
-            return Err(AppError::BadRequest("format introuvable".to_string()));
+            return Err(AppError::rejected(
+                "format_not_found",
+                "the book does not have this format",
+            ));
         }
     }
     sqlx::query(
@@ -153,7 +159,7 @@ async fn set_appreciation(
     .bind(body.shared)
     .execute(&state.pool)
     .await?;
-    Ok(Json(json!({ "status": "enregistrée" })))
+    Ok(Json(json!({ "status": "saved" })))
 }
 
 async fn delete_appreciation(
@@ -172,7 +178,7 @@ async fn delete_appreciation(
     .bind(target.format()?)
     .execute(&state.pool)
     .await?;
-    Ok(Json(json!({ "status": "supprimée" })))
+    Ok(Json(json!({ "status": "deleted" })))
 }
 
 #[derive(Serialize, sqlx::FromRow)]

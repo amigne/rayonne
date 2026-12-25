@@ -126,11 +126,13 @@ async fn account_to_add(
     .await?;
     match account {
         Some((id, false)) => Ok(id),
-        Some((_, true)) => Err(AppError::BadRequest(
-            "cette personne a déjà accès à la bibliothèque".to_string(),
+        Some((_, true)) => Err(AppError::rejected(
+            "already_member",
+            "this person already has access",
         )),
-        None => Err(AppError::BadRequest(
-            "aucun compte avec cette adresse".to_string(),
+        None => Err(AppError::rejected(
+            "no_such_account",
+            "no account has this address",
         )),
     }
 }
@@ -151,8 +153,9 @@ async fn keep_an_admin(
     .fetch_all(tx)
     .await?;
     if admins == [leaving] {
-        return Err(AppError::BadRequest(
-            "la bibliothèque doit garder au moins un administrateur".to_string(),
+        return Err(AppError::rejected(
+            "last_admin",
+            "a library keeps at least one administrator",
         ));
     }
     Ok(())
@@ -168,14 +171,15 @@ async fn upsert_member(
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
     if !matches!(req.role.as_str(), "read" | "read_write" | "admin") {
-        return Err(AppError::BadRequest("rôle invalide".to_string()));
+        return Err(AppError::rejected("role_unknown", "unknown role"));
     }
     let member = match (req.user_id, req.email.as_deref()) {
         (Some(id), None) => id,
         (None, Some(email)) => account_to_add(&state.pool, library_id, email).await?,
         _ => {
-            return Err(AppError::BadRequest(
-                "précisez « user_id » ou « email »".to_string(),
+            return Err(AppError::rejected(
+                "member_needed",
+                "give either `user_id` or `email`",
             ))
         }
     };
@@ -199,7 +203,7 @@ async fn upsert_member(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({ "status": "membre enregistré" })))
+    Ok(Json(json!({ "status": "saved" })))
 }
 
 /// Retire l'accès d'un utilisateur à une bibliothèque
@@ -228,7 +232,7 @@ async fn remove_member(
             .await?;
     }
     tx.commit().await?;
-    Ok(Json(json!({ "status": "accès retiré" })))
+    Ok(Json(json!({ "status": "removed" })))
 }
 
 #[derive(sqlx::FromRow)]
@@ -263,10 +267,12 @@ async fn list_members(
 
 /// Folder allowed for server paths, or an error if the operator did not set one.
 fn calibre_dir(state: &AppState) -> Result<&CalibreDir, AppError> {
-    state
-        .calibre_dir
-        .as_ref()
-        .ok_or_else(|| AppError::BadRequest("server paths are disabled on this server".to_string()))
+    state.calibre_dir.as_ref().ok_or_else(|| {
+        AppError::rejected(
+            "server_paths_off",
+            "server paths are disabled on this server",
+        )
+    })
 }
 
 #[derive(Deserialize)]
@@ -309,7 +315,7 @@ async fn import_library(
         (_, Some(source)) => {
             let (tmp, lib) = crate::webdav::fetch_metadata(source)
                 .await
-                .map_err(|e| AppError::BadRequest(format!("import WebDAV : {e:#}")))?;
+                .map_err(|e| AppError::Rejected("import_failed", format!("WebDAV: {e:#}")))?;
 
             if !req.commit {
                 let report = crate::import::report(&state.pool, library_id, &lib).await?;
@@ -320,7 +326,7 @@ async fn import_library(
 
             crate::webdav::fetch_referenced(source, &tmp, &lib)
                 .await
-                .map_err(|e| AppError::BadRequest(format!("import WebDAV : {e:#}")))?;
+                .map_err(|e| AppError::Rejected("import_failed", format!("WebDAV: {e:#}")))?;
             let outcome =
                 crate::import::import(&state.pool, &state.store, library_id, &lib).await?;
             audit::detail("books", outcome.imported);
@@ -332,9 +338,9 @@ async fn import_library(
         (Some(path), None) => {
             let folder = calibre_dir(&state)?
                 .existing(path)
-                .map_err(|e| AppError::BadRequest(e.to_string()))?;
+                .map_err(|e| AppError::Rejected("folder_not_found", e.to_string()))?;
             let lib = crate::calibre::CalibreLibrary::open(folder)
-                .map_err(|e| AppError::BadRequest(format!("lecture Calibre : {e}")))?;
+                .map_err(|e| AppError::Rejected("import_failed", format!("{e:#}")))?;
 
             if !req.commit {
                 let report = crate::import::report(&state.pool, library_id, &lib).await?;
@@ -350,8 +356,9 @@ async fn import_library(
                 json!({ "dry_run": false, "outcome": serde_json::to_value(outcome).unwrap() }),
             ))
         }
-        (None, None) => Err(AppError::BadRequest(
-            "source d'import manquante : « path » ou « webdav »".to_string(),
+        (None, None) => Err(AppError::rejected(
+            "import_source_needed",
+            "give either `path` or `webdav`",
         )),
     }
 }

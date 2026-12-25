@@ -13,6 +13,8 @@
 
 use sqlx::PgPool;
 
+use serde_json::json;
+
 use crate::error::AppError;
 use crate::storage;
 
@@ -181,11 +183,15 @@ impl Settings {
     }
 }
 
-/// Valide une politique minimale de mot de passe (au moins 8 caractères).
+const MIN_PASSWORD: usize = 8;
+
+/// Valide une politique minimale de mot de passe.
 pub fn validate_password(password: &str) -> Result<(), AppError> {
-    if password.chars().count() < 8 {
-        return Err(AppError::BadRequest(
-            "le mot de passe doit comporter au moins 8 caractères".to_string(),
+    if password.chars().count() < MIN_PASSWORD {
+        return Err(AppError::RejectedWith(
+            "password_too_short",
+            format!("a password has at least {MIN_PASSWORD} characters"),
+            json!({ "min": MIN_PASSWORD }),
         ));
     }
     Ok(())
@@ -198,7 +204,7 @@ pub fn validate_email(email: &str) -> Result<(), AppError> {
     if parts.len() == 2 && !parts[0].is_empty() && parts[1].contains('.') {
         Ok(())
     } else {
-        Err(AppError::BadRequest("adresse e-mail invalide".to_string()))
+        Err(AppError::rejected("email_invalid", "invalid email address"))
     }
 }
 

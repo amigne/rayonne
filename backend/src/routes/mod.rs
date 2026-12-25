@@ -98,10 +98,12 @@ pub fn router(
         .merge(batches::routes())
         .merge(names::routes())
         .merge(export::routes())
+        .fallback(crate::error::no_route)
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             crate::audit::record,
         ))
+        .layer(middleware::map_response(crate::error::with_code))
         .with_state(state);
 
     // L'interface est une SPA : `index.html` ne doit pas rester figé dans le

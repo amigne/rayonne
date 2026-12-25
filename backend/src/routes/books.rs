@@ -63,12 +63,9 @@ async fn upload_book(
     let max_bytes = state.max_upload_bytes;
     let map_mp = |e: axum::extract::multipart::MultipartError| -> AppError {
         if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
-            AppError::PayloadTooLarge(format!(
-                "fichier trop volumineux (maximum {} Mo)",
-                max_bytes / (1024 * 1024)
-            ))
+            AppError::FileTooLarge(max_bytes)
         } else {
-            AppError::BadRequest(e.to_string())
+            AppError::malformed(e)
         }
     };
 
@@ -86,12 +83,7 @@ async fn upload_book(
                 data = Some(field.bytes().await.map_err(map_mp)?);
             }
             Some("format") => {
-                fmt_hint = Some(
-                    field
-                        .text()
-                        .await
-                        .map_err(|e| AppError::BadRequest(e.to_string()))?,
-                );
+                fmt_hint = Some(field.text().await.map_err(AppError::malformed)?);
             }
             _ => {
                 let _ = field.bytes().await;
@@ -99,7 +91,8 @@ async fn upload_book(
         }
     }
 
-    let data = data.ok_or_else(|| AppError::BadRequest("champ « file » manquant".to_string()))?;
+    let data =
+        data.ok_or_else(|| AppError::rejected("file_needed", "the field `file` is missing"))?;
     let claimed = fmt_hint
         .or_else(|| ext_format(&filename))
         .unwrap_or_default();
@@ -127,11 +120,11 @@ async fn upload_book(
             // its annotations rather than report a duplicate nobody can see.
             super::trash::restore(&state.pool, book_id).await?;
             return Ok(Json(
-                json!({ "status": "restauré", "book_id": book_id, "format": format, "title": title }),
+                json!({ "status": "restored", "book_id": book_id, "format": format, "title": title }),
             ));
         }
         return Ok(Json(
-            json!({ "status": "doublon", "book_id": book_id, "format": format }),
+            json!({ "status": "duplicate", "book_id": book_id, "format": format }),
         ));
     }
 
@@ -155,7 +148,7 @@ async fn upload_book(
     audit::target("book", Some(book_id), &title);
 
     Ok(Json(
-        json!({ "status": "importé", "book_id": book_id, "format": format, "title": title }),
+        json!({ "status": "added", "book_id": book_id, "format": format, "title": title }),
     ))
 }
 
@@ -165,7 +158,7 @@ pub async fn book_library(pool: &sqlx::PgPool, book_id: Uuid) -> Result<Uuid, Ap
         .bind(book_id)
         .fetch_optional(pool)
         .await?
-        .ok_or_else(|| AppError::BadRequest("livre introuvable".to_string()))
+        .ok_or_else(|| AppError::rejected("book_not_found", "no such book"))
 }
 
 #[derive(Deserialize)]
@@ -239,7 +232,7 @@ async fn put_position(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({ "status": "enregistré" })))
+    Ok(Json(json!({ "status": "saved" })))
 }
 
 #[derive(Deserialize)]
@@ -443,7 +436,7 @@ async fn book_detail(
     .fetch_optional(&state.pool)
     .await?;
 
-    let row = row.ok_or_else(|| AppError::BadRequest("livre introuvable".to_string()))?;
+    let row = row.ok_or_else(|| AppError::rejected("book_not_found", "no such book"))?;
     let (role, can_download) = auth::library_access(&state.pool, &user, row.library_id).await?;
 
     let formats: Vec<(String, i64, String)> = sqlx::query_as(
@@ -536,10 +529,10 @@ async fn book_cover(
     .fetch_optional(&state.pool)
     .await?;
     let (library_id, cover) =
-        row.ok_or_else(|| AppError::BadRequest("livre introuvable".to_string()))?;
+        row.ok_or_else(|| AppError::rejected("book_not_found", "no such book"))?;
     auth::library_access(&state.pool, &user, library_id).await?;
 
-    let key = cover.ok_or_else(|| AppError::BadRequest("pas de couverture".to_string()))?;
+    let key = cover.ok_or_else(|| AppError::rejected("no_cover", "the book has no cover"))?;
     let bytes = state.store.load(&key)?;
     Ok(([(header::CONTENT_TYPE, "image/jpeg")], bytes).into_response())
 }
@@ -655,7 +648,7 @@ impl FormatFile {
     pub fn stored_key(&self) -> Result<String, AppError> {
         self.object_key
             .clone()
-            .ok_or_else(|| AppError::BadRequest("fichier non stocké".to_string()))
+            .ok_or_else(|| AppError::rejected("file_missing", "the file is not in storage"))
     }
 
     async fn into_response(
@@ -733,8 +726,9 @@ pub async fn open_format(
     .fetch_optional(&state.pool)
     .await?;
 
-    let (library_id, object_key, original_name) =
-        row.ok_or_else(|| AppError::BadRequest("format introuvable".to_string()))?;
+    let (library_id, object_key, original_name) = row.ok_or_else(|| {
+        AppError::rejected("format_not_found", "the book does not have this format")
+    })?;
 
     let (_role, can_download) = auth::library_access(&state.pool, user, library_id).await?;
     Ok(FormatFile {
