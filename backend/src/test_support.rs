@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::sealed::RecoveryPublicKey;
 use crate::settings::Settings;
-use crate::storage::{EncryptedStore, LocalStore};
+use crate::storage::{EncryptedStore, LocalStore, ObjectStore};
 
 pub const MASTER_KEY: [u8; 32] = [7; 32];
 
@@ -37,8 +37,26 @@ impl TestApp {
 
     pub fn with_recovery(pool: PgPool, recovery: Option<RecoveryPublicKey>) -> Self {
         let dir = std::env::temp_dir().join(format!("rayonne-test-{}", Uuid::new_v4()));
-        let backend = LocalStore::new(&dir).unwrap();
-        let store = Arc::new(EncryptedStore::new(Box::new(backend), MASTER_KEY, recovery));
+        let backend = Box::new(LocalStore::new(&dir).unwrap());
+        Self::build(
+            pool,
+            dir,
+            EncryptedStore::new(backend, MASTER_KEY, recovery),
+        )
+    }
+
+    /// With another place than the local disk for the files.
+    pub fn with_storage(pool: PgPool, backend: Box<dyn ObjectStore>) -> Self {
+        let store = EncryptedStore::new(backend, MASTER_KEY, None);
+        Self::build(
+            pool,
+            std::env::temp_dir().join("rayonne-test-unused"),
+            store,
+        )
+    }
+
+    fn build(pool: PgPool, dir: std::path::PathBuf, store: EncryptedStore) -> Self {
+        let store = Arc::new(store);
         let settings = Arc::new(Settings::new(pool.clone(), MASTER_KEY));
         let router = crate::routes::router(
             pool.clone(),

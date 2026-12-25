@@ -48,8 +48,19 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # A server compatible with S3, with made-up keys that the tests know.
+      s3:
+        image: versity/versitygw:v1.12.0
+        env:
+          ROOT_ACCESS_KEY: test-access
+          ROOT_SECRET_KEY: test-secret
+          VGW_BACKEND: posix
+          VGW_BACKEND_ARG: /tmp
+        ports:
+          - 7070:7070
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      RAYONNE_TEST_S3: http://localhost:7070
     defaults:
       run:
         working-directory: backend
