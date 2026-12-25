@@ -16,6 +16,7 @@
   let form = $state(empty());
   let busy = $state(false);
   let link = $state('');
+  let emailed = $state(false);
   let error = $state('');
   const draft = follow(() => form);
   draft.saved();
@@ -42,6 +43,7 @@
         can_download: form.download,
       });
       link = sent.accept_url ?? '';
+      emailed = sent.email_sent;
       form = empty();
       draft.saved();
     } catch (err) {
@@ -89,7 +91,9 @@
 <p class="muted">{$t('invite_libraries_hint')}</p>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if link}
-  <p class="muted" role="status">{$t('invite_sent')} <code>{link}</code></p>
+  <p class="muted" role="status">
+    {$t(emailed ? 'invite_sent' : 'invite_not_sent')} <code>{link}</code>
+  </p>
 {/if}
 
 <style>

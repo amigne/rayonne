@@ -706,7 +706,7 @@ pub fn spec() -> Value {
             },
             "/admin/invitations": {
                 "post": {
-                    "summary": "Create an invitation and send its link by email (global administrators)",
+                    "summary": "Create an invitation and, with an SMTP server, send its link by email (global admin). `email_sent` tells it",
                     "security": secured(),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",

@@ -603,7 +603,7 @@ export const api = {
     library_id?: string;
     role?: string;
     can_download?: boolean;
-  }): Promise<{ accept_url: string }> {
+  }): Promise<{ accept_url: string; email_sent: boolean }> {
     return request('/admin/invitations', {
       method: 'POST',
       body: JSON.stringify({ ...payload, base_url: window.location.origin }),

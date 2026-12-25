@@ -46,8 +46,7 @@ pub const ANTHROPIC_MODEL: &str = "anthropic_model";
 pub const OPENAI_URL: &str = "openai_url";
 pub const OPENAI_API_KEY: &str = "openai_api_key";
 pub const OPENAI_MODEL: &str = "openai_model";
-// Sending email (invitations). Without a host, messages are written to the log instead
-// of being sent.
+// Emails (invitations). Without a host, none is sent.
 pub const SMTP_HOST: &str = "smtp_host";
 pub const SMTP_PORT: &str = "smtp_port";
 pub const SMTP_USERNAME: &str = "smtp_username";

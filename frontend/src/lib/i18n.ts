@@ -713,6 +713,8 @@ export const messages: Record<Locale, Dict> = {
     invitations: 'Invitations',
     send_invite: 'Inviter',
     invite_sent: 'Invitation envoyée. Lien :',
+    invite_not_sent:
+      'Invitation créée, mais aucun e-mail n’est envoyé sans serveur SMTP. Transmettez vous-même ce lien :',
     registration: 'Inscription',
     registration_open: 'Permettre à chacun de créer son compte',
     registration_open_hint:
@@ -729,7 +731,8 @@ export const messages: Record<Locale, Dict> = {
     smtp_username: 'Identifiant',
     smtp_from: 'Expéditeur',
     smtp_password: 'Mot de passe',
-    smtp_hint: 'Sans hôte, les e-mails sont journalisés (non envoyés).',
+    smtp_hint:
+      'Sans hôte, aucun e-mail n’est envoyé : transmettez vous-même les liens d’invitation.',
     secret_saved: 'Une valeur est enregistrée. Ce que vous saisissez la remplace.',
     your_name: 'Votre nom',
     password_confirm: 'Confirmer le mot de passe',
@@ -1504,6 +1507,8 @@ export const messages: Record<Locale, Dict> = {
     invitations: 'Invitations',
     send_invite: 'Invite',
     invite_sent: 'Invitation sent. Link:',
+    invite_not_sent:
+      'Invitation created, but no email is sent without an SMTP server. Pass this link on yourself:',
     registration: 'Registration',
     registration_open: 'Let anyone create an account',
     registration_open_hint:
@@ -1520,7 +1525,7 @@ export const messages: Record<Locale, Dict> = {
     smtp_username: 'Username',
     smtp_from: 'From',
     smtp_password: 'Password',
-    smtp_hint: 'Without a host, emails are logged (not sent).',
+    smtp_hint: 'Without a host, no email is sent: pass the invitation links on yourself.',
     secret_saved: 'A value is saved. What you type replaces it.',
     your_name: 'Your name',
     password_confirm: 'Confirm password',
