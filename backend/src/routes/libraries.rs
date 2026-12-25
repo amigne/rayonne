@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::AppState;
 use crate::audit;
-use crate::auth::{self, AuthUser};
+use crate::auth::{self, AuthUser, SessionUser};
 use crate::calibre_dir::CalibreDir;
 use crate::error::AppError;
 
@@ -164,7 +164,7 @@ async fn keep_an_admin(
 /// Gives someone access to a library, or changes it.
 async fn upsert_member(
     State(state): State<AppState>,
-    user: AuthUser,
+    SessionUser(user): SessionUser,
     Path(library_id): Path<uuid::Uuid>,
     Json(req): Json<MemberInput>,
 ) -> Result<Json<Value>, AppError> {
@@ -208,7 +208,7 @@ async fn upsert_member(
 /// Takes away someone's access to a library.
 async fn remove_member(
     State(state): State<AppState>,
-    user: AuthUser,
+    SessionUser(user): SessionUser,
     Path((library_id, user_id)): Path<(uuid::Uuid, uuid::Uuid)>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
@@ -367,9 +367,9 @@ mod tests {
     use serde_json::json;
     use sqlx::PgPool;
 
-    use crate::test_support::TestApp;
+    use crate::test_support::{TestApp, Token};
 
-    async fn email_of(app: &TestApp, who: &crate::test_support::Token) -> String {
+    async fn email_of(app: &TestApp, who: &Token) -> String {
         app.get_json(who, "/me").await["email"]
             .as_str()
             .unwrap()
@@ -407,6 +407,26 @@ mod tests {
             .map(|m| m["role"].as_str().unwrap())
             .collect();
         assert_eq!(roles, ["read_write"]);
+    }
+
+    #[sqlx::test]
+    async fn an_api_token_does_not_share(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let owner = app.member(library, "admin", true).await;
+        let guest = app.user().await;
+        let new = app.post_json(&owner, "/tokens", json!({ "name": "Script" }));
+        let token = Token(new.await["token"].as_str().unwrap().to_string());
+        let members = format!("/libraries/{library}/members");
+        let share = json!({ "email": email_of(&app, &guest).await, "role": "admin" });
+        let status = app.post(&token, &members, share.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(app.post(&owner, &members, share).await, StatusCode::OK);
+
+        let id = app.get_json(&guest, "/me").await["id"].clone();
+        let member = format!("{members}/{}", id.as_str().unwrap());
+        assert_eq!(app.delete(&token, &member).await, StatusCode::FORBIDDEN);
+        assert_eq!(app.delete(&owner, &member).await, StatusCode::OK);
     }
 
     #[sqlx::test]

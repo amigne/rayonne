@@ -669,7 +669,7 @@ pub fn spec() -> Value {
             },
             "/admin/users": {
                 "post": { "summary": "Create an account (global administrators)", "security": secured(),
-                    "responses": { "200": obj("Account created"), "403": obj("Only for global administrators") } }
+                    "responses": { "200": obj("Account created"), "403": obj("Only for global administrators, and not with an API token") } }
             },
             "/admin/users/{id}": {
                 "patch": {
@@ -720,7 +720,7 @@ pub fn spec() -> Value {
                             "base_url": { "type": "string", "description": "Public address of the interface, for the link" }
                         }
                     }}}},
-                    "responses": { "200": obj("{ id, email, expires_at, accept_url }"), "403": obj("Only for global administrators, who also administer the library if there is one") }
+                    "responses": { "200": obj("{ id, email, expires_at, accept_url }"), "403": obj("Only for global administrators, who also administer the library if there is one, and not with an API token") }
                 }
             },
             "/admin/settings/smtp": {
@@ -739,7 +739,7 @@ pub fn spec() -> Value {
                             "smtp_password": { "type": "string", "description": "Empty to remove it. It is encrypted" }
                         }
                     }}}},
-                    "responses": { "200": obj("The new settings, without the password"), "403": obj("Only for global administrators") }
+                    "responses": { "200": obj("The new settings, without the password"), "403": obj("Only for global administrators, and not with an API token") }
                 }
             },
             "/admin/settings": {
@@ -760,7 +760,7 @@ pub fn spec() -> Value {
                             "captcha_secret": { "type": "string", "description": "Empty to remove it. It is encrypted" }
                         }
                     }}}},
-                    "responses": { "200": obj("The new settings"), "403": obj("Only for global administrators") }
+                    "responses": { "200": obj("The new settings"), "403": obj("Only for global administrators, and not with an API token") }
                 }
             },
             "/admin/settings/sources": {
@@ -774,7 +774,7 @@ pub fn spec() -> Value {
                             "google_books_key": { "type": "string", "description": "Empty to delete it, absent to leave it" }
                         }
                     }}}},
-                    "responses": { "200": obj("{ open_library, google_books, google_books_key_set }"), "403": obj("Global admin only") } }
+                    "responses": { "200": obj("{ open_library, google_books, google_books_key_set }"), "403": obj("Global admin only, and not with an API token") } }
             },
             "/admin/settings/ai": {
                 "get": { "summary": "Settings of the AI, without the keys (global administrators)", "security": secured(),
@@ -796,7 +796,7 @@ pub fn spec() -> Value {
                             "price": { "type": "object", "description": "Of the model in use, in US dollars for a million tokens", "properties": { "input": { "type": "number" }, "output": { "type": "number" } } }
                         }
                     }}}},
-                    "responses": { "200": obj("The new settings, without the keys"), "403": obj("Only for global administrators") }
+                    "responses": { "200": obj("The new settings, without the keys"), "403": obj("Only for global administrators, and not with an API token") }
                 }
             },
             "/libraries/{id}/members": {
@@ -816,7 +816,7 @@ pub fn spec() -> Value {
                             "can_download": { "type": "boolean" }
                         }
                     }}}},
-                    "responses": { "200": obj("Saved"), "400": obj("Unknown account, already a member, or last administrator"), "403": obj("Only for the administrators of the library") } }
+                    "responses": { "200": obj("Saved"), "400": obj("Unknown account, already a member, or last administrator"), "403": obj("Only for the administrators of the library, and not with an API token") } }
             },
             "/libraries/{id}/members/{user_id}": {
                 "delete": { "summary": "Take away the access of a member (administrators of the library)", "security": secured(),
@@ -824,7 +824,7 @@ pub fn spec() -> Value {
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
                         { "name": "user_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
                     ],
-                    "responses": { "200": obj("Access removed"), "403": obj("Only for the administrators of the library") } }
+                    "responses": { "200": obj("Access removed"), "403": obj("Only for the administrators of the library, and not with an API token") } }
             },
             "/libraries/{id}/import": {
                 "post": { "summary": "Import a Calibre library from WebDAV, or from RAYONNE_CALIBRE_DIR if enabled (library admin)", "security": secured(),
@@ -880,7 +880,7 @@ pub fn spec() -> Value {
                                 "enabled": { "type": "boolean" } } } }
                         }
                     }}}},
-                    "responses": { "200": obj("{ share, shops, source }"), "403": obj("Global admin only") } }
+                    "responses": { "200": obj("{ share, shops, source }"), "403": obj("Global admin only, and not with an API token") } }
             },
             "/recommendations/absent": {
                 "post": { "summary": "Ask public sources for books that the libraries of the user lack, for the next recommendations. Takes up to a minute", "security": secured(),

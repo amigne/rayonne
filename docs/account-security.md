@@ -37,9 +37,13 @@ who has access to the database.
 A token gives a program the same access as its owner. It is shown once, when it is
 created, and works until it is revoked, which takes effect immediately.
 
-A token cannot create, list or revoke tokens, nor change the second factor: the API
-answers `403`. Someone who steals a token therefore loses it for good when it is
-revoked.
+Some actions need someone who signed in, and the API answers `403` to a token:
+
+- creating, listing or revoking tokens, and changing the second factor;
+- creating accounts and invitations, and changing the settings of the server;
+- sharing a library, or removing someone from it.
+
+Someone who steals a token therefore loses access for good when it is revoked.
 
 Programs send it in a header:
 
