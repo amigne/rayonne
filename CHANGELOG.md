@@ -11,7 +11,7 @@ What 0.0.0, the first release, will contain.
 ### Added
 
 - Libraries: create them, share them with roles, and add, edit, move to the trash
-  and delete books.
+  and delete books. Files can be dropped on a library or among its books.
 - Import from and export to Calibre, from the browser, over WebDAV or from a folder
   of the server.
 - Reading EPUB, PDF, CBZ and CBR in the browser, resuming where the reader stopped,

@@ -16,8 +16,11 @@
     type ViewMode,
   } from '../lib/browse.svelte';
   import { BookPages } from '../lib/books.svelte';
-  import { countBooks, explain, locale, t } from '../lib/i18n';
+  import { dropped, hasFiles, type Dropped } from '../lib/drop';
+  import { countBooks, explain, fill, locale, t } from '../lib/i18n';
+  import { notices } from '../lib/notices.svelte';
   import type { Passage, SearchResult } from '../lib/search';
+  import { Upload } from '../lib/upload.svelte';
   import ThemeToggle from './ThemeToggle.svelte';
   import AccountMenu from './AccountMenu.svelte';
   import Footer from './Footer.svelte';
@@ -33,6 +36,7 @@
   import ImportCalibreDialog from './ImportCalibreDialog.svelte';
   import AddBookDialog from './AddBookDialog.svelte';
   import AuditLog from './AuditLog.svelte';
+  import ChooseLibraryDialog from './ChooseLibraryDialog.svelte';
   import BatchDialog from './BatchDialog.svelte';
   import IndexDialog from './IndexDialog.svelte';
   import LibraryMembers from './LibraryMembers.svelte';
@@ -103,7 +107,8 @@
   const names = $derived(new Map(libraries.map((l) => [l.id, l.name])));
   /** Where each book comes from, when several libraries are on screen. */
   const origins = $derived(library ? null : names);
-  const canWrite = $derived(currentRole === 'read_write' || currentRole === 'admin');
+  const writable = $derived(libraries.filter((l) => l.role === 'read_write' || l.role === 'admin'));
+  const canWrite = $derived(writable.some((l) => l.id === library));
 
   const shownCatalogue = $derived(catalogues.find((c) => c.id === browse.catalogue));
 
@@ -268,7 +273,72 @@
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => (browse.query = q.trim()), 300);
   }
-  onDestroy(() => clearTimeout(searchTimer));
+  let gone = false;
+  onDestroy(() => {
+    clearTimeout(searchTimer);
+    gone = true;
+  });
+
+  /** Where files are dragged: `main`, `all`, or the id of a library or a catalogue. */
+  let over = $state('');
+  /** Files that wait for the choice of one of these libraries. */
+  let choice = $state.raw<{ libraries: Library[]; files: Dropped } | null>(null);
+
+  /** The libraries of a target, and those that can receive books. */
+  function target(id: string): { name: string; one: boolean; into: Library[] } {
+    const catalogue = catalogues.find((c) => c.id === id);
+    const all = libraries.map((l) => l.id);
+    const ids =
+      id === 'main' ? browse.libraries : id === 'all' ? all : (catalogue?.libraries ?? [id]);
+    const into = writable.filter((l) => ids.includes(l.id));
+    const label = id === 'main' ? title : id === 'all' ? $t('all_libraries') : catalogue?.name;
+    return { name: label ?? names.get(id) ?? '', one: ids.length === 1, into };
+  }
+  const hint = $derived.by(() => {
+    if (!over) return null;
+    const { name, into } = target(over);
+    const allowed = into.length > 0;
+    return { allowed, text: $fill($t(allowed ? 'drop_into' : 'drop_refused'), { name }) };
+  });
+  const dropClass = (id: string): string =>
+    over === id && hint ? (hint.allowed ? 'drop' : 'no-drop') : '';
+
+  const targetAt = (e: DragEvent): string =>
+    (hasFiles(e) &&
+      e.target instanceof Element &&
+      e.target.closest<HTMLElement>('[data-drop]')?.dataset.drop) ||
+    '';
+  function onDragOver(e: DragEvent): void {
+    over = targetAt(e);
+    if (!over) return;
+    // Also when it is refused, so that dropping tells why.
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  }
+  function onDrop(e: DragEvent): void {
+    const id = targetAt(e);
+    over = '';
+    if (!id) return;
+    e.preventDefault();
+    const files = dropped(e.dataTransfer);
+    if (!files.files.length && !files.folders.length) return;
+    const { name, one, into } = target(id);
+    if (!into.length) {
+      notices.add({ text: $fill($t('drop_refused'), { name }), error: true });
+    } else if (one) {
+      void addTo(into[0], files);
+    } else {
+      choice = { libraries: into, files };
+    }
+  }
+
+  async function addTo(to: Library, files: Dropped): Promise<void> {
+    choice = null;
+    const upload = new Upload();
+    const sent = upload.send(to.id, files);
+    notices.add({ text: $fill($t('upload_to'), { name: to.name }), error: false, upload });
+    if ((await sent) && !gone && browse.libraries.includes(to.id)) await refresh();
+  }
 
   $effect(() => {
     untrack(loadLibraries);
@@ -352,7 +422,16 @@
   });
 </script>
 
-<svelte:window onscroll={onScroll} onpagehide={saveDisplay} />
+<svelte:window
+  onscroll={onScroll}
+  onpagehide={saveDisplay}
+  ondragover={onDragOver}
+  ondragleave={(e) => {
+    // Out of the window.
+    if (!e.relatedTarget) over = '';
+  }}
+  ondrop={onDrop}
+/>
 
 <div class={['shell', rail && 'rail', navOpen && 'nav-open']}>
   <!-- Sidebar: the brand and the libraries, fixed to the left. -->
@@ -377,7 +456,8 @@
     <nav class="nav" aria-label={$t('libraries')}>
       {#if libraries.length > 1 || browse.catalogue === 'all'}
         <button
-          class={['nav__item', browse.catalogue === 'all' && 'active']}
+          class={['nav__item', browse.catalogue === 'all' && 'active', dropClass('all')]}
+          data-drop="all"
           onclick={() =>
             pick(
               libraries.map((l) => l.id),
@@ -395,9 +475,13 @@
         <div class="nav__label">{$t('catalogues')}</div>
         {#each catalogues as catalogue (catalogue.id)}
           {const edit = $derived(`${$t('edit_catalogue')}${$t('colon')} ${catalogue.name}`)}
-          <div class="nav__row">
+          <div class="nav__row" data-drop={catalogue.id}>
             <button
-              class={['nav__item', browse.catalogue === catalogue.id && 'active']}
+              class={[
+                'nav__item',
+                browse.catalogue === catalogue.id && 'active',
+                dropClass(catalogue.id),
+              ]}
               onclick={() => pick(catalogue.libraries, catalogue.id)}
               title={catalogue.name}
             >
@@ -421,7 +505,8 @@
       <div class="nav__label">{$t('libraries')}</div>
       {#each libraries as lib (lib.id)}
         <button
-          class={['nav__item', library === lib.id && 'active']}
+          class={['nav__item', library === lib.id && 'active', dropClass(lib.id)]}
+          data-drop={lib.id}
           onclick={() => pick([lib.id], '')}
           title={lib.name}
         >
@@ -447,7 +532,7 @@
     </nav>
   </aside>
 
-  <div class="main-col">
+  <div class={['main-col', dropClass('main')]} data-drop="main">
     <!-- Top bar. BookList measures .appbar to place its own header below. -->
     <header class="appbar">
       <button
@@ -616,6 +701,8 @@
 
   <Footer />
 
+  {#if hint}<p class={['drop-hint', !hint.allowed && 'refused']} role="status">{hint.text}</p>{/if}
+
   <!-- Closes the sidebar on a small screen. -->
   <button class="nav-scrim" aria-label={$t('cancel')} onclick={() => (navOpen = false)}></button>
 </div>
@@ -656,6 +743,15 @@
 
 {#if showAddBook && library}
   <AddBookDialog libraryId={library} onClose={() => (showAddBook = false)} onUploaded={refresh} />
+{/if}
+
+{#if choice}
+  <ChooseLibraryDialog
+    libraries={choice.libraries}
+    count={choice.files.files.length + choice.files.folders.length}
+    onChoose={(to) => choice && void addTo(to, choice.files)}
+    onClose={() => (choice = null)}
+  />
 {/if}
 
 {#if showBatch && library}
@@ -905,6 +1001,53 @@
   .shell.rail .nav__item .txt,
   .shell.rail .nav__edit {
     display: none;
+  }
+
+  /* ============ Files dragged over the page ============ */
+  .nav__item.drop,
+  .nav__item.no-drop {
+    outline: 2px dashed var(--accent);
+    outline-offset: -2px;
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface-2));
+  }
+  .main-col.drop::after,
+  .main-col.no-drop::after {
+    content: '';
+    position: fixed;
+    inset: 0 0 var(--footer-h) var(--sidebar-w);
+    z-index: 25;
+    border: 3px dashed var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    pointer-events: none;
+  }
+  .nav__item.no-drop {
+    outline-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 12%, var(--surface-2));
+  }
+  .main-col.no-drop::after {
+    border-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 8%, transparent);
+  }
+  .drop-hint {
+    position: fixed;
+    bottom: calc(var(--footer-h) + var(--space-5));
+    left: 50%;
+    z-index: 35;
+    max-width: calc(100vw - 2 * var(--space-4));
+    margin: 0;
+    padding: var(--space-3) var(--space-4);
+    border: 2px solid var(--accent);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+    font-weight: var(--weight-bold);
+    overflow-wrap: anywhere;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+  .drop-hint.refused {
+    border-color: var(--danger);
+    color: var(--danger);
   }
 
   /* ============ Main column ============ */

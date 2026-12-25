@@ -12,6 +12,12 @@
 1. Ouvrez une bibliothèque où vous pouvez écrire, puis choisissez **Ajouter**.
 2. Glissez vos fichiers EPUB, PDF, CBZ ou CBR, ou choisissez **Choisir des fichiers**.
 
+Plus rapide encore : déposez les fichiers sur une bibliothèque de la barre de gauche, ou
+n'importe où parmi les livres affichés. Pendant que vous les glissez, Rayonne indique où ils
+iraient. Si plusieurs bibliothèques sont affichées, il demande **Dans quelle bibliothèque ?**
+et ne propose que celles où vous pouvez écrire. L'avancement et les résultats s'affichent en
+bas à droite.
+
 Rayonne lit dans chaque fichier le titre, les auteurs, la couverture et le reste. Pour
 chaque fichier, vous voyez :
 
