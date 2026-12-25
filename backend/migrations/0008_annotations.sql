@@ -1,22 +1,22 @@
--- Lot 3 : annotations (surlignages + notes) et appréciations (note + critique).
+-- Annotations (highlighted passages and notes) and ratings (stars and review).
 
--- Une annotation ancre un surlignage/une note à une position opaque du livre
--- (CFI EPUB, page PDF, planche CBZ), par utilisateur et par format.
+-- An annotation belongs to a user and to a place of one format of a book: a CFI for EPUB,
+-- a page for PDF and CBZ.
 CREATE TABLE annotations (
     id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     book_id    uuid NOT NULL REFERENCES books(id) ON DELETE CASCADE,
     format     text NOT NULL,
-    location   jsonb NOT NULL,                 -- ancre (CFI, page…)
-    excerpt    text,                           -- passage surligné
-    note       text,                           -- note libre de l'utilisateur
+    location   jsonb NOT NULL,                 -- the place (CFI, page…)
+    excerpt    text,                           -- highlighted passage
+    note       text,                           -- note of the user
     color      text NOT NULL DEFAULT 'yellow',
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_annotations_user_book ON annotations (user_id, book_id);
 
--- Une appréciation : note 1–5 et critique, un seul exemplaire par (utilisateur, livre).
+-- One rating from 1 to 5, with its review, for each user and book.
 CREATE TABLE appreciations (
     user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     book_id    uuid NOT NULL REFERENCES books(id) ON DELETE CASCADE,

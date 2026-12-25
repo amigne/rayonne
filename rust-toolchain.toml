@@ -1,8 +1,6 @@
 [toolchain]
-# Version épinglée (et non le canal « stable » flottant) pour que la CI, l'image
-# Docker et le poste de dev utilisent le même compilateur et, surtout, le même
-# jeu de lints Clippy : une montée de « stable » avait introduit de nouveaux
-# avertissements qui cassaient la CI (`-D warnings`). À garder en phase avec la
-# version Rust du Dockerfile.
+# One exact version, so that CI, the Docker image and developers have the same compiler
+# and the same Clippy: a new "stable" once brought warnings that broke CI. Keep the
+# version of the Dockerfile the same.
 channel = "1.100.1"
 components = ["rustfmt", "clippy"]

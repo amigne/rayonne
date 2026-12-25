@@ -9,7 +9,7 @@ pub fn routes() -> Router<AppState> {
     Router::new().route("/health", get(health))
 }
 
-/// Sonde de disponibilité : indique l'état du service et de la base.
+/// Tells whether the service and its database work.
 async fn health(State(state): State<AppState>) -> Json<Value> {
     let db_up = sqlx::query_scalar::<_, i32>("SELECT 1")
         .fetch_one(&state.pool)

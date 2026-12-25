@@ -79,6 +79,16 @@ The recovery private key is needed for the time of the command. Prefer a trusted
 
 The contents are not encrypted again, only the object keys are wrapped again. Someone who has both the old master key and an old copy of the objects can still read that copy.
 
+### Move the files to S3
+
+Files are stored on the local disk (`RAYONNE_STORAGE_DIR`), or in an S3-compatible bucket as soon as `RAYONNE_S3_BUCKET` is set. `.env.example` lists the settings. The bucket only receives encrypted files, under neutral names.
+
+Names and encryption are the same in both places. To move existing files:
+
+1. Stop the server.
+2. Copy the content of `RAYONNE_STORAGE_DIR` to the root of the bucket and keep the names, for example with `aws s3 sync ./data/objects s3://<bucket>/`.
+3. Set the `RAYONNE_S3_*` variables, keep the same `RAYONNE_MASTER_KEY`, and start the server.
+
 ## Format
 
 All integers are big-endian. `||` is concatenation. *Name* is the name of the object in storage, in ASCII. AES-256-GCM uses 12-byte nonces and 16-byte tags, and the tag follows the ciphertext.

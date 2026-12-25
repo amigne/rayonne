@@ -1,17 +1,14 @@
-//! Source d'import Calibre via WebDAV (p. ex. Nextcloud).
+//! Import of Calibre libraries over WebDAV, such as from Nextcloud.
 //!
-//! Les utilisateurs n'ayant pas accès au système de fichiers du serveur, cette
-//! source télécharge le contenu Calibre nécessaire dans un dossier temporaire
-//! local, puis réutilise tel quel le pipeline d'import basé sur un chemin
-//! (`CalibreLibrary::open`).
+//! Users have no access to the files of the server, so what is needed is downloaded to a
+//! temporary folder, then imported like any folder (`CalibreLibrary::open`).
 //!
-//! Choix de conception :
-//! - les identifiants sont fournis à chaque appel et ne sont jamais persistés
-//!   ni journalisés ;
-//! - HTTPS obligatoire ;
-//! - téléchargement ciblé (metadata.db, puis les formats et couvertures
-//!   référencés) plutôt qu'un miroir complet du dossier distant ;
-//! - les fichiers distants manquants sont tolérés (échecs partiels).
+//! How it works:
+//! - credentials are given at each call, and never stored nor logged;
+//! - HTTPS is required;
+//! - only metadata.db, then the files and covers it mentions, are downloaded, and not
+//!   the whole remote folder;
+//! - remote files that are missing are skipped.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -22,19 +19,19 @@ use serde::Deserialize;
 
 use crate::calibre::CalibreLibrary;
 
-/// Paramètres de connexion WebDAV fournis par l'utilisateur (jamais persistés).
+/// How to connect, given by the user and never stored.
 #[derive(Deserialize)]
 pub struct WebDavSource {
-    /// URL de base du serveur WebDAV (HTTPS), p. ex.
-    /// `https://cloud.exemple.org/remote.php/dav/files/alice`.
+    /// Base address of the WebDAV server (HTTPS), such as
+    /// `https://cloud.example.org/remote.php/dav/files/alice`.
     pub url: String,
     pub username: String,
     pub password: String,
-    /// Chemin distant du dossier de la bibliothèque Calibre (contenant metadata.db).
+    /// Remote folder of the Calibre library, which contains metadata.db.
     pub remote_path: String,
 }
 
-/// Dossier temporaire supprimé automatiquement à la fin (RAII).
+/// Temporary folder, removed when it is dropped.
 pub struct TempDir {
     path: PathBuf,
 }
@@ -42,8 +39,7 @@ pub struct TempDir {
 impl TempDir {
     fn new() -> Result<Self> {
         let path = std::env::temp_dir().join(format!("rayonne-webdav-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&path)
-            .with_context(|| format!("création de {}", path.display()))?;
+        std::fs::create_dir_all(&path).with_context(|| format!("creating {}", path.display()))?;
         Ok(Self { path })
     }
 
@@ -58,26 +54,26 @@ impl Drop for TempDir {
     }
 }
 
-/// Valide l'URL de base : HTTPS et hôte présent.
+/// Checks the base address: HTTPS, with a host.
 fn base_url(source: &WebDavSource) -> Result<Url> {
-    let url =
-        Url::parse(source.url.trim_end_matches('/')).map_err(|_| anyhow!("URL WebDAV invalide"))?;
+    let url = Url::parse(source.url.trim_end_matches('/'))
+        .map_err(|_| anyhow!("invalid WebDAV address"))?;
     if url.scheme() != "https" {
-        return Err(anyhow!("WebDAV : seul HTTPS est autorisé"));
+        return Err(anyhow!("WebDAV: only HTTPS is allowed"));
     }
     if url.host_str().is_none() {
-        return Err(anyhow!("WebDAV : hôte manquant"));
+        return Err(anyhow!("WebDAV: the host is missing"));
     }
     Ok(url)
 }
 
-/// Construit l'URL d'un fichier en encodant chaque segment de chemin.
+/// Address of a file, with each part of its path encoded.
 fn file_url(base: &Url, remote_path: &str, rel: &str) -> Result<Url> {
     let mut url = base.clone();
     {
         let mut segs = url
             .path_segments_mut()
-            .map_err(|_| anyhow!("URL WebDAV invalide"))?;
+            .map_err(|_| anyhow!("invalid WebDAV address"))?;
         for part in remote_path
             .split('/')
             .chain(rel.split('/'))
@@ -89,43 +85,43 @@ fn file_url(base: &Url, remote_path: &str, rel: &str) -> Result<Url> {
     Ok(url)
 }
 
-/// Télécharge un fichier distant. `Ok(None)` si absent (404).
+/// Downloads a remote file. `Ok(None)` if there is none (404).
 async fn get_optional(
     client: &reqwest::Client,
     url: Url,
     source: &WebDavSource,
 ) -> Result<Option<Vec<u8>>> {
-    // On ne journalise jamais l'URL complète (elle peut révéler l'arborescence) ni les identifiants.
+    // Never log the whole address, which tells the names of folders, nor the credentials.
     let resp = client
         .get(url)
         .basic_auth(&source.username, Some(&source.password))
         .send()
         .await
-        .map_err(|e| anyhow!("WebDAV : échec de connexion ({})", sanitize(&e)))?;
+        .map_err(|e| anyhow!("WebDAV: connection failed ({})", sanitize(&e)))?;
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
     if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
-        return Err(anyhow!("WebDAV : identifiants refusés"));
+        return Err(anyhow!("WebDAV: credentials refused"));
     }
     if !resp.status().is_success() {
-        return Err(anyhow!("WebDAV : réponse {}", resp.status().as_u16()));
+        return Err(anyhow!("WebDAV: answer {}", resp.status().as_u16()));
     }
     let bytes = resp
         .bytes()
         .await
-        .map_err(|e| anyhow!("WebDAV : lecture interrompue ({})", sanitize(&e)))?;
+        .map_err(|e| anyhow!("WebDAV: download interrupted ({})", sanitize(&e)))?;
     Ok(Some(bytes.to_vec()))
 }
 
-/// Message d'erreur reqwest expurgé de l'URL (qui pourrait contenir des identifiants).
+/// Error of reqwest without the address, which could contain credentials.
 fn sanitize(e: &reqwest::Error) -> String {
     if e.is_timeout() {
-        "délai dépassé".to_string()
+        "timeout".to_string()
     } else if e.is_connect() {
-        "connexion impossible".to_string()
+        "cannot connect".to_string()
     } else {
-        "erreur réseau".to_string()
+        "network error".to_string()
     }
 }
 
@@ -137,11 +133,11 @@ fn client() -> Result<reqwest::Client> {
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(60))
         .build()
-        .context("initialisation du client WebDAV")
+        .context("WebDAV client")
 }
 
-/// Télécharge metadata.db dans un dossier temporaire et ouvre la bibliothèque.
-/// Suffisant pour produire le rapport (dry-run) sans télécharger les fichiers.
+/// Downloads metadata.db to a temporary folder and opens the library. This is enough
+/// for the report that precedes an import.
 pub async fn fetch_metadata(source: &WebDavSource) -> Result<(TempDir, CalibreLibrary)> {
     let base = base_url(source)?;
     let client = client()?;
@@ -150,17 +146,17 @@ pub async fn fetch_metadata(source: &WebDavSource) -> Result<(TempDir, CalibreLi
     let db_url = file_url(&base, &source.remote_path, "metadata.db")?;
     let bytes = get_optional(&client, db_url, source)
         .await
-        .context("téléchargement de metadata.db")?
-        .ok_or_else(|| anyhow!("metadata.db introuvable au chemin distant indiqué"))?;
-    std::fs::write(tmp.path().join("metadata.db"), &bytes).context("écriture de metadata.db")?;
+        .context("downloading metadata.db")?
+        .ok_or_else(|| anyhow!("there is no metadata.db in this remote folder"))?;
+    std::fs::write(tmp.path().join("metadata.db"), &bytes).context("writing metadata.db")?;
 
     let lib = CalibreLibrary::open(tmp.path())
-        .map_err(|e| anyhow!("lecture de la bibliothèque Calibre distante : {e}"))?;
+        .map_err(|e| anyhow!("reading the remote Calibre library: {e}"))?;
     Ok((tmp, lib))
 }
 
-/// Télécharge, dans le dossier temporaire déjà ouvert, les fichiers de format et
-/// couvertures référencés par les livres. Les fichiers absents sont ignorés.
+/// Downloads the files and covers of the books to the temporary folder. Those that are
+/// missing are skipped.
 pub async fn fetch_referenced(
     source: &WebDavSource,
     tmp: &TempDir,
@@ -172,7 +168,7 @@ pub async fn fetch_referenced(
     for book in &lib.books {
         let book_dir = tmp.path().join(&book.path);
         std::fs::create_dir_all(&book_dir)
-            .with_context(|| format!("création de {}", book_dir.display()))?;
+            .with_context(|| format!("creating {}", book_dir.display()))?;
 
         for fmt in &book.formats {
             let name = format!("{}.{}", fmt.name, fmt.format.to_lowercase());
@@ -180,7 +176,7 @@ pub async fn fetch_referenced(
             let url = file_url(&base, &source.remote_path, &rel)?;
             if let Some(bytes) = get_optional(&client, url, source).await? {
                 std::fs::write(book_dir.join(&name), &bytes)
-                    .with_context(|| format!("écriture de {name}"))?;
+                    .with_context(|| format!("writing {name}"))?;
             }
         }
 
@@ -188,8 +184,7 @@ pub async fn fetch_referenced(
             let rel = format!("{}/cover.jpg", book.path);
             let url = file_url(&base, &source.remote_path, &rel)?;
             if let Some(bytes) = get_optional(&client, url, source).await? {
-                std::fs::write(book_dir.join("cover.jpg"), &bytes)
-                    .context("écriture de cover.jpg")?;
+                std::fs::write(book_dir.join("cover.jpg"), &bytes).context("writing cover.jpg")?;
             }
         }
     }

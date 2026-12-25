@@ -1,9 +1,9 @@
 <script lang="ts">
   import { t } from '../lib/i18n';
 
-  // Version : source de vérité unique injectée au build (cf. vite.config.ts).
+  // Written by the build, see vite.config.ts.
   const version = import.meta.env.VITE_APP_VERSION;
-  // Année de copyright dynamique.
+  // Year of the copyright.
   const year = new Date().getFullYear();
 </script>
 

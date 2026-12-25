@@ -54,9 +54,8 @@
     getComputedStyle(document.documentElement).getPropertyValue(token).trim();
 
   /**
-   * Applique le thème actif au contenu EPUB (rendu dans une iframe isolée qui
-   * ne voit pas nos variables CSS). Les couleurs sont lues sur les design
-   * tokens via getComputedStyle, pour garder app.css comme source de vérité.
+   * Gives the colours of the theme to the content of an EPUB, which is in a frame that
+   * does not see our CSS variables. They are read from the design tokens.
    */
   function applyEpubTheme(): void {
     if (!rendition?.themes) return;
@@ -68,7 +67,7 @@
       });
       rendition.themes.select('rayonne');
     } catch {
-      /* rendu non prêt */
+      /* not ready yet */
     }
   }
 
@@ -126,7 +125,7 @@
         'fill-opacity': '0.35',
       });
     } catch {
-      /* ancre invalide pour ce rendu */
+      /* not a place of this book */
     }
   }
 
@@ -139,7 +138,7 @@
       spread: settings.double_page ? 'auto' : 'none',
     });
     applyEpubTheme();
-    // Réappliquer le thème EPUB quand l'utilisateur change de thème.
+    // When the user changes the theme.
     unsubTheme = theme.subscribe(() => applyEpubTheme());
     const found = passage ? await findPassage(passage).catch(() => null) : null;
     if (found) {
@@ -155,7 +154,7 @@
       opened ??= cfi;
       savePos({ cfi }, loc.atEnd === true && cfi !== opened);
     });
-    // Surlignage par sélection de texte.
+    // Selecting text highlights it.
     rendition.on('selected', (cfiRange: string, contents: Contents) => {
       const text = contents?.window?.getSelection()?.toString()?.trim() ?? '';
       void addHighlight(cfiRange, text);
@@ -165,7 +164,7 @@
         /* ignore */
       }
     });
-    // Réafficher les surlignages existants à chaque rendu de section.
+    // Shows the highlighted passages again in each section.
     rendition.on('rendered', () => {
       applyEpubTheme();
       for (const a of annotations) {

@@ -34,7 +34,7 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-/// Normalise une entrée : vide/espaces → `None` (efface le réglage).
+/// An empty value, or only spaces, removes the setting.
 fn opt(v: &str) -> Option<&str> {
     let t = v.trim();
     if t.is_empty() {
@@ -102,9 +102,8 @@ struct AiSettings {
     price: Option<Price>,
 }
 
-/// Définit ou fait tourner les crédentials IA (admin global). Un champ absent
-/// est laissé inchangé ; un champ fourni vide efface le réglage. Les clés sont
-/// chiffrées au repos et ne sont jamais renvoyées en clair.
+/// Sets or replaces the keys and models of the AI. An absent field does not change, an
+/// empty one is removed. Keys are encrypted and never sent back.
 async fn set_ai_settings(
     State(state): State<AppState>,
     user: AuthUser,
@@ -266,7 +265,7 @@ async fn set_absent(
     get_absent(State(state), user).await
 }
 
-/// Renvoie les réglages d'inscription (administrateur global requis).
+/// Gives the settings of registration.
 async fn get_settings(
     State(state): State<AppState>,
     user: AuthUser,
@@ -288,7 +287,7 @@ async fn get_settings(
 
 #[derive(Deserialize)]
 struct RegistrationSettings {
-    /// "locked" (défaut) ou "open".
+    /// "locked" (default) or "open".
     #[serde(default)]
     mode: Option<String>,
     #[serde(default)]
@@ -331,8 +330,8 @@ async fn check_captcha(s: &settings::Settings, req: &RegistrationSettings) -> Re
     Ok(())
 }
 
-/// Configure le mode d'inscription et le captcha (administrateur global requis).
-/// Champ absent : inchangé. Le secret captcha est chiffré au repos.
+/// Sets the registration mode and the captcha. An absent field does not change. The
+/// secret of the captcha is encrypted.
 async fn set_registration(
     State(state): State<AppState>,
     user: AuthUser,
@@ -393,7 +392,7 @@ struct CreateUser {
     is_global_admin: bool,
 }
 
-/// Crée un compte (administrateur global requis ; pas d'inscription libre).
+/// Creates an account, whatever the registration mode.
 async fn create_user(
     State(state): State<AppState>,
     user: AuthUser,
@@ -422,8 +421,7 @@ async fn create_user(
     Ok(Json(json!({ "id": id, "email": req.email })))
 }
 
-/// État de la configuration SMTP : jamais le mot de passe en clair, seulement
-/// s'il est défini.
+/// Gives the SMTP settings. For the password, only whether it is set.
 async fn get_smtp_settings(
     State(state): State<AppState>,
     user: AuthUser,
@@ -453,8 +451,8 @@ struct SmtpSettings {
     smtp_password: Option<String>,
 }
 
-/// Définit la configuration SMTP (admin global). Champ absent : inchangé ;
-/// champ vide : effacé. Le mot de passe est chiffré au repos.
+/// Changes the SMTP settings. An absent field does not change, an empty one is removed.
+/// The password is encrypted.
 async fn set_smtp_settings(
     State(state): State<AppState>,
     user: AuthUser,
@@ -504,7 +502,7 @@ struct CreateInvitation {
     role: Option<String>,
     #[serde(default)]
     can_download: bool,
-    /// Origine publique pour construire le lien d'acceptation (ex. https://app.exemple).
+    /// Public address of the interface, for the link (such as https://app.example).
     base_url: String,
 }
 
@@ -514,8 +512,8 @@ struct InvitationRow {
     expires_at: String,
 }
 
-/// Crée une invitation (admin global) et envoie le lien par e-mail. Le jeton
-/// n'est stocké que sous forme d'empreinte ; le lien contient le jeton en clair.
+/// Creates an invitation and sends its link by email. Only the hash of the token is
+/// stored; the token itself is in the link.
 async fn create_invitation(
     State(state): State<AppState>,
     user: AuthUser,
@@ -586,7 +584,7 @@ async fn create_invitation(
     mailer
         .send(&req.email, subject, &body)
         .await
-        .map_err(|e| AppError::Internal(format!("envoi de l'invitation : {e}")))?;
+        .map_err(|e| AppError::Internal(format!("sending the invitation: {e}")))?;
 
     Ok(Json(json!({
         "id": row.id,
@@ -605,7 +603,7 @@ struct UserListRow {
     active: bool,
 }
 
-/// Liste tous les comptes (administrateur global requis).
+/// Lists all accounts.
 async fn list_users(
     State(state): State<AppState>,
     user: AuthUser,

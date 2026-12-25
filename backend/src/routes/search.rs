@@ -537,7 +537,7 @@ struct LimitQuery {
     limit: Option<i64>,
 }
 
-/// Livres similaires : plus proches voisins de l'embedding du livre donné.
+/// Similar books: those with the nearest vectors.
 async fn similar(
     State(state): State<AppState>,
     user: AuthUser,

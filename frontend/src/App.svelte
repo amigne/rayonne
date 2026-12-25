@@ -24,7 +24,7 @@
   let drawerBook = $state<string | null>(null);
   let browseView = $state<Browse>();
 
-  // Lien d'invitation : ?invite=<jeton> ouvre la page publique d'acceptation.
+  // Link of an invitation: ?invite=<token> opens the page that creates the account.
   let inviteToken = $state(new URLSearchParams(window.location.search).get('invite') ?? '');
   function clearInvite(): void {
     inviteToken = '';
@@ -67,7 +67,7 @@
     try {
       await api.logout();
     } catch {
-      /* session déjà invalide */
+      /* already closed */
     }
     setToken(null);
     user = null;
@@ -77,7 +77,7 @@
 </script>
 
 {#if ready && user && view.name === 'browse'}
-  <!-- La vue principale occupe tout l'écran avec son shell (barre latérale + top bar). -->
+  <!-- The main view has the whole window, with its own sidebar and top bar. -->
   <Browse
     bind:this={browseView}
     {user}
@@ -89,7 +89,7 @@
       (view = { name: 'reader', bookId: id, format: passage.format, passage })}
   />
   {#if drawerBook}
-    <!-- La fiche livre s'ouvre en tiroir latéral, par-dessus la grille. -->
+    <!-- The book opens in a drawer, over the list. -->
     <Detail
       bookId={drawerBook}
       onRead={(id, format) => {

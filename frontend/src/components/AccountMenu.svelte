@@ -15,7 +15,7 @@
     onPreferences: () => void;
   } = $props();
 
-  // Initiale affichée dans la pastille (à défaut, « ? »).
+  // Initial in the round button, or a question mark.
   const initial = $derived((user.email.trim()[0] ?? '?').toUpperCase());
 
   const items = $derived([

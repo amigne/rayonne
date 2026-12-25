@@ -1,5 +1,5 @@
-// Client de l'API Rayonne : jeton en localStorage, en-tête Bearer, aides au
-// téléchargement authentifié (couvertures et fichiers) sous forme de Blob.
+// Client of the API: keeps the token in localStorage and sends it, also to download
+// covers and files as blobs.
 
 import type { Book } from './books.svelte';
 import type { Catalogue, Display, Library, Status, View, ViewSettings } from './browse.svelte';
@@ -65,7 +65,7 @@ async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { ...((opts.headers as Record<string, string>) ?? {}) };
   const token = getToken();
   if (token) headers['Authorization'] = `Bearer ${token}`;
-  // FormData : laisser le navigateur poser le Content-Type (avec la frontière multipart).
+  // The browser gives the Content-Type of a FormData, with its boundary.
   if (opts.body && !headers['Content-Type'] && !(opts.body instanceof FormData))
     headers['Content-Type'] = 'application/json';
 
@@ -78,7 +78,7 @@ async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
   return ct.includes('application/json') ? res.json() : (res as T);
 }
 
-/** Télécharge un contenu authentifié (couverture, fichier) sous forme de Blob. */
+/** Downloads a cover or a file. */
 export async function authBlob(path: string, signal?: AbortSignal): Promise<Blob> {
   const token = getToken();
   const headers: Record<string, string> = {};

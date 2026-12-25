@@ -6,7 +6,7 @@ use crate::calibre_dir::CalibreDir;
 
 use crate::sealed::RecoveryPublicKey;
 
-/// Configuration de l'application, lue depuis l'environnement.
+/// Configuration of the application, read from the environment.
 #[derive(Clone, Debug)]
 pub struct Config {
     pub database_url: String,
@@ -15,14 +15,14 @@ pub struct Config {
     pub master_key: [u8; 32],
     /// Lets files be recovered offline if the master key is lost.
     pub recovery_key: Option<RecoveryPublicKey>,
-    /// Taille maximale du corps d'une requête d'upload de livre, en octets.
+    /// Largest size of the body of an upload, in bytes.
     pub max_upload_bytes: usize,
     /// Only folder usable for Calibre imports by server path.
     /// `None` disables them.
     pub calibre_dir: Option<CalibreDir>,
 }
 
-/// Valeur par défaut : 200 Mo (confortable pour EPUB/PDF et bandes dessinées CBZ/CBR).
+/// 200 MiB by default, which is plenty for EPUB, PDF, CBZ and CBR files.
 pub const DEFAULT_MAX_UPLOAD_BYTES: usize = 200 * 1024 * 1024;
 
 impl Config {
@@ -31,9 +31,9 @@ impl Config {
             Ok(hex) => crate::storage::parse_master_key(&hex)?,
             Err(_) => {
                 tracing::warn!(
-                    "RAYONNE_MASTER_KEY absente : clé maîtresse éphémère générée \
-                     (les fichiers chiffrés ne survivront pas à un redémarrage) ; \
-                     définissez RAYONNE_MASTER_KEY en production."
+                    "RAYONNE_MASTER_KEY is not set: using a new key for this run \
+                     (the encrypted files will be lost at the next start); \
+                     set it in production"
                 );
                 let mut k = [0u8; 32];
                 rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut k);
@@ -43,7 +43,7 @@ impl Config {
 
         Ok(Self {
             database_url: std::env::var("DATABASE_URL")
-                .map_err(|_| anyhow::anyhow!("variable DATABASE_URL manquante"))?,
+                .map_err(|_| anyhow::anyhow!("DATABASE_URL is not set"))?,
             bind_addr: std::env::var("RAYONNE_BIND").unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
             storage_dir: std::env::var("RAYONNE_STORAGE_DIR")
                 .unwrap_or_else(|_| "./data/objects".to_string())
@@ -58,7 +58,7 @@ impl Config {
             max_upload_bytes: match std::env::var("RAYONNE_MAX_UPLOAD_BYTES") {
                 Ok(v) => v
                     .parse()
-                    .map_err(|_| anyhow::anyhow!("RAYONNE_MAX_UPLOAD_BYTES invalide (octets)"))?,
+                    .map_err(|_| anyhow::anyhow!("invalid RAYONNE_MAX_UPLOAD_BYTES (in bytes)"))?,
                 Err(_) => DEFAULT_MAX_UPLOAD_BYTES,
             },
             calibre_dir: match std::env::var("RAYONNE_CALIBRE_DIR") {

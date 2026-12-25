@@ -1,5 +1,5 @@
--- Position de lecture par (utilisateur, livre, format). La position est opaque
--- (CFI EPUB, numéro de page PDF, index de planche CBZ…), stockée en JSON.
+-- Where each user stopped reading each format of a book. The place is JSON that only the
+-- interface understands: a CFI for EPUB, a page number for PDF and CBZ…
 CREATE TABLE reading_positions (
     user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     book_id    uuid NOT NULL REFERENCES books(id) ON DELETE CASCADE,

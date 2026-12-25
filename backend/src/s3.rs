@@ -1,19 +1,18 @@
-//! Dorsal de stockage objet compatible S3.
+//! Storage in an S3-compatible service.
 //!
-//! Implémente le trait [`crate::storage::ObjectStore`] au-dessus de l'API REST
-//! S3 (PUT/GET/DELETE d'objet) avec signature AWS Signature Version 4 faite
-//! main (aucun SDK lourd). Le chiffrement reste **côté client** : ce dorsal ne
-//! reçoit et ne rend que des octets déjà chiffrés par `EncryptedStore`, sous
-//! des noms d'objets neutres. Le bucket ne contient donc que du chiffré.
+//! Implements [`crate::storage::ObjectStore`] over the REST API of S3 (PUT, GET and
+//! DELETE of objects), and signs the requests itself (AWS Signature Version 4), without
+//! an SDK. Encryption stays **on this side**: `EncryptedStore` gives bytes that are
+//! already encrypted, under neutral names, so the bucket holds nothing readable.
 //!
-//! Configuration (variables d'environnement) :
-//! - `RAYONNE_S3_BUCKET`   : nom du bucket (active le dorsal S3 s'il est défini) ;
-//! - `RAYONNE_S3_REGION`   : région (défaut `us-east-1`) ;
-//! - `RAYONNE_S3_ENDPOINT` : endpoint complet (ex. `https://s3.amazonaws.com`
-//!   ou `http://minio:9000` pour un compatible) ;
-//! - `RAYONNE_S3_ACCESS_KEY_ID` / `RAYONNE_S3_SECRET_ACCESS_KEY` : identifiants ;
-//! - `RAYONNE_S3_PATH_STYLE` : `true` pour l'adressage « path-style »
-//!   (recommandé pour MinIO et la plupart des compatibles ; défaut `true`).
+//! Settings, from the environment:
+//! - `RAYONNE_S3_BUCKET`: name of the bucket. S3 is used when it is set;
+//! - `RAYONNE_S3_REGION`: region (`us-east-1` by default);
+//! - `RAYONNE_S3_ENDPOINT`: complete address, such as `https://s3.amazonaws.com`, or
+//!   `http://minio:9000` for a compatible service;
+//! - `RAYONNE_S3_ACCESS_KEY_ID` / `RAYONNE_S3_SECRET_ACCESS_KEY`: credentials;
+//! - `RAYONNE_S3_PATH_STYLE`: `true` to put the bucket in the path (the default, right
+//!   for MinIO and most compatible services).
 
 use std::future::Future;
 use std::io::Read;
@@ -35,7 +34,7 @@ type HmacSha256 = Hmac<Sha256>;
 const ALGORITHM: &str = "AWS4-HMAC-SHA256";
 const SERVICE: &str = "s3";
 
-/// Configuration du dorsal S3, lue depuis l'environnement.
+/// Settings of the S3 storage, from the environment.
 #[derive(Clone)]
 pub struct S3Config {
     pub bucket: String,
@@ -78,7 +77,7 @@ impl S3Config {
     }
 }
 
-/// Dorsal S3-compatible.
+/// S3-compatible storage.
 pub struct S3Store {
     cfg: S3Config,
     client: reqwest::Client,
@@ -92,10 +91,10 @@ impl S3Store {
         let host = endpoint
             .split("://")
             .nth(1)
-            .ok_or_else(|| anyhow!("RAYONNE_S3_ENDPOINT invalide : {}", cfg.endpoint))?
+            .ok_or_else(|| anyhow!("invalid RAYONNE_S3_ENDPOINT: {}", cfg.endpoint))?
             .to_string();
-        // Adressage path-style : {endpoint}/{bucket}/{key}.
-        // Adressage vhost : {scheme}://{bucket}.{host}/{key}.
+        // Bucket in the path: {endpoint}/{bucket}/{key}.
+        // Bucket in the host: {scheme}://{bucket}.{host}/{key}.
         let base = if cfg.path_style {
             format!("{endpoint}/{}", cfg.bucket)
         } else {
@@ -106,7 +105,7 @@ impl S3Store {
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(60))
             .build()
-            .context("client HTTP S3")?;
+            .context("HTTP client for S3")?;
         Ok(Self {
             cfg,
             client,
@@ -115,7 +114,7 @@ impl S3Store {
         })
     }
 
-    /// Hôte et URI canonique (encodée) pour une clé d'objet donnée.
+    /// Host and canonical URI (encoded) of an object.
     fn host_and_uri(&self, key: &str) -> (String, String) {
         if self.cfg.path_style {
             (
@@ -179,7 +178,7 @@ impl S3Store {
             reqwest::header::AUTHORIZATION,
             authorization
                 .parse()
-                .map_err(|_| anyhow!("en-tête Authorization invalide"))?,
+                .map_err(|_| anyhow!("invalid Authorization header"))?,
         );
         Ok(map)
     }
@@ -262,7 +261,7 @@ impl S3Store {
         match answer.with_context(|| format!("{method} S3 {key}"))? {
             Ok(response) => Ok(Answer::Found(response)),
             Err((StatusCode::NOT_FOUND, _)) => Ok(Answer::Missing),
-            Err((status, text)) => Err(anyhow!("{method} S3 {key} : {status} {text}")),
+            Err((status, text)) => Err(anyhow!("{method} S3 {key}: {status} {text}")),
         }
     }
 
@@ -317,7 +316,7 @@ impl ObjectStore for S3Store {
     }
 }
 
-/// Encodage URI RFC 3986 ; `preserve_slash` conserve `/` (segments de chemin).
+/// URI encoding (RFC 3986). `preserve_slash` keeps `/`, for paths.
 fn uri_encode(input: &str, preserve_slash: bool) -> String {
     let mut out = String::with_capacity(input.len());
     for &b in input.as_bytes() {
@@ -334,12 +333,12 @@ fn uri_encode(input: &str, preserve_slash: bool) -> String {
 }
 
 fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
-    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepte toute longueur de clé");
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC takes keys of any length");
     mac.update(data);
     mac.finalize().into_bytes().to_vec()
 }
 
-/// Dérive la clé de signature SigV4 puis signe la chaîne à signer.
+/// Derives the SigV4 signing key, then signs the string.
 #[allow(clippy::too_many_arguments)]
 fn sign_v4(
     method: &str,
@@ -354,7 +353,7 @@ fn sign_v4(
     amz_date: &str,
     datestamp: &str,
 ) -> Result<String> {
-    // En-têtes signés, triés par nom (minuscule).
+    // Signed headers, sorted by lowercase name.
     let mut sorted = headers.to_vec();
     sorted.sort_by(|a, b| a.0.cmp(b.0));
     let canonical_headers: String = sorted
@@ -387,7 +386,7 @@ fn sign_v4(
     ))
 }
 
-/// Horodatage SigV4 courant : (`YYYYMMDDTHHMMSSZ`, `YYYYMMDD`).
+/// Current SigV4 timestamp: (`YYYYMMDDTHHMMSSZ`, `YYYYMMDD`).
 fn now_amz() -> (String, String) {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -407,7 +406,7 @@ fn format_amz(secs: i64) -> (String, String) {
     )
 }
 
-/// Conversion jours-depuis-epoch → date civile (algorithme de Howard Hinnant).
+/// Days since the epoch → civil date (algorithm of Howard Hinnant).
 fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = (if z >= 0 { z } else { z - 146_096 }) / 146_097;
@@ -453,7 +452,7 @@ mod tests {
 
     #[test]
     fn date_formatting() {
-        // 1440938160 = 2015-08-30T12:36:00Z (vecteur de la suite de test AWS).
+        // 1440938160 = 2015-08-30T12:36:00Z (vector of the AWS test suite).
         assert_eq!(
             format_amz(1_440_938_160),
             ("20150830T123600Z".to_string(), "20150830".to_string())
@@ -462,7 +461,7 @@ mod tests {
 
     #[test]
     fn sigv4_matches_aws_get_vanilla_vector() {
-        // Vecteur officiel « get-vanilla » de la suite de test AWS SigV4.
+        // Official "get-vanilla" vector of the AWS SigV4 test suite.
         let payload_hash = hex::encode(Sha256::digest(b""));
         let auth = sign_v4(
             "GET",

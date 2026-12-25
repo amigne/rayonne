@@ -1,5 +1,5 @@
--- Jetons d'API personnels, révocables. Le jeton brut n'est jamais stocké :
--- seule son empreinte SHA-256 l'est (comme pour les sessions).
+-- Personal API tokens, which can be revoked. As for sessions, only their SHA-256 hash
+-- is stored.
 CREATE TABLE api_tokens (
     id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id      uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

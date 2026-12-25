@@ -37,7 +37,7 @@ use crate::sources::Pace;
 use crate::storage::EncryptedStore;
 use crate::web;
 
-/// État partagé par les handlers.
+/// What all handlers share.
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
@@ -48,13 +48,13 @@ pub struct AppState {
     pub exports: Arc<export::Exports>,
     /// Spaces the requests to Open Library out.
     pub pace: Arc<Pace>,
-    /// Taille maximale d'un upload de livre, en octets (pour les messages d'erreur).
+    /// Largest size of an upload, in bytes, for the error messages.
     pub max_upload_bytes: usize,
     /// Folder allowed for Calibre imports by server path, if enabled.
     pub calibre_dir: Option<CalibreDir>,
 }
 
-/// Construit le routeur complet : API sous `/api`, interface web en secours.
+/// Builds the whole router: the API below `/api`, the web interface elsewhere.
 pub fn router(
     pool: PgPool,
     store: Arc<EncryptedStore>,
@@ -108,10 +108,9 @@ pub fn router(
         .layer(middleware::map_response(crate::error::with_code))
         .with_state(state);
 
-    // L'interface est une SPA : `index.html` ne doit pas rester figé dans le
-    // cache du navigateur (sinon un déploiement n'est pas visible tant que le
-    // cache n'est pas vidé). On le sert en `no-cache` (revalidation à chaque
-    // visite) ; les assets, nommés par hachage, restent cacheables.
+    // Browsers must ask for `index.html` again at each visit (`no-cache`), or they
+    // would not see a new version. The other files have a hash in their names, and can
+    // be kept.
     let static_service = SetResponseHeader::overriding(
         web::static_service(),
         header::CACHE_CONTROL,

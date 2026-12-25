@@ -28,7 +28,7 @@ x-rayonne: &rayonne
 
 services:
   db:
-    # Image Postgres incluant l'extension pgvector (recherche sémantique, Lot 4).
+    # PostgreSQL with pgvector, for the search by meaning.
     image: pgvector/pgvector:pg19
     environment:
       POSTGRES_USER: rayonne

@@ -29,7 +29,7 @@ struct LibRow {
     can_download: bool,
 }
 
-/// Liste les bibliothèques accessibles à l'utilisateur courant, avec son rôle.
+/// Lists the libraries of the user, with their role.
 async fn list_my_libraries(
     State(state): State<AppState>,
     user: AuthUser,
@@ -58,8 +58,8 @@ struct CreateLibrary {
     name: String,
 }
 
-/// Crée une bibliothèque. Tout utilisateur authentifié peut créer la sienne ;
-/// il en devient automatiquement l'administrateur et décide ensuite des partages.
+/// Creates a library. Anyone who is signed in can, becomes its administrator, and then
+/// decides who shares it.
 async fn create_library(
     State(state): State<AppState>,
     user: AuthUser,
@@ -161,8 +161,7 @@ async fn keep_an_admin(
     Ok(())
 }
 
-/// Ajoute ou met à jour l'accès d'un utilisateur à une bibliothèque
-/// (administrateur de la bibliothèque ou administrateur global).
+/// Gives someone access to a library, or changes it.
 async fn upsert_member(
     State(state): State<AppState>,
     user: AuthUser,
@@ -206,8 +205,7 @@ async fn upsert_member(
     Ok(Json(json!({ "status": "saved" })))
 }
 
-/// Retire l'accès d'un utilisateur à une bibliothèque
-/// (administrateur de la bibliothèque ou administrateur global).
+/// Takes away someone's access to a library.
 async fn remove_member(
     State(state): State<AppState>,
     user: AuthUser,
@@ -243,7 +241,7 @@ struct MemberRow {
     can_download: bool,
 }
 
-/// Liste les membres d'une bibliothèque (administrateur de la bibliothèque ou global).
+/// Lists the members of a library.
 async fn list_members(
     State(state): State<AppState>,
     user: AuthUser,
@@ -278,19 +276,19 @@ fn calibre_dir(state: &AppState) -> Result<&CalibreDir, AppError> {
 #[derive(Deserialize)]
 struct ImportRequest {
     /// Folder of the Calibre library (containing metadata.db), inside `RAYONNE_CALIBRE_DIR`.
-    /// Réservé à une source locale ; mutuellement exclusif avec `webdav`.
+    /// For a folder of the server. Not with `webdav`.
     #[serde(default)]
     path: Option<String>,
-    /// Source WebDAV (p. ex. Nextcloud) : le contenu est téléchargé puis importé.
+    /// WebDAV source, such as Nextcloud: the content is downloaded, then imported.
     #[serde(default)]
     webdav: Option<crate::webdav::WebDavSource>,
-    /// Si false (défaut), renvoie seulement le rapport ; si true, importe.
+    /// False (default) only gives the report, true imports.
     #[serde(default)]
     commit: bool,
 }
 
-/// Importe une bibliothèque Calibre (rapport avant écriture, puis import).
-/// Deux sources possibles : un chemin serveur local, ou un serveur WebDAV.
+/// Imports a Calibre library, or reports what this would do.
+/// From a folder of the server, or from a WebDAV server.
 async fn import_library(
     State(state): State<AppState>,
     user: AuthUser,
@@ -311,7 +309,7 @@ async fn import_library(
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
 
     match (req.path.as_deref(), req.webdav.as_ref()) {
-        // Source WebDAV : téléchargement dans un dossier temporaire, puis pipeline habituel.
+        // Downloaded to a temporary folder, then imported like any other.
         (_, Some(source)) => {
             let (tmp, lib) = crate::webdav::fetch_metadata(source)
                 .await

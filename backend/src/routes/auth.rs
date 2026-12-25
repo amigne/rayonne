@@ -33,7 +33,7 @@ struct RegisterRequest {
     captcha_token: Option<String>,
 }
 
-/// Indique si le mode d'inscription libre est ouvert (défaut : verrouillé).
+/// Whether anyone can register (no by default).
 async fn registration_open(state: &AppState) -> Result<bool, AppError> {
     Ok(state
         .settings
@@ -43,7 +43,7 @@ async fn registration_open(state: &AppState) -> Result<bool, AppError> {
         == Some("open"))
 }
 
-/// État public d'inscription (sans secret) : mode ouvert, captcha, clé publique.
+/// What the sign-in page needs to know: mode, captcha and public key.
 async fn registration_status(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let s = &state.settings;
     Ok(Json(json!({
@@ -53,9 +53,9 @@ async fn registration_status(State(state): State<AppState>) -> Result<Json<Value
     })))
 }
 
-/// Vérifie un jeton captcha auprès du fournisseur configuré (API standard
-/// `siteverify` : POST `secret`+`response` → `{ success }`). Neutre vis-à-vis
-/// du fournisseur (hCaptcha, Turnstile, reCAPTCHA…).
+/// Asks the provider of the captcha about an answer (the usual `siteverify` API: POST
+/// `secret` and `response` → `{ success }`), whether it is hCaptcha, Turnstile or
+/// reCAPTCHA.
 async fn verify_captcha(state: &AppState, token: Option<&str>) -> Result<(), AppError> {
     let s = &state.settings;
     if !s.get_bool(settings::CAPTCHA_ENABLED, false).await? {
@@ -79,11 +79,11 @@ async fn verify_captcha(state: &AppState, token: Option<&str>) -> Result<(), App
         .form(&[("secret", secret.as_str()), ("response", token)])
         .send()
         .await
-        .map_err(|e| AppError::Internal(format!("vérification captcha : {e}")))?;
+        .map_err(|e| AppError::Internal(format!("checking the captcha: {e}")))?;
     let body: Value = resp
         .json()
         .await
-        .map_err(|e| AppError::Internal(format!("réponse captcha : {e}")))?;
+        .map_err(|e| AppError::Internal(format!("answer about the captcha: {e}")))?;
     if body.get("success").and_then(Value::as_bool) == Some(true) {
         Ok(())
     } else {
@@ -94,9 +94,8 @@ async fn verify_captcha(state: &AppState, token: Option<&str>) -> Result<(), App
     }
 }
 
-/// Inscription libre. Honorée uniquement si l'administrateur a ouvert le mode
-/// d'inscription (verrouillé par défaut) ; sinon rejetée. Un captcha est exigé
-/// s'il est activé. Les comptes créés sont non-administrateurs et sans bibliothèque.
+/// Registration, only when the administrator has opened it, and with a captcha if it is
+/// on. These accounts are not administrators and have no library.
 async fn register(
     State(state): State<AppState>,
     Json(req): Json<RegisterRequest>,
@@ -105,7 +104,7 @@ async fn register(
         return Err(AppError::Forbidden);
     }
 
-    // Anti-abus : limite le nombre de tentatives par e-mail.
+    // Limits the attempts for each address.
     let key = format!("register:{}", req.email.to_lowercase());
     if !state.limiter.check(&key) {
         return Err(AppError::TooManyRequests);
@@ -162,8 +161,8 @@ async fn load_invitation(
     Ok(row)
 }
 
-/// Valide un jeton d'invitation (public) : renvoie l'e-mail invité si le jeton
-/// est valide, non expiré et non consommé ; sinon `valid: false`.
+/// Gives the invited address if the token is valid: known, not expired, not used.
+/// Otherwise, `valid: false`. Public.
 async fn invitation_info(
     State(state): State<AppState>,
     axum::extract::Path(token): axum::extract::Path<String>,
@@ -181,8 +180,8 @@ struct AcceptInvitation {
     password: String,
 }
 
-/// Finalise un compte depuis une invitation (public) : fixe le nom et le mot de
-/// passe, applique les droits prévus, puis consomme le jeton (usage unique).
+/// Creates the account of an invitation: sets the name and the password, gives the
+/// rights, then uses the token up. Public.
 async fn accept_invitation(
     State(state): State<AppState>,
     Json(req): Json<AcceptInvitation>,
@@ -262,7 +261,8 @@ struct LoginUser {
     deactivated: bool,
 }
 
-/// Authentifie par e-mail + mot de passe (et TOTP si activé), émet un jeton.
+/// Checks the address and the password, and the second factor if it is on, then opens a
+/// session.
 async fn login(
     State(state): State<AppState>,
     Json(req): Json<LoginRequest>,
@@ -306,7 +306,7 @@ async fn login(
         ));
     }
 
-    // Second facteur : si le TOTP est activé, un code valide est exigé.
+    // If the second factor is on, a valid code is needed.
     if let Some(secret) = &user.totp_secret {
         match req.totp_code.as_deref() {
             None => {
@@ -349,7 +349,7 @@ async fn login(
     })))
 }
 
-/// Révoque la session courante.
+/// Closes the current session.
 async fn logout(
     State(state): State<AppState>,
     headers: HeaderMap,

@@ -1,3 +1,3 @@
--- Conserve le drapeau « normalized » des colonnes personnalisées Calibre
--- (nécessaire pour reconstruire les bonnes tables à l'export).
+-- Keeps whether a custom column of Calibre is normalized, which decides the tables that
+-- an export creates.
 ALTER TABLE custom_columns ADD COLUMN normalized boolean NOT NULL DEFAULT true;

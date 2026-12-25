@@ -1,4 +1,4 @@
--- Socle Lot 0 : comptes, bibliothèques et droits (par utilisateur × bibliothèque).
+-- Accounts, libraries, and the rights of each user on each library.
 
 CREATE EXTENSION IF NOT EXISTS citext;
 
@@ -19,8 +19,7 @@ CREATE TABLE libraries (
 
 CREATE TYPE library_role AS ENUM ('read', 'read_write', 'admin');
 
--- Appartenance d'un utilisateur à une bibliothèque, avec son rôle et ses
--- capacités. Le téléchargement est un droit distinct (cf. cahier des charges).
+-- Membership of a library, with a role. Downloading is a right of its own.
 CREATE TABLE library_members (
     user_id      uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     library_id   uuid NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,

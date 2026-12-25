@@ -1,9 +1,9 @@
 use tower_http::services::{ServeDir, ServeFile};
 
-/// Service de fichiers statiques pour l'interface web (SPA Svelte).
+/// Serves the files of the web interface.
 ///
-/// Sert le contenu de `RAYONNE_STATIC_DIR` (défaut `frontend/dist`) et
-/// retombe sur `index.html` pour les routes gérées côté client.
+/// Serves the content of `RAYONNE_STATIC_DIR` (`frontend/dist` by default), and
+/// `index.html` for the addresses that the interface handles itself.
 pub fn static_service() -> ServeDir<ServeFile> {
     let static_dir =
         std::env::var("RAYONNE_STATIC_DIR").unwrap_or_else(|_| "frontend/dist".to_string());

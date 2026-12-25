@@ -2,16 +2,18 @@ use sqlx::PgPool;
 
 use super::hash_password;
 
-/// Crée l'administrateur global initial à partir de l'environnement,
-/// s'il n'existe pas déjà. Sans `RAYONNE_ADMIN_EMAIL`/`RAYONNE_ADMIN_PASSWORD`,
-/// aucun compte n'est créé (il n'y a pas d'inscription libre).
+/// Creates the first global administrator from the environment, if this account does
+/// not exist. Without `RAYONNE_ADMIN_EMAIL` and `RAYONNE_ADMIN_PASSWORD`, no account is
+/// created.
 pub async fn ensure_admin(pool: &PgPool) -> anyhow::Result<()> {
     // docker-compose.yml gives empty values when they are not set.
     let read = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
     let (Some(email), Some(password)) =
         (read("RAYONNE_ADMIN_EMAIL"), read("RAYONNE_ADMIN_PASSWORD"))
     else {
-        tracing::info!("RAYONNE_ADMIN_EMAIL/PASSWORD absents : aucun administrateur initial créé");
+        tracing::info!(
+            "no RAYONNE_ADMIN_EMAIL and RAYONNE_ADMIN_PASSWORD: no first administrator created"
+        );
         return Ok(());
     };
 
@@ -32,9 +34,9 @@ pub async fn ensure_admin(pool: &PgPool) -> anyhow::Result<()> {
 
     if let Some(id) = id {
         crate::audit::first_admin(pool, id, &email).await?;
-        tracing::info!(%email, "administrateur initial créé");
+        tracing::info!(%email, "first administrator created");
     } else {
-        tracing::info!(%email, "administrateur initial déjà présent");
+        tracing::info!(%email, "the first administrator exists already");
     }
     Ok(())
 }

@@ -1,10 +1,9 @@
-//! Lecture d'une bibliothèque Calibre (`metadata.db`) et rapport d'import.
+//! Reads a Calibre library (`metadata.db`) and reports what an import would do.
 //!
-//! On lit la base SQLite de Calibre en lecture seule, on reconstruit une
-//! représentation en mémoire (livres, auteurs, séries, formats, identifiants,
-//! colonnes personnalisées), puis on produit un **rapport avant écriture**
-//! (volumes + doublons) sans rien modifier.
-#![allow(dead_code)] // câblé par l'importeur (étape suivante du Lot 1)
+//! The SQLite database of Calibre is opened read-only and rebuilt in memory (books,
+//! authors, series, formats, identifiers, custom columns). The report then gives the
+//! volumes and the duplicates **before anything is written**.
+#![allow(dead_code)] // not everything that is read is imported
 
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
@@ -15,8 +14,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 #[derive(Debug, Clone)]
 pub struct CalibreFormat {
-    pub format: String, // en majuscules : EPUB, PDF, CBZ…
-    pub name: String,   // nom de fichier sans extension (data.name)
+    pub format: String, // in capitals: EPUB, PDF, CBZ…
+    pub name: String,   // name of the file without extension (data.name)
     pub size: i64,
 }
 
@@ -68,14 +67,14 @@ pub struct CalibreBook {
 }
 
 impl CalibreBook {
-    /// Chemin absolu d'un format sur le disque de la bibliothèque.
+    /// Absolute path of a format in the folder of the library.
     pub fn format_path(&self, library_root: &Path, fmt: &CalibreFormat) -> PathBuf {
         library_root
             .join(&self.path)
             .join(format!("{}.{}", fmt.name, fmt.format.to_lowercase()))
     }
 
-    /// Chemin absolu de la couverture, si présente.
+    /// Absolute path of the cover, if there is one.
     pub fn cover_path(&self, library_root: &Path) -> Option<PathBuf> {
         self.has_cover
             .then(|| library_root.join(&self.path).join("cover.jpg"))
@@ -109,7 +108,7 @@ pub struct ImportReport {
     pub distinct_series: usize,
     pub formats: usize,
     pub custom_columns: usize,
-    pub duplicates: Vec<String>, // « titre (uuid) » déjà présents dans la bibliothèque cible
+    pub duplicates: Vec<String>, // "title (uuid)" of those already in the target library
 }
 
 /// True if `path` only goes down from its base: no `..`, no root, no prefix.
@@ -164,12 +163,12 @@ fn collect_strings(conn: &Connection, sql: &str, book_id: i64) -> Result<Vec<Str
 }
 
 impl CalibreLibrary {
-    /// Ouvre et lit une bibliothèque Calibre à partir du dossier contenant `metadata.db`.
+    /// Opens and reads the Calibre library whose folder has this `metadata.db`.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
         let db = root.join("metadata.db");
         let conn = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .with_context(|| format!("ouverture de {}", db.display()))?;
+            .with_context(|| format!("opening {}", db.display()))?;
 
         let custom_columns = Self::read_custom_columns(&conn)?;
         let books = Self::read_books(&conn, &custom_columns)?;
@@ -427,8 +426,8 @@ impl CalibreLibrary {
         Ok(values)
     }
 
-    /// Produit le rapport avant écriture : volumes et doublons par rapport aux
-    /// `existing_uuids` déjà présents dans la bibliothèque cible.
+    /// Reports what an import would do: volumes, and duplicates among the
+    /// `existing_uuids` of the target library.
     pub fn report(&self, existing_uuids: &HashSet<String>) -> ImportReport {
         let mut authors = HashSet::new();
         let mut series = HashSet::new();
@@ -466,7 +465,7 @@ impl CalibreLibrary {
 mod tests {
     use super::*;
 
-    /// Construit une petite bibliothèque Calibre factice (metadata.db + schéma minimal).
+    /// Makes a small Calibre library (`metadata.db` with the least it needs).
     fn build_fixture() -> PathBuf {
         let root = std::env::temp_dir().join(format!("rayonne-calibre-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();

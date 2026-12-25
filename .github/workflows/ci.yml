@@ -13,11 +13,8 @@ concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/issue/')) && 'latest' || github.sha }}
   cancel-in-progress: true
 
-# Ce dépôt utilise le format d'objets Git SHA-256. Le git des runners
-# s'initialise par défaut en SHA-1, ce qui fait échouer le checkout avec
-# « mismatched algorithms: client sha1; server sha256 ». On force donc
-# l'initialisation en SHA-256 pour que `git init` (fait par actions/checkout)
-# corresponde au serveur.
+# This repository uses SHA-256 Git objects. Git uses SHA-1 by default on the runners,
+# and the checkout would fail: "mismatched algorithms: client sha1; server sha256".
 env:
   GIT_DEFAULT_HASH: sha256
 
@@ -68,8 +65,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
-          # Version épinglée plutôt que le canal « stable » flottant, pour une CI
-          # reproductible (en phase avec rust-toolchain.toml et le Dockerfile).
+          # The same version as rust-toolchain.toml and the Dockerfile.
           toolchain: 1.100.1
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2

@@ -1,6 +1,6 @@
 import { writable } from 'svelte/store';
 
-/** Thème choisi par l'utilisateur. `system` suit `prefers-color-scheme`. */
+/** The theme that the user chose. `system` follows `prefers-color-scheme`. */
 export type Theme = 'light' | 'dark' | 'system';
 
 const KEY = 'theme';
@@ -17,13 +17,13 @@ function stored(): Theme {
 
 const prefersDark = (): MediaQueryList => window.matchMedia('(prefers-color-scheme: dark)');
 
-/** Résout `system` vers le thème effectif en lisant la préférence OS. */
+/** The theme to show: for `system`, the one of the system. */
 function resolve(t: Theme): 'light' | 'dark' {
   if (t === 'system') return prefersDark().matches ? 'dark' : 'light';
   return t;
 }
 
-/** Applique le thème effectif sur <html> via l'attribut data-theme. */
+/** Applies it, with the data-theme attribute of <html>. */
 function apply(t: Theme): void {
   document.documentElement.dataset.theme = resolve(t);
 }
@@ -42,7 +42,7 @@ theme.subscribe((t) => {
   apply(t);
 });
 
-// Quand le thème est « system », suivre en direct les changements de l'OS.
+// Follows the system when it changes.
 prefersDark().addEventListener('change', () => {
   if (current === 'system') apply(current);
 });

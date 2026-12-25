@@ -1,7 +1,7 @@
-//! Catalogue OPDS 1.2 en lecture (navigation + acquisition).
+//! OPDS 1.2 catalogue, to read only (navigation and acquisition).
 //!
-//! Authentification : Bearer (session ou jeton d'API) ou Basic dont le mot de
-//! passe est un jeton d'API personnel (les lecteurs OPDS externes utilisent Basic).
+//! Authentication: Bearer (session or API token), or Basic with a personal API token as
+//! password, which is what reading applications use.
 
 use axum::extract::{Path, State};
 use axum::http::header;

@@ -1,14 +1,13 @@
-//! Réglages applicatifs persistés en base, modifiables à chaud par
-//! l'administrateur global (sans redémarrage).
+//! Settings kept in the database, which the global administrator changes without a
+//! restart.
 //!
-//! Les valeurs non secrètes sont stockées en clair (colonne `value`). Les
-//! secrets (clés d'API) sont chiffrés au repos (colonne `value_enc`,
-//! AES-256-GCM sous la clé maîtresse) et ne sont jamais renvoyés en clair.
+//! Values that are not secret are stored as they are (column `value`). Secrets, such as
+//! API keys, are encrypted with the master key (column `value_enc`, AES-256-GCM), and
+//! never sent back.
 //!
-//! La lecture se fait directement en base à chaque appel : les réglages sont
-//! peu nombreux et lus rarement, ce qui garantit qu'un changement s'applique
-//! immédiatement à toutes les requêtes.
-// Certains accesseurs (secrets, résolution env) servent aux réglages IA (#12).
+//! Each call reads the database: there are few settings, rarely read, and a change
+//! applies to all requests at once.
+// Some of these are only used by the AI settings (#12).
 #![allow(dead_code)]
 
 use sqlx::PgPool;
@@ -18,7 +17,7 @@ use serde_json::json;
 use crate::error::AppError;
 use crate::storage;
 
-// Clés de réglages connues.
+// Names of the settings.
 pub const ALLOW_SELF_REGISTRATION: &str = "allow_self_registration";
 /// Address of a local embeddings server. Has no screen: set in the environment.
 pub const EMBEDDINGS_URL: &str = "embeddings_url";
@@ -47,22 +46,22 @@ pub const ANTHROPIC_MODEL: &str = "anthropic_model";
 pub const OPENAI_URL: &str = "openai_url";
 pub const OPENAI_API_KEY: &str = "openai_api_key";
 pub const OPENAI_MODEL: &str = "openai_model";
-// Envoi d'e-mails (invitations). Sans hôte configuré, le courriel est journalisé
-// (repli de développement) au lieu d'être envoyé.
+// Sending email (invitations). Without a host, messages are written to the log instead
+// of being sent.
 pub const SMTP_HOST: &str = "smtp_host";
 pub const SMTP_PORT: &str = "smtp_port";
 pub const SMTP_USERNAME: &str = "smtp_username";
 pub const SMTP_PASSWORD: &str = "smtp_password";
 pub const SMTP_FROM: &str = "smtp_from";
-// Inscription libre (#33). Mode : "locked" (défaut) ou "open". Captcha optionnel
-// et neutre vis-à-vis du fournisseur (URL de vérification + clés).
+// Open registration (#33). Mode: "locked" (default) or "open". The captcha is optional
+// and works with any provider (verification URL and keys).
 pub const REGISTRATION_MODE: &str = "registration_mode";
 pub const CAPTCHA_ENABLED: &str = "captcha_enabled";
 pub const CAPTCHA_SECRET: &str = "captcha_secret";
 pub const CAPTCHA_SITE_KEY: &str = "captcha_site_key";
 pub const CAPTCHA_VERIFY_URL: &str = "captcha_verify_url";
 
-/// Accès aux réglages applicatifs.
+/// Access to the settings.
 #[derive(Clone)]
 pub struct Settings {
     pool: PgPool,
@@ -74,7 +73,7 @@ impl Settings {
         Self { pool, master }
     }
 
-    /// Lit une valeur non secrète en clair.
+    /// Reads a value that is not secret.
     pub async fn get_text(&self, key: &str) -> Result<Option<String>, AppError> {
         let v: Option<Option<String>> =
             sqlx::query_scalar("SELECT value FROM app_settings WHERE key = $1")
@@ -84,7 +83,7 @@ impl Settings {
         Ok(v.flatten())
     }
 
-    /// Écrit (ou efface si `None`) une valeur non secrète en clair.
+    /// Writes a value that is not secret, or removes it with `None`.
     pub async fn set_text(&self, key: &str, value: Option<&str>) -> Result<(), AppError> {
         sqlx::query(
             "INSERT INTO app_settings (key, value, value_enc, updated_at) \
@@ -98,7 +97,7 @@ impl Settings {
         Ok(())
     }
 
-    /// Lit un booléen (`"true"`), avec valeur par défaut si absent.
+    /// Reads a boolean (`"true"`), or gives the default value.
     pub async fn get_bool(&self, key: &str, default: bool) -> Result<bool, AppError> {
         Ok(self
             .get_text(key)
@@ -107,13 +106,13 @@ impl Settings {
             .unwrap_or(default))
     }
 
-    /// Écrit un booléen.
+    /// Writes a boolean.
     pub async fn set_bool(&self, key: &str, value: bool) -> Result<(), AppError> {
         self.set_text(key, Some(if value { "true" } else { "false" }))
             .await
     }
 
-    /// Indique si un secret est défini (sans le déchiffrer).
+    /// Whether a secret is set, without decrypting it.
     pub async fn is_secret_set(&self, key: &str) -> Result<bool, AppError> {
         let present: Option<bool> =
             sqlx::query_scalar("SELECT value_enc IS NOT NULL FROM app_settings WHERE key = $1")
@@ -123,7 +122,7 @@ impl Settings {
         Ok(present.unwrap_or(false))
     }
 
-    /// Déchiffre et renvoie un secret, s'il est défini.
+    /// Decrypts a secret, if it is set.
     pub async fn get_secret(&self, key: &str) -> Result<Option<String>, AppError> {
         let blob: Option<Option<Vec<u8>>> =
             sqlx::query_scalar("SELECT value_enc FROM app_settings WHERE key = $1")
@@ -134,18 +133,18 @@ impl Settings {
             return Ok(None);
         };
         let bytes = storage::decrypt_value(&self.master, &blob)
-            .map_err(|e| AppError::Internal(format!("déchiffrement du réglage {key} : {e}")))?;
+            .map_err(|e| AppError::Internal(format!("decrypting the setting {key}: {e}")))?;
         let text = String::from_utf8(bytes)
-            .map_err(|_| AppError::Internal(format!("réglage {key} : UTF-8 invalide")))?;
+            .map_err(|_| AppError::Internal(format!("setting {key}: not UTF-8")))?;
         Ok(Some(text))
     }
 
-    /// Définit (ou efface si `None`/vide) un secret chiffré au repos.
+    /// Encrypts and writes a secret, or removes it with `None` or an empty value.
     pub async fn set_secret(&self, key: &str, value: Option<&str>) -> Result<(), AppError> {
         let enc: Option<Vec<u8>> =
             match value.map(str::trim).filter(|v| !v.is_empty()) {
                 Some(v) => Some(storage::encrypt_value(&self.master, v.as_bytes()).map_err(
-                    |e| AppError::Internal(format!("chiffrement du réglage {key} : {e}")),
+                    |e| AppError::Internal(format!("encrypting the setting {key}: {e}")),
                 )?),
                 None => None,
             };
@@ -161,8 +160,7 @@ impl Settings {
         Ok(())
     }
 
-    /// Résout un secret : réglage en base, sinon repli sur une variable
-    /// d'environnement (compatibilité avec la configuration historique).
+    /// Reads a secret from the database, or else from an environment variable.
     pub async fn secret_or_env(&self, key: &str, env: &str) -> Result<Option<String>, AppError> {
         if let Some(v) = self.get_secret(key).await? {
             if !v.trim().is_empty() {
@@ -172,7 +170,7 @@ impl Settings {
         Ok(std::env::var(env).ok().filter(|v| !v.trim().is_empty()))
     }
 
-    /// Résout une valeur texte : réglage en base, sinon variable d'environnement.
+    /// Reads a text from the database, or else from an environment variable.
     pub async fn text_or_env(&self, key: &str, env: &str) -> Result<Option<String>, AppError> {
         if let Some(v) = self.get_text(key).await? {
             if !v.trim().is_empty() {
@@ -185,7 +183,7 @@ impl Settings {
 
 const MIN_PASSWORD: usize = 8;
 
-/// Valide une politique minimale de mot de passe.
+/// Checks the least that a password needs.
 pub fn validate_password(password: &str) -> Result<(), AppError> {
     if password.chars().count() < MIN_PASSWORD {
         return Err(AppError::RejectedWith(
@@ -197,7 +195,7 @@ pub fn validate_password(password: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Validation sommaire d'une adresse e-mail (présence d'un `@` entouré de texte).
+/// Checks roughly that an email address is one: text on both sides of an `@`.
 pub fn validate_email(email: &str) -> Result<(), AppError> {
     let e = email.trim();
     let parts: Vec<&str> = e.split('@').collect();

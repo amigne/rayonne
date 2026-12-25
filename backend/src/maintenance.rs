@@ -26,8 +26,10 @@ Commands:
   rotate-master-key      Protect everything with RAYONNE_NEW_MASTER_KEY
   recover-files          Protect the files with a new RAYONNE_MASTER_KEY, given
                          the recovery private key on standard input
+  update-migrations      Accept the translated migrations, for a database created
+                         before the first release (see docs/deployment.md)
 
-Stop the server before running the last three. See docs/encryption.md.";
+Stop the server before running the last four. See docs/encryption.md.";
 
 /// Runs the command given on the command line. Returns false if there is none.
 pub async fn run(args: &[String]) -> Result<bool> {
@@ -39,6 +41,7 @@ pub async fn run(args: &[String]) -> Result<bool> {
                 "upgrade-files" => upgrade_files().await?,
                 "rotate-master-key" => rotate_master_key().await?,
                 "recover-files" => recover_files().await?,
+                "update-migrations" => update_migrations().await?,
                 "help" | "--help" | "-h" => println!("{USAGE}"),
                 _ => bail!("unknown command: {command}\n\n{USAGE}"),
             }
@@ -76,6 +79,16 @@ async fn connect() -> Result<(PgPool, Config, Arc<EncryptedStore>)> {
         .context("connecting to the database")?;
     let store = Arc::new(crate::open_store(&config)?);
     Ok((pool, config, store))
+}
+
+async fn update_migrations() -> Result<()> {
+    let config = Config::from_env()?;
+    let pool = crate::db::connect(&config)
+        .await
+        .context("connecting to the database")?;
+    let updated = crate::migrations::update_checksums(&pool).await?;
+    println!("Migrations updated: {updated}");
+    Ok(())
 }
 
 async fn upgrade_files() -> Result<()> {

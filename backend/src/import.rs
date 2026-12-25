@@ -1,7 +1,7 @@
-//! Import d'une bibliothèque Calibre vers Rayonne (base de données + stockage chiffré).
+//! Imports a Calibre library into Rayonne (database and encrypted storage).
 //!
-//! Les doublons (même uuid Calibre déjà présent dans la bibliothèque cible) sont
-//! ignorés. Chaque fichier est chiffré puis stocké sous un nom d'objet neutre.
+//! Duplicates, whose Calibre uuid is already in the target library, are left out. Each
+//! file is encrypted, then stored under a neutral name.
 
 use std::collections::{HashMap, HashSet};
 
@@ -173,7 +173,7 @@ async fn existing_uuids(pool: &PgPool, library_id: Uuid) -> Result<HashMap<Strin
     Ok(rows.into_iter().collect())
 }
 
-/// Rapport avant écriture : ne modifie rien.
+/// What an import would do. Changes nothing.
 pub async fn report(pool: &PgPool, library_id: Uuid, lib: &CalibreLibrary) -> Result<ImportReport> {
     let existing = existing_uuids(pool, library_id).await?;
     let mut report = lib.report(&existing.keys().cloned().collect());
@@ -185,7 +185,7 @@ pub async fn report(pool: &PgPool, library_id: Uuid, lib: &CalibreLibrary) -> Re
     Ok(report)
 }
 
-/// Importe effectivement la bibliothèque dans la bibliothèque Rayonne cible.
+/// Imports into a library of Rayonne.
 pub async fn import(
     pool: &PgPool,
     store: &EncryptedStore,
@@ -256,7 +256,7 @@ pub async fn upsert_named(
     library_id: Uuid,
     name: &str,
 ) -> Result<Uuid> {
-    // `table` provient d'une liste fixe interne, jamais d'une entrée utilisateur.
+    // `table` comes from a fixed list, never from a user.
     let sql = format!(
         "INSERT INTO {table} (library_id, name) VALUES ($1, $2) \
          ON CONFLICT (library_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id"
@@ -429,9 +429,9 @@ async fn import_book(
         let bytes = match std::fs::read(&path) {
             Ok(b) => b,
             Err(e) => {
-                // Fichier de format absent (p. ex. non récupéré d'une source WebDAV) :
-                // on l'ignore et on poursuit plutôt que d'interrompre l'import.
-                tracing::warn!(path = %path.display(), error = %e, "fichier de format introuvable, ignoré");
+                // A missing file, for instance one that WebDAV did not give, does not
+                // stop the import.
+                tracing::warn!(path = %path.display(), error = %e, "file of a format not found, left out");
                 continue;
             }
         };
