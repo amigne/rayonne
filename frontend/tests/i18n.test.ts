@@ -1,9 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { get } from 'svelte/store';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../src/lib/api';
-import { countBooks, explain, languageName, locale, messages, setLocale, t } from '../src/lib/i18n';
+import {
+  countBooks,
+  explain,
+  firstLocale,
+  languageName,
+  locale,
+  messages,
+  setLocale,
+  t,
+} from '../src/lib/i18n';
 
 afterEach(() => setLocale('fr'));
 
@@ -34,6 +43,31 @@ describe('translations', () => {
 
   it('show the key when there is none', () => {
     expect(get(t)('no_such_key')).toBe('no_such_key');
+  });
+});
+
+describe('the first language', () => {
+  const browser = (...languages: string[]) =>
+    vi.spyOn(navigator, 'languages', 'get').mockReturnValue(languages);
+  afterEach(() => vi.restoreAllMocks());
+
+  it('is that of the browser, or English', () => {
+    browser('de', 'fr-CH', 'en');
+    expect(firstLocale()).toBe('fr');
+    browser('EN-gb', 'fr');
+    expect(firstLocale()).toBe('en');
+    browser('de');
+    expect(firstLocale()).toBe('en');
+    browser();
+    expect(firstLocale()).toBe('en');
+  });
+
+  it('is the one that was chosen, if there is one', () => {
+    browser('fr');
+    setLocale('en');
+    expect(firstLocale()).toBe('en');
+    localStorage.setItem('language', 'constructor');
+    expect(firstLocale()).toBe('fr');
   });
 });
 

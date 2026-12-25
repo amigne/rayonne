@@ -24,7 +24,8 @@ adressez-vous à votre administrateur.
 Ouvrez le menu du compte, le rond avec votre initiale en haut à droite, puis
 **Préférences**.
 
-- **Langue** : français ou anglais.
+- **Langue** : français ou anglais. Au départ, c'est celle de votre navigateur. Votre choix
+  est conservé dans ce navigateur.
 - **Nom affiché** : les autres membres d'une bibliothèque le voient à côté des avis
   que vous partagez. Seuls les administrateurs voient votre adresse e-mail.
 

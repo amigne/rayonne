@@ -15,7 +15,7 @@ export default defineConfig<Options>({
   reporter: 'list',
   use: { actionTimeout: 15_000, colorScheme: 'light' },
   projects: [
-    { name: 'fr', use: { ...screen, language: 'fr' } },
-    { name: 'en', use: { ...screen, language: 'en' } },
+    { name: 'fr', use: { ...screen, language: 'fr', locale: 'fr' } },
+    { name: 'en', use: { ...screen, language: 'en', locale: 'en' } },
   ],
 });

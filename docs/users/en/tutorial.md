@@ -20,8 +20,8 @@ Open the address of your Rayonne. Enter your email address and your password, th
 Did you receive an invitation? Open its link first, to
 [create your account](account.md#creating-an-account).
 
-The interface is in French at first. To have it in English, open the account menu at the
-top right, then the first item, and choose **Language**.
+The interface is in the language of your browser. To change it, open the account menu at
+the top right, then **Preferences**.
 
 ## 2. Create a library
 

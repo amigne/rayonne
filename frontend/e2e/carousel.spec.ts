@@ -92,7 +92,6 @@ test('the carousel goes on when it is thrown with the mouse', async ({ person })
   await page.getByRole('slider', { name: person.t('inertia') }).fill('0');
   await saved;
   await page.reload();
-  await person.chooseLanguage();
   await covers.press('Home');
   expect(await stopped()).toBe(0);
   await throwIt();

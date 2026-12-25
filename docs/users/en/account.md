@@ -24,7 +24,8 @@ administrator.
 Open the account menu, the circle with your initial at the top right, then
 **Preferences**.
 
-- **Language**: French or English.
+- **Language**: French or English. At first, it is that of your browser. Your choice is kept
+  in this browser.
 - **Display name**: the other members of a library see it next to the reviews that you
   share. Only administrators see your email address.
 

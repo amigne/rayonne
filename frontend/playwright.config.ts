@@ -15,8 +15,8 @@ export default defineConfig<Options>({
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: { actionTimeout: 15_000, trace: 'retain-on-failure', screenshot: 'only-on-failure' },
   projects: [
-    { name: 'french', use: { ...desktop, language: 'fr' } },
-    { name: 'english', use: { ...desktop, language: 'en' } },
-    { name: 'mobile', use: { ...devices['Pixel 7'], language: 'fr' } },
+    { name: 'french', use: { ...desktop, language: 'fr', locale: 'fr' } },
+    { name: 'english', use: { ...desktop, language: 'en', locale: 'en' } },
+    { name: 'mobile', use: { ...devices['Pixel 7'], language: 'fr', locale: 'fr' } },
   ],
 });
