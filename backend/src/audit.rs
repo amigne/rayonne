@@ -60,6 +60,7 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("POST", "/libraries/:id/books") => "book.add",
         ("PATCH", "/books/:id") => "book.edit",
         ("PUT", "/books/:id/cover") => "book.cover",
+        ("POST", "/books/:id/formats") => "book.format",
         ("POST", "/books/:id/trash") => "book.trash",
         ("POST", "/books/:id/restore") => "book.restore",
         ("DELETE", "/books/:id") => "book.delete",

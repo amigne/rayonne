@@ -26,6 +26,16 @@ chaque fichier, vous voyez :
 - **Restauré depuis la corbeille** : il était dans la corbeille, et retrouve sa place ;
 - **Échec** : la raison est indiquée.
 
+### Donner un autre fichier à un livre
+
+Un livre peut avoir un fichier par format. Pour en ajouter un, ou remplacer celui qu'il a,
+ouvrez la fiche du livre et déposez-y le fichier, ou choisissez **Ajouter ou remplacer un
+fichier** sous **Formats**.
+
+Rayonne demande confirmation avant de remplacer un fichier : l'actuel est perdu. La fiche ne
+change pas. Les positions de lecture, surlignages et notes sont conservés, mais peuvent ne
+plus correspondre au texte.
+
 ## Importer une bibliothèque Calibre
 
 Il faut être administrateur de la bibliothèque.

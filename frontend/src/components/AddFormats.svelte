@@ -1,0 +1,173 @@
+<script lang="ts">
+  import { api, ApiError, type BookRecord } from '../lib/api';
+  import type { Dropped } from '../lib/drop';
+  import { explain, fill, t } from '../lib/i18n';
+  import { notices } from '../lib/notices.svelte';
+  import { formatOf, FORMATS } from '../lib/upload.svelte';
+  import Modal from './Modal.svelte';
+
+  let {
+    book,
+    busy = $bindable(false),
+    asking = $bindable(false),
+    onChanged,
+  }: {
+    book: BookRecord;
+    /** Files are being sent, or wait for an answer. */
+    busy?: boolean;
+    /** A question is on screen. */
+    asking?: boolean;
+    onChanged: () => void;
+  } = $props();
+
+  let input = $state<HTMLInputElement>();
+
+  interface Question {
+    title: string;
+    text: string;
+    warning: string;
+    yes: string;
+    answer: (yes: boolean) => void;
+  }
+  let question = $state.raw<Question | null>(null);
+
+  function ask(what: Omit<Question, 'answer'>): Promise<boolean> {
+    return new Promise((resolve) => {
+      asking = true;
+      question = {
+        ...what,
+        answer: (yes) => {
+          question = null;
+          asking = false;
+          resolve(yes);
+        },
+      };
+    });
+  }
+
+  const askReplace = (format: string, current: string, file: File): Promise<boolean> =>
+    ask({
+      title: $fill($t('format_replace'), { format }),
+      text: $fill($t('format_replace_hint'), {
+        current: `${current}.${format.toLowerCase()}`,
+        next: file.name,
+      }),
+      warning: $t('format_replace_warning'),
+      yes: $t('format_replace_yes'),
+    });
+
+  const askElsewhere = (title: string, file: File): Promise<boolean> =>
+    ask({
+      title: $t('format_elsewhere'),
+      text: $fill($t('format_elsewhere_hint'), { file: file.name, title }),
+      warning: '',
+      yes: $t('format_elsewhere_yes'),
+    });
+
+  /** Why these files cannot be given to the book together, if so. */
+  function problem({ files, folders }: Dropped): string {
+    if (folders.length) return $t('rejected_folder');
+    const formats = files.map(formatOf);
+    if (formats.some((format) => !FORMATS.includes(format))) {
+      return $t('rejected_unsupported_format');
+    }
+    return new Set(formats).size < formats.length ? $t('format_twice') : '';
+  }
+
+  /** Gives files to the book, after the questions that they raise. */
+  export async function add(what: Dropped): Promise<void> {
+    const { files } = what;
+    if (busy || !(files.length || what.folders.length)) return;
+    const wrong = problem(what);
+    if (wrong) {
+      notices.add({ text: wrong, error: true });
+      return;
+    }
+    busy = true;
+    try {
+      const replaced: File[] = [];
+      // All of them first: giving up changes nothing.
+      for (const file of files) {
+        const current = book.formats.find((f) => f.format.toLowerCase() === formatOf(file));
+        if (!current) continue;
+        if (!(await askReplace(current.format, current.name, file))) return;
+        replaced.push(file);
+      }
+      for (const file of files) await send(file, replaced.includes(file), false);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function send(file: File, replace: boolean, elsewhere: boolean): Promise<void> {
+    try {
+      const { status, format } = await api.addFormat(book.id, file, { replace, elsewhere });
+      const text = $fill($t(`format_${status}`), { format, title: book.title });
+      notices.add({ text, error: false });
+      if (status !== 'unchanged') onChanged();
+    } catch (err) {
+      const { code, params } = err instanceof ApiError ? err : {};
+      // Someone added it in the meantime, or its real format is another one.
+      if (code === 'format_exists' && !replace) {
+        if (await askReplace(`${params?.format}`, `${params?.name}`, file)) {
+          await send(file, true, elsewhere);
+        }
+      } else if (code === 'file_elsewhere' && !elsewhere) {
+        if (await askElsewhere(`${params?.title}`, file)) await send(file, replace, true);
+      } else {
+        notices.add({ text: `${file.name}${$t('colon')} ${$explain(err)}`, error: true });
+      }
+    }
+  }
+
+  function onInputChange(): void {
+    const files = Array.from(input?.files ?? []);
+    if (input) input.value = '';
+    void add({ files, folders: [] });
+  }
+</script>
+
+<button class="link" onclick={() => input?.click()} disabled={busy}>
+  {busy && !asking ? $t('uploading') : $t('format_add')}
+</button>
+<input
+  bind:this={input}
+  type="file"
+  multiple
+  hidden
+  accept={FORMATS.map((format) => `.${format}`).join()}
+  aria-label={$t('format_add')}
+  onchange={onInputChange}
+/>
+
+{#if question}
+  <Modal title={question.title} onClose={() => question?.answer(false)}>
+    <p>{question.text}</p>
+    {#if question.warning}<p class="warning">{question.warning}</p>{/if}
+    <div class="buttons">
+      <button onclick={() => question?.answer(false)}>{$t('cancel')}</button>
+      <button
+        class={question.warning ? 'danger' : 'primary'}
+        onclick={() => question?.answer(true)}
+      >
+        {question.yes}
+      </button>
+    </div>
+  </Modal>
+{/if}
+
+<style>
+  p {
+    margin: 0 0 var(--space-3);
+    overflow-wrap: anywhere;
+  }
+  .warning {
+    color: var(--muted);
+  }
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+</style>

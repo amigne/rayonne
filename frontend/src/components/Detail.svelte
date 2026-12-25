@@ -2,10 +2,13 @@
   import { fly, fade } from 'svelte/transition';
   import { api, authBlob, saveBlob, type BookRecord } from '../lib/api';
   import { coverVersions } from '../lib/books.svelte';
+  import { draggedFormat, dropped, hasFiles } from '../lib/drop';
   import type { Status } from '../lib/browse.svelte';
   import { holdPage, keepFocus } from '../lib/focus';
-  import { explain, languageName, locale, t } from '../lib/i18n';
+  import { explain, fill, languageName, locale, t } from '../lib/i18n';
+  import { notices } from '../lib/notices.svelte';
   import { paragraphs } from '../lib/text';
+  import AddFormats from './AddFormats.svelte';
   import ChipSelect from './ChipSelect.svelte';
   import Cover from './Cover.svelte';
   import EditBookDialog from './EditBookDialog.svelte';
@@ -35,6 +38,20 @@
   let completing = $state(false);
   let trashing = $state(false);
   let panel = $state<HTMLElement>();
+  let addFormats = $state<AddFormats>();
+  /** Files are being given to the book. */
+  let adding = $state(false);
+  let asking = $state(false);
+  /** Files are dragged over the drawer. */
+  let over = $state(false);
+  let overFormat = $state<string>();
+  const overText = $derived.by(() => {
+    if (!book) return '';
+    if (!book.can_write) return $fill($t('drop_refused'), { name: book.library });
+    const has = book.formats.some((f) => f.format === overFormat);
+    const key = !overFormat ? 'format_drop' : has ? 'format_drop_replace' : 'format_drop_add';
+    return $fill($t(key), { format: overFormat ?? '', name: book.title });
+  });
 
   /** Tags shown at first, when there are many. */
   const SOME_TAGS = 8;
@@ -76,7 +93,7 @@
 
   function onKeydown(e: KeyboardEvent): void {
     // The dialog above the drawer comes first, and handles its own keys.
-    if (editing || completing) return;
+    if (editing || completing || asking) return;
     if (e.key === 'Escape') onClose();
     else keepFocus(e, panel);
   }
@@ -99,6 +116,32 @@
     coverVersions.set(bookId, (coverVersions.get(bookId) ?? 0) + 1);
     onChanged();
     book = await api.book(bookId);
+  }
+
+  async function onFilesChanged(): Promise<void> {
+    const id = bookId;
+    onChanged();
+    const now = await api.book(id).catch(() => null);
+    if (now && id === bookId) book = now;
+  }
+
+  function onDragOver(e: DragEvent): void {
+    // Over a dialog of the drawer, files go nowhere.
+    over = hasFiles(e) && !editing && !completing && !adding;
+    if (!over) return;
+    overFormat = draggedFormat(e);
+    // Also when it is refused, so that dropping tells why.
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  }
+  function onDrop(e: DragEvent): void {
+    const here = over;
+    over = false;
+    if (!here || !hasFiles(e)) return;
+    e.preventDefault();
+    if (!book) return;
+    if (book.can_write) void addFormats?.add(dropped(e.dataTransfer));
+    else notices.add({ text: $fill($t('drop_refused'), { name: book.library }), error: true });
   }
 
   async function setStatus(status: Status): Promise<void> {
@@ -195,6 +238,11 @@
   aria-modal="true"
   tabindex="-1"
   bind:this={panel}
+  ondragover={onDragOver}
+  ondragleave={(e) => {
+    if (!panel?.contains(e.relatedTarget as Node | null)) over = false;
+  }}
+  ondrop={onDrop}
   aria-label={book?.title ?? $t('loading')}
   transition:fly={{ x: 480, duration: 300, opacity: 1 }}
 >
@@ -204,6 +252,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
     </button>
   </div>
+
+  {#if over && overText}
+    <p class={['drop', !book?.can_write && 'refused']} role="status">{overText}</p>
+  {/if}
 
   <div class="drawer__body">
     {#if error}<p class="error">{error}</p>{/if}
@@ -330,7 +382,7 @@
         </section>
       {/if}
 
-      {#if (book.formats ?? []).length}
+      {#if (book.formats ?? []).length || book.can_write}
         <section>
           <h3>{$t('formats')}</h3>
           <ul class="files">
@@ -350,6 +402,15 @@
               </li>
             {/each}
           </ul>
+          {#if book.can_write}
+            <AddFormats
+              bind:this={addFormats}
+              bind:busy={adding}
+              bind:asking
+              {book}
+              onChanged={onFilesChanged}
+            />
+          {/if}
         </section>
       {/if}
 
@@ -373,6 +434,27 @@
 {/if}
 
 <style>
+  .drop {
+    position: absolute;
+    inset: var(--space-2);
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    padding: var(--space-4);
+    border: 3px dashed var(--accent);
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+    font-weight: var(--weight-bold);
+    text-align: center;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
+  .drop.refused {
+    border-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+    color: var(--danger);
+  }
   .scrim {
     position: fixed;
     inset: 0;

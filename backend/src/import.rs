@@ -11,6 +11,7 @@ use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
+use crate::error::AppError;
 use crate::metadata::ExtractedMeta;
 use crate::names::{Field, Spellings};
 use crate::routes::edit::{author_sort, title_sort};
@@ -58,6 +59,76 @@ pub async fn create_book_from_upload(
         }
     }
     added
+}
+
+/// A stored file that becomes one of a book.
+pub struct NewFile<'a> {
+    pub format: &'a str,
+    pub original_name: &'a str,
+    pub size: i64,
+    pub object_key: &'a str,
+    pub sha256: &'a str,
+}
+
+/// Gives a file to a book. Only with `replace` can it take the place of another one:
+/// this returns true, and that file is then to be removed from storage. What is
+/// computed from a file follows, since its key has changed.
+pub async fn put_file(
+    pool: &PgPool,
+    book_id: Uuid,
+    file: &NewFile<'_>,
+    replace: bool,
+) -> Result<bool, AppError> {
+    let mut tx = pool.begin().await?;
+    // One change at a time for a book, which may also have been deleted.
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM books WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(book_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::rejected("book_not_found", "no such book"))?;
+    let current: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT original_name, object_key FROM book_formats WHERE book_id = $1 AND format = $2",
+    )
+    .bind(book_id)
+    .bind(file.format)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let replaced = current.is_some();
+    let (name, old) = current.unwrap_or_default();
+    if replaced && !replace {
+        crate::audit::skip();
+        return Err(AppError::RejectedWith(
+            "format_exists",
+            "the book has a file in this format: ask again with `replace`".to_string(),
+            serde_json::json!({ "format": file.format, "name": name }),
+        ));
+    }
+    if let Some(key) = old {
+        sqlx::query("INSERT INTO discarded_files (object_key) VALUES ($1) ON CONFLICT DO NOTHING")
+            .bind(key)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query(
+        "INSERT INTO book_formats \
+         (book_id, format, original_name, file_size, object_key, sha256) \
+         VALUES ($1, $2, $3, $4, $5, $6) \
+         ON CONFLICT (book_id, format) DO UPDATE SET original_name = EXCLUDED.original_name, \
+         file_size = EXCLUDED.file_size, object_key = EXCLUDED.object_key, \
+         sha256 = EXCLUDED.sha256",
+    )
+    .bind(book_id)
+    .bind(file.format)
+    .bind(file.original_name)
+    .bind(file.size)
+    .bind(file.object_key)
+    .bind(file.sha256)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(replaced)
 }
 
 async fn insert_upload(

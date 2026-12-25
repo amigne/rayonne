@@ -677,6 +677,19 @@ export const api = {
     form.append('file', file, file.name);
     return request(`/libraries/${libraryId}/books`, { method: 'POST', body: form });
   },
+  /** Gives a file to a book. The answer says what became of it. */
+  addFormat(
+    bookId: string,
+    file: File,
+    { replace, elsewhere }: { replace: boolean; elsewhere: boolean },
+  ): Promise<{ status: 'added' | 'replaced' | 'unchanged'; format: string }> {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    return request(`/books/${bookId}/formats?replace=${replace}&elsewhere=${elsewhere}`, {
+      method: 'POST',
+      body: form,
+    });
+  },
   importCalibre(libraryId: string, path: string, commit = false): Promise<ImportAnswer> {
     return request(`/libraries/${libraryId}/import`, {
       method: 'POST',

@@ -7,7 +7,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, put};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use futures_util::{stream, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,7 @@ pub fn routes(max_upload_bytes: usize) -> Router<AppState> {
     // other routes keep it.
     let upload = Router::new()
         .route("/libraries/:id/books", get(list_books).post(upload_book))
+        .route("/books/:id/formats", post(put_format))
         .layer(DefaultBodyLimit::max(max_upload_bytes));
 
     upload
@@ -48,18 +49,20 @@ fn ext_format(filename: &str) -> Option<String> {
     filename.rsplit_once('.').map(|(_, e)| e.to_uppercase())
 }
 
-/// Uploads a file (EPUB, PDF, CBZ…) as a new book.
-/// Requires write access to the library. Duplicates are detected by SHA-256.
-async fn upload_book(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(library_id): Path<Uuid>,
-    mut multipart: Multipart,
-) -> Result<Json<Value>, AppError> {
-    auth::ensure_library_write(&state.pool, &user, library_id).await?;
+struct Received {
+    data: Bytes,
+    filename: String,
+    /// The format that it claims to have.
+    claimed: String,
+}
 
+/// Reads the file of a form. `name_known` is called before its content is read.
+async fn receive(
+    mut multipart: Multipart,
+    max_bytes: usize,
+    name_known: impl Fn(&str),
+) -> Result<Received, AppError> {
     // Beyond the limit, reading fails with status 413: say so clearly.
-    let max_bytes = state.max_upload_bytes;
     let map_mp = |e: axum::extract::multipart::MultipartError| -> AppError {
         if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
             AppError::FileTooLarge(max_bytes)
@@ -77,7 +80,7 @@ async fn upload_book(
             Some("file") => {
                 if let Some(fname) = field.file_name() {
                     filename = fname.to_string();
-                    audit::target("book", None, &filename);
+                    name_known(&filename);
                 }
                 data = Some(field.bytes().await.map_err(map_mp)?);
             }
@@ -95,6 +98,34 @@ async fn upload_book(
     let claimed = fmt_hint
         .or_else(|| ext_format(&filename))
         .unwrap_or_default();
+    Ok(Received {
+        data,
+        filename,
+        claimed,
+    })
+}
+
+/// Name of a file without its extension.
+fn stem(filename: &str) -> &str {
+    filename.rsplit_once('.').map_or(filename, |(stem, _)| stem)
+}
+
+/// Uploads a file (EPUB, PDF, CBZ…) as a new book.
+/// Requires write access to the library. Duplicates are detected by SHA-256.
+async fn upload_book(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(library_id): Path<Uuid>,
+    multipart: Multipart,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_library_write(&state.pool, &user, library_id).await?;
+
+    let name_known = |name: &str| audit::target("book", None, name);
+    let Received {
+        data,
+        filename,
+        claimed,
+    } = receive(multipart, state.max_upload_bytes, name_known).await?;
     let format = metadata::supported(&claimed)?;
 
     audit::detail("format", format);
@@ -127,10 +158,6 @@ async fn upload_book(
         ));
     }
 
-    let stem = filename
-        .rsplit_once('.')
-        .map(|(s, _)| s.to_string())
-        .unwrap_or_else(|| filename.clone());
     let (format, meta) = metadata::inspect(format, &filename, data.clone()).await?;
     let title = meta.title.clone();
     let book_id = import::create_book_from_upload(
@@ -139,7 +166,7 @@ async fn upload_book(
         library_id,
         &meta,
         format,
-        &stem,
+        stem(&filename),
         &data,
         &sha,
     )
@@ -149,6 +176,92 @@ async fn upload_book(
     Ok(Json(
         json!({ "status": "added", "book_id": book_id, "format": format, "title": title }),
     ))
+}
+
+#[derive(Deserialize)]
+struct FormatQuery {
+    /// Replaces the file that the book has in this format.
+    #[serde(default)]
+    replace: bool,
+    /// Also adds a file that another book of the library has.
+    #[serde(default)]
+    elsewhere: bool,
+}
+
+/// Adds a file to a book, or replaces the one that it has in the same format. The
+/// record of the book does not change, nor what its readers keep.
+async fn put_format(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(book_id): Path<Uuid>,
+    Query(query): Query<FormatQuery>,
+    multipart: Multipart,
+) -> Result<Json<Value>, AppError> {
+    let library_id = book_library(&state.pool, book_id).await?;
+    auth::ensure_library_write(&state.pool, &user, library_id).await?;
+    let title: String = sqlx::query_scalar("SELECT title FROM books WHERE id = $1")
+        .bind(book_id)
+        .fetch_one(&state.pool)
+        .await?;
+    audit::target("book", Some(book_id), &title);
+
+    let received = receive(multipart, state.max_upload_bytes, |_| ()).await?;
+    let claimed = metadata::supported(&received.claimed)?;
+    let (data, filename) = (received.data, received.filename);
+    let (format, _) = metadata::inspect(claimed, &filename, data.clone()).await?;
+    audit::detail("format", format);
+
+    let sha = hex::encode(Sha256::digest(&data));
+    let same: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT b.id, b.title FROM book_formats f JOIN books b ON b.id = f.book_id \
+         WHERE b.library_id = $1 AND f.sha256 = $2 ORDER BY b.deleted_at NULLS FIRST",
+    )
+    .bind(library_id)
+    .bind(&sha)
+    .fetch_all(&state.pool)
+    .await?;
+    if same.iter().any(|(id, _)| *id == book_id) {
+        audit::skip();
+        return Ok(Json(json!({ "status": "unchanged", "format": format })));
+    }
+    if let (Some((_, title)), false) = (same.first(), query.elsewhere) {
+        audit::skip();
+        return Err(AppError::RejectedWith(
+            "file_elsewhere",
+            "another book of the library has this file: ask again with `elsewhere`".to_string(),
+            json!({ "title": title }),
+        ));
+    }
+
+    let key = state.store.store(&data)?;
+    let file = import::NewFile {
+        format,
+        original_name: stem(&filename),
+        size: data.len() as i64,
+        object_key: &key,
+        sha256: &sha,
+    };
+    let put = import::put_file(&state.pool, book_id, &file, query.replace).await;
+    if put.is_err() {
+        // When the database stops answering, the file may be saved all the same.
+        let used =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM book_formats WHERE object_key = $1)")
+                .bind(&key)
+                .fetch_one(&state.pool)
+                .await;
+        if let Ok(false) = used {
+            state.store.delete(&key).ok();
+        }
+    }
+    if !put? {
+        return Ok(Json(json!({ "status": "added", "format": format })));
+    }
+    audit::action_is("book.format_replace");
+    // Those that cannot be removed now will be later.
+    if let Err(e) = crate::discarded::remove(&state.pool, &state.store).await {
+        tracing::warn!(error = %format!("{e:#}"), "removing a replaced file");
+    }
+    Ok(Json(json!({ "status": "replaced", "format": format })))
 }
 
 /// Library of a book, unless the book is in the trash.
@@ -745,7 +858,126 @@ mod tests {
     use sqlx::PgPool;
     use uuid::Uuid;
 
-    use crate::test_support::TestApp;
+    use crate::test_support::{epub, index, pdf, TestApp};
+
+    #[sqlx::test]
+    async fn only_writers_give_files_to_a_book(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", &epub(&["One"])).await;
+        let path = format!("/books/{book}/formats");
+        for (who, expected) in [
+            (app.user().await, StatusCode::FORBIDDEN),
+            (
+                app.member(library, "read", true).await,
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                app.member(library, "read_write", false).await,
+                StatusCode::OK,
+            ),
+            (app.member(library, "admin", false).await, StatusCode::OK),
+        ] {
+            let path = format!("{path}?replace=true");
+            let sent = app.send_file(&who, &path, "a.pdf", &pdf(&["Sheet"])).await;
+            assert_eq!(sent.0, expected, "{}", sent.1);
+        }
+        let writer = app.member(library, "read_write", false).await;
+        app.post(&writer, &format!("/books/{book}/trash"), json!({}))
+            .await;
+        let (_, body) = app.send_file(&writer, &path, "a.pdf", &pdf(&["2"])).await;
+        assert_eq!(body["code"], "book_not_found");
+    }
+
+    #[sqlx::test]
+    async fn a_file_is_added_then_replaced_only_when_asked(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", true).await;
+        let old = epub(&["Old whales"]);
+        let book = app.book(library, "EPUB", &old).await;
+        let path = format!("/books/{book}/formats");
+        let record = app.get_json(&writer, &format!("/books/{book}")).await;
+        let position = json!({ "format": "EPUB", "position": { "cfi": "x" } });
+        let at = format!("/books/{book}/position");
+        assert_eq!(app.put_json(&writer, &at, position).await, StatusCode::OK);
+        index(&app).await.unwrap();
+
+        // Another format.
+        let sheet = pdf(&["Sheet"]);
+        let (_, body) = app.send_file(&writer, &path, "New.pdf", &sheet).await;
+        assert_eq!(body, json!({ "status": "added", "format": "PDF" }));
+        assert_eq!(app.stored_objects(), 2);
+
+        // The same file again, then one that is not what it claims to be.
+        let (_, body) = app.send_file(&writer, &path, "New.pdf", &sheet).await;
+        assert_eq!(body["status"], "unchanged");
+        let forced = format!("{path}?replace=true");
+        let (_, body) = app.send_file(&writer, &forced, "New.epub", &sheet).await;
+        assert_eq!(body["code"], "wrong_content");
+
+        // The same format.
+        let new = epub(&["New sharks"]);
+        let (status, body) = app.send_file(&writer, &path, "Other.epub", &new).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["code"], "format_exists");
+        assert_eq!(body["params"], json!({ "format": "EPUB", "name": "test" }));
+        assert_eq!(app.stored_objects(), 2);
+        let file = format!("{path}/EPUB");
+        assert!(app.get(&writer, &file).await.1 == old);
+
+        let (_, body) = app.send_file(&writer, &forced, "Other.epub", &new).await;
+        assert_eq!(body, json!({ "status": "replaced", "format": "EPUB" }));
+        assert!(app.get(&writer, &file).await.1 == new);
+        // The old one is gone.
+        assert_eq!(app.stored_objects(), 2);
+
+        // What the text gives follows. The rest of the book stays.
+        index(&app).await.unwrap();
+        let text: Vec<String> = sqlx::query_scalar(
+            "SELECT content FROM passages WHERE book_id = $1 AND format = 'EPUB'",
+        )
+        .bind(book)
+        .fetch_all(&app.pool)
+        .await
+        .unwrap();
+        assert!(text.concat().contains("New sharks") && !text.concat().contains("whales"));
+        let position = format!("/books/{book}/position?format=EPUB");
+        let kept = app.get_json(&writer, &position).await;
+        assert_eq!(kept["position"], json!({ "cfi": "x" }));
+        let mut now = app.get_json(&writer, &format!("/books/{book}")).await;
+        assert_eq!(now["formats"][0]["name"], "Other");
+        for field in ["formats", "status"] {
+            now[field] = record[field].clone();
+        }
+        assert_eq!(now, record);
+
+        let actions: Vec<String> = sqlx::query_scalar(
+            "SELECT action FROM audit_log WHERE action LIKE 'book.format%' \
+             AND outcome = 'success' ORDER BY id",
+        )
+        .fetch_all(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(actions, ["book.format", "book.format_replace"]);
+    }
+
+    #[sqlx::test]
+    async fn a_file_of_another_book_is_told_first(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", true).await;
+        let sheet = pdf(&["Sheet"]);
+        app.upload(&writer, library, "Atlas.pdf", &sheet).await;
+        let book = app.book(library, "EPUB", &epub(&["One"])).await;
+        let path = format!("/books/{book}/formats");
+        let (_, body) = app.send_file(&writer, &path, "a.pdf", &sheet).await;
+        assert_eq!(body["code"], "file_elsewhere");
+        assert_eq!(body["params"], json!({ "title": "Atlas" }));
+        let path = format!("{path}?elsewhere=true");
+        let (_, body) = app.send_file(&writer, &path, "a.pdf", &sheet).await;
+        assert_eq!(body["status"], "added");
+    }
 
     #[sqlx::test]
     async fn files_of_any_size_are_sent_whole(pool: PgPool) {

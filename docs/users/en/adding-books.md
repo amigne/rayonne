@@ -25,6 +25,16 @@ you see:
 - **Restored from the trash**: it was in the trash, and is back in its place;
 - **Failed**: the reason is given.
 
+### Giving another file to a book
+
+A book can have one file in each format. To add one, or to replace the one it has, open
+the page of the book and drop the file on it, or choose **Add or replace a file** under
+**Formats**.
+
+Rayonne asks before it replaces a file: the current one is lost. The record does not
+change. Reading positions, highlights and notes are kept, but may no longer match the
+text.
+
 ## Importing a Calibre library
 
 You need to be an administrator of the library.

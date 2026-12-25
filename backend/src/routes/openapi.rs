@@ -562,6 +562,16 @@ pub fn spec() -> Value {
                     "requestBody": { "required": true, "content": { "image/jpeg": {} } },
                     "responses": { "200": obj("Saved"), "403": obj("Write access required") } }
             },
+            "/books/{id}/formats": {
+                "post": { "summary": "Add a file to a book, or replace the one it has in the same format (write access)", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "replace", "in": "query", "description": "Replace the file of the same format, which is lost", "schema": { "type": "boolean", "default": false } },
+                        { "name": "elsewhere", "in": "query", "description": "Add the file even if another book of the library has it", "schema": { "type": "boolean", "default": false } }
+                    ],
+                    "requestBody": { "required": true, "content": { "multipart/form-data": { "schema": { "type": "object", "properties": { "file": { "type": "string", "format": "binary" } } } } } },
+                    "responses": { "200": obj("{ status, format }, where status is added, replaced, or unchanged if the book has this very file"), "400": obj("Nothing changed. Code format_exists without `replace`, file_elsewhere without `elsewhere`, or what is wrong with the file"), "403": obj("Write access required"), "413": obj("File too large") } }
+            },
             "/books/{id}/formats/{format}/pages": {
                 "get": { "summary": "Number of pages of a comic", "security": secured(),
                     "parameters": [

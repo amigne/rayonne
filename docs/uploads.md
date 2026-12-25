@@ -5,6 +5,14 @@ name, or from the `format` field of the API, and the content must match it. Only
 CBZ and CBR may be mistaken for each other: this is common, and the book gets its
 real format.
 
+## Files of an existing book
+
+`POST /api/books/{id}/formats` gives a book a file in another format, after the same
+checks. The metadata of the file is not used. If the book has a file in this format, the
+API answers `format_exists`, unless the request has `replace=true`; if another book of the
+library has the same file, it answers `file_elsewhere`, unless it has `elsewhere=true`. A
+file that is replaced is removed from the storage.
+
 ## Refused files
 
 The API answers `400` with a message and a code, which the interface translates.
