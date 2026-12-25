@@ -11,6 +11,8 @@ test('a book shows its cover when it is taken off the shelf', async ({ person })
   const taken = page.locator('.taken');
   const front = taken.locator('.front');
   await expect(alpha).toBeVisible();
+  // What is above the shelves comes later, and moves them.
+  await expect(page.locator('#for-you')).toBeVisible();
 
   if (test.info().project.name === 'mobile') {
     await alpha.tap();
