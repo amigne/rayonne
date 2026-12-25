@@ -1,15 +1,15 @@
 <script lang="ts">
-  import { api } from '../lib/api';
+  import { api, type SourceSettings } from '../lib/api';
   import { explain, t } from '../lib/i18n';
 
-  let settings = $state<any>(null);
+  let settings = $state<SourceSettings | null>(null);
   let openLibrary = $state(true);
   let key = $state('');
   let busy = $state(false);
   let saved = $state(false);
   let error = $state('');
 
-  function show(s: any): void {
+  function show(s: SourceSettings): void {
     settings = s;
     openLibrary = s.open_library;
     key = '';

@@ -75,9 +75,7 @@
   async function restore(suggestion: Book): Promise<void> {
     error = '';
     try {
-      await ('id' in suggestion
-        ? api.undismiss(suggestion.id)
-        : api.undismissAbsent(suggestion));
+      await ('id' in suggestion ? api.undismiss(suggestion.id) : api.undismissAbsent(suggestion));
       dismissed = null;
       await load();
     } catch (e) {
@@ -107,8 +105,10 @@
     class="ghost dismiss"
     aria-label="{$t('dismiss')} {s.title}"
     title={$t('dismiss')}
-    onclick={() => dismiss(s)}>×</button
+    onclick={() => dismiss(s)}
   >
+    ×
+  </button>
 {/snippet}
 
 {#if found}
@@ -168,8 +168,10 @@
                       href={url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      aria-label="{name}{$t('absent_link')} {s.title}">{name}</a
+                      aria-label="{name}{$t('absent_link')} {s.title}"
                     >
+                      {name}
+                    </a>
                   {/each}
                   {#if s.url}
                     <a
@@ -177,8 +179,9 @@
                       target="_blank"
                       rel="noopener noreferrer"
                       aria-label="{$t('absent_page')}{$t('absent_about')} {s.title}"
-                      >{$t('absent_page')}</a
                     >
+                      {$t('absent_page')}
+                    </a>
                   {/if}
                 </p>
               </div>

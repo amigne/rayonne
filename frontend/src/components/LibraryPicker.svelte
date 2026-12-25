@@ -70,8 +70,10 @@
   <button
     onclick={() => (dialog = 'edit')}
     title={$t('edit_catalogue')}
-    aria-label={$t('edit_catalogue')}>✎</button
+    aria-label={$t('edit_catalogue')}
   >
+    ✎
+  </button>
 {/if}
 
 {#if dialog}

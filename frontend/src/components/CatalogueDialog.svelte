@@ -50,7 +50,9 @@
     <fieldset>
       <legend>{$t('libraries')}</legend>
       {#each libraries as library (library.id)}
-        <label><input type="checkbox" value={library.id} bind:group={chosen} />{library.name}</label>
+        <label>
+          <input type="checkbox" value={library.id} bind:group={chosen} />{library.name}
+        </label>
       {/each}
     </fieldset>
     <label class="name">

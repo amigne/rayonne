@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { api } from '../lib/api';
+  import { api, type BookRecord } from '../lib/api';
   import { explain, languageName, locale, t } from '../lib/i18n';
   import Modal from './Modal.svelte';
   import ProposalReview, { type State } from './ProposalReview.svelte';
   import SourceChoice, { answerLanguage, preferredLanguage } from './SourceChoice.svelte';
 
-  let { book, onClose, onSaved }: { book: any; onClose: () => void; onSaved: () => void } =
+  let { book, onClose, onSaved }: { book: BookRecord; onClose: () => void; onSaved: () => void } =
     $props();
 
   // The dialog works on the book as it was when it opened.
@@ -14,7 +14,7 @@
   const bookLanguage: string | undefined = original.languages[0];
 
   let language = $state(preferredLanguage(bookLanguage, $locale));
-  let asked = $state<string[]>(original.sources.map((s: any) => s.id));
+  let asked = $state<string[]>(original.sources.map((s) => s.id));
   let states = $state<Record<string, State>>({});
   // Answers to a former question are of no use.
   let round = $state(0);

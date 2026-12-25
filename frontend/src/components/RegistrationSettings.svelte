@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api } from '../lib/api';
+  import { api, type Registration } from '../lib/api';
   import { t } from '../lib/i18n';
 
   let loaded = $state(false);
@@ -12,7 +12,7 @@
   let saved = $state(false);
   let error = $state('');
 
-  function show(s: any): void {
+  function show(s: Registration): void {
     open = s.registration_mode === 'open';
     captcha = s.captcha_enabled;
     siteKey = s.captcha_site_key ?? '';

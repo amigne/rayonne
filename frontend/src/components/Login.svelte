@@ -53,17 +53,24 @@
   $effect(() => {
     api
       .registrationStatus()
-      .then((r) => (reg = { open: !!r.open, captcha_enabled: !!r.captcha_enabled, captcha_site_key: r.captcha_site_key ?? null }))
+      .then(
+        (r) =>
+          (reg = {
+            open: !!r.open,
+            captcha_enabled: !!r.captcha_enabled,
+            captcha_site_key: r.captcha_site_key ?? null,
+          }),
+      )
       .catch(() => {});
   });
 
   // Charge et affiche le widget captcha (Turnstile) quand il est requis.
   $effect(() => {
     if (mode !== 'register' || !reg.captcha_enabled || !reg.captcha_site_key || !captchaEl) return;
-    const ts = () => (window as any).turnstile;
+    const ts = () => window.turnstile;
     const render = (): void => {
       if (!captchaEl) return;
-      captchaEl.innerHTML = '';
+      if (captchaWidget) ts()?.remove(captchaWidget);
       captchaWidget = ts()?.render(captchaEl, {
         sitekey: reg.captcha_site_key,
         callback: (token: string) => (captchaToken = token),
@@ -109,7 +116,7 @@
     } catch (err) {
       // A captcha is only valid once: ask for a new one before the next try.
       captchaToken = '';
-      if (captchaWidget) (window as any).turnstile?.reset(captchaWidget);
+      if (captchaWidget) window.turnstile?.reset(captchaWidget);
       error = err instanceof Error ? err.message : $t('error_generic');
     }
     busy = false;
@@ -124,89 +131,111 @@
 </script>
 
 {#if mode === 'login'}
-    <form class="login" onsubmit={submit}>
-      <h1>Rayonne</h1>
-      <p class="tagline">{$t('tagline')}</p>
+  <form class="login" onsubmit={submit}>
+    <h1>Rayonne</h1>
+    <p class="tagline">{$t('tagline')}</p>
 
+    <label>
+      {$t('email')}
+      <input type="email" bind:value={email} required autocomplete="username" />
+    </label>
+    <label>
+      {$t('password')}
+      <input type="password" bind:value={password} required autocomplete="current-password" />
+    </label>
+
+    {#if needTotp}
+      <p class="hint">{lostApp ? $t('recovery_code_prompt') : $t('totp_prompt')}</p>
       <label>
-        {$t('email')}
-        <input type="email" bind:value={email} required autocomplete="username" />
+        {lostApp ? $t('recovery_code') : $t('totp_code')}
+        <input
+          inputmode={lostApp ? 'text' : 'numeric'}
+          bind:value={totp}
+          required
+          autocapitalize="off"
+          spellcheck="false"
+          autocomplete={lostApp ? 'off' : 'one-time-code'}
+        />
       </label>
-      <label>
-        {$t('password')}
-        <input type="password" bind:value={password} required autocomplete="current-password" />
-      </label>
-
-      {#if needTotp}
-        <p class="hint">{lostApp ? $t('recovery_code_prompt') : $t('totp_prompt')}</p>
-        <label>
-          {lostApp ? $t('recovery_code') : $t('totp_code')}
-          <input
-            inputmode={lostApp ? 'text' : 'numeric'}
-            bind:value={totp}
-            required
-            autocapitalize="off"
-            spellcheck="false"
-            autocomplete={lostApp ? 'off' : 'one-time-code'}
-          />
-        </label>
-        <p class="switch">
-          <button type="button" class="link" onclick={() => { lostApp = !lostApp; totp = ''; error = ''; }}>
-            {lostApp ? $t('use_app') : $t('use_recovery_code')}
-          </button>
-        </p>
-      {/if}
-
-      {#if error}<p class="error">{error}</p>{/if}
-
-      <button type="submit" disabled={busy}>{busy ? $t('signing_in') : $t('sign_in')}</button>
-
-      {#if reg.open}
-        <p class="switch">
-          {$t('no_account')}
-          <button type="button" class="link" onclick={() => { mode = 'register'; error = ''; }}>
-            {$t('create_account')}
-          </button>
-        </p>
-      {/if}
-    </form>
-{:else if regDone}
-    <div class="login done">
-      <h1>Rayonne</h1>
-      <p class="ok">{$t('account_ready')}</p>
-      <button onclick={backToLogin}>{$t('sign_in')}</button>
-    </div>
-  {:else}
-    <form class="login" onsubmit={registerSubmit}>
-      <h1>Rayonne</h1>
-      <p class="tagline">{$t('register_intro')}</p>
-
-      <label>
-        {$t('email')}
-        <input type="email" bind:value={regEmail} required autocomplete="username" />
-      </label>
-      <label>
-        {$t('your_name')}
-        <input bind:value={regName} required autocomplete="name" />
-      </label>
-      <label>
-        {$t('password')}
-        <input type="password" bind:value={regPassword} required autocomplete="new-password" />
-      </label>
-
-      {#if reg.captcha_enabled && reg.captcha_site_key}
-        <div class="captcha" bind:this={captchaEl}></div>
-      {/if}
-
-      {#if error}<p class="error">{error}</p>{/if}
-
-      <button type="submit" disabled={busy}>{busy ? $t('creating') : $t('create_account')}</button>
       <p class="switch">
-        <button type="button" class="link" onclick={() => { mode = 'login'; error = ''; }}>
-          ← {$t('sign_in')}
+        <button
+          type="button"
+          class="link"
+          onclick={() => {
+            lostApp = !lostApp;
+            totp = '';
+            error = '';
+          }}
+        >
+          {lostApp ? $t('use_app') : $t('use_recovery_code')}
         </button>
       </p>
-    </form>
+    {/if}
+
+    {#if error}<p class="error">{error}</p>{/if}
+
+    <button type="submit" disabled={busy}>{busy ? $t('signing_in') : $t('sign_in')}</button>
+
+    {#if reg.open}
+      <p class="switch">
+        {$t('no_account')}
+        <button
+          type="button"
+          class="link"
+          onclick={() => {
+            mode = 'register';
+            error = '';
+          }}
+        >
+          {$t('create_account')}
+        </button>
+      </p>
+    {/if}
+  </form>
+{:else if regDone}
+  <div class="login done">
+    <h1>Rayonne</h1>
+    <p class="ok">{$t('account_ready')}</p>
+    <button onclick={backToLogin}>{$t('sign_in')}</button>
+  </div>
+{:else}
+  <form class="login" onsubmit={registerSubmit}>
+    <h1>Rayonne</h1>
+    <p class="tagline">{$t('register_intro')}</p>
+
+    <label>
+      {$t('email')}
+      <input type="email" bind:value={regEmail} required autocomplete="username" />
+    </label>
+    <label>
+      {$t('your_name')}
+      <input bind:value={regName} required autocomplete="name" />
+    </label>
+    <label>
+      {$t('password')}
+      <input type="password" bind:value={regPassword} required autocomplete="new-password" />
+    </label>
+
+    {#if reg.captcha_enabled && reg.captcha_site_key}
+      <div class="captcha" bind:this={captchaEl}></div>
+    {/if}
+
+    {#if error}<p class="error">{error}</p>{/if}
+
+    <button type="submit" disabled={busy}>{busy ? $t('creating') : $t('create_account')}</button>
+    <p class="switch">
+      <button
+        type="button"
+        class="link"
+        onclick={() => {
+          mode = 'login';
+          error = '';
+        }}
+      >
+        ← {$t('sign_in')}
+      </button>
+    </p>
+  </form>
 {/if}
 
 <style>

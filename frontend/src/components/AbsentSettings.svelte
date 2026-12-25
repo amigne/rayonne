@@ -79,8 +79,10 @@
             onclick={() => {
               shops!.splice(i, 1);
               saved = false;
-            }}>×</button
+            }}
           >
+            ×
+          </button>
         </div>
       {/each}
       <button type="button" onclick={() => shops!.push({ name: '', url: '', enabled: true })}>

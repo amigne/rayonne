@@ -1,7 +1,7 @@
 <script lang="ts" module>
-  import type { Answer } from '../lib/api';
+  import type { Answer, Source } from '../lib/api';
 
-  export type Source = { id: string; name: string };
+  export type AskedSource = Pick<Source, 'id' | 'name'>;
   /** How far a source is with its answer. */
   export type State = { asking: boolean; answer?: Answer; error?: string };
 </script>
@@ -9,14 +9,15 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import googleLogo from '../assets/powered-by-google.png';
-  import { api, authBlob, type Proposals } from '../lib/api';
+  import { api, authBlob, type BookRecord, type Proposals } from '../lib/api';
   import { explain, languageName, locale, t } from '../lib/i18n';
   import Cover from './Cover.svelte';
   import ListInput from './ListInput.svelte';
 
-  type Field = 'cover' | 'authors' | 'comments' | 'series' | 'publisher' | 'pubdate' | 'languages' | 'isbn';
+  type Field =
+    'cover' | 'authors' | 'comments' | 'series' | 'publisher' | 'pubdate' | 'languages' | 'isbn';
   /** A value, and all the sources that gave it. */
-  type Candidate = { key: string; text: string; origins: Source[] };
+  type Candidate = { key: string; text: string; origins: AskedSource[] };
   type Image = { blob: Blob; url: string; size: string };
 
   // Shows what sources say of a book next to what it has, and saves what is
@@ -29,8 +30,8 @@
     actions,
     onSaved,
   }: {
-    book: any;
-    sources: Source[];
+    book: BookRecord;
+    sources: AskedSource[];
     states: Record<string, State>;
     saveLabel?: string;
     /** Other buttons, next to the one that saves. */
@@ -113,7 +114,10 @@
       add('authors', p.authors?.join(', '));
       add('comments', p.comments);
       p.tags?.forEach((tag) => add('tags', tag));
-      add('series', p.series && `${p.series}${p.series_index != null ? ` #${p.series_index}` : ''}`);
+      add(
+        'series',
+        p.series && `${p.series}${p.series_index != null ? ` #${p.series_index}` : ''}`,
+      );
       add('publisher', p.publisher);
       add('pubdate', p.pubdate);
       add('languages', p.languages?.[0]);
@@ -123,6 +127,7 @@
   }
 
   // Covers come after the rest, which is good without them.
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- the effect that changes it must not run again for it
   const asked = new Set<string>();
   let gone = false;
   $effect(() => {
@@ -193,7 +198,7 @@
     if (taken.pubdate) out.pubdate = now.pubdate;
     if (taken.languages) out.languages = now.languages.trim() ? [now.languages.trim()] : [];
     if (taken.isbn) {
-      const others = original.identifiers.filter((i: any) => i.type.toLowerCase() !== 'isbn');
+      const others = original.identifiers.filter((i) => i.type.toLowerCase() !== 'isbn');
       const isbn = now.isbn.trim();
       out.identifiers = isbn ? [...others, { type: 'isbn', val: isbn }] : others;
     }
@@ -243,7 +248,7 @@
   });
 </script>
 
-{#snippet from(origins: Source[])}
+{#snippet from(origins: AskedSource[])}
   <span class="origins">
     {#each origins as source (source.id)}
       {const page = $derived(states[source.id]?.answer?.matched?.url)}
@@ -325,7 +330,9 @@
           {const m = $derived(s.answer.matched)}
           {$t(m.by_isbn ? 'src_by_isbn' : 'src_by_title')}
           {#if m.url}<a href={m.url} target="_blank" rel="noreferrer">{m.title} ↗</a>
-          {:else}<em>{m.title}</em>{/if}{m.authors.length ? `, ${m.authors.slice(0, 3).join(', ')}` : ''}.
+          {:else}<em>{m.title}</em>{/if}{m.authors.length
+            ? `, ${m.authors.slice(0, 3).join(', ')}`
+            : ''}.
           {#if !m.by_isbn}{$t('src_other_edition')}{/if}
         {:else if source.id === 'ai'}{$t('src_ai_answered')}
         {:else}{$t('src_not_found')}{/if}

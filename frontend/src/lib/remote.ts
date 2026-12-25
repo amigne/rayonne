@@ -29,7 +29,7 @@ export async function openPartially(path: string, signal: AbortSignal): Promise<
     size,
     async read(begin, end) {
       if (end <= start.byteLength) return start.slice(begin, end);
-      for (let failures = 0; ; ) {
+      for (let failures = 0; ;) {
         try {
           return await (await get(path, begin, end, signal, etag)).arrayBuffer();
         } catch (e) {

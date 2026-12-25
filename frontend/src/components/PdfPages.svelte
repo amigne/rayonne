@@ -1,17 +1,13 @@
 <script lang="ts" module>
-  /** Where something is in a PDF. */
-  export interface PdfLocation {
-    /** From 1. */
-    page: number;
-    /** Height from the bottom of the page, in points: where the reader was. */
-    top?: number;
-    /** Highlighted lines: left, top, width and height, as parts of the page. */
-    rects?: [number, number, number, number][];
-  }
+  import type { Place } from '../lib/api';
 
+  /** Where something is in a PDF. Pages are counted from 1. */
+  export interface PdfLocation extends Place {
+    page: number;
+  }
   export interface PdfHighlight {
     id: string;
-    location: PdfLocation;
+    location: Place;
   }
 </script>
 
@@ -25,6 +21,7 @@
     PasswordResponses,
     PDFDataRangeTransport,
     type PDFDocumentLoadingTask,
+    type PDFDocumentProxy,
   } from 'pdfjs-dist/legacy/build/pdf.mjs';
   import rendererUrl from 'pdfjs-dist/legacy/build/pdf.renderer.min.mjs?url';
   import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
@@ -122,17 +119,20 @@
       if (start) show(start);
       ready = true;
     });
-    eventBus.on('updateviewarea', ({ location }: any) => {
-      if (ready && location) {
-        const page = location.pageNumber;
-        if (!touched) firstPage = page;
-        const { scrollHeight, scrollTop, clientHeight } = container!;
-        const atEnd = scrollHeight - scrollTop - clientHeight < 5;
-        onTurn({ page, top: location.top }, viewer!.pagesCount, page !== firstPage, atEnd);
-      }
-    });
-    eventBus.on('pagerendered', ({ pageNumber }: any) => draw(pageNumber));
-    eventBus.on('textlayerrendered', ({ pageNumber }: any) => {
+    eventBus.on(
+      'updateviewarea',
+      ({ location }: { location?: { pageNumber: number; top: number } }) => {
+        if (ready && location) {
+          const page = location.pageNumber;
+          if (!touched) firstPage = page;
+          const { scrollHeight, scrollTop, clientHeight } = container!;
+          const atEnd = scrollHeight - scrollTop - clientHeight < 5;
+          onTurn({ page, top: location.top }, viewer!.pagesCount, page !== firstPage, atEnd);
+        }
+      },
+    );
+    eventBus.on('pagerendered', ({ pageNumber }: { pageNumber: number }) => draw(pageNumber));
+    eventBus.on('textlayerrendered', ({ pageNumber }: { pageNumber: number }) => {
       if (found && pageNumber === start?.page) markFound(pageNumber);
     });
 
@@ -174,7 +174,8 @@
     document.removeEventListener('selectionchange', readSelection);
     clearTimeout(forget);
     resizing?.disconnect();
-    viewer?.setDocument(null as any);
+    // It accepts nothing, whatever its types say.
+    viewer?.setDocument(null as unknown as PDFDocumentProxy);
     viewer?.cleanup();
     void task?.destroy();
   });
@@ -185,11 +186,15 @@
     if (!view) return;
     let top = at.top ?? null;
     // A little above the highlight.
-    if (rect) top = view.viewport.convertToPdfPoint(0, Math.max(0, rect[1] - 0.05) * view.viewport.height)[1];
+    if (rect)
+      top = view.viewport.convertToPdfPoint(
+        0,
+        Math.max(0, rect[1] - 0.05) * view.viewport.height,
+      )[1];
     const destArray = top === null ? null : [null, { name: 'XYZ' }, null, top, null];
     viewer!.scrollPageIntoView({
       pageNumber: at.page,
-      destArray: destArray as any,
+      destArray: destArray as unknown as never[],
       allowNegativeOffset: true,
     });
   }
@@ -265,7 +270,11 @@
     // Pages far from the screen are empty and drawn later.
     if (!page?.querySelector('canvas')) return;
     const here = highlights.filter((h) => h.location.page === number);
-    addLayer(page, 'highlights', here.flatMap((h) => h.location.rects ?? []));
+    addLayer(
+      page,
+      'highlights',
+      here.flatMap((h) => h.location.rects ?? []),
+    );
   }
 
   $effect(() => {

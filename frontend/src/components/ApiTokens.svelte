@@ -77,8 +77,10 @@
             <button
               type="button"
               aria-label={`${$t('token_revoke')} ${token.name}`}
-              onclick={() => (revoking = token.id)}>{$t('token_revoke')}</button
+              onclick={() => (revoking = token.id)}
             >
+              {$t('token_revoke')}
+            </button>
           {/if}
         </li>
       {/each}
@@ -96,7 +98,13 @@
   <form onsubmit={create}>
     <label for="token-name">{$t('token_name')}</label>
     <div class="row">
-      <input id="token-name" bind:value={name} maxlength="100" required placeholder={$t('token_example')} />
+      <input
+        id="token-name"
+        bind:value={name}
+        maxlength="100"
+        required
+        placeholder={$t('token_example')}
+      />
       <button type="submit" disabled={busy}>{$t('token_create')}</button>
     </div>
   </form>

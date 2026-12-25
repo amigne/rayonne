@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from '../lib/api';
-  import { browse, currentView, sameView, showView, type View } from '../lib/browse.svelte';
+  import { currentView, sameView, showView, type View } from '../lib/browse.svelte';
   import { explain, t } from '../lib/i18n';
   import Modal from './Modal.svelte';
 
@@ -59,7 +59,12 @@
   }
 </script>
 
-<select class={['chip', shown && 'on']} value={shown?.id ?? ''} onchange={choose} aria-label={$t('views')}>
+<select
+  class={['chip', shown && 'on']}
+  value={shown?.id ?? ''}
+  onchange={choose}
+  aria-label={$t('views')}
+>
   <option value="">{$t('views')}</option>
   {#each views as view (view.id)}
     <option value={view.id}>{view.name}</option>
@@ -88,8 +93,10 @@
             <button
               disabled={busy}
               aria-label={`${$t('delete')} ${view.name}`}
-              onclick={() => run(() => api.deleteView(view.id))}>{$t('delete')}</button
+              onclick={() => run(() => api.deleteView(view.id))}
             >
+              {$t('delete')}
+            </button>
           </li>
         {/each}
       </ul>

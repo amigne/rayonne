@@ -1,7 +1,8 @@
 // Client de l'API Rayonne : jeton en localStorage, en-tête Bearer, aides au
 // téléchargement authentifié (couvertures et fichiers) sous forme de Blob.
 
-import type { Catalogue, Display, Status, View, ViewSettings } from './browse.svelte';
+import type { Book } from './books.svelte';
+import type { Catalogue, Display, Library, Status, View, ViewSettings } from './browse.svelte';
 import type { SearchResult } from './search';
 
 const TOKEN_KEY = 'rayonne_token';
@@ -50,7 +51,8 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path: string, opts: RequestInit = {}): Promise<any> {
+/** The caller says what the server answers: it is not checked. */
+async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { ...((opts.headers as Record<string, string>) ?? {}) };
   const token = getToken();
   if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -73,7 +75,7 @@ async function request(path: string, opts: RequestInit = {}): Promise<any> {
     throw new ApiError(res.status, message, code);
   }
   const ct = res.headers.get('content-type') ?? '';
-  return ct.includes('application/json') ? res.json() : res;
+  return ct.includes('application/json') ? res.json() : (res as T);
 }
 
 /** Télécharge un contenu authentifié (couverture, fichier) sous forme de Blob. */
@@ -284,8 +286,201 @@ export interface Suggestions {
   liked: number;
 }
 
+/** A member of a library. */
+export interface Member {
+  id: string;
+  email: string;
+  role: Role;
+  can_download: boolean;
+}
+
+/** An account, as administrators see it. */
+export interface Account {
+  id: string;
+  email: string;
+  is_global_admin: boolean;
+}
+
+/** Whether and how anyone can make an account. */
+export interface RegistrationStatus {
+  open: boolean;
+  captcha_enabled: boolean;
+  captcha_site_key: string | null;
+}
+
+export interface Registration {
+  registration_mode: 'locked' | 'open';
+  captcha_enabled: boolean;
+  captcha_site_key: string | null;
+  captcha_verify_url: string | null;
+  captcha_secret_set: boolean;
+}
+
+export interface Smtp {
+  smtp_host: string | null;
+  smtp_port: string | null;
+  smtp_username: string | null;
+  smtp_from: string | null;
+  smtp_password_set: boolean;
+}
+
+export type Provider = 'anthropic' | 'openai';
+
+export interface AiSettings {
+  provider: Provider;
+  ready: boolean;
+  /** Of the model in use, in US dollars for a million tokens. */
+  price: { input: number; output: number } | null;
+  voyage_key_set: boolean;
+  voyage_model: string | null;
+  anthropic_key_set: boolean;
+  anthropic_model: string | null;
+  openai_url: string | null;
+  openai_key_set: boolean;
+  openai_model: string | null;
+}
+
+export interface SourceSettings {
+  open_library: boolean;
+  google_books: boolean;
+  google_books_key_set: boolean;
+}
+
+/** What an import from Calibre would do. */
+export interface ImportReport {
+  books: number;
+  new_books: number;
+  duplicate_books: number;
+  trashed_books: number;
+  distinct_authors: number;
+  distinct_series: number;
+  formats: number;
+  custom_columns: number;
+  duplicates: string[];
+}
+
+export interface ImportOutcome {
+  imported: number;
+  skipped_duplicates: number;
+  skipped_trashed: number;
+  formats_stored: number;
+  covers_stored: number;
+}
+
+export interface ImportAnswer {
+  dry_run: boolean;
+  report?: ImportReport;
+  outcome?: ImportOutcome;
+}
+
+/** A column that a library brought from Calibre. */
+export interface CustomColumn {
+  label: string;
+  name: string;
+  datatype: string;
+  is_multiple: boolean;
+  choices: string[] | null;
+}
+
+/** What can be asked for metadata. */
+export interface Source {
+  id: string;
+  name: string;
+  /** Who receives the questions. */
+  server: string;
+}
+
+/** All that is known of a book. */
+export interface BookRecord {
+  id: string;
+  library_id: string;
+  library: string;
+  title: string;
+  title_sort: string | null;
+  author_sort: string | null;
+  authors: string[];
+  series: string | null;
+  series_index: number;
+  publisher: string | null;
+  pubdate: string | null;
+  isbn: string | null;
+  comments: string | null;
+  tags: string[];
+  languages: string[];
+  has_cover: boolean;
+  /** From 0 to 5, by halves. */
+  calibre_rating: number | null;
+  status: Status;
+  can_write: boolean;
+  can_download: boolean;
+  formats: { format: string; size: number; name: string }[];
+  identifiers: { type: string; val: string }[];
+  custom_columns: CustomColumn[];
+  custom: { label: string; value: string }[];
+  /** Those that can be asked about it. */
+  sources: Source[];
+}
+
+export interface TrashedBook {
+  id: string;
+  title: string;
+  authors: string[];
+  deleted_at: string;
+}
+
+export interface SimilarBook {
+  id: string;
+  title: string;
+  authors: string[];
+  has_cover: boolean;
+}
+
+/** A place in a book: that of an EPUB, or a page and maybe an area of it. */
+export interface Place {
+  cfi?: string;
+  page?: number;
+  /** Height from the bottom of the page of a PDF, in points. */
+  top?: number;
+  /** Highlighted lines: left, top, width and height, as parts of the page. */
+  rects?: [number, number, number, number][];
+}
+
+export interface Annotation {
+  id: string;
+  format: string;
+  location: Place;
+  excerpt: string | null;
+  note: string | null;
+  color: string;
+  /** Only for those of the user. */
+  shared?: boolean;
+  /** Only for those of others. */
+  user?: string | null;
+}
+
+export interface MyRating extends RatingTarget {
+  rating: number;
+  review: string | null;
+  shared: boolean;
+}
+
+export interface Average extends RatingTarget {
+  count: number;
+  average: number;
+}
+
+export interface Review extends RatingTarget {
+  user: string | null;
+  rating: number;
+  review: string | null;
+}
+
 export const api = {
-  login(email: string, password: string, totpCode?: string): Promise<any> {
+  login(
+    email: string,
+    password: string,
+    totpCode?: string,
+  ): Promise<{ totp_required: true } | { totp_required?: undefined; token: string }> {
     return request('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password, totp_code: totpCode }),
@@ -324,10 +519,10 @@ export const api = {
   revokeToken(id: string): Promise<unknown> {
     return request(`/tokens/${id}`, { method: 'DELETE' });
   },
-  logout(): Promise<any> {
+  logout(): Promise<unknown> {
     return request('/auth/logout', { method: 'POST' });
   },
-  registrationStatus(): Promise<any> {
+  registrationStatus(): Promise<RegistrationStatus> {
     return request('/auth/registration');
   },
   register(payload: {
@@ -335,10 +530,10 @@ export const api = {
     name: string;
     password: string;
     captcha_token?: string;
-  }): Promise<any> {
+  }): Promise<unknown> {
     return request('/auth/register', { method: 'POST', body: JSON.stringify(payload) });
   },
-  libraries(): Promise<any> {
+  libraries(): Promise<{ libraries: Library[]; server_paths: boolean }> {
     return request('/libraries');
   },
   catalogues(): Promise<{ catalogues: Catalogue[] }> {
@@ -351,33 +546,33 @@ export const api = {
       body: JSON.stringify({ name, libraries }),
     });
   },
-  deleteCatalogue(id: string): Promise<any> {
+  deleteCatalogue(id: string): Promise<unknown> {
     return request(`/catalogues/${id}`, { method: 'DELETE' });
   },
   display(): Promise<{ display: Display | null }> {
     return request('/me/display');
   },
   /** `display` is a Display, in JSON. Sent even if the page is being left. */
-  saveDisplay(display: string): Promise<any> {
+  saveDisplay(display: string): Promise<unknown> {
     return request('/me/display', { method: 'PUT', body: display, keepalive: true });
   },
   views(): Promise<{ views: View[] }> {
     return request('/views');
   },
   /** Replaces the view that has this name, if there is one. */
-  saveView(name: string, settings: ViewSettings): Promise<any> {
+  saveView(name: string, settings: ViewSettings): Promise<unknown> {
     return request('/views', { method: 'POST', body: JSON.stringify({ name, settings }) });
   },
-  deleteView(id: string): Promise<any> {
+  deleteView(id: string): Promise<unknown> {
     return request(`/views/${id}`, { method: 'DELETE' });
   },
-  createLibrary(name: string): Promise<any> {
+  createLibrary(name: string): Promise<Library> {
     return request('/libraries', { method: 'POST', body: JSON.stringify({ name }) });
   },
-  members(libraryId: string): Promise<any> {
+  members(libraryId: string): Promise<{ members: Member[] }> {
     return request(`/libraries/${libraryId}/members`);
   },
-  adminUsers(): Promise<any> {
+  adminUsers(): Promise<{ users: Account[] }> {
     return request('/admin/users');
   },
   createInvitation(payload: {
@@ -386,34 +581,34 @@ export const api = {
     library_id?: string;
     role?: string;
     can_download?: boolean;
-  }): Promise<any> {
+  }): Promise<{ accept_url: string }> {
     return request('/admin/invitations', {
       method: 'POST',
       body: JSON.stringify({ ...payload, base_url: window.location.origin }),
     });
   },
-  getInvitation(token: string): Promise<any> {
+  getInvitation(token: string): Promise<{ valid: boolean; email?: string }> {
     return request(`/auth/invitations/${encodeURIComponent(token)}`);
   },
-  acceptInvitation(token: string, name: string, password: string): Promise<any> {
+  acceptInvitation(token: string, name: string, password: string): Promise<unknown> {
     return request('/auth/accept-invitation', {
       method: 'POST',
       body: JSON.stringify({ token, name, password }),
     });
   },
-  adminGetRegistration(): Promise<any> {
+  adminGetRegistration(): Promise<Registration> {
     return request('/admin/settings');
   },
-  adminSetRegistration(change: Record<string, string | boolean>): Promise<any> {
+  adminSetRegistration(change: Record<string, string | boolean>): Promise<Registration> {
     return request('/admin/settings/registration', { method: 'PUT', body: JSON.stringify(change) });
   },
-  adminGetSmtp(): Promise<any> {
+  adminGetSmtp(): Promise<Smtp> {
     return request('/admin/settings/smtp');
   },
-  adminSetSmtp(payload: Record<string, string>): Promise<any> {
+  adminSetSmtp(payload: Record<string, string>): Promise<Smtp> {
     return request('/admin/settings/smtp', { method: 'PUT', body: JSON.stringify(payload) });
   },
-  adminGetAi(): Promise<any> {
+  adminGetAi(): Promise<AiSettings> {
     return request('/admin/settings/ai');
   },
   adminGetAbsent(): Promise<AbsentSettings> {
@@ -422,20 +617,20 @@ export const api = {
   adminSetAbsent(change: Partial<AbsentSettings>): Promise<AbsentSettings> {
     return request('/admin/settings/absent', { method: 'PUT', body: JSON.stringify(change) });
   },
-  adminGetSources(): Promise<any> {
+  adminGetSources(): Promise<SourceSettings> {
     return request('/admin/settings/sources');
   },
-  adminSetSources(change: Record<string, unknown>): Promise<any> {
+  adminSetSources(change: Record<string, unknown>): Promise<SourceSettings> {
     return request('/admin/settings/sources', { method: 'PUT', body: JSON.stringify(change) });
   },
-  adminSetAi(change: Record<string, unknown>): Promise<any> {
+  adminSetAi(change: Record<string, unknown>): Promise<AiSettings> {
     return request('/admin/settings/ai', { method: 'PUT', body: JSON.stringify(change) });
   },
-  removeMember(libraryId: string, userId: string): Promise<any> {
+  removeMember(libraryId: string, userId: string): Promise<unknown> {
     return request(`/libraries/${libraryId}/members/${userId}`, { method: 'DELETE' });
   },
   /** Shares a library with an existing account. */
-  addMember(libraryId: string, email: string, role: Role, canDownload: boolean): Promise<any> {
+  addMember(libraryId: string, email: string, role: Role, canDownload: boolean): Promise<unknown> {
     return request(`/libraries/${libraryId}/members`, {
       method: 'POST',
       body: JSON.stringify({ email, role, can_download: canDownload }),
@@ -446,18 +641,21 @@ export const api = {
     userId: string,
     role: Role,
     canDownload = false,
-  ): Promise<any> {
+  ): Promise<unknown> {
     return request(`/libraries/${libraryId}/members`, {
       method: 'POST',
       body: JSON.stringify({ user_id: userId, role, can_download: canDownload }),
     });
   },
-  uploadBook(libraryId: string, file: File): Promise<any> {
+  uploadBook(
+    libraryId: string,
+    file: File,
+  ): Promise<{ status: string; book_id: string; format: string; title?: string }> {
     const form = new FormData();
     form.append('file', file, file.name);
     return request(`/libraries/${libraryId}/books`, { method: 'POST', body: form });
   },
-  importCalibre(libraryId: string, path: string, commit = false): Promise<any> {
+  importCalibre(libraryId: string, path: string, commit = false): Promise<ImportAnswer> {
     return request(`/libraries/${libraryId}/import`, {
       method: 'POST',
       body: JSON.stringify({ path, commit }),
@@ -467,7 +665,7 @@ export const api = {
     libraryId: string,
     webdav: { url: string; username: string; password: string; remote_path: string },
     commit = false,
-  ): Promise<any> {
+  ): Promise<ImportAnswer> {
     return request(`/libraries/${libraryId}/import`, {
       method: 'POST',
       body: JSON.stringify({ webdav, commit }),
@@ -480,36 +678,39 @@ export const api = {
   exportState(libraryId: string, ticket: string): Promise<ExportState> {
     return request(`/libraries/${libraryId}/export/${ticket}`);
   },
-  async books(libraries: string[], query: [string, string][]): Promise<any> {
+  async books(
+    libraries: string[],
+    query: [string, string][],
+  ): Promise<{ books: Book[]; total: number }> {
     await positionSaved;
     return request(`/books?${among(libraries, query)}`);
   },
-  async book(id: string): Promise<any> {
+  async book(id: string): Promise<BookRecord> {
     await positionSaved;
     return request(`/books/${id}`);
   },
   /** Changes the given fields only; an empty value clears a field. */
-  editBook(id: string, fields: Record<string, unknown>): Promise<any> {
+  editBook(id: string, fields: Record<string, unknown>): Promise<unknown> {
     return request(`/books/${id}`, { method: 'PATCH', body: JSON.stringify(fields) });
   },
-  replaceCover(id: string, jpeg: Blob): Promise<any> {
+  replaceCover(id: string, jpeg: Blob): Promise<unknown> {
     return request(`/books/${id}/cover`, {
       method: 'PUT',
       body: jpeg,
       headers: { 'Content-Type': 'image/jpeg' },
     });
   },
-  trash(libraryId: string): Promise<{ books: any[] }> {
+  trash(libraryId: string): Promise<{ books: TrashedBook[] }> {
     return request(`/libraries/${libraryId}/trash`);
   },
-  trashBook(id: string): Promise<any> {
+  trashBook(id: string): Promise<unknown> {
     return request(`/books/${id}/trash`, { method: 'POST' });
   },
-  restoreBook(id: string): Promise<any> {
+  restoreBook(id: string): Promise<unknown> {
     return request(`/books/${id}/restore`, { method: 'POST' });
   },
   /** Permanently deletes a book that is in the trash. */
-  purgeBook(id: string): Promise<any> {
+  purgeBook(id: string): Promise<unknown> {
     return request(`/books/${id}`, { method: 'DELETE' });
   },
   suggestions(libraries: string[], field: string, q: string): Promise<{ values: string[] }> {
@@ -526,13 +727,13 @@ export const api = {
   readerSettings(id: string): Promise<{ settings: ReaderSettings | null }> {
     return request(`/books/${id}/reader-settings`);
   },
-  saveReaderSettings(id: string, settings: ReaderSettings): Promise<any> {
+  saveReaderSettings(id: string, settings: ReaderSettings): Promise<unknown> {
     return request(`/books/${id}/reader-settings`, {
       method: 'PUT',
       body: JSON.stringify(settings),
     });
   },
-  getPosition(id: string, format: string): Promise<any> {
+  getPosition(id: string, format: string): Promise<{ position: Place | null }> {
     return request(`/books/${id}/position?format=${encodeURIComponent(format)}`);
   },
   /** `finished` tells that the reader has just reached the end. */
@@ -544,40 +745,43 @@ export const api = {
       keepalive: true,
     }).catch(() => {});
   },
-  setStatus(id: string, status: Status): Promise<any> {
+  setStatus(id: string, status: Status): Promise<unknown> {
     return request(`/books/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) });
   },
-  annotations(id: string, format?: string): Promise<any> {
+  annotations(
+    id: string,
+    format?: string,
+  ): Promise<{ annotations: Annotation[]; shared: Annotation[] }> {
     const qs = format ? `?format=${encodeURIComponent(format)}` : '';
     return request(`/books/${id}/annotations${qs}`);
   },
-  createAnnotation(id: string, body: unknown): Promise<any> {
+  createAnnotation(id: string, body: unknown): Promise<{ id: string }> {
     return request(`/books/${id}/annotations`, { method: 'POST', body: JSON.stringify(body) });
   },
-  updateAnnotation(id: string, body: unknown): Promise<any> {
+  updateAnnotation(id: string, body: unknown): Promise<unknown> {
     return request(`/annotations/${id}`, { method: 'PUT', body: JSON.stringify(body) });
   },
-  deleteAnnotation(id: string): Promise<any> {
+  deleteAnnotation(id: string): Promise<unknown> {
     return request(`/annotations/${id}`, { method: 'DELETE' });
   },
-  myAppreciations(id: string): Promise<{ appreciations: any[] }> {
+  myAppreciations(id: string): Promise<{ appreciations: MyRating[] }> {
     return request(`/books/${id}/appreciation`);
   },
   setAppreciation(
     id: string,
     target: RatingTarget,
-    value: { rating: number; review: string; shared: boolean },
-  ): Promise<any> {
+    value: { rating: number; review: string | null; shared: boolean },
+  ): Promise<unknown> {
     return request(`/books/${id}/appreciation`, {
       method: 'PUT',
       body: JSON.stringify({ ...target, ...value }),
     });
   },
-  deleteAppreciation(id: string, target: RatingTarget): Promise<any> {
+  deleteAppreciation(id: string, target: RatingTarget): Promise<unknown> {
     const qs = new URLSearchParams({ ...target }).toString();
     return request(`/books/${id}/appreciation?${qs}`, { method: 'DELETE' });
   },
-  appreciations(id: string): Promise<any> {
+  appreciations(id: string): Promise<{ averages: Average[]; reviews: Review[] }> {
     return request(`/books/${id}/appreciations`);
   },
   /** `meaning` is "failed" if only words could be searched. */
@@ -589,7 +793,7 @@ export const api = {
   ): Promise<{ results: SearchResult[]; meaning: 'on' | 'off' | 'failed' }> {
     return request(`/search?${among(libraries, [...filters, ['q', q], ['limit', `${limit}`]])}`);
   },
-  similar(id: string, limit = 8): Promise<any> {
+  similar(id: string, limit = 8): Promise<{ results: SimilarBook[] }> {
     return request(`/books/${id}/similar?limit=${limit}`);
   },
   /** Books that the user may like, among all their libraries. */
@@ -597,26 +801,26 @@ export const api = {
     return request('/recommendations');
   },
   /** Asks sources for absent books. Can take a minute. */
-  findAbsent(): Promise<any> {
+  findAbsent(): Promise<unknown> {
     return request('/recommendations/absent', { method: 'POST' });
   },
-  dismissAbsent(book: AbsentBook): Promise<any> {
+  dismissAbsent(book: AbsentBook): Promise<unknown> {
     const { source, source_id, title, authors, series } = book;
     return request(`/recommendations/absent/${source}/${source_id}/dismissal`, {
       method: 'PUT',
       body: JSON.stringify({ title, authors, series }),
     });
   },
-  undismissAbsent({ source, source_id }: AbsentBook): Promise<any> {
+  undismissAbsent({ source, source_id }: AbsentBook): Promise<unknown> {
     return request(`/recommendations/absent/${source}/${source_id}/dismissal`, {
       method: 'DELETE',
     });
   },
   /** Never recommends a book again. */
-  dismiss(id: string): Promise<any> {
+  dismiss(id: string): Promise<unknown> {
     return request(`/books/${id}/dismissal`, { method: 'PUT' });
   },
-  undismiss(id: string): Promise<any> {
+  undismiss(id: string): Promise<unknown> {
     return request(`/books/${id}/dismissal`, { method: 'DELETE' });
   },
   /** The audit log of a library, or all of it. Newest first. */
@@ -632,7 +836,7 @@ export const api = {
     return request(`/libraries/${libraryId}/index`);
   },
   /** Indexes the files that failed again, or the whole library. */
-  indexLibrary(libraryId: string, all: boolean): Promise<any> {
+  indexLibrary(libraryId: string, all: boolean): Promise<unknown> {
     return request(`/libraries/${libraryId}/index`, {
       method: 'POST',
       body: JSON.stringify({ all }),
@@ -648,7 +852,7 @@ export const api = {
       body: JSON.stringify(batch),
     });
   },
-  startBatch(library: string, filters: [string, string][], batch: BatchRequest): Promise<any> {
+  startBatch(library: string, filters: [string, string][], batch: BatchRequest): Promise<unknown> {
     return request(`/libraries/${library}/batches?${new URLSearchParams(filters)}`, {
       method: 'POST',
       body: JSON.stringify(batch),
@@ -658,17 +862,17 @@ export const api = {
   batches(library: string): Promise<{
     batches: Batch[];
     ready: number;
-    sources: { id: string; name: string; server: string }[];
+    sources: Source[];
   }> {
     return request(`/libraries/${library}/batches`);
   },
-  stopBatch(id: string): Promise<any> {
+  stopBatch(id: string): Promise<unknown> {
     return request(`/batches/${id}/stop`, { method: 'POST' });
   },
-  retryBatch(id: string): Promise<any> {
+  retryBatch(id: string): Promise<unknown> {
     return request(`/batches/${id}/retry`, { method: 'POST' });
   },
-  discardBatch(id: string): Promise<any> {
+  discardBatch(id: string): Promise<unknown> {
     return request(`/batches/${id}`, { method: 'DELETE' });
   },
   /** Books with proposals of a batch to review. */
@@ -678,12 +882,10 @@ export const api = {
   keptProposals(id: string): Promise<{ model: string | null; answers: Record<string, Answer> }> {
     return request(`/books/${id}/proposals`);
   },
-  reviewed(id: string): Promise<any> {
+  reviewed(id: string): Promise<unknown> {
     return request(`/books/${id}/proposals`, { method: 'DELETE' });
   },
-  duplicates(
-    library: string,
-  ): Promise<Record<NameField, { total: number; groups: SameNames[] }>> {
+  duplicates(library: string): Promise<Record<NameField, { total: number; groups: SameNames[] }>> {
     return request(`/libraries/${library}/names/duplicates`);
   },
   mergeNames(
@@ -698,7 +900,7 @@ export const api = {
     });
   },
   /** These names are not the same, though they look alike. */
-  distinctNames(library: string, field: NameField, names: string[]): Promise<any> {
+  distinctNames(library: string, field: NameField, names: string[]): Promise<unknown> {
     return request(`/libraries/${library}/names/distinct`, {
       method: 'POST',
       body: JSON.stringify({ field, names }),

@@ -5,7 +5,7 @@ export type Locale = 'fr' | 'en';
 
 type Dict = Record<string, string>;
 
-const messages: Record<Locale, Dict> = {
+export const messages: Record<Locale, Dict> = {
   fr: {
     tagline: 'Votre bibliothèque d’ebooks, multi-utilisateur et chiffrée.',
     email: 'Adresse e-mail',
@@ -57,7 +57,8 @@ const messages: Record<Locale, Dict> = {
     combine_libraries: 'Combiner des bibliothèques…',
     catalogues: 'Catalogues',
     catalogue_name: 'Nom du catalogue (facultatif)',
-    catalogue_hint: 'Avec un nom, cet ensemble est enregistré et reste dans la liste des bibliothèques.',
+    catalogue_hint:
+      'Avec un nom, cet ensemble est enregistré et reste dans la liste des bibliothèques.',
     catalogue_empty: 'Vous n’avez plus accès aux bibliothèques de ce catalogue.',
     edit_catalogue: 'Modifier le catalogue',
     new_catalogue: 'Combiner des bibliothèques',
@@ -107,11 +108,13 @@ const messages: Record<Locale, Dict> = {
     trashed_on: 'Supprimé le',
     restore: 'Restaurer',
     purge: 'Supprimer définitivement',
-    purge_warning: 'Le livre, ses fichiers, et les annotations et notes de tous les membres seront perdus.',
+    purge_warning:
+      'Le livre, ses fichiers, et les annotations et notes de tous les membres seront perdus.',
     upload_restored: 'Restauré depuis la corbeille',
     import_trashed: 'Laissés dans la corbeille',
     ai_settings: 'Propositions de métadonnées par IA',
-    ai_settings_hint: 'L’IA s’ajoute aux sources publiques pour compléter une fiche. La fiche est alors envoyée au fournisseur choisi, mais jamais le texte du livre.',
+    ai_settings_hint:
+      'L’IA s’ajoute aux sources publiques pour compléter une fiche. La fiche est alors envoyée au fournisseur choisi, mais jamais le texte du livre.',
     ai_provider: 'Fournisseur',
     ai_provider_openai: 'OpenAI ou compatible (Mistral, serveur local…)',
     ai_url: 'Adresse de l’API',
@@ -157,7 +160,8 @@ const messages: Record<Locale, Dict> = {
     src_new_tags: 'Étiquettes à ajouter',
     src_save: 'Enregistrer la sélection',
     src_settings: 'Sources publiques de métadonnées',
-    src_settings_hint: 'Les personnes qui peuvent modifier un livre peuvent y chercher ce qui manque à sa fiche. Seuls l’ISBN, ou le titre, l’auteur et la langue sont envoyés.',
+    src_settings_hint:
+      'Les personnes qui peuvent modifier un livre peuvent y chercher ce qui manque à sa fiche. Seuls l’ISBN, ou le titre, l’auteur et la langue sont envoyés.',
     src_google_key: 'Clé d’API Google Books',
     src_google_on: 'Google Books est utilisable.',
     src_google_off: 'Sans clé, Google Books n’est pas proposé.',
@@ -176,7 +180,8 @@ const messages: Record<Locale, Dict> = {
     batch_new_chosen: 'Nouvelle demande, pour les livres choisis',
     batch_lacking: 'Seulement les livres sans :',
     batch_all: '– tous les livres –',
-    batch_missing_only: 'Seul ce qui manque à chaque fiche est demandé, et de nouvelles étiquettes. Rien n’est enregistré avant votre relecture.',
+    batch_missing_only:
+      'Seul ce qui manque à chaque fiche est demandé, et de nouvelles étiquettes. Rien n’est enregistré avant votre relecture.',
     batch_queued: 'déjà en cours ou à relire, laissés de côté :',
     batch_cost: 'Coût estimé de l’IA :',
     batch_tokens: 'jetons',
@@ -217,7 +222,8 @@ const messages: Record<Locale, Dict> = {
     names: 'Harmoniser',
     names_title: 'Harmoniser les noms',
     names_series: 'Séries',
-    names_hint: 'Un même nom peut être écrit de plusieurs façons. La fusion modifie tous les livres concernés et ne peut pas être annulée.',
+    names_hint:
+      'Un même nom peut être écrit de plusieurs façons. La fusion modifie tous les livres concernés et ne peut pas être annulée.',
     names_keep: 'Nom à garder',
     names_other: 'Un autre…',
     names_merge: 'Fusionner',
@@ -252,8 +258,10 @@ const messages: Record<Locale, Dict> = {
     dismissed_before: '«\u00a0',
     dismissed_after: '\u00a0» ne sera plus proposé.',
     undo: 'Annuler',
-    advice_rate: 'Notez des livres que vous avez lus : d’autres vous seront proposés ici, avec la raison.',
-    advice_like: 'Notez aussi des livres que vous avez aimés, avec 4 ou 5 étoiles : les suggestions partent d’eux.',
+    advice_rate:
+      'Notez des livres que vous avez lus : d’autres vous seront proposés ici, avec la raison.',
+    advice_like:
+      'Notez aussi des livres que vous avez aimés, avec 4 ou 5 étoiles : les suggestions partent d’eux.',
     advice_nothing: 'Rien de nouveau à vous proposer pour le moment.',
     advice_more: 'Notez d’autres livres que vous avez aimés, pour des suggestions plus justes.',
     absent: 'Absent',
@@ -262,16 +270,19 @@ const messages: Record<Locale, Dict> = {
     absent_page: 'Fiche',
     absent_about: ' :',
     absent_settings: 'Suggestions de livres absents',
-    absent_settings_hint: 'Parmi les suggestions, des livres qu’aucune bibliothèque de la personne ne contient. Pour les trouver, le serveur envoie à Open Library des noms d’auteurs, des étiquettes et des langues, sans dire qui les aime ni avec quelle note.',
+    absent_settings_hint:
+      'Parmi les suggestions, des livres qu’aucune bibliothèque de la personne ne contient. Pour les trouver, le serveur envoie à Open Library des noms d’auteurs, des étiquettes et des langues, sans dire qui les aime ni avec quelle note.',
     absent_no_source: 'Open Library est désactivé : aucun livre absent n’est cherché.',
     absent_share: 'Part maximale de livres absents, en % (0 : aucun)',
     shops: 'Où les trouver',
-    shops_hint: 'Adresse d’une recherche. {query} y est remplacé par le titre et l’auteur ; {title}, {author} et {isbn} existent aussi. Le site n’est contacté que si quelqu’un suit le lien.',
+    shops_hint:
+      'Adresse d’une recherche. {query} y est remplacé par le titre et l’auteur ; {title}, {author} et {isbn} existent aussi. Le site n’est contacté que si quelqu’un suit le lien.',
     shop_enabled: 'Proposer',
     shop_name: 'Nom',
     shop_url: 'Adresse de la recherche',
     shop_add: 'Ajouter un site',
-    rejected_shop_invalid: 'Il faut l’adresse d’une recherche, qui commence par https:// et contient {query}, {title}, {author} ou {isbn}.',
+    rejected_shop_invalid:
+      'Il faut l’adresse d’une recherche, qui commence par https:// et contient {query}, {title}, {author} ou {isbn}.',
     'audit_settings.absent': 'Suggestions de livres absents',
     edit_metadata: 'Modifier les métadonnées',
     book_title: 'Titre',
@@ -315,10 +326,12 @@ const messages: Record<Locale, Dict> = {
     a_reader: 'Un lecteur',
     export_mine: 'Exporter mes annotations, notes et critiques',
     export_mine_book: 'Exporter mes annotations et notes sur ce livre',
-    export_mine_hint: 'Markdown se lit et s’imprime facilement ; JSON convient aux autres logiciels.',
+    export_mine_hint:
+      'Markdown se lit et s’imprime facilement ; JSON convient aux autres logiciels.',
     export_file: 'notes-de-lecture',
     display_name: 'Nom affiché',
-    display_name_hint: 'Les autres membres le voient à côté de ce que vous partagez. Seuls les administrateurs voient votre adresse e-mail.',
+    display_name_hint:
+      'Les autres membres le voient à côté de ce que vous partagez. Seuls les administrateurs voient votre adresse e-mail.',
     review_ph: 'Votre critique (facultatif)',
     save: 'Enregistrer',
     saved: 'Enregistré',
@@ -456,7 +469,8 @@ const messages: Record<Locale, Dict> = {
     index_books: 'Sens des fiches',
     index_vectors: 'Sens du contenu',
     index_not_set_up: "La recherche par le sens n'est pas configurée sur ce serveur.",
-    index_metadata_only: 'Avec Voyage, seules les fiches sont envoyées, jamais le texte des livres.',
+    index_metadata_only:
+      'Avec Voyage, seules les fiches sont envoyées, jamais le texte des livres.',
     index_stopped: 'Le calcul est interrompu et reprendra tout seul :',
     index_failures: 'Fichiers en échec',
     index_first_failures: 'Les 100 premiers sont affichés.',
@@ -466,7 +480,8 @@ const messages: Record<Locale, Dict> = {
       "Tout sera recalculé, ce qui peut prendre des jours pour une grande bibliothèque. D'ici là, la recherche sera incomplète.",
     export: 'Exporter',
     export_calibre: 'Exporter la bibliothèque',
-    export_calibre_hint: 'Télécharge une archive ZIP avec les livres, les couvertures et les métadonnées. Une fois décompressée, elle s’ouvre dans Calibre.',
+    export_calibre_hint:
+      'Télécharge une archive ZIP avec les livres, les couvertures et les métadonnées. Une fois décompressée, elle s’ouvre dans Calibre.',
     export_download: 'Télécharger',
     export_books: 'Livres',
     export_running: 'Téléchargement en cours. Vous pouvez fermer cette fenêtre.',
@@ -476,7 +491,8 @@ const messages: Record<Locale, Dict> = {
     megabytes: 'Mo',
     rejected_too_many_exports: 'Trop d’exports en cours. Réessayez plus tard.',
     second_factor: 'Double authentification',
-    second_factor_hint: 'En plus du mot de passe, un code d’une application (Aegis, FreeOTP, Google Authenticator…) sera demandé à la connexion.',
+    second_factor_hint:
+      'En plus du mot de passe, un code d’une application (Aegis, FreeOTP, Google Authenticator…) sera demandé à la connexion.',
     second_factor_enable: 'Activer',
     second_factor_on: 'Activée : un code est demandé à chaque connexion.',
     second_factor_disable: 'Désactiver',
@@ -489,13 +505,15 @@ const messages: Record<Locale, Dict> = {
     continue: 'Continuer',
     too_many_attempts: 'Trop de tentatives. Réessayez dans quelques minutes.',
     recovery_code: 'Code de secours',
-    recovery_code_prompt: 'Saisissez l’un de vos codes de secours. Une fois connecté, configurez votre nouvel appareil dans les préférences : désactivez puis réactivez la double authentification.',
+    recovery_code_prompt:
+      'Saisissez l’un de vos codes de secours. Une fois connecté, configurez votre nouvel appareil dans les préférences : désactivez puis réactivez la double authentification.',
     use_recovery_code: 'Appareil perdu ? Utiliser un code de secours',
     use_app: 'Utiliser l’application d’authentification',
     recovery_codes: 'Codes de secours',
     recovery_codes_file: 'codes-de-secours',
     recovery_codes_left: 'Codes de secours restants :',
-    recovery_codes_hint: 'Gardez ces codes de secours en lieu sûr : si vous perdez votre appareil, chacun permet de se connecter une fois. Ils ne seront plus affichés.',
+    recovery_codes_hint:
+      'Gardez ces codes de secours en lieu sûr : si vous perdez votre appareil, chacun permet de se connecter une fois. Ils ne seront plus affichés.',
     recovery_codes_download: 'Télécharger',
     recovery_codes_kept: 'Je les ai conservés',
     recovery_codes_renew: 'Nouveaux codes de secours',
@@ -503,7 +521,8 @@ const messages: Record<Locale, Dict> = {
     copy: 'Copier',
     copied: 'Copié',
     tokens: 'Jetons d’API',
-    tokens_hint: 'Un jeton donne à une application le même accès que vous, sauf à cette page. Créez-en un par application.',
+    tokens_hint:
+      'Un jeton donne à une application le même accès que vous, sauf à cette page. Créez-en un par application.',
     token_name: 'Nouveau jeton, pour :',
     token_example: 'Liseuse, script…',
     token_create: 'Créer',
@@ -514,18 +533,21 @@ const messages: Record<Locale, Dict> = {
     token_revoke_confirm: 'Révoquer définitivement',
     token_once: 'Copiez ce jeton maintenant, il ne sera plus affiché :',
     opds: 'Lire avec une application (OPDS)',
-    opds_hint: 'KOReader, Moon+ Reader et d’autres applications peuvent parcourir vos bibliothèques. Ajoutez-y un catalogue OPDS avec :',
+    opds_hint:
+      'KOReader, Moon+ Reader et d’autres applications peuvent parcourir vos bibliothèques. Ajoutez-y un catalogue OPDS avec :',
     opds_address: 'Adresse',
     opds_user: 'Nom d’utilisateur',
     opds_password: 'un jeton créé ici, et non votre mot de passe',
-    opds_rights: 'Seuls les livres que vous avez le droit de télécharger peuvent être ouverts ainsi.',
+    opds_rights:
+      'Seuls les livres que vous avez le droit de télécharger peuvent être ouverts ainsi.',
     rejected_wrong_password: 'Mot de passe incorrect.',
     rejected_wrong_code: 'Code incorrect ou déjà utilisé.',
     rejected_already_on: 'La double authentification est déjà activée.',
     rejected_token_name: 'Donnez un nom à ce jeton (100 caractères au plus).',
     import_calibre: 'Importer une bibliothèque Calibre',
     calibre_path: 'Dossier Calibre sur le serveur',
-    calibre_path_hint: "Dossier contenant metadata.db, dans le dossier Calibre autorisé par l'administrateur du serveur.",
+    calibre_path_hint:
+      "Dossier contenant metadata.db, dans le dossier Calibre autorisé par l'administrateur du serveur.",
     import_source: "Source d'import",
     import_source_path: 'Chemin serveur',
     import_source_webdav: 'WebDAV / Nextcloud',
@@ -533,7 +555,8 @@ const messages: Record<Locale, Dict> = {
     webdav_url_hint: 'HTTPS uniquement. Pour Nextcloud : .../remote.php/dav/files/<utilisateur>.',
     webdav_username: "Nom d'utilisateur",
     webdav_password: 'Mot de passe',
-    webdav_password_hint: "De préférence un mot de passe d'application. Jamais enregistré ni journalisé.",
+    webdav_password_hint:
+      "De préférence un mot de passe d'application. Jamais enregistré ni journalisé.",
     webdav_remote_path: 'Chemin distant de la bibliothèque',
     webdav_remote_path_hint: 'Dossier Calibre distant contenant metadata.db, p. ex. /Calibre.',
     analyze: 'Analyser',
@@ -564,7 +587,8 @@ const messages: Record<Locale, Dict> = {
     upload_duplicate: 'Doublon',
     upload_error: 'Échec',
     upload_too_large: 'Fichier trop volumineux.',
-    rejected_unsupported_format: 'Format non pris en charge. Formats acceptés : EPUB, PDF, CBZ et CBR.',
+    rejected_unsupported_format:
+      'Format non pris en charge. Formats acceptés : EPUB, PDF, CBZ et CBR.',
     rejected_wrong_content: 'Le contenu ne correspond pas à l’extension du fichier.',
     rejected_damaged: 'Fichier illisible ou endommagé.',
     rejected_archive_limits: 'Archive trop volumineuse, ou contenant trop de fichiers.',
@@ -585,7 +609,8 @@ const messages: Record<Locale, Dict> = {
     add_member: 'Ajouter',
     share_access: 'Partager',
     share_library: 'Partager la bibliothèque',
-    share_hint: "La personne doit déjà avoir un compte. Sinon, demandez à l'administrateur du serveur de l'inviter.",
+    share_hint:
+      "La personne doit déjà avoir un compte. Sinon, demandez à l'administrateur du serveur de l'inviter.",
     remove_access: "Retirer l'accès",
     remove_access_confirm: "Retirer l'accès de cette personne ?",
     no_admin_libraries: 'Aucune bibliothèque dont vous êtes administrateur.',
@@ -595,7 +620,8 @@ const messages: Record<Locale, Dict> = {
     invite_sent: 'Invitation envoyée. Lien :',
     registration: 'Inscription',
     registration_open: 'Permettre à chacun de créer son compte',
-    registration_open_hint: "Toute personne qui atteint ce serveur peut s'inscrire, puis créer ses propres bibliothèques. Elle ne voit pas les autres.",
+    registration_open_hint:
+      "Toute personne qui atteint ce serveur peut s'inscrire, puis créer ses propres bibliothèques. Elle ne voit pas les autres.",
     registration_locked_hint: 'Seules les personnes invitées peuvent créer un compte.',
     captcha_enable: 'Demander un captcha (Cloudflare Turnstile)',
     captcha_hint: 'Créez un widget dans votre compte Cloudflare, puis recopiez ses deux clés.',
@@ -722,11 +748,13 @@ const messages: Record<Locale, Dict> = {
     trashed_on: 'Deleted on',
     restore: 'Restore',
     purge: 'Delete permanently',
-    purge_warning: 'The book, its files, and the annotations and ratings of all members will be lost.',
+    purge_warning:
+      'The book, its files, and the annotations and ratings of all members will be lost.',
     upload_restored: 'Restored from the trash',
     import_trashed: 'Left in the trash',
     ai_settings: 'Metadata proposed by AI',
-    ai_settings_hint: 'AI joins the public sources to complete a record. The record is then sent to the chosen provider, but never the text of the book.',
+    ai_settings_hint:
+      'AI joins the public sources to complete a record. The record is then sent to the chosen provider, but never the text of the book.',
     ai_provider: 'Provider',
     ai_provider_openai: 'OpenAI or compatible (Mistral, local server…)',
     ai_url: 'Address of the API',
@@ -772,7 +800,8 @@ const messages: Record<Locale, Dict> = {
     src_new_tags: 'Tags to add',
     src_save: 'Save the selection',
     src_settings: 'Public sources of metadata',
-    src_settings_hint: 'People who can edit a book can look there for what its record lacks. Only the ISBN, or the title, author and language are sent.',
+    src_settings_hint:
+      'People who can edit a book can look there for what its record lacks. Only the ISBN, or the title, author and language are sent.',
     src_google_key: 'Google Books API key',
     src_google_on: 'Google Books can be used.',
     src_google_off: 'Without a key, Google Books is not offered.',
@@ -791,7 +820,8 @@ const messages: Record<Locale, Dict> = {
     batch_new_chosen: 'New request, for the books chosen',
     batch_lacking: 'Only books without:',
     batch_all: '– all books –',
-    batch_missing_only: 'Only what each record lacks is asked for, and new tags. Nothing is saved before you review it.',
+    batch_missing_only:
+      'Only what each record lacks is asked for, and new tags. Nothing is saved before you review it.',
     batch_queued: 'already in progress or to be reviewed, left out:',
     batch_cost: 'Estimated cost of the AI:',
     batch_tokens: 'tokens',
@@ -832,7 +862,8 @@ const messages: Record<Locale, Dict> = {
     names: 'Harmonise',
     names_title: 'Harmonise names',
     names_series: 'Series',
-    names_hint: 'The same name can be written in several ways. Merging changes all the books concerned, and cannot be undone.',
+    names_hint:
+      'The same name can be written in several ways. Merging changes all the books concerned, and cannot be undone.',
     names_keep: 'Name to keep',
     names_other: 'Another one…',
     names_merge: 'Merge',
@@ -877,16 +908,19 @@ const messages: Record<Locale, Dict> = {
     absent_page: 'Record',
     absent_about: ':',
     absent_settings: 'Suggestions of absent books',
-    absent_settings_hint: 'Among suggestions, books that no library of the person has. To find them, the server sends names of authors, tags and languages to Open Library, without telling who likes them or how they were rated.',
+    absent_settings_hint:
+      'Among suggestions, books that no library of the person has. To find them, the server sends names of authors, tags and languages to Open Library, without telling who likes them or how they were rated.',
     absent_no_source: 'Open Library is off: no absent book is looked for.',
     absent_share: 'Most absent books, in % (0: none)',
     shops: 'Where to find them',
-    shops_hint: 'Address of a search. {query} is replaced with the title and author; {title}, {author} and {isbn} exist as well. The site is only contacted if someone follows the link.',
+    shops_hint:
+      'Address of a search. {query} is replaced with the title and author; {title}, {author} and {isbn} exist as well. The site is only contacted if someone follows the link.',
     shop_enabled: 'Offer',
     shop_name: 'Name',
     shop_url: 'Address of the search',
     shop_add: 'Add a site',
-    rejected_shop_invalid: 'This needs the address of a search, which starts with https:// and has {query}, {title}, {author} or {isbn}.',
+    rejected_shop_invalid:
+      'This needs the address of a search, which starts with https:// and has {query}, {title}, {author} or {isbn}.',
     'audit_settings.absent': 'Suggestions of absent books',
     edit_metadata: 'Edit metadata',
     book_title: 'Title',
@@ -933,7 +967,8 @@ const messages: Record<Locale, Dict> = {
     export_mine_hint: 'Markdown is easy to read and print; JSON suits other software.',
     export_file: 'reading-notes',
     display_name: 'Display name',
-    display_name_hint: 'Other members see it next to what you share. Only administrators can see your email address.',
+    display_name_hint:
+      'Other members see it next to what you share. Only administrators can see your email address.',
     review_ph: 'Your review (optional)',
     save: 'Save',
     saved: 'Saved',
@@ -1081,7 +1116,8 @@ const messages: Record<Locale, Dict> = {
       'Everything will be computed again, which can take days for a large library. Until then, searches will be incomplete.',
     export: 'Export',
     export_calibre: 'Export the library',
-    export_calibre_hint: 'Downloads a ZIP archive with the books, covers and metadata. Once unpacked, it opens in Calibre.',
+    export_calibre_hint:
+      'Downloads a ZIP archive with the books, covers and metadata. Once unpacked, it opens in Calibre.',
     export_download: 'Download',
     export_books: 'Books',
     export_running: 'Downloading. You can close this window.',
@@ -1091,7 +1127,8 @@ const messages: Record<Locale, Dict> = {
     megabytes: 'MB',
     rejected_too_many_exports: 'Too many exports in progress. Try again later.',
     second_factor: 'Two-factor authentication',
-    second_factor_hint: 'Besides the password, signing in will ask for a code from an app (Aegis, FreeOTP, Google Authenticator…).',
+    second_factor_hint:
+      'Besides the password, signing in will ask for a code from an app (Aegis, FreeOTP, Google Authenticator…).',
     second_factor_enable: 'Turn on',
     second_factor_on: 'On: a code is asked for at each sign-in.',
     second_factor_disable: 'Turn off',
@@ -1104,13 +1141,15 @@ const messages: Record<Locale, Dict> = {
     continue: 'Continue',
     too_many_attempts: 'Too many attempts. Try again in a few minutes.',
     recovery_code: 'Recovery code',
-    recovery_code_prompt: 'Enter one of your recovery codes. Once signed in, set up your new device in the preferences: turn two-factor authentication off, then on again.',
+    recovery_code_prompt:
+      'Enter one of your recovery codes. Once signed in, set up your new device in the preferences: turn two-factor authentication off, then on again.',
     use_recovery_code: 'Lost your device? Use a recovery code',
     use_app: 'Use the authenticator app',
     recovery_codes: 'Recovery codes',
     recovery_codes_file: 'recovery-codes',
     recovery_codes_left: 'Recovery codes left:',
-    recovery_codes_hint: 'Keep these recovery codes in a safe place: if you lose your device, each of them lets you sign in once. They will not be shown again.',
+    recovery_codes_hint:
+      'Keep these recovery codes in a safe place: if you lose your device, each of them lets you sign in once. They will not be shown again.',
     recovery_codes_download: 'Download',
     recovery_codes_kept: 'I have kept them',
     recovery_codes_renew: 'New recovery codes',
@@ -1118,7 +1157,8 @@ const messages: Record<Locale, Dict> = {
     copy: 'Copy',
     copied: 'Copied',
     tokens: 'API tokens',
-    tokens_hint: 'A token gives an app the same access as you, except to this page. Create one for each app.',
+    tokens_hint:
+      'A token gives an app the same access as you, except to this page. Create one for each app.',
     token_name: 'New token, for:',
     token_example: 'E-reader, script…',
     token_create: 'Create',
@@ -1129,7 +1169,8 @@ const messages: Record<Locale, Dict> = {
     token_revoke_confirm: 'Revoke for good',
     token_once: 'Copy this token now, it will not be shown again:',
     opds: 'Read with an app (OPDS)',
-    opds_hint: 'KOReader, Moon+ Reader and other apps can browse your libraries. Add an OPDS catalogue there with:',
+    opds_hint:
+      'KOReader, Moon+ Reader and other apps can browse your libraries. Add an OPDS catalogue there with:',
     opds_address: 'Address',
     opds_user: 'User name',
     opds_password: 'a token created here, not your password',
@@ -1140,7 +1181,8 @@ const messages: Record<Locale, Dict> = {
     rejected_token_name: 'Give this token a name (100 characters at most).',
     import_calibre: 'Import a Calibre library',
     calibre_path: 'Calibre folder on the server',
-    calibre_path_hint: "Folder containing metadata.db, inside the Calibre folder allowed by the server's administrator.",
+    calibre_path_hint:
+      "Folder containing metadata.db, inside the Calibre folder allowed by the server's administrator.",
     import_source: 'Import source',
     import_source_path: 'Server path',
     import_source_webdav: 'WebDAV / Nextcloud',
@@ -1200,7 +1242,8 @@ const messages: Record<Locale, Dict> = {
     add_member: 'Add',
     share_access: 'Share',
     share_library: 'Share the library',
-    share_hint: "The person must already have an account. Otherwise, ask the server's administrator to invite them.",
+    share_hint:
+      "The person must already have an account. Otherwise, ask the server's administrator to invite them.",
     remove_access: 'Remove access',
     remove_access_confirm: "Remove this person's access?",
     no_admin_libraries: 'No library you administer.',
@@ -1210,7 +1253,8 @@ const messages: Record<Locale, Dict> = {
     invite_sent: 'Invitation sent. Link:',
     registration: 'Registration',
     registration_open: 'Let anyone create an account',
-    registration_open_hint: 'Anyone who can reach this server can sign up, then create their own libraries. They do not see the others.',
+    registration_open_hint:
+      'Anyone who can reach this server can sign up, then create their own libraries. They do not see the others.',
     registration_locked_hint: 'Only invited people can create an account.',
     captcha_enable: 'Require a captcha (Cloudflare Turnstile)',
     captcha_hint: 'Create a widget in your Cloudflare account, then copy its two keys here.',

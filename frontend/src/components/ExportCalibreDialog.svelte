@@ -58,7 +58,9 @@
     <label class="bar">
       <span>{$t('export_books')}</span>
       <span class="muted">
-        {progress.books.toLocaleString()} / {progress.total.toLocaleString()} · {size(progress.bytes)}
+        {progress.books.toLocaleString()} / {progress.total.toLocaleString()} · {size(
+          progress.bytes,
+        )}
       </span>
       <progress value={progress.total ? progress.books : 1} max={progress.total || 1}></progress>
     </label>

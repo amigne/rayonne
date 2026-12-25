@@ -40,14 +40,12 @@
             ? { ...item, state: 'duplicate' }
             : r?.status === 'restauré'
               ? { ...item, state: 'restored', title: r.title }
-            : { ...item, state: 'imported', title: r?.title ?? file.name };
+              : { ...item, state: 'imported', title: r?.title ?? file.name };
         items = items.map((it, i) => (i === idx ? next : it));
         didUpload = true;
       } catch (err) {
         const message =
-          err instanceof ApiError && err.status === 413
-            ? $t('upload_too_large')
-            : $explain(err);
+          err instanceof ApiError && err.status === 413 ? $t('upload_too_large') : $explain(err);
         items = items.map((it, i) => (i === idx ? { ...item, state: 'error', message } : it));
       }
     }
@@ -88,11 +86,16 @@
       ondragover={onDragOver}
       ondragleave={onDragLeave}
       onclick={() => fileInput?.click()}
-      onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), fileInput?.click())}
+      onkeydown={(e) =>
+        (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), fileInput?.click())}
     >
       <p class="dz-main">{$t('drop_zone')}</p>
       <p class="dz-or">{$t('or_pick')}</p>
-      <button type="button" class="primary" onclick={(e) => (e.stopPropagation(), fileInput?.click())}>
+      <button
+        type="button"
+        class="primary"
+        onclick={(e) => (e.stopPropagation(), fileInput?.click())}
+      >
         {$t('choose_files')}
       </button>
       <p class="dz-formats">{$t('supported_formats')}</p>
@@ -148,7 +151,9 @@
     background: var(--surface-2, var(--surface, #fafafa));
     text-align: center;
     cursor: pointer;
-    transition: border-color 0.15s, background 0.15s;
+    transition:
+      border-color 0.15s,
+      background 0.15s;
   }
   .dropzone.over {
     border-color: var(--accent, #3b82f6);

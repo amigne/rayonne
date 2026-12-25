@@ -84,7 +84,10 @@
     library: [8, 1],
   };
   const template = $derived(
-    [`minmax(${TITLE}rem, 3fr)`, ...shownColumns.map((c) => `minmax(${widths[c][0]}rem, ${widths[c][1]}fr)`)].join(' '),
+    [
+      `minmax(${TITLE}rem, 3fr)`,
+      ...shownColumns.map((c) => `minmax(${widths[c][0]}rem, ${widths[c][1]}fr)`),
+    ].join(' '),
   );
   /** A table that is too wide scrolls sideways; its head cannot follow the page then. */
   const least = $derived(shownColumns.reduce((sum, c) => sum + widths[c][0], TITLE) * rem);
@@ -102,12 +105,15 @@
   const lastLine = $derived(Math.ceil((position + viewport) / step) + 2);
   const first = $derived(Math.min(firstLine * layout.perLine, Math.max(0, books.total - 1)));
   const last = $derived(Math.min(books.total, lastLine * layout.perLine) - 1);
-  const places = $derived(Array.from({ length: Math.max(0, last - first + 1) }, (_, i) => first + i));
+  const places = $derived(
+    Array.from({ length: Math.max(0, last - first + 1) }, (_, i) => first + i),
+  );
 
   /** The lines that are in the page. */
   const shelves = $derived([...new Set(places.map((i) => Math.floor(i / layout.perLine)))]);
 
   /** Where the head of the table stays. */
+  // eslint-disable-next-line svelte/prefer-writable-derived -- measured once the page is there
   let headTop = $state(0);
   $effect(() => {
     headTop = document.querySelector<HTMLElement>('.appbar')?.offsetHeight ?? 0;
@@ -173,7 +179,9 @@
   const number = $derived(new Intl.NumberFormat($locale, { maximumFractionDigits: 1 }));
   const day = $derived(new Intl.DateTimeFormat($locale, { dateStyle: 'medium' }));
   // Publication days are the same everywhere.
-  const utcDay = $derived(new Intl.DateTimeFormat($locale, { dateStyle: 'medium', timeZone: 'UTC' }));
+  const utcDay = $derived(
+    new Intl.DateTimeFormat($locale, { dateStyle: 'medium', timeZone: 'UTC' }),
+  );
 
   function cell(book: Book, column: Exclude<Column, 'status'>): string {
     switch (column) {
@@ -219,7 +227,9 @@
       aria-sort={sorted ? (browse.descending ? 'descending' : 'ascending') : undefined}
     >
       <button onclick={() => clickHead(column)}>
-        {$t(`column_${column}`)}<span aria-hidden="true">{sorted ? (browse.descending ? ' ↓' : ' ↑') : ''}</span>
+        {$t(`column_${column}`)}<span aria-hidden="true">
+          {sorted ? (browse.descending ? ' ↓' : ' ↑') : ''}
+        </span>
       </button>
     </div>
   {:else}
@@ -235,7 +245,8 @@
       class={['row', book && selected?.has(book.id) && 'selected']}
       role="row"
       aria-rowindex={index + 2}
-      style:grid-template-columns={template}>
+      style:grid-template-columns={template}
+    >
       {#if book}
         <div class="name" role="cell">
           <Cover bookId={book.id} hasCover={book.has_cover} alt="" />
@@ -243,8 +254,10 @@
             class="card__title"
             data-book={book.id}
             aria-pressed={selected?.has(book.id)}
-            onclick={() => onOpen(book.id)}>{book.title}</button
+            onclick={() => onOpen(book.id)}
           >
+            {book.title}
+          </button>
         </div>
         {#each shownColumns as column (column)}
           <div role="cell" class="cell-{column}">
@@ -320,7 +333,8 @@
       style:top="{firstLine * step}px"
       style:gap="{layout.gap}px"
       style:grid-auto-rows="{layout.line}px"
-      style:grid-template-columns="repeat({browse.mode === 'grid' ? layout.perLine : 1}, minmax(0, 1fr))"
+      style:grid-template-columns="repeat({browse.mode === 'grid' ? layout.perLine : 1}, minmax(0,
+      1fr))"
     >
       {#if browse.mode === 'list'}
         {@render table()}
@@ -512,8 +526,7 @@
     border: none;
     border-radius: 3px 3px 0 0;
     /* Round edges; the middle, where the text is, keeps its colour. */
-    background: var(--line)
-      linear-gradient(to right, #0004, #0000 18%, #0000 82%, #0005);
+    background: var(--line) linear-gradient(to right, #0004, #0000 18%, #0000 82%, #0005);
     font-size: var(--text-xs);
     line-height: 1.2;
     writing-mode: vertical-rl;

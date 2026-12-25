@@ -10,5 +10,11 @@ interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
 
-// epub.js n'expose pas de types ; on l'utilise en `any`.
-declare module 'epubjs';
+interface Window {
+  /** The captcha of Cloudflare, once its script is loaded. */
+  turnstile?: {
+    render(element: HTMLElement, options: Record<string, unknown>): string;
+    reset(widget: string): void;
+    remove(widget: string): void;
+  };
+}
