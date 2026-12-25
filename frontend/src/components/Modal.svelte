@@ -42,7 +42,13 @@
     if (e.target === e.currentTarget) onClose();
   }}
 >
-  <div class={["dialog", wide && "wide"]} role="dialog" aria-modal="true" aria-label={title} bind:this={dialogEl}>
+  <div
+    class={['dialog', wide && 'wide']}
+    role="dialog"
+    aria-modal="true"
+    aria-label={title}
+    bind:this={dialogEl}
+  >
     <div class="head">
       <h2>{title}</h2>
       <button class="x" onclick={onClose} aria-label={$t('close')}>✕</button>

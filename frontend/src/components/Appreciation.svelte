@@ -1,16 +1,13 @@
 <script lang="ts">
-  import { api, type RatingTarget } from '../lib/api';
+  import { api, type Average, type MyRating, type RatingTarget, type Review } from '../lib/api';
   import { t } from '../lib/i18n';
   import RatingRow from './RatingRow.svelte';
 
-  let {
-    bookId,
-    formats,
-    onChanged,
-  }: { bookId: string; formats: string[]; onChanged: () => void } = $props();
+  let { bookId, formats, onChanged }: { bookId: string; formats: string[]; onChanged: () => void } =
+    $props();
 
-  let mine = $state<any[] | null>(null);
-  let all = $state<any>(null);
+  let mine = $state<MyRating[] | null>(null);
+  let all = $state<{ averages: Average[]; reviews: Review[] } | null>(null);
   let error = $state('');
 
   const targets = $derived<RatingTarget[]>([
@@ -25,7 +22,7 @@
       target,
       id: key(target),
       saved: mine?.find((a) => key(a) === key(target)),
-      average: all?.averages.find((a: any) => key(a) === key(target)),
+      average: all?.averages.find((a) => key(a) === key(target)),
     })),
   );
 
@@ -43,9 +40,10 @@
 
   $effect(() => {
     mine = null;
-    Promise.all([api.myAppreciations(bookId).then((r) => (mine = r.appreciations)), loadAll()]).catch(
-      (e) => (error = e instanceof Error ? e.message : $t('error_generic')),
-    );
+    Promise.all([
+      api.myAppreciations(bookId).then((r) => (mine = r.appreciations)),
+      loadAll(),
+    ]).catch((e) => (error = e instanceof Error ? e.message : $t('error_generic')));
   });
 </script>
 
@@ -80,10 +78,12 @@
         {/each}
       </dl>
       <ul class="reviews">
-        {#each all.reviews.filter((r: any) => r.review) as r}
+        {#each all.reviews.filter((r) => r.review) as r, i (i)}
           <li>
             <span class="rev-head">
-              {'★'.repeat(r.rating)}<span class="muted"> · {label(r)} · {r.user ?? $t('a_reader')}</span>
+              {'★'.repeat(r.rating)}<span class="muted">
+                · {label(r)} · {r.user ?? $t('a_reader')}
+              </span>
             </span>
             <p>{r.review}</p>
           </li>

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { fly, fade } from 'svelte/transition';
-  import { api, authBlob, saveBlob } from '../lib/api';
+  import { api, authBlob, saveBlob, type BookRecord } from '../lib/api';
   import { coverVersions } from '../lib/books.svelte';
   import type { Status } from '../lib/browse.svelte';
   import { holdPage, keepFocus } from '../lib/focus';
@@ -28,7 +28,7 @@
     onOpen: (id: string) => void;
   } = $props();
 
-  let book = $state<any>(null);
+  let book = $state<BookRecord | null>(null);
   let error = $state('');
   let editing = $state(false);
   let completing = $state(false);
@@ -102,6 +102,7 @@
 
   async function setStatus(status: Status): Promise<void> {
     error = '';
+    if (!book) return;
     const before = book.status;
     book.status = status;
     try {
@@ -126,12 +127,12 @@
   }
 
   /** Custom columns that have a value, ready to display. */
-  function customFields(b: any): { label: string; name: string; text: string }[] {
-    return (b.custom_columns ?? [])
-      .map((c: any) => {
+  function customFields(b: BookRecord): { label: string; name: string; text: string }[] {
+    return b.custom_columns
+      .map((c) => {
         const values = b.custom
-          .filter((v: any) => v.label === c.label)
-          .map(({ value }: { value: string }) => {
+          .filter((v) => v.label === c.label)
+          .map(({ value }) => {
             if (c.datatype === 'bool') return value === '1' ? $t('yes') : $t('no');
             if (c.datatype === 'rating') return `${Number(value) / 2}/5`;
             if (c.datatype === 'datetime') return value.slice(0, 10);
@@ -139,10 +140,11 @@
           });
         return { label: c.label, name: c.name, text: values.join(', ') };
       })
-      .filter((f: { text: string }) => f.text);
+      .filter((f) => f.text);
   }
 
   async function download(format: string): Promise<void> {
+    if (!book) return;
     try {
       const blob = await authBlob(`/books/${bookId}/formats/${format}`);
       saveBlob(blob, `${book.title}.${format.toLowerCase()}`);
@@ -153,12 +155,14 @@
 
   /** The formats the reader can open, in the order the server gives them. */
   const openable = $derived(
-    (book?.formats ?? []).filter((f: any) => readable.has(f.format.toUpperCase())),
+    (book?.formats ?? []).filter((f) => readable.has(f.format.toUpperCase())),
   );
   const description = $derived(paragraphs(book?.comments ?? ''));
-  const tags = $derived<string[]>(book?.tags ?? []);
+  const tags = $derived(book?.tags ?? []);
   /** One more would take the place of the button that shows it. */
-  const shownTags = $derived(allTags || tags.length <= SOME_TAGS + 1 ? tags : tags.slice(0, SOME_TAGS));
+  const shownTags = $derived(
+    allTags || tags.length <= SOME_TAGS + 1 ? tags : tags.slice(0, SOME_TAGS),
+  );
   // Publication days are the same everywhere.
   const day = $derived(new Intl.DateTimeFormat($locale, { dateStyle: 'long', timeZone: 'UTC' }));
 
@@ -219,9 +223,9 @@
             <p class="rated" title={$t('calibre_rating')}>
               <span class="sr">{$t('calibre_rating')}{$t('colon')} {book.calibre_rating}/5</span>
               <span aria-hidden="true">
-                {#each [1, 2, 3, 4, 5] as n (n)}<span class={n <= book.calibre_rating ? '' : 'off'}
-                    >★</span
-                  >{/each}
+                {#each [1, 2, 3, 4, 5] as n (n)}<span class={n <= book.calibre_rating ? '' : 'off'}>
+                    ★
+                  </span>{/each}
               </span>
             </p>
           {/if}
@@ -230,7 +234,7 @@
 
       <div class="actions">
         {#if openable.length}
-          <button class="action action--read" onclick={() => onRead(book.id, openable[0].format)}>
+          <button class="action action--read" onclick={() => onRead(bookId, openable[0].format)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" /></svg>
             {$t('read')}{openable.length > 1 ? ` · ${openable[0].format}` : ''}
           </button>
@@ -250,7 +254,7 @@
           <dd>
             <select
               class={['chip', book.status !== 'unread' && 'on']}
-              bind:value={() => book.status, setStatus}
+              bind:value={() => book?.status, (status) => status && setStatus(status)}
               aria-label={$t('reading_status')}
             >
               {#each ['unread', 'reading', 'read'] as status (status)}
@@ -260,10 +264,16 @@
           </dd>
         </div>
         {#if book.publisher}
-          <div><dt>{$t('publisher')}</dt><dd>{book.publisher}</dd></div>
+          <div>
+            <dt>{$t('publisher')}</dt>
+            <dd>{book.publisher}</dd>
+          </div>
         {/if}
         {#if book.pubdate}
-          <div><dt>{$t('published')}</dt><dd>{day.format(new Date(book.pubdate))}</dd></div>
+          <div>
+            <dt>{$t('published')}</dt>
+            <dd>{day.format(new Date(book.pubdate))}</dd>
+          </div>
         {/if}
         {#if (book.languages ?? []).length}
           <div>
@@ -272,7 +282,10 @@
           </div>
         {/if}
         {#each customFields(book) as f (f.label)}
-          <div><dt>{f.name}</dt><dd>{f.text}</dd></div>
+          <div>
+            <dt>{f.name}</dt>
+            <dd>{f.text}</dd>
+          </div>
         {/each}
         {#if (book.identifiers ?? []).length}
           <div>
@@ -292,9 +305,9 @@
           <div class="tags">
             {#each shownTags as tag (tag)}<span class="tag">{tag}</span>{/each}
             {#if shownTags.length < tags.length}
-              <button class="tag more" onclick={() => (allTags = true)}
-                ><span class="sr">{$t('show_more')}</span> +{tags.length - shownTags.length}</button
-              >
+              <button class="tag more" onclick={() => (allTags = true)}>
+                <span class="sr">{$t('show_more')}</span> +{tags.length - shownTags.length}
+              </button>
             {/if}
           </div>
         </section>
@@ -322,12 +335,14 @@
               <li>
                 <span class="file">{f.format}</span>
                 {#if openable.includes(f) && f !== openable[0]}
-                  <button class="link" onclick={() => onRead(book.id, f.format)}>
+                  <button class="link" onclick={() => onRead(bookId, f.format)}>
                     {$t('read')}<span class="sr"> {f.format}</span>
                   </button>
                 {/if}
                 {#if book.can_download}
-                  {@render icon(`${$t('download')} ${f.format}`, DOWNLOAD, () => download(f.format))}
+                  {@render icon(`${$t('download')} ${f.format}`, DOWNLOAD, () =>
+                    download(f.format),
+                  )}
                 {/if}
               </li>
             {/each}
@@ -337,7 +352,7 @@
 
       <Appreciation
         bookId={book.id}
-        formats={(book.formats ?? []).map((f: any) => f.format)}
+        formats={(book.formats ?? []).map((f) => f.format)}
         {onChanged}
       />
       <PersonalExport bookId={book.id} name={book.title} />
@@ -347,10 +362,10 @@
   </div>
 </div>
 
-{#if editing}
+{#if book && editing}
   <EditBookDialog {book} onClose={() => (editing = false)} {onSaved} />
 {/if}
-{#if completing}
+{#if book && completing}
   <ProposalsDialog {book} onClose={() => (completing = false)} {onSaved} />
 {/if}
 

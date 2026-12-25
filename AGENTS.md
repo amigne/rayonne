@@ -70,7 +70,9 @@ cargo build --locked
 cargo test --locked
 
 cd ../frontend
+pnpm run lint                    # `pnpm run format` lays the code out
 pnpm run check
+pnpm run test
 pnpm run build
 ```
 
@@ -81,8 +83,8 @@ docker build -t ghcr.io/amigne/rayonne:smoke-test .
 .github/smoke-test.sh smoke-test
 ```
 
-Tests create one database each on the server of `DATABASE_URL`, and never touch the
-others.
+Tests of the server create one database each on that of `DATABASE_URL`, and never
+touch the others. Those of the interface are in `frontend/tests/`.
 
 ## Rules for the code
 

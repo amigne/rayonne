@@ -1,21 +1,24 @@
 <script lang="ts">
-  import { api } from '../lib/api';
+  import { api, type AiSettings, type Provider } from '../lib/api';
   import { explain, t } from '../lib/i18n';
 
-  let settings = $state<any>(null);
-  let provider = $state('anthropic');
+  let settings = $state<AiSettings | null>(null);
+  let provider = $state<Provider>('anthropic');
   let url = $state('');
   let model = $state('');
   let key = $state('');
   /** In US dollars for a million tokens. */
-  let price = $state<{ input: number | null; output: number | null }>({ input: null, output: null });
+  let price = $state<{ input: number | null; output: number | null }>({
+    input: null,
+    output: null,
+  });
   let busy = $state(false);
   let saved = $state(false);
   let error = $state('');
 
   const keySet = $derived(settings?.[`${provider}_key_set`]);
 
-  function show(s: any): void {
+  function show(s: AiSettings): void {
     settings = s;
     provider = s.provider;
     url = s.openai_url ?? '';
@@ -24,6 +27,7 @@
 
   /** Each provider has its own key and model. */
   function pick(): void {
+    if (!settings) return;
     model = settings[`${provider}_model`] ?? '';
     showPrice();
     key = '';
@@ -31,6 +35,7 @@
 
   /** The price is only that of the model in use. */
   function showPrice(): void {
+    if (!settings) return;
     const same =
       provider === settings.provider && model.trim() === (settings[`${provider}_model`] ?? '');
     price = { input: null, output: null, ...(same && settings.price) };
@@ -88,7 +93,12 @@
     {#if provider === 'openai'}
       <label>
         <span>{$t('ai_url')}</span>
-        <input type="url" bind:value={url} placeholder="https://api.openai.com/v1" autocomplete="off" />
+        <input
+          type="url"
+          bind:value={url}
+          placeholder="https://api.openai.com/v1"
+          autocomplete="off"
+        />
       </label>
     {/if}
     <label>

@@ -34,6 +34,7 @@
   // Two pages side by side would be tiny on an upright screen.
   const sideBySide = $derived(double && innerWidth > innerHeight);
 
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a cache, that nothing shows
   const loaded = new Map<number, Promise<Loaded>>();
   // svelte-ignore state_referenced_locally
   let first = start;
@@ -52,7 +53,9 @@
   }
 
   async function fetchPage(n: number): Promise<Loaded> {
-    const url = URL.createObjectURL(await authBlob(`/books/${bookId}/formats/${format}/pages/${n}`));
+    const url = URL.createObjectURL(
+      await authBlob(`/books/${bookId}/formats/${format}/pages/${n}`),
+    );
     const image = new Image();
     image.src = url;
     try {

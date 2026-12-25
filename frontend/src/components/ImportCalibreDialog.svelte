@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api } from '../lib/api';
+  import { api, type ImportAnswer, type ImportOutcome, type ImportReport } from '../lib/api';
   import { t } from '../lib/i18n';
   import Modal from './Modal.svelte';
 
@@ -27,8 +27,8 @@
 
   let busy = $state(false);
   let error = $state('');
-  let report = $state<any>(null);
-  let outcome = $state<any>(null);
+  let report = $state<ImportReport | null>(null);
+  let outcome = $state<ImportOutcome | null>(null);
 
   const canSubmit = $derived(
     source === 'path'
@@ -48,7 +48,7 @@
     };
   }
 
-  function runImport(commit: boolean): Promise<any> {
+  function runImport(commit: boolean): Promise<ImportAnswer> {
     return source === 'path'
       ? api.importCalibre(libraryId, path.trim(), commit)
       : api.importCalibreWebdav(libraryId, webdavPayload(), commit);

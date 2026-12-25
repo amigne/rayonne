@@ -35,6 +35,7 @@ export class BookPages {
   /** What the last request failed with, if it did. */
   error = $state.raw<unknown>(null);
   private pages = new SvelteMap<number, Book[]>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- reading it must not ask again when it changes
   private asked = new Set<number>();
   private libraries: string[];
   private params: [string, string][];
@@ -82,6 +83,7 @@ export class BookPages {
       if (this.pages.size && answer.total !== this.total) {
         // Books came or went: the other parts have moved.
         this.pages.clear();
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity -- as above
         this.asked = new Set([page]);
       }
       this.total = answer.total;

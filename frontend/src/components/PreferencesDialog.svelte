@@ -6,11 +6,8 @@
   import PersonalExport from './PersonalExport.svelte';
   import SecondFactor from './SecondFactor.svelte';
 
-  let {
-    user,
-    onUser,
-    onClose,
-  }: { user: User; onUser: (user: User) => void; onClose: () => void } = $props();
+  let { user, onUser, onClose }: { user: User; onUser: (user: User) => void; onClose: () => void } =
+    $props();
 
   // svelte-ignore state_referenced_locally
   let name = $state(user.name ?? '');
@@ -43,11 +40,17 @@
       <button
         class={$locale === 'fr' ? 'active' : ''}
         aria-pressed={$locale === 'fr'}
-        onclick={() => pick('fr')}>Français</button>
+        onclick={() => pick('fr')}
+      >
+        Français
+      </button>
       <button
         class={$locale === 'en' ? 'active' : ''}
         aria-pressed={$locale === 'en'}
-        onclick={() => pick('en')}>English</button>
+        onclick={() => pick('en')}
+      >
+        English
+      </button>
     </div>
   </div>
   <form class="field" onsubmit={saveName}>

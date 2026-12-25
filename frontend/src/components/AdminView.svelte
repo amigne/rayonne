@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { api, type User } from '../lib/api';
+  import { api, type Account, type User } from '../lib/api';
   import RegistrationSettings from './RegistrationSettings.svelte';
+  import type { Library } from '../lib/browse.svelte';
   import { t } from '../lib/i18n';
   import AiSettings from './AiSettings.svelte';
   import AuditLog from './AuditLog.svelte';
@@ -10,8 +11,8 @@
 
   let { user, onBack }: { user: User; onBack: () => void } = $props();
 
-  let users = $state<any[]>([]);
-  let adminLibs = $state<any[]>([]);
+  let users = $state<Account[]>([]);
+  let adminLibs = $state<Library[]>([]);
   let selectedLib = $state('');
   let error = $state('');
 
@@ -32,7 +33,7 @@
   async function loadLibs(): Promise<void> {
     try {
       const r = await api.libraries();
-      adminLibs = (r.libraries ?? []).filter((l: any) => l.role === 'admin');
+      adminLibs = (r.libraries ?? []).filter((l) => l.role === 'admin');
       if (!adminLibs.some((l) => l.id === selectedLib)) selectedLib = adminLibs[0]?.id ?? '';
     } catch (e) {
       fail(e);
@@ -75,7 +76,7 @@
   }
 
   // --- Configuration SMTP (admin global) ---
-  let smtp = $state<Record<string, any>>({
+  let smtp = $state({
     smtp_host: '',
     smtp_port: '',
     smtp_username: '',
@@ -187,7 +188,10 @@
         required
         autocomplete="off"
       />
-      <label class="dl"><input type="checkbox" bind:checked={invAdmin} /> {$t('global_admin')}</label>
+      <label class="dl">
+        <input type="checkbox" bind:checked={invAdmin} />
+        {$t('global_admin')}
+      </label>
       <select bind:value={invLib} aria-label={$t('libraries')}>
         <option value="">{$t('no_library')}</option>
         {#each adminLibs as lib (lib.id)}
@@ -200,7 +204,10 @@
           <option value="read_write">{$t('role_read_write')}</option>
           <option value="admin">{$t('role_admin')}</option>
         </select>
-        <label class="dl"><input type="checkbox" bind:checked={invDownload} /> {$t('can_download')}</label>
+        <label class="dl">
+          <input type="checkbox" bind:checked={invDownload} />
+          {$t('can_download')}
+        </label>
       {/if}
       <button type="submit" class="primary" disabled={invBusy || !invEmail.trim()}>
         {$t('send_invite')}
@@ -214,13 +221,29 @@
 
     <h3>{$t('smtp_settings')}</h3>
     <form class="smtp" onsubmit={saveSmtp}>
-      <label><span>{$t('smtp_host')}</span><input bind:value={smtp.smtp_host} autocomplete="off" /></label>
-      <label><span>{$t('smtp_port')}</span><input bind:value={smtp.smtp_port} autocomplete="off" /></label>
-      <label><span>{$t('smtp_username')}</span><input bind:value={smtp.smtp_username} autocomplete="off" /></label>
-      <label><span>{$t('smtp_from')}</span><input bind:value={smtp.smtp_from} autocomplete="off" /></label>
+      <label>
+        <span>{$t('smtp_host')}</span><input bind:value={smtp.smtp_host} autocomplete="off" />
+      </label>
+      <label>
+        <span>{$t('smtp_port')}</span><input bind:value={smtp.smtp_port} autocomplete="off" />
+      </label>
+      <label>
+        <span>{$t('smtp_username')}</span><input
+          bind:value={smtp.smtp_username}
+          autocomplete="off"
+        />
+      </label>
+      <label>
+        <span>{$t('smtp_from')}</span><input bind:value={smtp.smtp_from} autocomplete="off" />
+      </label>
       <label>
         <span>{$t('smtp_password')} {smtp.smtp_password_set ? '✓' : ''}</span>
-        <input type="password" bind:value={smtpPassword} placeholder={$t('leave_blank_keep')} autocomplete="new-password" />
+        <input
+          type="password"
+          bind:value={smtpPassword}
+          placeholder={$t('leave_blank_keep')}
+          autocomplete="new-password"
+        />
       </label>
       <p class="muted smtp__hint">{$t('smtp_hint')}</p>
       <button type="submit" class="primary" disabled={smtpBusy}>{$t('save')}</button>

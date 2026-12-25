@@ -370,7 +370,11 @@
       {#if libraries.length > 1 || browse.catalogue === 'all'}
         <button
           class={['nav__item', browse.catalogue === 'all' && 'active']}
-          onclick={() => pick(libraries.map((l) => l.id), 'all')}
+          onclick={() =>
+            pick(
+              libraries.map((l) => l.id),
+              'all',
+            )}
         >
           <svg class="nav__icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 19V6a2 2 0 012-2h5v15M13 19V4h5a2 2 0 012 2v13M4 19h16" />
@@ -407,8 +411,10 @@
                   e.stopPropagation();
                   editCatalogue(catalogue);
                 }
-              }}>✎</span
+              }}
             >
+              ✎
+            </span>
           </button>
         {/each}
       {/if}
@@ -533,8 +539,14 @@
         <div class="toolrow">
           {#if !q.trim()}
             <span class="sort">
-              <select class="chip on" bind:value={() => browse.sort, sortBy} aria-label={$t('sort')}>
-                {#each sorts as sort (sort)}<option value={sort}>{$t(`sort_${sort}`)}</option>{/each}
+              <select
+                class="chip on"
+                bind:value={() => browse.sort, sortBy}
+                aria-label={$t('sort')}
+              >
+                {#each sorts as sort (sort)}<option value={sort}>
+                    {$t(`sort_${sort}`)}
+                  </option>{/each}
               </select>
               <button
                 class="chip"
@@ -641,11 +653,7 @@
 {/if}
 
 {#if showAddBook && library}
-  <AddBookDialog
-    libraryId={library}
-    onClose={() => (showAddBook = false)}
-    onUploaded={refresh}
-  />
+  <AddBookDialog libraryId={library} onClose={() => (showAddBook = false)} onUploaded={refresh} />
 {/if}
 
 {#if showBatch && library}
@@ -676,11 +684,7 @@
 {/if}
 
 {#if showNames && library}
-  <NamesDialog
-    libraryId={library}
-    onChanged={loadBooks}
-    onClose={() => (showNames = false)}
-  />
+  <NamesDialog libraryId={library} onChanged={loadBooks} onClose={() => (showNames = false)} />
 {/if}
 
 {#if showIndex && library}

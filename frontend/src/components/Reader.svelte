@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { api, authBlob, type ReaderSettings } from '../lib/api';
+  import { api, authBlob, type Annotation, type Place, type ReaderSettings } from '../lib/api';
   import { t } from '../lib/i18n';
   import { passageRange, type Passage } from '../lib/search';
   import { openPartially, type PartialFile } from '../lib/remote';
   import { theme } from '../lib/theme';
-  import ePub from 'epubjs';
+  import ePub, { type Book, type Contents, type Location, type Rendition } from 'epubjs';
   import ComicPages from './ComicPages.svelte';
   import type PdfPages from './PdfPages.svelte';
   import type { PdfLocation } from './PdfPages.svelte';
@@ -40,12 +40,12 @@
   let pdfStart = $state<PdfLocation | null>(null);
   let pdf = $state<PdfPages>();
   let canHighlight = $state(false);
-  let annotations = $state<any[]>([]);
-  let sharedByOthers = $state<any[]>([]);
+  let annotations = $state<Annotation[]>([]);
+  let sharedByOthers = $state<Annotation[]>([]);
   let showPanel = $state(false);
 
-  let rendition: any = null;
-  let epubBook: any = null;
+  let rendition: Rendition | null = null;
+  let epubBook: Book | null = null;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let unsubTheme: (() => void) | undefined;
 
@@ -78,7 +78,7 @@
   // replaced once pages are turned.
   let looking = $state(false);
   /** Where the reader was, if the book was opened elsewhere. */
-  let before = $state<any>(null);
+  let before = $state<Place | null>(null);
 
   let finished = false;
 
@@ -122,20 +122,16 @@
 
   function applyHighlight(cfi: string): void {
     try {
-      rendition?.annotations?.add(
-        'highlight',
-        cfi,
-        {},
-        undefined,
-        'rayonne-hl',
-        { fill: HIGHLIGHT_FILL, 'fill-opacity': '0.35' },
-      );
+      rendition?.annotations?.add('highlight', cfi, {}, undefined, 'rayonne-hl', {
+        fill: HIGHLIGHT_FILL,
+        'fill-opacity': '0.35',
+      });
     } catch {
       /* ancre invalide pour ce rendu */
     }
   }
 
-  async function openEpub(buf: ArrayBuffer, saved: any): Promise<void> {
+  async function openEpub(buf: ArrayBuffer, saved: Place | null): Promise<void> {
     epubBook = ePub(buf);
     const el = await waitContainer();
     rendition = epubBook.renderTo(el, {
@@ -154,18 +150,18 @@
     await rendition.display(found ?? saved?.cfi ?? undefined);
     if (found) markPassage(found);
     let opened: string | undefined;
-    rendition.on('relocated', (loc: any) => {
+    rendition.on('relocated', (loc: Location) => {
       const cfi = loc?.start?.cfi;
       if (!cfi) return;
       opened ??= cfi;
       savePos({ cfi }, loc.atEnd === true && cfi !== opened);
     });
     // Surlignage par sélection de texte.
-    rendition.on('selected', (cfiRange: string, contents: any) => {
+    rendition.on('selected', (cfiRange: string, contents: Contents) => {
       const text = contents?.window?.getSelection()?.toString()?.trim() ?? '';
       void addHighlight(cfiRange, text);
       try {
-        contents.window.getSelection().removeAllRanges();
+        contents.window.getSelection()?.removeAllRanges();
       } catch {
         /* ignore */
       }
@@ -184,10 +180,12 @@
 
   /** Address of a passage, for epub.js. */
   async function findPassage(p: Passage): Promise<string | null> {
-    await epubBook.ready;
-    const section = epubBook.spine.get(p.location.spine ?? 0);
+    const open = epubBook;
+    if (!open) return null;
+    await open.ready;
+    const section = open.spine.get(p.location.spine ?? 0);
     if (!section) return null;
-    const html: Element = await section.load(epubBook.load.bind(epubBook));
+    const html = await section.load(open.load.bind(open));
     const body = html.querySelector('body');
     const range = body && passageRange(body, p.location.offset ?? 0, p.length);
     return range ? section.cfiFromRange(range) : section.href;
@@ -195,27 +193,31 @@
 
   function markPassage(cfi: string): void {
     if (!cfi.startsWith('epubcfi')) return;
-    rendition.annotations.add('underline', cfi, {}, undefined, 'rayonne-found', {
+    rendition?.annotations.add('underline', cfi, {}, undefined, 'rayonne-found', {
       stroke: 'none',
       fill: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
       'fill-opacity': '0.2',
     });
   }
 
+  function showPdf(at: Place | null): void {
+    if (at?.page) pdf?.show({ ...at, page: at.page });
+  }
+
   function resume(): void {
     looking = false;
-    if (kind === 'pdf') pdf?.show(before);
+    if (kind === 'pdf') showPdf(before);
     else void rendition?.display(before?.cfi);
     before = null;
   }
 
-  function openPdf(file: PartialFile, saved: any): void {
+  function openPdf(file: PartialFile, saved: Place | null): void {
     if (passage?.location.page) {
       looking = true;
       before = saved;
       pdfStart = { page: passage.location.page };
     } else {
-      pdfStart = saved;
+      pdfStart = saved?.page ? { ...saved, page: saved.page } : null;
     }
     pdfFile = file;
   }
@@ -233,7 +235,11 @@
     }
   }
 
-  async function annotate(location: any, excerpt: string | null, color: string): Promise<boolean> {
+  async function annotate(
+    location: Place,
+    excerpt: string | null,
+    color: string,
+  ): Promise<boolean> {
     error = '';
     try {
       const fmt = format.toUpperCase();
@@ -262,17 +268,17 @@
     void annotate({ page }, null, 'blue');
   }
 
-  function goTo(a: any): void {
+  function goTo(a: Annotation): void {
     if (kind === 'epub' && a.location?.cfi) {
       rendition?.display(a.location.cfi);
     } else if (kind === 'comic' && typeof a.location?.page === 'number') {
       void comic?.show(a.location.page);
     } else if (kind === 'pdf' && a.location?.page) {
-      pdf?.show(a.location);
+      showPdf(a.location);
     }
   }
 
-  async function removeAnnotation(a: any): Promise<void> {
+  async function removeAnnotation(a: Annotation): Promise<void> {
     try {
       await api.deleteAnnotation(a.id);
       annotations = annotations.filter((x) => x.id !== a.id);
@@ -288,12 +294,12 @@
     }
   }
 
-  function saveNote(a: any, note: string): void {
+  function saveNote(a: Annotation, note: string): void {
     a.note = note;
     api.updateAnnotation(a.id, { note, color: a.color }).catch(() => {});
   }
 
-  async function share(a: any, box: HTMLInputElement): Promise<void> {
+  async function share(a: Annotation, box: HTMLInputElement): Promise<void> {
     const shared = box.checked;
     error = '';
     try {
@@ -309,7 +315,14 @@
     let cancelled = false;
     const leaving = new AbortController();
     const fmt = format.toUpperCase();
-    kind = fmt === 'EPUB' ? 'epub' : fmt === 'PDF' ? 'pdf' : fmt === 'CBZ' || fmt === 'CBR' ? 'comic' : 'other';
+    kind =
+      fmt === 'EPUB'
+        ? 'epub'
+        : fmt === 'PDF'
+          ? 'pdf'
+          : fmt === 'CBZ' || fmt === 'CBR'
+            ? 'comic'
+            : 'other';
 
     (async () => {
       if (kind === 'other') return;
@@ -364,7 +377,7 @@
     looking = false;
     if (kind === 'epub') void (forward ? rendition?.next?.() : rendition?.prev?.());
     else if (kind === 'comic') void (forward ? comic?.next() : comic?.previous());
-    else if (kind === 'pdf') forward ? pdf?.next() : pdf?.previous();
+    else if (kind === 'pdf') (forward ? pdf?.next : pdf?.previous)?.();
   }
 
   function onKeydown(e: KeyboardEvent): void {
@@ -381,7 +394,7 @@
       const cfi = rendition.location?.start?.cfi;
       rendition.spread(settings.double_page ? 'auto' : 'none');
       // As epub.js itself does when the direction changes.
-      rendition.manager?.clear();
+      (rendition as Rendition & { manager?: { clear(): void } }).manager?.clear();
       void rendition.display(cfi);
     }
   }
@@ -389,9 +402,12 @@
 
 <svelte:window onkeydown={onKeydown} onpagehide={flushPos} />
 
-{#snippet jump(a: any)}
+{#snippet jump(a: Annotation)}
   <button class="anno-go" onclick={() => goTo(a)}>
-    {#if a.excerpt}“{a.excerpt.slice(0, 80)}”{:else if typeof a.location?.page === 'number'}★ {$t('page')} {a.location.page + (kind === 'comic' ? 1 : 0)}{:else}↪{/if}
+    {#if a.excerpt}“{a.excerpt.slice(0, 80)}”{:else if typeof a.location?.page === 'number'}★ {$t(
+        'page',
+      )}
+      {a.location.page + (kind === 'comic' ? 1 : 0)}{:else}↪{/if}
   </button>
 {/snippet}
 
@@ -411,19 +427,38 @@
       {/if}
       <span class="muted hint">{$t('select_to_highlight')}</span>
     {:else if kind === 'comic' && pageCount}
-      <button onclick={() => turnPage(false)} disabled={page <= 0}>{@render label('‹', $t('prev'))}</button>
-      <span><span class="text">{$t('page')}</span> {page + 1}{lastPage > page ? `–${lastPage + 1}` : ''} / {pageCount}</span>
-      <button onclick={() => turnPage(true)} disabled={lastPage >= pageCount - 1}>{@render label('›', $t('next'))}</button>
+      <button onclick={() => turnPage(false)} disabled={page <= 0}>
+        {@render label('‹', $t('prev'))}
+      </button>
+      <span>
+        <span class="text">{$t('page')}</span>
+        {page + 1}{lastPage > page ? `–${lastPage + 1}` : ''} / {pageCount}
+      </span>
+      <button onclick={() => turnPage(true)} disabled={lastPage >= pageCount - 1}>
+        {@render label('›', $t('next'))}
+      </button>
       <button onclick={bookmarkPage}>{@render label('★', $t('bookmark_page'), true)}</button>
     {:else if kind === 'pdf' && pageCount}
-      <button onclick={() => turnPage(false)} disabled={page <= 1}>{@render label('‹', $t('prev'))}</button>
+      <button onclick={() => turnPage(false)} disabled={page <= 1}>
+        {@render label('‹', $t('prev'))}
+      </button>
       <span><span class="text">{$t('page')}</span> {page} / {pageCount}</span>
-      <button onclick={() => turnPage(true)} disabled={page >= pageCount}>{@render label('›', $t('next'))}</button>
-      <button aria-label={$t('zoom_out')} title={$t('zoom_out')} onclick={() => pdf?.zoom(false)}>−</button>
-      <button aria-label={$t('zoom_in')} title={$t('zoom_in')} onclick={() => pdf?.zoom(true)}>+</button>
+      <button onclick={() => turnPage(true)} disabled={page >= pageCount}>
+        {@render label('›', $t('next'))}
+      </button>
+      <button aria-label={$t('zoom_out')} title={$t('zoom_out')} onclick={() => pdf?.zoom(false)}>
+        −
+      </button>
+      <button aria-label={$t('zoom_in')} title={$t('zoom_in')} onclick={() => pdf?.zoom(true)}>
+        +
+      </button>
       <button onclick={bookmarkPage}>{@render label('★', $t('bookmark_pdf_page'), true)}</button>
       <!-- Pressing the button must not drop the selection. -->
-      <button disabled={!canHighlight} onpointerdown={(e) => e.preventDefault()} onclick={highlightPdf}>
+      <button
+        disabled={!canHighlight}
+        onpointerdown={(e) => e.preventDefault()}
+        onclick={highlightPdf}
+      >
         {@render label('✎', $t('highlight'))}
       </button>
       {#if before}
@@ -470,9 +505,15 @@
               bind:this={pdf}
               file={pdfFile}
               start={pdfStart}
-              found={passage?.text.map((piece) => piece.text).join('').replace(/\s/g, '')}
+              found={passage?.text
+                .map((piece) => piece.text)
+                .join('')
+                .replace(/\s/g, '')}
               double={settings.double_page}
-              highlights={[...annotations, ...sharedByOthers]}
+              highlights={[...annotations, ...sharedByOthers].map(({ id, location }) => ({
+                id,
+                location,
+              }))}
               onTurn={onPdfTurn}
               onSelect={(selected) => (canHighlight = selected)}
             />
@@ -518,9 +559,14 @@
                   class="anno-note"
                   placeholder={$t('note_ph')}
                   value={a.note ?? ''}
-                  onchange={(e) => saveNote(a, (e.currentTarget as HTMLInputElement).value)} />
+                  onchange={(e) => saveNote(a, (e.currentTarget as HTMLInputElement).value)}
+                />
                 <label class="anno-share">
-                  <input type="checkbox" checked={a.shared} onchange={(e) => share(a, e.currentTarget)} />
+                  <input
+                    type="checkbox"
+                    checked={a.shared}
+                    onchange={(e) => share(a, e.currentTarget)}
+                  />
                   {$t('share')}
                 </label>
                 <button class="ghost" onclick={() => removeAnnotation(a)}>{$t('delete')}</button>

@@ -48,7 +48,7 @@
     error = e instanceof Error ? e.message : $t('error_generic');
   }
 
-  async function run(action: () => Promise<void>): Promise<void> {
+  async function run(action: () => Promise<unknown>): Promise<void> {
     if (busy) return;
     busy = true;
     error = '';
@@ -112,8 +112,10 @@
               bind:value={m.role}
               disabled={busy}
               onchange={() => save(m)}
-              aria-label={`${$t('role')} – ${m.email}`}>{@render roleOptions()}</select
+              aria-label={`${$t('role')} – ${m.email}`}
             >
+              {@render roleOptions()}
+            </select>
             <label>
               <input
                 type="checkbox"

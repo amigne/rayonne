@@ -205,8 +205,10 @@
     <button
       onclick={() => go((target ?? current) - 1)}
       disabled={current === 0}
-      aria-label={$t('prev')}>‹</button
+      aria-label={$t('prev')}
     >
+      ‹
+    </button>
     <div class="book">
       {#if book}
         <button class="title card__title" onclick={() => onOpen(book.id)}>{book.title}</button>
@@ -221,8 +223,10 @@
     <button
       onclick={() => go((target ?? current) + 1)}
       disabled={current >= books.total - 1}
-      aria-label={$t('next')}>›</button
+      aria-label={$t('next')}
     >
+      ›
+    </button>
   </div>
 </div>
 

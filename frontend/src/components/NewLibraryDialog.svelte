@@ -1,10 +1,10 @@
 <script lang="ts">
   import { api, ApiError } from '../lib/api';
+  import type { Library } from '../lib/browse.svelte';
   import { t } from '../lib/i18n';
   import Modal from './Modal.svelte';
 
-  let { onClose, onCreated }: { onClose: () => void; onCreated: (lib: any) => void } =
-    $props();
+  let { onClose, onCreated }: { onClose: () => void; onCreated: (lib: Library) => void } = $props();
 
   let name = $state('');
   let busy = $state(false);
@@ -20,8 +20,7 @@
       const lib = await api.createLibrary(value);
       onCreated(lib);
     } catch (err) {
-      error =
-        err instanceof ApiError || err instanceof Error ? err.message : $t('error_generic');
+      error = err instanceof ApiError || err instanceof Error ? err.message : $t('error_generic');
       busy = false;
     }
   }

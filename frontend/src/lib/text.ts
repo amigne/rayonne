@@ -5,7 +5,9 @@ export function paragraphs(text: string): string[] {
     const { body } = new DOMParser().parseFromString(text.replace(/\s+/g, ' '), 'text/html');
     for (const el of body.querySelectorAll('script, style')) el.remove();
     for (const el of body.querySelectorAll('li')) el.prepend('• ');
-    for (const el of body.querySelectorAll('br, p, div, li, ul, ol, blockquote, h1, h2, h3, h4, h5, h6')) {
+    for (const el of body.querySelectorAll(
+      'br, p, div, li, ul, ol, blockquote, h1, h2, h3, h4, h5, h6',
+    )) {
       el.before('\n');
       el.after('\n');
     }

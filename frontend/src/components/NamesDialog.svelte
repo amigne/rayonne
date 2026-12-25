@@ -77,7 +77,11 @@
 
   function distinct(group: Group): void {
     void act(async () => {
-      await api.distinctNames(libraryId, field, group.names.map((n) => n.name));
+      await api.distinctNames(
+        libraryId,
+        field,
+        group.names.map((n) => n.name),
+      );
       return '';
     });
   }
@@ -109,7 +113,11 @@
   {#if totals}
     <div class="modes">
       {#each FIELDS as f (f)}
-        <button class={f === field ? 'active' : ''} aria-pressed={f === field} onclick={() => show(f)}>
+        <button
+          class={f === field ? 'active' : ''}
+          aria-pressed={f === field}
+          onclick={() => show(f)}
+        >
           {$t(f === 'series' ? 'names_series' : f)} ({totals[f]})
         </button>
       {/each}

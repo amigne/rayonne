@@ -6,7 +6,16 @@
   // Without a library, shows the whole log.
   let { libraryId }: { libraryId?: string } = $props();
 
-  const FAMILIES = ['session', 'account', 'settings', 'token', 'library', 'member', 'book', 'batch'];
+  const FAMILIES = [
+    'session',
+    'account',
+    'settings',
+    'token',
+    'library',
+    'member',
+    'book',
+    'batch',
+  ];
   const OUTCOMES = ['success', 'refused', 'failed'];
 
   let entries = $state<AuditEntry[] | null>(null);
@@ -79,7 +88,12 @@
       <option value={o}>{$t(`audit_outcome_${o}`)}</option>
     {/each}
   </select>
-  <input type="search" bind:value={q} placeholder={$t('audit_search')} aria-label={$t('audit_search')} />
+  <input
+    type="search"
+    bind:value={q}
+    placeholder={$t('audit_search')}
+    aria-label={$t('audit_search')}
+  />
 </div>
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}

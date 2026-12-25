@@ -4,7 +4,7 @@
 
   interface Value {
     rating: number;
-    review: string;
+    review: string | null;
     shared: boolean;
   }
 
@@ -72,8 +72,10 @@
           class={s <= value.rating ? 'star on' : 'star'}
           aria-label={`${s} / 5`}
           aria-pressed={s === value.rating}
-          onclick={() => save({ rating: s })}>★</button
+          onclick={() => save({ rating: s })}
         >
+          ★
+        </button>
       {/each}
     </div>
     {#if value.rating}
@@ -89,8 +91,7 @@
       onchange={() => save()}
       placeholder={$t('review_ph')}
       aria-label={`${$t('review_ph')} — ${label}`}
-      rows="2"
-    ></textarea>
+      rows="2"></textarea>
     <label class="share">
       <input
         type="checkbox"

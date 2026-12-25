@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { api } from '../lib/api';
+  import { api, type BookRecord } from '../lib/api';
   import { t } from '../lib/i18n';
   import ListInput from './ListInput.svelte';
   import Modal from './Modal.svelte';
 
-  let { book, onClose, onSaved }: { book: any; onClose: () => void; onSaved: () => void } =
+  let { book, onClose, onSaved }: { book: BookRecord; onClose: () => void; onSaved: () => void } =
     $props();
 
   // The dialog edits a copy taken when it opens.
@@ -12,29 +12,26 @@
   const original = book;
 
   // Composite columns are computed by Calibre and cannot be edited.
-  const columns: any[] = original.custom_columns.filter((c: any) => c.datatype !== 'composite');
+  const columns = original.custom_columns.filter((c) => c.datatype !== 'composite');
 
   function initial() {
     const custom: Record<string, string[]> = {};
     for (const c of columns) {
       custom[c.label] = original.custom
-        .filter((v: any) => v.label === c.label)
-        .map((v: any) => (c.datatype === 'datetime' ? v.value.slice(0, 10) : v.value));
+        .filter((v) => v.label === c.label)
+        .map((v) => (c.datatype === 'datetime' ? v.value.slice(0, 10) : v.value));
     }
     return {
-      title: original.title as string,
-      authors: [...original.authors] as string[],
-      series: (original.series ?? '') as string,
+      title: original.title,
+      authors: [...original.authors],
+      series: original.series ?? '',
       series_index: original.series_index as number | null,
-      publisher: (original.publisher ?? '') as string,
-      pubdate: (original.pubdate ?? '').slice(0, 10) as string,
-      languages: [...original.languages] as string[],
-      tags: [...original.tags] as string[],
-      identifiers: original.identifiers.map((i: any) => ({ ...i })) as {
-        type: string;
-        val: string;
-      }[],
-      comments: (original.comments ?? '') as string,
+      publisher: original.publisher ?? '',
+      pubdate: (original.pubdate ?? '').slice(0, 10),
+      languages: [...original.languages],
+      tags: [...original.tags],
+      identifiers: original.identifiers.map((i) => ({ ...i })),
+      comments: original.comments ?? '',
       custom,
     };
   }
@@ -79,9 +76,7 @@
       context.fillStyle = '#fff';
       context.fillRect(0, 0, canvas.width, canvas.height);
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise<Blob | null>((done) =>
-        canvas.toBlob(done, 'image/jpeg', 0.9),
-      );
+      const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.9));
       if (!blob) throw new Error('unreadable image');
       URL.revokeObjectURL(coverUrl);
       cover = blob;
@@ -93,15 +88,15 @@
 
   /** Only the fields that changed, so that the others keep their exact value. */
   function changes(): Record<string, unknown> {
-    const now = $state.snapshot(form) as Record<string, any>;
-    const old = before as Record<string, any>;
+    const { custom: nowCustom, ...now } = $state.snapshot(form);
+    const { custom: oldCustom, ...old } = before;
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
     const out: Record<string, unknown> = {};
-    for (const key of Object.keys(now)) {
-      if (key !== 'custom' && !same(now[key], old[key])) out[key] = now[key];
+    for (const key of Object.keys(now) as (keyof typeof now)[]) {
+      if (!same(now[key], old[key])) out[key] = now[key];
     }
     if (out.series_index === null) out.series_index = 1;
-    const custom = Object.entries(now.custom).filter(([k, v]) => !same(v, old.custom[k]));
+    const custom = Object.entries(nowCustom).filter(([k, v]) => !same(v, oldCustom[k]));
     if (custom.length) out.custom = Object.fromEntries(custom);
     return out;
   }
@@ -192,14 +187,20 @@
       <legend>{$t('identifiers')}</legend>
       {#each form.identifiers as identifier, i (i)}
         <div class="identifier">
-          <input bind:value={identifier.type} placeholder="isbn" aria-label={$t('identifier_type')} />
+          <input
+            bind:value={identifier.type}
+            placeholder="isbn"
+            aria-label={$t('identifier_type')}
+          />
           <input bind:value={identifier.val} aria-label={$t('identifier_value')} />
           <button
             type="button"
             class="ghost"
             onclick={() => form.identifiers.splice(i, 1)}
-            aria-label={`${$t('remove')} ${identifier.type}`}>✕</button
+            aria-label={`${$t('remove')} ${identifier.type}`}
           >
+            ✕
+          </button>
         </div>
       {/each}
       <button
@@ -226,8 +227,7 @@
             <textarea
               rows="3"
               value={single(c.label)}
-              oninput={(e) => setSingle(c.label, e.currentTarget.value)}
-            ></textarea>
+              oninput={(e) => setSingle(c.label, e.currentTarget.value)}></textarea>
           {:else if c.datatype === 'bool' || (c.datatype === 'enumeration' && c.choices)}
             <select
               value={single(c.label)}

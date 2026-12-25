@@ -177,7 +177,12 @@ export function showView({ mode, sort, order, filters }: ViewSettings): void {
 
 export function sameView(a: ViewSettings, b: ViewSettings): boolean {
   const text = ({ mode, sort, order, filters }: ViewSettings) =>
-    JSON.stringify([mode, sort, order, Object.entries(filters).sort(([x], [y]) => (x < y ? -1 : 1))]);
+    JSON.stringify([
+      mode,
+      sort,
+      order,
+      Object.entries(filters).sort(([x], [y]) => (x < y ? -1 : 1)),
+    ]);
   return text(a) === text(b);
 }
 

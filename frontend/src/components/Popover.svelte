@@ -94,7 +94,14 @@
     {/if}
   </div>
   {#if open}
-    <div class="panel" {id} role="group" aria-label={label} style:left="{-shift}px" bind:this={panel}>
+    <div
+      class="panel"
+      {id}
+      role="group"
+      aria-label={label}
+      style:left="{-shift}px"
+      bind:this={panel}
+    >
       {@render children()}
     </div>
   {/if}

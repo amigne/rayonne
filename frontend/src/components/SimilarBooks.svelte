@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { api } from '../lib/api';
+  import { api, type SimilarBook } from '../lib/api';
   import { t } from '../lib/i18n';
   import Cover from './Cover.svelte';
 
   let { bookId, onOpen }: { bookId: string; onOpen: (id: string) => void } = $props();
 
-  let items = $state<any[]>([]);
+  let items = $state<SimilarBook[]>([]);
 
   $effect(() => {
     api

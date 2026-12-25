@@ -1,14 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api } from '../lib/api';
+  import { api, type BookRecord } from '../lib/api';
   import { explain, t } from '../lib/i18n';
   import Modal from './Modal.svelte';
-  import ProposalReview, { type Source, type State } from './ProposalReview.svelte';
+  import ProposalReview, { type AskedSource, type State } from './ProposalReview.svelte';
 
   // Goes through the books that a batch found something for, one after the other.
   let { libraryId, onClose }: { libraryId: string; onClose: () => void } = $props();
 
-  type Current = { book: any; sources: Source[]; states: Record<string, State> };
+  type Current = { book: BookRecord; sources: AskedSource[]; states: Record<string, State> };
 
   let queue = $state.raw<{ id: string; title: string }[] | null>(null);
   let current = $state.raw<Current | null>(null);
@@ -16,6 +16,7 @@
   let busy = $state(false);
   let error = $state('');
   /** Books left for another time. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- it does not change what is shown
   const later = new Set<string>();
   let top = $state<HTMLElement>();
   let gone = false;
@@ -60,7 +61,7 @@
     const name = (source: string) =>
       source === 'ai'
         ? (kept.model ?? '')
-        : (book.sources.find((s: Source) => s.id === source)?.name ?? source);
+        : (book.sources.find((s) => s.id === source)?.name ?? source);
     return {
       book,
       sources: answers.map(([id]) => ({ id, name: name(id) })),

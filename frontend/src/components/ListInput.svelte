@@ -79,8 +79,10 @@
           <button
             type="button"
             onclick={() => (values = values.filter((v) => v !== value))}
-            aria-label={`${$t('remove')} ${value}`}>✕</button
+            aria-label={`${$t('remove')} ${value}`}
           >
+            ✕
+          </button>
         </li>
       {/each}
     </ul>

@@ -13,6 +13,7 @@
     busy = true;
     error = '';
     try {
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- only used for one request
       const query = new URLSearchParams({ format, lang: $locale });
       if (bookId) query.set('book', bookId);
       const blob = await authBlob(`/me/export?${query}`);

@@ -29,14 +29,20 @@
           {book.authors.join(', ')}
           {#if origins}<span class="origin">{origins.get(book.library_id)}</span>{/if}
         </span>
-        {#each book.passages as passage}
-          <button class="passage" title={$t('open_passage')} onclick={() => onRead(book.id, passage)}>
+        {#each book.passages as passage, i (i)}
+          <button
+            class="passage"
+            title={$t('open_passage')}
+            onclick={() => onRead(book.id, passage)}
+          >
             {#if passage.location.page}
               <span class="muted">{$t('page')} {passage.location.page} · </span>
             {/if}
-            {passage.cut_start ? '…' : ''}{#each passage.text as piece}{#if piece.found}<mark
-                  >{piece.text}</mark
-                >{:else}{piece.text}{/if}{/each}{passage.cut_end ? '…' : ''}
+            {passage.cut_start
+              ? '…'
+              : ''}{#each passage.text as piece, j (j)}{#if piece.found}<mark>
+                  {piece.text}
+                </mark>{:else}{piece.text}{/if}{/each}{passage.cut_end ? '…' : ''}
           </button>
         {/each}
       </div>

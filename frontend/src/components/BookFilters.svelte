@@ -60,7 +60,9 @@
       case 'rating':
         return filters.rating && stars(filters.rating);
       case 'added': {
-        const [from, to] = [filters.from, filters.to].map((d) => (d ? day.format(new Date(d)) : '…'));
+        const [from, to] = [filters.from, filters.to].map((d) =>
+          d ? day.format(new Date(d)) : '…',
+        );
         return filters.from || filters.to ? `${from} – ${to}` : '';
       }
     }
@@ -179,7 +181,12 @@
         <div class="choices">
           {#each ['', '5', '4', '3', '2', '1'] as rating (rating)}
             <label>
-              <input type="radio" name="{id}-rating" value={rating} bind:group={browse.filters.rating} />
+              <input
+                type="radio"
+                name="{id}-rating"
+                value={rating}
+                bind:group={browse.filters.rating}
+              />
               {rating ? stars(rating) : $t('any_rating')}
             </label>
           {/each}
@@ -187,9 +194,19 @@
       {:else}
         <div class="dates">
           <label for="{id}-from">{$t('added_from')}</label>
-          <input id="{id}-from" type="date" bind:value={browse.filters.from} max={browse.filters.to} />
+          <input
+            id="{id}-from"
+            type="date"
+            bind:value={browse.filters.from}
+            max={browse.filters.to}
+          />
           <label for="{id}-to">{$t('added_to')}</label>
-          <input id="{id}-to" type="date" bind:value={browse.filters.to} min={browse.filters.from} />
+          <input
+            id="{id}-to"
+            type="date"
+            bind:value={browse.filters.to}
+            min={browse.filters.from}
+          />
         </div>
       {/if}
     </Popover>
@@ -209,7 +226,9 @@
     </Menu>
   {/if}
   {#if countFilters(browse.filters)}
-    <button class="ghost" onclick={() => (browse.filters = noFilters())}>{$t('clear_filters')}</button>
+    <button class="ghost" onclick={() => (browse.filters = noFilters())}>
+      {$t('clear_filters')}
+    </button>
   {/if}
 </div>
 

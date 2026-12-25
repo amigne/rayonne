@@ -129,7 +129,8 @@
 
   /** "3 000 jetons, environ 0,03 $US" */
   function cost(tokens: number, dollars: number | null): string {
-    const price = dollars === null ? $t('batch_no_price') : `${$t('batch_about')} ${money.format(dollars)}`;
+    const price =
+      dollars === null ? $t('batch_no_price') : `${$t('batch_about')} ${money.format(dollars)}`;
     return `${number.format(tokens)} ${$t('batch_tokens')}, ${price}`;
   }
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api } from '../lib/api';
+  import { api, type TrashedBook } from '../lib/api';
   import { t } from '../lib/i18n';
   import Modal from './Modal.svelte';
 
@@ -15,7 +15,7 @@
     onRestored: () => void;
   } = $props();
 
-  let books = $state<any[] | null>(null);
+  let books = $state<TrashedBook[] | null>(null);
   let confirming = $state('');
   let busy = $state(false);
   let error = $state('');
@@ -31,7 +31,7 @@
     error = e instanceof Error ? e.message : $t('error_generic');
   }
 
-  async function remove(id: string, action: (id: string) => Promise<any>): Promise<boolean> {
+  async function remove(id: string, action: (id: string) => Promise<unknown>): Promise<boolean> {
     busy = true;
     error = '';
     let done = false;
@@ -63,9 +63,10 @@
           <div class="book">
             <strong>{b.title}</strong>
             <span class="muted">
-              {[...b.authors, `${$t('trashed_on')} ${new Date(b.deleted_at).toLocaleDateString()}`].join(
-                ' · ',
-              )}
+              {[
+                ...b.authors,
+                `${$t('trashed_on')} ${new Date(b.deleted_at).toLocaleDateString()}`,
+              ].join(' · ')}
             </span>
           </div>
           {#if confirming === b.id}
