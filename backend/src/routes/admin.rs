@@ -9,6 +9,7 @@ use crate::absent;
 use crate::ai::{self, Model, Price, Provider};
 use crate::audit;
 use crate::auth::{self, AuthUser};
+use crate::embed::Embedder;
 use crate::error::AppError;
 use crate::mailer::Mailer;
 use crate::settings;
@@ -58,7 +59,10 @@ async fn ai_settings(s: &settings::Settings) -> Result<Value, AppError> {
         Some(model) => ai::price(s, &model.name).await?,
         None => None,
     };
+    let embedder = Embedder::resolve(s).await?;
+    let embeddings = embedder.map(|e| if e.is_local() { "local" } else { "voyage" });
     Ok(json!({
+        "embeddings": embeddings,
         "provider": Provider::chosen(s).await?.name(),
         // Keys and models may also come from the environment.
         "ready": model.is_some(),
@@ -706,6 +710,47 @@ mod tests {
 
     fn acceptance(token: &str) -> serde_json::Value {
         json!({ "token": token, "name": "Ada", "password": "password" })
+    }
+
+    #[sqlx::test]
+    async fn keys_are_encrypted_used_at_once_and_never_shown(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let admin = global_admin(&app).await;
+        let user = app.user().await;
+        let path = "/admin/settings/ai";
+        let keys =
+            json!({ "anthropic_api_key": "first-secret", "voyage_api_key": "second-secret" });
+
+        let status = app.put_json(&user, path, keys.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(app.get(&user, path).await.0, StatusCode::FORBIDDEN);
+        let before = app.get_json(&admin, path).await;
+        assert_eq!(before["ready"], false);
+        assert_eq!(before["embeddings"], serde_json::Value::Null);
+
+        assert_eq!(app.put_json(&admin, path, keys).await, StatusCode::OK);
+        // The server is still the same one.
+        let after = app.get_json(&admin, path).await;
+        assert_eq!(after["ready"], true);
+        assert_eq!(after["embeddings"], "voyage");
+        assert_eq!(after["anthropic_key_set"], true);
+        assert!(!after.to_string().contains("-secret"));
+        let log = app.get_json(&admin, "/admin/audit").await.to_string();
+        assert!(log.contains("voyage_api_key") && !log.contains("-secret"));
+        let stored: Vec<(Option<String>, Option<Vec<u8>>)> =
+            sqlx::query_as("SELECT value, value_enc FROM app_settings WHERE key LIKE '%_api_key'")
+                .fetch_all(&app.pool)
+                .await
+                .unwrap();
+        assert_eq!(stored.len(), 2);
+        for (clear, encrypted) in stored {
+            assert_eq!(clear, None);
+            assert!(!encrypted.unwrap().windows(7).any(|part| part == b"-secret"));
+        }
+
+        let none = json!({ "anthropic_api_key": "", "voyage_api_key": "" });
+        assert_eq!(app.put_json(&admin, path, none).await, StatusCode::OK);
+        assert_eq!(app.get_json(&admin, path).await["ready"], false);
     }
 
     #[sqlx::test]
