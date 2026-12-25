@@ -413,8 +413,11 @@ async fn import_library(
             let folder = calibre_dir(&state)?
                 .existing(path)
                 .map_err(|e| AppError::Rejected("folder_not_found", e.to_string()))?;
-            let lib = crate::calibre::CalibreLibrary::open(folder)
-                .map_err(|e| AppError::Rejected("import_failed", format!("{e:#}")))?;
+            if !folder.join("metadata.db").exists() {
+                let message = "there is no metadata.db in this folder";
+                return Err(AppError::rejected("folder_no_library", message));
+            }
+            let lib = crate::calibre::CalibreLibrary::open_chosen(folder)?;
 
             if !req.commit {
                 let report = crate::import::report(&state.pool, library_id, &lib).await?;
@@ -443,7 +446,62 @@ mod tests {
     use serde_json::json;
     use sqlx::PgPool;
 
-    use crate::test_support::{TestApp, Token};
+    use crate::export::tests::{calibre_library, upgrade_to_calibre_9};
+    use crate::test_support::{Log, TestApp, Token};
+
+    #[sqlx::test]
+    async fn a_folder_of_the_server_is_imported_or_tells_why_not(pool: PgPool) {
+        let calibre = std::env::temp_dir().join(format!("rayonne-{}", uuid::Uuid::new_v4()));
+        for name in ["eight", "nine"] {
+            calibre_library(&calibre.join(name));
+        }
+        upgrade_to_calibre_9(&calibre.join("nine"));
+        for name in ["secret-folder", "empty"] {
+            std::fs::create_dir_all(calibre.join(name)).unwrap();
+        }
+        std::fs::write(calibre.join("secret-folder/metadata.db"), "not a database").unwrap();
+        let app = TestApp::with_calibre_dir(pool, &calibre);
+
+        for name in ["eight", "nine"] {
+            let library = app.library().await;
+            let admin = app.member(library, "admin", true).await;
+            let path = format!("/libraries/{library}/import");
+            let import = |commit| json!({ "path": name, "commit": commit });
+            let answer = app.post_json(&admin, &path, import(false)).await;
+            assert_eq!(answer["report"]["new_books"], 2, "{name}");
+            let answer = app.post_json(&admin, &path, import(true)).await;
+            assert_eq!(answer["outcome"]["imported"], 2, "{name}");
+            assert_eq!(answer["outcome"]["covers_stored"], 1, "{name}");
+            let isbns: Vec<Option<String>> = sqlx::query_scalar(
+                "SELECT nullif(isbn, '') FROM books WHERE library_id = $1 ORDER BY title",
+            )
+            .bind(library)
+            .fetch_all(&app.pool)
+            .await
+            .unwrap();
+            let expected = (name == "nine").then(|| "9782070000000".to_string());
+            assert_eq!(isbns, [expected, None], "{name}");
+        }
+
+        let library = app.library().await;
+        let admin = app.member(library, "admin", true).await;
+        let path = format!("/libraries/{library}/import");
+        let (log, guard) = Log::start();
+        for (name, code) in [
+            ("secret-folder", "import_failed"),
+            ("empty", "folder_no_library"),
+            ("missing", "folder_not_found"),
+        ] {
+            let (_, body) = app.post_any(&admin, &path, json!({ "path": name })).await;
+            assert_eq!(body["code"], code, "{name}");
+            assert!(!body["error"].as_str().unwrap().contains(name));
+        }
+        drop(guard);
+        let log = log.text();
+        assert!(log.contains("file is not a database"), "{log}");
+        assert!(!log.contains("secret-folder"), "{log}");
+        std::fs::remove_dir_all(&calibre).ok();
+    }
 
     #[sqlx::test]
     async fn nextcloud_is_for_the_administrators_of_the_library(pool: PgPool) {

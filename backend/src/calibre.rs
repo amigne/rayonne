@@ -8,9 +8,11 @@
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{anyhow, ensure, Result};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
+
+use crate::error::AppError;
 
 #[derive(Debug, Clone)]
 pub struct CalibreFormat {
@@ -163,12 +165,23 @@ fn collect_strings(conn: &Connection, sql: &str, book_id: i64) -> Result<Vec<Str
 }
 
 impl CalibreLibrary {
+    /// Same as [`open`](Self::open), for a folder that someone chose and that has a
+    /// `metadata.db`. The log tells why it cannot be read, but not where it is.
+    pub fn open_chosen(root: impl Into<PathBuf>) -> Result<Self, AppError> {
+        Self::open(root).map_err(|e| {
+            // In quotes and escaped: names of the database can be part of the reason.
+            tracing::warn!(reason = ?format!("{e:#}"), "a Calibre library cannot be read");
+            AppError::rejected("import_failed", "this Calibre library cannot be read")
+        })
+    }
+
     /// Opens and reads the Calibre library whose folder has this `metadata.db`.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
         let db = root.join("metadata.db");
+        // The error of SQLite has the whole path, which must not reach the log.
         let conn = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .with_context(|| format!("opening {}", db.display()))?;
+            .map_err(|e| anyhow!("opening metadata.db: {:?}", e.sqlite_error_code()))?;
 
         let custom_columns = Self::read_custom_columns(&conn)?;
         let books = Self::read_books(&conn, &custom_columns)?;
@@ -234,10 +247,17 @@ impl CalibreLibrary {
     }
 
     fn read_books(conn: &Connection, columns: &[CalibreCustomColumn]) -> Result<Vec<CalibreBook>> {
-        let mut stmt = conn.prepare(
-            "SELECT id, uuid, title, sort, author_sort, series_index, isbn, path, has_cover, \
+        // Calibre 9 removed this column: the ISBN is only among the identifiers.
+        let isbn = match has_column(conn, "books", "isbn")? {
+            true => "isbn",
+            false => {
+                "(SELECT val FROM identifiers i WHERE i.book = books.id AND lower(type) = 'isbn')"
+            }
+        };
+        let mut stmt = conn.prepare(&format!(
+            "SELECT id, uuid, title, sort, author_sort, series_index, {isbn}, path, has_cover, \
              pubdate, timestamp, last_modified FROM books ORDER BY id",
-        )?;
+        ))?;
         let cores = stmt
             .query_map([], |r| {
                 Ok((
@@ -559,6 +579,32 @@ mod tests {
         let lib = CalibreLibrary::open(&root);
         std::fs::remove_dir_all(&root).ok();
         lib
+    }
+
+    #[test]
+    fn a_library_of_calibre_9_is_the_same() {
+        let facts = |calibre_9: bool| {
+            let folder = std::env::temp_dir().join(format!("rayonne-{}", uuid::Uuid::new_v4()));
+            crate::export::tests::calibre_library(&folder);
+            // Calibre 8 only fills this column in old libraries.
+            let db = Connection::open(folder.join("metadata.db")).unwrap();
+            let fill = "DROP TRIGGER books_update_trg; UPDATE books SET isbn = '9782070000000' WHERE id = 3";
+            db.execute_batch(fill).unwrap();
+            if calibre_9 {
+                crate::export::tests::upgrade_to_calibre_9(&folder);
+                assert!(!has_column(&db, "books", "isbn").unwrap());
+            }
+            let library = CalibreLibrary::open(&folder).unwrap();
+            std::fs::remove_dir_all(&folder).ok();
+            let isbn = |book: &CalibreBook| book.isbn.clone().filter(|isbn| !isbn.is_empty());
+            let isbns: Vec<_> = library.books.iter().map(isbn).collect();
+            assert_eq!(isbns, [Some("9782070000000".to_string()), None]);
+            let mut books = library.books;
+            books.iter_mut().for_each(|book| book.isbn = None);
+            let (names, columns) = (library.names, library.custom_columns);
+            format!("{books:#?} {names:#?} {columns:#?}")
+        };
+        assert_eq!(facts(true), facts(false));
     }
 
     #[test]

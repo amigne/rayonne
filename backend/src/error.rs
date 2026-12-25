@@ -67,6 +67,7 @@ pub const CODES: &[&str] = &[
     "file_missing",
     "file_needed",
     "file_too_large",
+    "folder_no_library",
     "folder_not_found",
     "forbidden",
     "format_exists",

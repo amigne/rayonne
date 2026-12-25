@@ -782,6 +782,32 @@ tous pour un.</p>');
         }
     }
 
+    /// Changes a library as Calibre 9 does when it opens it (`upgrade_version_26` in its
+    /// `schema_upgrades.py`), except for a view that is not read.
+    pub(crate) fn upgrade_to_calibre_9(root: &Path) {
+        let db = Connection::open(root.join("metadata.db")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE books_pages_link (
+                book INTEGER PRIMARY KEY,
+                pages INTEGER DEFAULT 0 NOT NULL,
+                algorithm INTEGER DEFAULT 0 NOT NULL,
+                format TEXT DEFAULT '' NOT NULL COLLATE NOCASE,
+                format_size INTEGER DEFAULT 0 NOT NULL,
+                timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                needs_scan INTEGER NOT NULL DEFAULT 0 CHECK(needs_scan IN (0, 1)),
+                FOREIGN KEY (book) REFERENCES books(id) ON DELETE CASCADE
+            );
+            INSERT INTO books_pages_link(book, needs_scan) SELECT id, 1 FROM books;
+            DROP VIEW meta;
+            ALTER TABLE books DROP COLUMN flags;
+            ALTER TABLE books DROP COLUMN isbn;
+            ALTER TABLE books DROP COLUMN lccn;
+            PRAGMA application_id = 0x63616c69;
+            PRAGMA user_version = 27;",
+        )
+        .unwrap();
+    }
+
     /// Everything Calibre knows about a library, one line for each fact. Reads the
     /// database directly: what the import ignores must be seen as lost.
     fn facts(root: &Path) -> Vec<String> {

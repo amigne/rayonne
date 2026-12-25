@@ -85,7 +85,7 @@ it('keeps the access while the folder is corrected', async () => {
   const { user } = await open();
   granted = true;
   await pause();
-  await screen.findByText(/Aucune bibliothèque Calibre lisible/);
+  await screen.findByText(/Aucune bibliothèque Calibre dans ce dossier distant/);
   await user.type(screen.getByLabelText(/Dossier de la bibliothèque/), '2');
   await user.click(await button('Analyser'));
   await button('Confirmer l’import');

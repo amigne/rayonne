@@ -640,7 +640,7 @@ mod tests {
     use serde_json::json;
     use sqlx::PgPool;
 
-    use crate::test_support::{TestApp, Token};
+    use crate::test_support::{Log, TestApp, Token};
 
     const REGISTRATION: &str = "/admin/settings/registration";
 
@@ -680,31 +680,11 @@ mod tests {
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
-    /// Keeps what is logged.
-    #[derive(Clone, Default)]
-    struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-    impl std::io::Write for Log {
-        fn write(&mut self, text: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().write(text)
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
     #[sqlx::test]
     async fn without_smtp_the_administrator_passes_the_link_on(pool: PgPool) {
         let app = TestApp::new(pool);
         let admin = global_admin(&app).await;
-        let log = Log::default();
-        let writer = log.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::TRACE)
-            .with_writer(move || writer.clone())
-            .finish();
-        let guard = tracing::subscriber::set_default(subscriber);
+        let (log, guard) = Log::start();
         tracing::info!("the log is kept");
 
         let new = json!({ "email": "new@example.org", "base_url": "https://books.example.org" });
@@ -713,7 +693,7 @@ mod tests {
         assert_eq!(answer["email_sent"], false);
         let link = answer["accept_url"].as_str().unwrap();
         let (_, token) = link.split_once("?invite=").unwrap();
-        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        let log = log.text();
         assert!(log.contains("the log is kept"));
         assert!(!log.contains(token));
         let invitation = format!("/auth/invitations/{token}");
