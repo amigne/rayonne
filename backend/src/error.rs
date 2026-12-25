@@ -35,6 +35,7 @@ pub const CODES: &[&str] = &[
     "ai_busy",
     "ai_failed",
     "ai_key",
+    "ai_limit",
     "ai_refused",
     "already_member",
     "already_on",

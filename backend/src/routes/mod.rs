@@ -124,7 +124,9 @@ pub fn router(
         },
     );
 
-    Router::new()
-        .nest("/api", api)
-        .fallback_service(static_service)
+    web::protect(
+        Router::new()
+            .nest("/api", api)
+            .fallback_service(static_service),
+    )
 }

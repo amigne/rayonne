@@ -251,6 +251,12 @@
                   {$t(estimate.cost.measured ? 'batch_measured' : 'batch_rough')}
                 </span>
               </p>
+              {#if estimate.cost.left !== null && estimate.cost.left < estimate.cost.tokens}
+                <p class="error">
+                  {$t('batch_over_limit')}
+                  {number.format(estimate.cost.left)}.
+                </p>
+              {/if}
             {:else if estimate.books}
               <p>{$t('batch_free')}</p>
             {/if}

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type AiSettings, type Provider } from '../lib/api';
-  import { explain, t } from '../lib/i18n';
+  import { explain, locale, t } from '../lib/i18n';
   import { follow } from '../lib/unsaved.svelte';
   import SecretField from './SecretField.svelte';
 
@@ -14,6 +14,7 @@
     input: null,
     output: null,
   });
+  let limits = $state<AiSettings['limits']>({ user: null, server: null });
   let busy = $state(false);
   let saved = $state(false);
   let error = $state('');
@@ -24,6 +25,8 @@
     key,
     price.input ?? null,
     price.output ?? null,
+    limits.user ?? null,
+    limits.server ?? null,
   ]);
 
   const keySet = $derived(settings?.[`${provider}_key_set`]);
@@ -32,6 +35,7 @@
     settings = s;
     provider = s.provider;
     url = s.openai_url ?? '';
+    limits = { ...s.limits };
     pick();
     draft.saved();
   }
@@ -65,7 +69,11 @@
     saved = false;
     error = '';
     try {
-      const change: Record<string, unknown> = { provider, [`${provider}_model`]: model };
+      const change: Record<string, unknown> = {
+        provider,
+        [`${provider}_model`]: model,
+        limits: { user: limits.user ?? null, server: limits.server ?? null },
+      };
       if (provider === 'openai') change.openai_url = url;
       if (price.input != null && price.output != null) change.price = { ...price };
       if (key) change[`${provider}_api_key`] = key;
@@ -133,6 +141,21 @@
         <input type="number" min="0" step="any" bind:value={price.output} />
       </label>
     </fieldset>
+    <fieldset>
+      <legend>{$t('ai_limits')}</legend>
+      <label>
+        <span>{$t('ai_limit_user')}</span>
+        <input type="number" min="0" step="1" bind:value={limits.user} />
+      </label>
+      <label>
+        <span>{$t('ai_limit_server')}</span>
+        <input type="number" min="0" step="1" bind:value={limits.server} />
+      </label>
+    </fieldset>
+    <p class="muted">
+      {$t('ai_used')}
+      {new Intl.NumberFormat($locale).format(settings.used)}
+    </p>
     <div class="actions">
       <button type="submit" class="primary" disabled={busy}>{$t('save')}</button>
       {#if keySet}

@@ -33,10 +33,18 @@ export const administrator = (): Account => ({
 
 /** Someone who uses the interface in a browser. */
 export class Person {
+  /** What the browser refused, because of the headers of the server. */
+  readonly refused: string[] = [];
+
   constructor(
     readonly page: Page,
     private language: Locale,
-  ) {}
+  ) {
+    page.on('console', (message) => {
+      const text = message.text();
+      if (text.includes('Content Security Policy')) this.refused.push(text);
+    });
+  }
 
   /** A text of the interface. */
   t(key: string): string {
@@ -175,17 +183,22 @@ export const test = base.extend<Fixtures & Options>({
   newAccount: async ({ request, baseURL }, use) => use(() => createAccount(request, baseURL!)),
   newPerson: async ({ browser, language }, use) => {
     const contexts: BrowserContext[] = [];
+    const people: Person[] = [];
     await use(async () => {
       const context = await browser.newContext({ locale: language });
       contexts.push(context);
-      return new Person(await context.newPage(), language);
+      const person = new Person(await context.newPage(), language);
+      people.push(person);
+      return person;
     });
+    expect(people.flatMap((person) => person.refused)).toEqual([]);
     for (const context of contexts) await context.close();
   },
   person: async ({ page, language, newAccount }, use) => {
     const person = new Person(page, language);
     await person.signIn(await newAccount());
     await use(person);
+    expect(person.refused).toEqual([]);
   },
 });
 

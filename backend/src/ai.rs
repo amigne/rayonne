@@ -10,6 +10,7 @@ use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::allowance::{Limits, Payer};
 use crate::error::AppError;
 use crate::settings::{self, Settings};
 
@@ -40,6 +41,7 @@ pub struct Model {
     url: String,
     key: Option<String>,
     pub name: String,
+    pub limits: Limits,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -85,6 +87,14 @@ pub enum Failure {
     Busy(String),
     Refused(String),
     Other(String),
+    /// Not from the provider: a limit is reached, or the database failed.
+    Ours(AppError),
+}
+
+impl From<AppError> for Failure {
+    fn from(e: AppError) -> Self {
+        Failure::Ours(e)
+    }
 }
 
 impl From<Failure> for AppError {
@@ -95,16 +105,25 @@ impl From<Failure> for AppError {
             Failure::Busy(reason) => ("ai_busy", "the AI provider is not available", reason),
             Failure::Refused(reason) => ("ai_refused", "the AI declined to answer", reason),
             Failure::Other(reason) => ("ai_failed", "the AI gave no usable answer", reason),
+            Failure::Ours(e) => return e,
         };
         tracing::warn!(reason, "{message}");
         AppError::Rejected(code, message.to_string())
     }
 }
 
-impl From<reqwest::Error> for Failure {
+/// Why there is no answer, and whether the question may be paid for anyway.
+struct Unanswered {
+    failure: Failure,
+    paid: bool,
+}
+
+impl From<reqwest::Error> for Unanswered {
     fn from(e: reqwest::Error) -> Self {
+        let paid = !e.is_connect();
         let reason = format!("{:#}", anyhow::Error::from(e));
-        Failure::Busy(reason)
+        let failure = Failure::Busy(reason);
+        Self { failure, paid }
     }
 }
 
@@ -195,11 +214,13 @@ impl Model {
             Provider::OpenAi => OPENAI_URL,
         };
         let url = url.unwrap_or_else(|| default.to_string());
+        let limits = Limits::load(s).await?;
         Ok(name.map(|name| Self {
             provider,
             url: url.trim().trim_end_matches('/').to_string(),
             key: key.map(|key| key.trim().to_string()),
             name: name.trim().to_string(),
+            limits,
         }))
     }
 
@@ -214,15 +235,16 @@ impl Model {
     /// list all its properties as required and allow no others.
     pub async fn ask(
         &self,
+        payer: Payer<'_>,
         instructions: &str,
         question: &str,
         schema: &Value,
     ) -> Result<(Value, Usage), Failure> {
         // Models may fail to follow a schema; asking again often works.
-        match self.ask_once(instructions, question, schema).await {
+        match self.ask_once(payer, instructions, question, schema).await {
             Err(Failure::Other(reason)) => {
                 tracing::debug!(reason, "asking the AI again");
-                self.ask_once(instructions, question, schema).await
+                self.ask_once(payer, instructions, question, schema).await
             }
             answer => answer,
         }
@@ -242,10 +264,51 @@ impl Model {
 
     async fn ask_once(
         &self,
+        payer: Payer<'_>,
         instructions: &str,
         question: &str,
         schema: &Value,
     ) -> Result<(Value, Usage), Failure> {
+        // A token is rarely shorter than three bytes.
+        let length = instructions.len() + question.len() + schema.to_string().len();
+        let input = (length / 3) as i64;
+        let most = input + i64::from(MAX_TOKENS);
+        let reserved = payer.reserve(self.limits, most).await?;
+        let answer = match self.send(instructions, question, schema).await {
+            Ok(answer) => answer,
+            Err(Unanswered { failure, paid }) => {
+                let input = if paid { input } else { 0 };
+                reserved.settle(Usage { input, output: 0 }).await?;
+                return Err(failure);
+            }
+        };
+        let usage = self.usage(&answer);
+        // Some servers do not tell what they use.
+        let counted = match usage.input + usage.output {
+            0 => Usage {
+                input,
+                output: answer.to_string().len() as i64 / 3,
+            },
+            _ => usage,
+        };
+        // Paid for, even if the answer is of no use.
+        reserved.settle(counted).await?;
+
+        let text = match self.provider {
+            Provider::Anthropic => anthropic_text(&answer),
+            Provider::OpenAi => openai_text(&answer),
+        }?;
+        let value = parse(text)
+            .ok_or_else(|| Failure::Other("the answer is not a JSON object".to_string()))?;
+        Ok((value, usage))
+    }
+
+    async fn send(
+        &self,
+        instructions: &str,
+        question: &str,
+        schema: &Value,
+    ) -> Result<Value, Unanswered> {
         let request = match self.provider {
             Provider::Anthropic => CLIENT
                 .post(format!("{}/v1/messages", self.url))
@@ -283,7 +346,7 @@ impl Model {
             let body = response.text().await.unwrap_or_default();
             let body: String = body.chars().take(500).collect();
             let reason = format!("{} {status}: {body}", self.recipient());
-            return Err(match status {
+            let failure = match status {
                 StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Failure::Key(reason),
                 StatusCode::PAYMENT_REQUIRED | StatusCode::TOO_MANY_REQUESTS => {
                     Failure::Busy(reason)
@@ -291,16 +354,11 @@ impl Model {
                 _ if status.is_server_error() => Failure::Busy(reason),
                 // Asking the same again would not help.
                 _ => Failure::Refused(reason),
-            });
+            };
+            let paid = false;
+            return Err(Unanswered { failure, paid });
         }
-        let answer: Value = response.json().await?;
-        let text = match self.provider {
-            Provider::Anthropic => anthropic_text(&answer),
-            Provider::OpenAi => openai_text(&answer),
-        }?;
-        let value = parse(text)
-            .ok_or_else(|| Failure::Other("the answer is not a JSON object".to_string()))?;
-        Ok((value, self.usage(&answer)))
+        Ok(response.json().await?)
     }
 }
 

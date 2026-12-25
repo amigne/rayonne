@@ -198,6 +198,13 @@ impl TestApp {
         self.send(who, request, Body::from(body.to_string())).await
     }
 
+    /// Headers of the answer to anyone, for any path.
+    pub async fn headers(&self, path: &str) -> HeaderMap {
+        let request = Request::get(path).body(Body::empty()).unwrap();
+        let answer = self.router.clone().oneshot(request).await.unwrap();
+        answer.headers().clone()
+    }
+
     /// Sends a JSON POST request to a path below `/api`.
     pub async fn post(&self, who: &Token, path: &str, body: Value) -> StatusCode {
         let request =

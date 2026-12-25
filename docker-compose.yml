@@ -26,6 +26,9 @@ x-rayonne: &rayonne
     RAYONNE_WORKER: external
   volumes:
     - objects:/data/objects
+  # The image has its own user, who needs no privilege.
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
   restart: unless-stopped
 
 services:

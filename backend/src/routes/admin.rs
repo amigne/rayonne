@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use super::AppState;
 use crate::absent;
 use crate::ai::{self, Model, Price, Provider};
+use crate::allowance::{self, Limits};
 use crate::audit;
 use crate::auth::{self, AuthUser, SessionUser};
 use crate::embed::Embedder;
@@ -50,10 +51,10 @@ async fn get_ai_settings(
     user: AuthUser,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_global_admin(&user)?;
-    Ok(Json(ai_settings(&state.settings).await?))
+    Ok(Json(ai_settings(&state.pool, &state.settings).await?))
 }
 
-async fn ai_settings(s: &settings::Settings) -> Result<Value, AppError> {
+async fn ai_settings(pool: &sqlx::PgPool, s: &settings::Settings) -> Result<Value, AppError> {
     let model = Model::resolve(s).await?;
     let price = match &model {
         Some(model) => ai::price(s, &model.name).await?,
@@ -68,6 +69,9 @@ async fn ai_settings(s: &settings::Settings) -> Result<Value, AppError> {
         "ready": model.is_some(),
         // Of the model in use, in US dollars for a million tokens.
         "price": price,
+        // In tokens for a month, or null.
+        "limits": Limits::load(s).await?,
+        "used": allowance::used_by_server(pool).await?,
         "voyage_key_set": s.is_secret_set(settings::VOYAGE_API_KEY).await?,
         "voyage_model": s.get_text(settings::VOYAGE_MODEL).await?,
         "anthropic_key_set": s.is_secret_set(settings::ANTHROPIC_API_KEY).await?,
@@ -100,6 +104,9 @@ struct AiSettings {
     /// Of the model in use once the rest is changed.
     #[serde(default)]
     price: Option<Price>,
+    /// Both of them: null is no limit.
+    #[serde(default)]
+    limits: Option<Limits>,
 }
 
 /// Sets or replaces the keys and models of the AI. An absent field does not change, an
@@ -119,9 +126,13 @@ async fn set_ai_settings(
         ("openai_api_key", req.openai_api_key.is_some()),
         ("openai_model", req.openai_model.is_some()),
         ("price", req.price.is_some()),
+        ("limits", req.limits.is_some()),
     ]);
     auth::ensure_global_admin(&user)?;
     let s = &state.settings;
+    if let Some(limits) = req.limits {
+        limits.save(s).await?;
+    }
     let url = req.openai_url.as_deref().and_then(opt);
     if url.is_some_and(|url| !url.starts_with("http://") && !url.starts_with("https://")) {
         return Err(AppError::rejected(
@@ -167,7 +178,7 @@ async fn set_ai_settings(
             ai::set_price(s, &model.name, Some(price)).await?;
         }
     }
-    Ok(Json(ai_settings(s).await?))
+    Ok(Json(ai_settings(&state.pool, s).await?))
 }
 
 /// Which public sources of metadata can be asked.
