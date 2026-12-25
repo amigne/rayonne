@@ -30,6 +30,16 @@ test('signing in and out', async ({ page, language, newAccount }) => {
   await expect(page.getByLabel(person.t('password', 'fr'))).toBeVisible();
 });
 
+test('an error is in the language of the interface', async ({ page, language }) => {
+  const admin = new Person(page, language);
+  await admin.signIn(administrator());
+  await admin.menu('account', 'admin');
+  const form = page.locator('form', { has: admin.button('send_invite') });
+  await form.getByPlaceholder(admin.t('account_email')).fill(administrator().email);
+  await admin.button('send_invite').click();
+  await expect(page.getByText(admin.t('rejected_email_taken'))).toBeVisible();
+});
+
 test('inviting someone, who creates an account', async ({ page, language, newPerson }) => {
   const admin = new Person(page, language);
   await admin.signIn(administrator());

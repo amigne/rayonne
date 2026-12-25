@@ -533,9 +533,27 @@ async fn create_invitation(
         audit::detail("can_download", req.can_download);
     }
 
+    // The link would lead to a refusal.
+    let taken: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE email = $1::citext)")
+            .bind(&req.email)
+            .fetch_one(&state.pool)
+            .await?;
+    if taken {
+        return Err(AppError::rejected(
+            "email_taken",
+            "this email address already has an account",
+        ));
+    }
+
     let token = auth::generate_token();
     let token_hash = auth::token_hash(&token);
-
+    let mut tx = state.pool.begin().await?;
+    // Inviting again corrects the rights: the former link must not give the others.
+    sqlx::query("DELETE FROM invitations WHERE email = $1::citext AND accepted_at IS NULL")
+        .bind(&req.email)
+        .execute(&mut *tx)
+        .await?;
     let row: InvitationRow = sqlx::query_as(
         "INSERT INTO invitations \
          (token_hash, email, is_global_admin, library_id, library_role, can_download, expires_at) \
@@ -548,8 +566,9 @@ async fn create_invitation(
     .bind(req.library_id)
     .bind(role)
     .bind(req.can_download)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     let accept_url = format!("{}/?invite={}", req.base_url.trim_end_matches('/'), token);
     let subject = "Rayonne — invitation / invitation";
@@ -671,5 +690,93 @@ mod tests {
         assert_eq!(put(remove).await, StatusCode::BAD_REQUEST);
         assert_eq!(settings().await["captcha_secret_set"], true);
         assert_eq!(put(json!({ "mode": "locked" })).await, StatusCode::OK);
+    }
+
+    /// Invites someone, and gives the token of the link.
+    async fn invite(app: &TestApp, admin: &Token, invitation: serde_json::Value) -> String {
+        let sent = app.post_json(admin, "/admin/invitations", invitation).await;
+        let link = sent["accept_url"].as_str().unwrap();
+        let token = link.strip_prefix("https://books.example.org/?invite=");
+        token.unwrap().to_string()
+    }
+
+    fn invitation(email: &str) -> serde_json::Value {
+        json!({ "email": email, "base_url": "https://books.example.org/" })
+    }
+
+    fn acceptance(token: &str) -> serde_json::Value {
+        json!({ "token": token, "name": "Ada", "password": "password" })
+    }
+
+    #[sqlx::test]
+    async fn an_invitation_gives_its_rights_once(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let admin = global_admin(&app).await;
+        let user = app.user().await;
+        let nobody = Token(String::new());
+        let library = app.library().await;
+        let mut wanted = invitation("ada@example.org");
+        wanted["library_id"] = json!(library);
+        wanted["role"] = json!("read_write");
+
+        let status = app.post(&user, "/admin/invitations", wanted.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let token = invite(&app, &admin, wanted).await;
+
+        let path = format!("/auth/invitations/{token}");
+        let shown = app.get_json(&nobody, &path).await;
+        assert_eq!(shown, json!({ "valid": true, "email": "ada@example.org" }));
+        let accept = "/auth/accept-invitation";
+        let mut short = acceptance(&token);
+        short["password"] = json!("short");
+        let (_, refused) = app.post_any(&nobody, accept, short).await;
+        assert_eq!(refused["code"], "password_too_short");
+        app.post_json(&nobody, accept, acceptance(&token)).await;
+
+        let account = json!({ "email": "ada@example.org", "password": "password" });
+        let session = app.post_json(&nobody, "/auth/login", account).await;
+        assert_eq!(session["is_global_admin"], false);
+        let ada = Token(session["token"].as_str().unwrap().to_string());
+        assert_eq!(app.get_json(&ada, "/me").await["name"], "Ada");
+        let libraries = app.get_json(&ada, "/libraries").await;
+        assert_eq!(libraries["libraries"][0]["id"], json!(library));
+        assert_eq!(libraries["libraries"][0]["role"], "read_write");
+        assert_eq!(libraries["libraries"][0]["can_download"], false);
+
+        // Once only.
+        let (_, again) = app.post_any(&nobody, accept, acceptance(&token)).await;
+        assert_eq!(again["code"], "invitation_invalid");
+        assert_eq!(app.get_json(&nobody, &path).await["valid"], false);
+        let (_, taken) = app
+            .post_any(&admin, "/admin/invitations", invitation("ADA@example.org"))
+            .await;
+        assert_eq!(taken["code"], "email_taken");
+    }
+
+    #[sqlx::test]
+    async fn old_invitations_are_refused(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let admin = global_admin(&app).await;
+        let nobody = Token(String::new());
+        let mut first = invitation("eve@example.org");
+        first["is_global_admin"] = json!(true);
+        let first = invite(&app, &admin, first).await;
+        // The second one replaces it.
+        let second = invite(&app, &admin, invitation("eve@example.org")).await;
+        let accept = "/auth/accept-invitation";
+        let (_, answer) = app.post_any(&nobody, accept, acceptance(&first)).await;
+        assert_eq!(answer["code"], "invitation_invalid");
+
+        sqlx::query("UPDATE invitations SET expires_at = now() - interval '1 second'")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let (_, answer) = app.post_any(&nobody, accept, acceptance(&second)).await;
+        assert_eq!(answer["code"], "invitation_invalid");
+        let users: i64 = sqlx::query_scalar("SELECT count(*) FROM users")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        assert_eq!(users, 1);
     }
 }
