@@ -105,11 +105,12 @@
   const origins = $derived(library ? null : names);
   const canWrite = $derived(currentRole === 'read_write' || currentRole === 'admin');
 
+  const shownCatalogue = $derived(catalogues.find((c) => c.id === browse.catalogue));
+
   /** Title of the page: the catalogue, the library, or the selection. */
   const title = $derived.by(() => {
     if (browse.catalogue === 'all') return $t('all_libraries');
-    const cat = catalogues.find((c) => c.id === browse.catalogue);
-    if (cat) return cat.name;
+    if (shownCatalogue) return shownCatalogue.name;
     if (library) return names.get(library) ?? $t('libraries');
     if (browse.libraries.length) return `${browse.libraries.length} ${$t('some_libraries')}`;
     return $t('libraries');
@@ -314,6 +315,10 @@
   const canSelect = $derived(canWrite && !shownQuery && browse.mode !== 'carousel');
   /** What the user may do with the library as a whole. */
   const manageItems = $derived<MenuItem[]>([
+    // The pencil of the sidebar has no room when it is collapsed.
+    ...(shownCatalogue
+      ? [{ label: $t('edit_catalogue'), run: () => editCatalogue(shownCatalogue) }]
+      : []),
     ...(canSelect && books?.total && !selected
       ? [{ label: $t('select_books'), run: () => (selected = new SvelteSet()) }]
       : []),
@@ -389,36 +394,27 @@
       {#if catalogues.length}
         <div class="nav__label">{$t('catalogues')}</div>
         {#each catalogues as catalogue (catalogue.id)}
-          <button
-            class={['nav__item', browse.catalogue === catalogue.id && 'active']}
-            onclick={() => pick(catalogue.libraries, catalogue.id)}
-            title={catalogue.name}
-          >
-            <svg class="nav__icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 7h16M4 12h16M4 17h10" />
-            </svg>
-            <span class="txt">{catalogue.name}</span>
-            <span
-              class="nav__edit"
-              role="button"
-              tabindex="0"
-              aria-label={$t('edit_catalogue')}
-              title={$t('edit_catalogue')}
-              onclick={(e) => {
-                e.stopPropagation();
-                editCatalogue(catalogue);
-              }}
-              onkeydown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  editCatalogue(catalogue);
-                }
-              }}
+          {const edit = $derived(`${$t('edit_catalogue')}${$t('colon')} ${catalogue.name}`)}
+          <div class="nav__row">
+            <button
+              class={['nav__item', browse.catalogue === catalogue.id && 'active']}
+              onclick={() => pick(catalogue.libraries, catalogue.id)}
+              title={catalogue.name}
             >
-              ✎
-            </span>
-          </button>
+              <svg class="nav__icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 7h16M4 12h16M4 17h10" />
+              </svg>
+              <span class="txt">{catalogue.name}</span>
+            </button>
+            <button
+              class="nav__edit"
+              aria-label={edit}
+              title={edit}
+              onclick={() => editCatalogue(catalogue)}
+            >
+              <span aria-hidden="true">✎</span>
+            </button>
+          </div>
         {/each}
       {/if}
 
@@ -866,17 +862,38 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .nav__row {
+    position: relative;
+    display: flex;
+  }
+  .nav__row .nav__item {
+    padding-right: 2.75rem;
+  }
+  /* Beside the button of the catalogue, not in it: large enough for a finger. */
   .nav__edit {
-    flex: 0 0 auto;
-    opacity: 0;
+    position: absolute;
+    inset: 0 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    min-height: 2.25rem;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: none;
     color: var(--muted);
     font-size: var(--text-sm);
-    padding: 0 0.2rem;
-    border-radius: var(--radius-sm);
   }
-  .nav__item:hover .nav__edit,
-  .nav__item:focus-within .nav__edit {
-    opacity: 1;
+  /* Where the pointer can hover, it only shows when it is of use. */
+  @media (hover: hover) {
+    .nav__row:not(:hover, :focus-within) .nav__edit {
+      opacity: 0;
+    }
+  }
+  @media (hover: none) {
+    .nav__item {
+      min-height: 2.75rem;
+    }
   }
   .nav__edit:hover {
     color: var(--accent);
@@ -1118,6 +1135,9 @@
       display: revert;
       color: var(--faint);
       height: auto;
+    }
+    .shell.rail .nav__edit {
+      display: grid;
     }
   }
 </style>
