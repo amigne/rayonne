@@ -1,6 +1,7 @@
 /** What the library shows. It lives here to be found again after reading a book. */
 
 import type { Suggestions } from './api';
+import { covers } from './covers';
 import { INERTIA } from './glide';
 
 export type ViewMode = 'list' | 'grid' | 'shelves' | 'carousel';
@@ -206,6 +207,7 @@ export const place: { current: Place | null } = { current: null };
 export function forgetBrowsing(): void {
   Object.assign(browse, initial());
   place.current = null;
+  covers.clear();
 }
 
 /** Midnight at the start of a day, `later` days after, where the user is. */

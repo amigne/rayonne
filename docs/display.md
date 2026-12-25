@@ -17,6 +17,13 @@ turns to show its cover, then goes back to its place the same way. A click opens
 chooses it while books are being chosen. On a touch screen, a tap opens the book. If the
 system asks for reduced motion, the cover appears without moving.
 
+The covers of the shelves on screen, then of those just around, are loaded in advance,
+three at a time, once the page no longer scrolls. A book whose cover is not there yet
+has it loaded before all others, and waits for it on the shelf. After one second, it
+comes with a replacement cover, and the real one appears when it arrives. The last
+covers are kept in memory, 400 at most and about 40 MB. Nothing is loaded in advance
+on a touch screen.
+
 ## Carousel
 
 |          |                                                                               |
