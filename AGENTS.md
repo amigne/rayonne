@@ -84,6 +84,16 @@ docker build -t ghcr.io/amigne/rayonne:smoke-test .
 .github/smoke-test.sh smoke-test
 ```
 
+To test the storage in S3 too, start a server for it. CI does; without the variable,
+these tests are skipped.
+
+```bash
+docker run -d --name rayonne-dev-s3 -e ROOT_ACCESS_KEY=test-access \
+  -e ROOT_SECRET_KEY=test-secret -e VGW_BACKEND=posix -e VGW_BACKEND_ARG=/tmp \
+  -p 127.0.0.1:7070:7070 versity/versitygw:v1.12.0
+export RAYONNE_TEST_S3=http://localhost:7070
+```
+
 Tests of the server create one database each on that of `DATABASE_URL`, and never
 touch the others. Those of the interface are in `frontend/tests/`.
 

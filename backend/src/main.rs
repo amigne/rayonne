@@ -124,7 +124,7 @@ async fn main() -> anyhow::Result<()> {
 
 /// Opens the storage backend: S3 if it is configured, local disk otherwise.
 fn open_store(config: &config::Config) -> anyhow::Result<storage::EncryptedStore> {
-    let backend: Box<dyn storage::ObjectStore> = match s3::S3Config::from_env() {
+    let backend: Box<dyn storage::ObjectStore> = match s3::S3Config::from_env()? {
         Some(cfg) => {
             tracing::info!(bucket = %cfg.bucket, endpoint = %cfg.endpoint, "stockage objet : S3");
             Box::new(s3::S3Store::new(cfg).context("initialisation du dorsal S3")?)

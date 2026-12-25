@@ -300,13 +300,14 @@ mod tests {
     }
 
     /// Turns the second factor on, and gives the secret and the recovery codes.
-    async fn turn_on(app: &TestApp, who: &Token) -> (String, Vec<String>) {
+    async fn turn_on(app: &TestApp, who: &Token) -> (String, String, Vec<String>) {
         let ready = app.post_json(who, "/auth/totp/setup", password()).await;
         let secret = ready["secret"].as_str().unwrap().to_string();
-        let code = json!({ "code": auth::totp_code(&secret, 0) });
+        let used = auth::totp_code(&secret, 0);
+        let code = json!({ "code": used });
         let on = app.post_json(who, "/auth/totp/verify", code).await;
         let codes = serde_json::from_value(on["recovery_codes"].clone()).unwrap();
-        (secret, codes)
+        (secret, used, codes)
     }
 
     #[sqlx::test]
@@ -328,14 +329,13 @@ mod tests {
         // Nothing is asked for yet.
         assert!(sign_in(&app, &email, None).await.1["token"].is_string());
 
-        let (secret, codes) = turn_on(&app, &who).await;
+        let (secret, used, codes) = turn_on(&app, &who).await;
         assert_eq!(codes.len(), RECOVERY_CODES);
         let state = app.get_json(&who, "/auth/totp").await;
         assert_eq!(state, json!({ "enabled": true, "recovery_codes": 10 }));
         let (_, answer) = sign_in(&app, &email, None).await;
         assert_eq!(answer, json!({ "totp_required": true }));
         // The code that turned it on has been used.
-        let used = auth::totp_code(&secret, 0);
         let (status, _) = sign_in(&app, &email, Some(&used)).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         let next = auth::totp_code(&secret, 1);
@@ -354,7 +354,7 @@ mod tests {
     async fn recovery_codes_replace_the_app_once(pool: PgPool) {
         let app = TestApp::new(pool);
         let (email, who) = person(&app).await;
-        let (_, codes) = turn_on(&app, &who).await;
+        let (_, _, codes) = turn_on(&app, &who).await;
         let typed = codes[0].replace('-', " ").to_uppercase();
         let (_, answer) = sign_in(&app, &email, Some(&typed)).await;
         let after = Token(answer["token"].as_str().unwrap().to_string());

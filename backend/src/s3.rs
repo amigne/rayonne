@@ -15,12 +15,18 @@
 //! - `RAYONNE_S3_PATH_STYLE` : `true` pour l'adressage « path-style »
 //!   (recommandé pour MinIO et la plupart des compatibles ; défaut `true`).
 
+use std::future::Future;
 use std::io::Read;
 use std::ops::Range;
+use std::sync::{mpsc, LazyLock};
+use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
+use axum::body::Bytes;
 use hmac::{Hmac, Mac};
+use reqwest::{Method, Response, StatusCode};
 use sha2::{Digest, Sha256};
+use tokio::runtime::Runtime;
 
 use crate::storage::{Object, ObjectStore};
 
@@ -30,7 +36,7 @@ const ALGORITHM: &str = "AWS4-HMAC-SHA256";
 const SERVICE: &str = "s3";
 
 /// Configuration du dorsal S3, lue depuis l'environnement.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct S3Config {
     pub bucket: String,
     pub region: String,
@@ -41,36 +47,41 @@ pub struct S3Config {
 }
 
 impl S3Config {
-    /// Lit la configuration S3 depuis l'environnement. Renvoie `None` si
-    /// `RAYONNE_S3_BUCKET` n'est pas défini (le stockage local reste alors
-    /// le dorsal par défaut).
-    pub fn from_env() -> Option<Self> {
-        let bucket = std::env::var("RAYONNE_S3_BUCKET")
-            .ok()
-            .filter(|v| !v.trim().is_empty())?;
-        let region = std::env::var("RAYONNE_S3_REGION").unwrap_or_else(|_| "us-east-1".to_string());
-        let endpoint = std::env::var("RAYONNE_S3_ENDPOINT")
-            .unwrap_or_else(|_| "https://s3.amazonaws.com".to_string());
-        let access_key = std::env::var("RAYONNE_S3_ACCESS_KEY_ID").unwrap_or_default();
-        let secret_key = std::env::var("RAYONNE_S3_SECRET_ACCESS_KEY").unwrap_or_default();
-        let path_style = std::env::var("RAYONNE_S3_PATH_STYLE")
-            .map(|v| v != "false")
-            .unwrap_or(true);
-        Some(Self {
+    /// Reads the settings from the environment. Returns None without a bucket:
+    /// files then go to the local disk.
+    pub fn from_env() -> Result<Option<Self>> {
+        Self::read(|name| std::env::var(name).ok())
+    }
+
+    fn read(variable: impl Fn(&str) -> Option<String>) -> Result<Option<Self>> {
+        // Docker Compose passes the variables that are not set as empty ones.
+        let read = |name: &str| {
+            let value = variable(&format!("RAYONNE_S3_{name}"))?;
+            Some(value.trim().to_string()).filter(|value| !value.is_empty())
+        };
+        let Some(bucket) = read("BUCKET") else {
+            return Ok(None);
+        };
+        let needed = |name: &str| {
+            read(name).with_context(|| {
+                format!("RAYONNE_S3_{name} is not set: the bucket {bucket} needs it")
+            })
+        };
+        Ok(Some(Self {
+            access_key: needed("ACCESS_KEY_ID")?,
+            secret_key: needed("SECRET_ACCESS_KEY")?,
+            region: read("REGION").unwrap_or_else(|| "us-east-1".to_string()),
+            endpoint: read("ENDPOINT").unwrap_or_else(|| "https://s3.amazonaws.com".to_string()),
+            path_style: read("PATH_STYLE").is_none_or(|value| value != "false"),
             bucket,
-            region,
-            endpoint,
-            access_key,
-            secret_key,
-            path_style,
-        })
+        }))
     }
 }
 
 /// Dorsal S3-compatible.
 pub struct S3Store {
     cfg: S3Config,
-    client: reqwest::blocking::Client,
+    client: reqwest::Client,
     host: String,
     base: String,
 }
@@ -90,7 +101,10 @@ impl S3Store {
         } else {
             endpoint.clone()
         };
-        let client = reqwest::blocking::Client::builder()
+        // No limit on the whole time: a large file takes long on a slow line.
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(60))
             .build()
             .context("client HTTP S3")?;
         Ok(Self {
@@ -171,83 +185,136 @@ impl S3Store {
     }
 }
 
+/// Runs the requests. They have their own threads, because the storage is called
+/// from everywhere: a client that waits by itself refuses to work in the
+/// asynchronous part of the server.
+static REQUESTS: LazyLock<Runtime> = LazyLock::new(|| {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("s3")
+        .enable_all()
+        .build()
+        .expect("threads for S3")
+});
+
+/// Waits for a request.
+fn wait<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> Result<T> {
+    let (done, result) = mpsc::sync_channel(1);
+    REQUESTS.spawn(async move {
+        // Nobody listens any more if the caller has gone.
+        done.send(work.await).ok();
+    });
+    result.recv().context("S3 request interrupted")
+}
+
+/// The content of an object, read as it arrives.
+struct Body {
+    /// None once all has arrived, or after an error.
+    rest: Option<Response>,
+    chunk: Bytes,
+}
+
+impl Read for Body {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        while self.chunk.is_empty() {
+            let Some(mut response) = self.rest.take() else {
+                return Ok(0);
+            };
+            let next = async move { (response.chunk().await, response) };
+            let (chunk, response) = wait(next).map_err(std::io::Error::other)?;
+            match chunk.map_err(std::io::Error::other)? {
+                Some(chunk) => (self.chunk, self.rest) = (chunk, Some(response)),
+                None => return Ok(0),
+            }
+        }
+        let size = into.len().min(self.chunk.len());
+        into[..size].copy_from_slice(&self.chunk.split_to(size));
+        Ok(size)
+    }
+}
+
+impl S3Store {
+    /// Sends a request, and gives its answer if it succeeds.
+    fn send(
+        &self,
+        method: Method,
+        key: &str,
+        payload: &[u8],
+        range: Option<String>,
+    ) -> Result<Answer> {
+        let mut headers = self.signed_headers(method.as_str(), key, payload)?;
+        if let Some(range) = range {
+            headers.insert(reqwest::header::RANGE, range.parse()?);
+        }
+        let request = self
+            .client
+            .request(method.clone(), self.url(key))
+            .headers(headers)
+            .body(payload.to_vec());
+        let answer = wait(async move {
+            let response = request.send().await?;
+            let status = response.status();
+            Ok::<_, reqwest::Error>(match status.is_success() {
+                true => Ok(response),
+                false => Err((status, response.text().await.unwrap_or_default())),
+            })
+        })?;
+        match answer.with_context(|| format!("{method} S3 {key}"))? {
+            Ok(response) => Ok(Answer::Found(response)),
+            Err((StatusCode::NOT_FOUND, _)) => Ok(Answer::Missing),
+            Err((status, text)) => Err(anyhow!("{method} S3 {key} : {status} {text}")),
+        }
+    }
+
+    fn fetch(&self, key: &str, range: Option<String>) -> Result<Response> {
+        match self.send(Method::GET, key, b"", range)? {
+            Answer::Found(response) => Ok(response),
+            Answer::Missing => Err(anyhow!("GET S3 {key}: there is no such object")),
+        }
+    }
+}
+
+enum Answer {
+    Found(Response),
+    Missing,
+}
+
+fn body(response: Response) -> Box<dyn Read + Send> {
+    Box::new(Body {
+        rest: Some(response),
+        chunk: Bytes::new(),
+    })
+}
+
 impl ObjectStore for S3Store {
     fn put(&self, key: &str, bytes: &[u8]) -> Result<()> {
-        let headers = self.signed_headers("PUT", key, bytes)?;
-        let resp = self
-            .client
-            .put(self.url(key))
-            .headers(headers)
-            .body(bytes.to_vec())
-            .send()
-            .with_context(|| format!("PUT S3 de l'objet {key}"))?;
-        check(resp, key, "PUT")
+        match self.send(Method::PUT, key, bytes, None)? {
+            Answer::Found(_) => Ok(()),
+            Answer::Missing => Err(anyhow!("PUT S3 {key}: there is no such bucket")),
+        }
     }
 
     fn get(&self, key: &str) -> Result<Object> {
-        let headers = self.signed_headers("GET", key, b"")?;
-        let resp = self
-            .client
-            .get(self.url(key))
-            .headers(headers)
-            .send()
-            .with_context(|| format!("GET S3 de l'objet {key}"))?;
-        let resp = ok_resp(resp, key, "GET")?;
-        let len = resp.content_length();
-        Ok((Box::new(resp), len))
+        let response = self.fetch(key, None)?;
+        let len = response.content_length();
+        Ok((body(response), len))
     }
 
     fn get_range(&self, key: &str, range: Range<u64>) -> Result<(Box<dyn Read + Send>, u64)> {
-        let headers = self.signed_headers("GET", key, b"")?;
         let bytes = format!("bytes={}-{}", range.start, range.end - 1);
-        let resp = self
-            .client
-            .get(self.url(key))
-            .headers(headers)
-            .header(reqwest::header::RANGE, bytes)
-            .send()
-            .with_context(|| format!("GET S3 de l'objet {key}"))?;
-        let resp = ok_resp(resp, key, "GET")?;
-        let total = resp
+        let response = self.fetch(key, Some(bytes))?;
+        let total = response
             .headers()
             .get(reqwest::header::CONTENT_RANGE)
             .and_then(|value| value.to_str().ok()?.rsplit('/').next()?.parse().ok())
             .with_context(|| format!("GET S3 {key}: the server does not support ranges"))?;
-        Ok((Box::new(resp), total))
+        Ok((body(response), total))
     }
 
     fn delete(&self, key: &str) -> Result<()> {
-        let headers = self.signed_headers("DELETE", key, b"")?;
-        let resp = self
-            .client
-            .delete(self.url(key))
-            .headers(headers)
-            .send()
-            .with_context(|| format!("DELETE S3 de l'objet {key}"))?;
-        // Un objet déjà absent (404) n'est pas une erreur (idempotence).
-        if resp.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(());
-        }
-        check(resp, key, "DELETE")
+        // One that is already gone is not an error.
+        self.send(Method::DELETE, key, b"", None).map(|_| ())
     }
-}
-
-fn ok_resp(
-    resp: reqwest::blocking::Response,
-    key: &str,
-    op: &str,
-) -> Result<reqwest::blocking::Response> {
-    if resp.status().is_success() {
-        Ok(resp)
-    } else {
-        let code = resp.status();
-        let body = resp.text().unwrap_or_default();
-        Err(anyhow!("{op} S3 {key} : {code} {body}"))
-    }
-}
-
-fn check(resp: reqwest::blocking::Response, key: &str, op: &str) -> Result<()> {
-    ok_resp(resp, key, op).map(|_| ())
 }
 
 /// Encodage URI RFC 3986 ; `preserve_slash` conserve `/` (segments de chemin).
@@ -356,7 +423,33 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use axum::http::StatusCode;
+
     use super::*;
+    use crate::test_support::TestApp;
+
+    /// A bucket that the test and the application both use.
+    struct Shared(Arc<S3Store>);
+
+    impl ObjectStore for Shared {
+        fn put(&self, key: &str, bytes: &[u8]) -> Result<()> {
+            self.0.put(key, bytes)
+        }
+
+        fn get(&self, key: &str) -> Result<Object> {
+            self.0.get(key)
+        }
+
+        fn get_range(&self, key: &str, range: Range<u64>) -> Result<(Box<dyn Read + Send>, u64)> {
+            self.0.get_range(key, range)
+        }
+
+        fn delete(&self, key: &str) -> Result<()> {
+            self.0.delete(key)
+        }
+    }
 
     #[test]
     fn date_formatting() {
@@ -431,6 +524,147 @@ mod tests {
         assert_eq!((content.as_str(), total), ("abcd", 99));
         let request = server.join().unwrap().join("\n").to_lowercase();
         assert!(request.contains("range: bytes=10-13"), "{request}");
+    }
+
+    fn settings(set: &[(&str, &str)]) -> Result<Option<S3Config>> {
+        S3Config::read(|name| {
+            let found = set.iter().find(|(known, _)| *known == name);
+            found.map(|(_, value)| value.to_string())
+        })
+    }
+
+    #[test]
+    fn empty_settings_are_like_absent_ones() {
+        // As `docker-compose.yml` passes them with only a bucket and keys.
+        let config = settings(&[
+            ("RAYONNE_S3_BUCKET", "books"),
+            ("RAYONNE_S3_REGION", ""),
+            ("RAYONNE_S3_ENDPOINT", " "),
+            ("RAYONNE_S3_ACCESS_KEY_ID", "id"),
+            ("RAYONNE_S3_SECRET_ACCESS_KEY", "secret"),
+            ("RAYONNE_S3_PATH_STYLE", ""),
+        ]);
+        let config = config.unwrap().unwrap();
+        assert_eq!(config.region, "us-east-1");
+        assert_eq!(config.endpoint, "https://s3.amazonaws.com");
+        assert!(config.path_style);
+        let store = S3Store::new(config).unwrap();
+        assert_eq!(store.url("name"), "https://s3.amazonaws.com/books/name");
+
+        for none in [&[][..], &[("RAYONNE_S3_BUCKET", " ")]] {
+            assert!(settings(none).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn missing_keys_are_named() {
+        let mut set = vec![("RAYONNE_S3_BUCKET", "books")];
+        for (missing, value) in [
+            ("RAYONNE_S3_ACCESS_KEY_ID", "id"),
+            ("RAYONNE_S3_SECRET_ACCESS_KEY", "secret"),
+        ] {
+            let error = settings(&set).err().unwrap().to_string();
+            assert!(error.contains(missing), "{error}");
+            set.push((missing, " "));
+            assert!(settings(&set).is_err());
+            set.pop();
+            set.push((missing, value));
+        }
+        assert!(settings(&set).unwrap().is_some());
+    }
+
+    /// The real server of the tests, with a new bucket. See AGENTS.md.
+    fn test_server() -> Option<S3Config> {
+        let Ok(endpoint) = std::env::var("RAYONNE_TEST_S3") else {
+            // Nobody would notice that CI no longer runs these tests.
+            assert!(std::env::var("CI").is_err(), "RAYONNE_TEST_S3 is not set");
+            eprintln!("not tested: RAYONNE_TEST_S3 is not set");
+            return None;
+        };
+        let config = S3Config {
+            bucket: format!("test-{}", uuid::Uuid::new_v4()),
+            region: "us-east-1".to_string(),
+            endpoint,
+            access_key: "test-access".to_string(),
+            secret_key: "test-secret".to_string(),
+            path_style: true,
+        };
+        // Written without a name, it is the bucket itself.
+        S3Store::new(config.clone()).unwrap().put("", b"").unwrap();
+        Some(config)
+    }
+
+    fn all(mut object: Box<dyn Read + Send>) -> Vec<u8> {
+        let mut content = Vec::new();
+        object.read_to_end(&mut content).unwrap();
+        content
+    }
+
+    #[test]
+    fn objects_go_to_a_real_server_and_back() {
+        let Some(config) = test_server() else { return };
+        let store = S3Store::new(config.clone()).unwrap();
+        let content: Vec<u8> = (0..100_000u32).map(|i| i as u8).collect();
+        store.put("0123abcd", &content).unwrap();
+        let (object, size) = store.get("0123abcd").unwrap();
+        assert_eq!(size, Some(100_000));
+        assert_eq!(all(object), content);
+        let (part, total) = store.get_range("0123abcd", 500..700).unwrap();
+        assert_eq!((all(part), total), (content[500..700].to_vec(), 100_000));
+
+        store.delete("0123abcd").unwrap();
+        assert!(store.get("0123abcd").is_err());
+        store.delete("0123abcd").unwrap();
+
+        // The server checks who asks.
+        let secret_key = "wrong".to_string();
+        let stranger = S3Store::new(S3Config {
+            secret_key,
+            ..config
+        })
+        .unwrap();
+        assert!(stranger.put("0123abcd", b"x").is_err());
+    }
+
+    #[sqlx::test]
+    async fn a_book_lives_encrypted_in_the_bucket(pool: sqlx::PgPool) {
+        let Some(config) = test_server() else { return };
+        // Opened here as the server does when it starts.
+        let bucket = Arc::new(S3Store::new(config).unwrap());
+        let app = TestApp::with_storage(pool.clone(), Box::new(Shared(bucket.clone())));
+        let library = app.library().await;
+        let admin = app.member(library, "admin", true).await;
+        let content = b"%PDF-1.4 The Count of Monte Cristo";
+        let status = app
+            .upload(&admin, library, "monte-cristo.pdf", content)
+            .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (book, name, sha256): (uuid::Uuid, String, String) =
+            sqlx::query_as("SELECT book_id, object_key, sha256 FROM book_formats")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        // The name tells nothing, not even that the content is a known one.
+        assert!(name.bytes().all(|b| b.is_ascii_hexdigit()), "{name}");
+        assert_ne!(name, sha256);
+        let stored = all(bucket.get(&name).unwrap().0);
+        let holds = |text: &[u8]| stored.windows(text.len()).any(|part| part == text);
+        assert!(!holds(b"%PDF") && !holds(b"Monte") && !holds(b"monte"));
+
+        let path = format!("/books/{book}/formats/PDF");
+        let (status, read) = app.get(&admin, &path).await;
+        assert_eq!((status, read.as_slice()), (StatusCode::OK, &content[..]));
+
+        app.post(
+            &admin,
+            &format!("/books/{book}/trash"),
+            serde_json::json!({}),
+        )
+        .await;
+        let status = app.delete(&admin, &format!("/books/{book}")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(bucket.get(&name).is_err());
     }
 
     #[test]
