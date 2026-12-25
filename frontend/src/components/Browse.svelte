@@ -37,6 +37,7 @@
   import IndexDialog from './IndexDialog.svelte';
   import LibraryMembers from './LibraryMembers.svelte';
   import Menu, { type MenuItem } from './Menu.svelte';
+  import ChipSelect from './ChipSelect.svelte';
   import Modal from './Modal.svelte';
   import NamesDialog from './NamesDialog.svelte';
   import Recommendations from './Recommendations.svelte';
@@ -541,15 +542,17 @@
         <div class="toolrow">
           {#if !q.trim()}
             <span class="sort">
-              <select
-                class="chip on"
-                bind:value={() => browse.sort, sortBy}
-                aria-label={$t('sort')}
-              >
-                {#each sorts as sort (sort)}<option value={sort}>
-                    {$t(`sort_${sort}`)}
-                  </option>{/each}
-              </select>
+              <ChipSelect>
+                <select
+                  class="chip on"
+                  bind:value={() => browse.sort, sortBy}
+                  aria-label={$t('sort')}
+                >
+                  {#each sorts as sort (sort)}<option value={sort}>
+                      {$t(`sort_${sort}`)}
+                    </option>{/each}
+                </select>
+              </ChipSelect>
               <button
                 class="chip"
                 onclick={() => (browse.descending = !browse.descending)}

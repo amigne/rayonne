@@ -6,6 +6,7 @@
   import { holdPage, keepFocus } from '../lib/focus';
   import { languageName, locale, t } from '../lib/i18n';
   import { paragraphs } from '../lib/text';
+  import ChipSelect from './ChipSelect.svelte';
   import Cover from './Cover.svelte';
   import EditBookDialog from './EditBookDialog.svelte';
   import Appreciation from './Appreciation.svelte';
@@ -252,15 +253,17 @@
         <div>
           <dt>{$t('reading_status')}</dt>
           <dd>
-            <select
-              class={['chip', book.status !== 'unread' && 'on']}
-              bind:value={() => book?.status, (status) => status && setStatus(status)}
-              aria-label={$t('reading_status')}
-            >
-              {#each ['unread', 'reading', 'read'] as status (status)}
-                <option value={status}>{$t(`status_${status}`)}</option>
-              {/each}
-            </select>
+            <ChipSelect>
+              <select
+                class={['chip', book.status !== 'unread' && 'on']}
+                bind:value={() => book?.status, (status) => status && setStatus(status)}
+                aria-label={$t('reading_status')}
+              >
+                {#each ['unread', 'reading', 'read'] as status (status)}
+                  <option value={status}>{$t(`status_${status}`)}</option>
+                {/each}
+              </select>
+            </ChipSelect>
           </dd>
         </div>
         {#if book.publisher}
