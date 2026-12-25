@@ -716,6 +716,30 @@ export const api = {
       body: JSON.stringify({ webdav, commit }),
     });
   },
+  importCalibreNextcloud(
+    libraryId: string,
+    nextcloud: { ticket: string; remote_path: string },
+    commit = false,
+  ): Promise<ImportAnswer> {
+    return request(`/libraries/${libraryId}/import`, {
+      method: 'POST',
+      body: JSON.stringify({ nextcloud, commit }),
+    });
+  },
+  /** Gives the page of Nextcloud where the user agrees. */
+  startNextcloud(libraryId: string, url: string): Promise<{ ticket: string; login: string }> {
+    return request(`/libraries/${libraryId}/import/nextcloud`, {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    });
+  },
+  nextcloudState(libraryId: string, ticket: string): Promise<{ granted: boolean }> {
+    return request(`/libraries/${libraryId}/import/nextcloud/${ticket}`);
+  },
+  /** Gives the access up, and tells whether Nextcloud deleted its app password. */
+  endNextcloud(libraryId: string, ticket: string): Promise<{ deleted: boolean }> {
+    return request(`/libraries/${libraryId}/import/nextcloud/${ticket}`, { method: 'DELETE' });
+  },
   /** Gives a link that downloads the library once. */
   exportCalibre(libraryId: string): Promise<{ ticket: string; url: string }> {
     return request(`/libraries/${libraryId}/export`, { method: 'POST' });

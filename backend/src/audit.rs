@@ -321,7 +321,7 @@ mod tests {
     use crate::test_support::{TestApp, Token};
 
     /// Changes that have no entry, on purpose.
-    const NOT_RECORDED: [(&str, &str); 25] = [
+    const NOT_RECORDED: [(&str, &str); 27] = [
         // Personal data. Admins must not learn what people read or write.
         ("PUT", "/books/:id/position"),
         ("PUT", "/books/:id/status"),
@@ -346,6 +346,9 @@ mod tests {
         // Computes the same data again.
         ("POST", "/libraries/:id/index"),
         ("POST", "/recommendations/absent"),
+        // Only prepares an import.
+        ("POST", "/libraries/:id/import/nextcloud"),
+        ("DELETE", "/libraries/:id/import/nextcloud/:ticket"),
         // Changes nothing. What is accepted is recorded as an edit.
         ("POST", "/books/:id/proposals"),
         ("DELETE", "/books/:id/proposals"),

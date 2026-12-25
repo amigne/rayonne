@@ -79,6 +79,7 @@
   let error = $state('');
   let showNewLibrary = $state(false);
   let showImport = $state(false);
+  let accessLeft = $state(false);
   let showExport = $state(false);
   let serverPaths = $state(false);
   let showAddBook = $state(false);
@@ -734,7 +735,14 @@
     {serverPaths}
     onClose={() => (showImport = false)}
     onImported={refresh}
+    onAccessLeft={() => (accessLeft = true)}
   />
+{/if}
+
+{#if accessLeft}
+  <Modal title={$t('import_calibre')} onClose={() => (accessLeft = false)}>
+    <p>{$t('nextcloud_access_left')}</p>
+  </Modal>
 {/if}
 
 {#if showExport && library}

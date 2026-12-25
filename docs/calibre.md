@@ -1,5 +1,26 @@
 # Calibre import and export
 
+## Import from Nextcloud
+
+The user gives the address of their Nextcloud, and agrees on its own page, with
+[Login Flow v2](https://docs.nextcloud.com/server/latest/developer_manual/client_apis/LoginFlow/index.html).
+Their password never goes through Rayonne. Nextcloud then gives Rayonne an app
+password, named _Rayonne_ in its security settings, which opens its WebDAV server. The
+import goes on as described below, with the same settings and limits.
+
+- The app password stays in the memory of the server. It is not sent to the browser,
+  stored in the database or written to the logs.
+- It serves for the analysis and the import, then Rayonne asks Nextcloud to delete it.
+  This also happens after an import that fails, when the user gives up or closes the
+  dialog, and after 15 minutes without use.
+- If Nextcloud does not confirm this, the user is told to delete it. If the server of
+  Rayonne stops in between, nobody is told: delete _Rayonne_ in _Personal settings,
+  Security, Devices & sessions_.
+- Until then, it gives the same access to files as the account: Nextcloud has no
+  narrower right for this.
+- The address must be the one that Nextcloud gives for itself (`overwrite.cli.url` and
+  the settings of its reverse proxy), with HTTPS.
+
 ## Import over WebDAV
 
 The server downloads the library to its temporary folder, then imports it. It

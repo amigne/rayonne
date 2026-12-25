@@ -98,7 +98,7 @@ impl Drop for TempDir {
 
 /// The same answer whether the address is refused, unknown, closed or silent, so
 /// that it says nothing about the network of the server.
-fn unreachable() -> AppError {
+pub fn unreachable() -> AppError {
     let message = "this server does not answer, or its address is not allowed";
     AppError::Rejected("webdav_unreachable", message.to_string())
 }
@@ -108,9 +108,9 @@ fn too_large() -> AppError {
     AppError::Rejected("webdav_too_large", message.to_string())
 }
 
-/// Checks the base address: HTTPS, with a host.
-fn base_url(source: &WebDavSource) -> Result<Url, AppError> {
-    let url = Url::parse(source.url.trim().trim_end_matches('/')).ok();
+/// Checks the address of a server: HTTPS, with a host.
+pub fn https_url(address: &str) -> Result<Url, AppError> {
+    let url = Url::parse(address.trim().trim_end_matches('/')).ok();
     url.filter(|url| url.scheme() == "https" && url.host_str().is_some())
         .ok_or_else(|| {
             let message = "an address that starts with https:// is needed";
@@ -207,6 +207,11 @@ fn client(url: &Url, addresses: &[SocketAddr]) -> anyhow::Result<reqwest::Client
         .context("WebDAV client")
 }
 
+/// A client for this server only, if its address is allowed.
+pub async fn connect(url: &Url, local_hosts: &[String]) -> Result<reqwest::Client, AppError> {
+    Ok(client(url, &addresses(url, local_hosts).await?)?)
+}
+
 #[derive(Debug, PartialEq)]
 enum Got {
     File,
@@ -258,6 +263,11 @@ async fn download(
     Ok(Got::File)
 }
 
+pub fn busy() -> AppError {
+    let message = "another import of yours is in progress";
+    AppError::Rejected("webdav_busy", message.to_string())
+}
+
 /// Users with an import in progress: several at once would add their limits up.
 static IMPORTING: Mutex<Option<HashSet<uuid::Uuid>>> = Mutex::new(None);
 
@@ -269,8 +279,7 @@ impl Turn {
         if importing.get_or_insert_with(HashSet::new).insert(user) {
             return Ok(Self(user));
         }
-        let message = "another import of yours is in progress";
-        Err(AppError::Rejected("webdav_busy", message.to_string()))
+        Err(busy())
     }
 }
 
@@ -314,16 +323,16 @@ async fn fetch_within(
     limits: &Limits,
     files: bool,
 ) -> Result<(CalibreLibrary, TempDir), AppError> {
-    fetch_from(&base_url(source)?, source, limits, files).await
+    fetch_from(&https_url(&source.url)?, source, limits, files).await
 }
 
-async fn fetch_from(
+pub async fn fetch_from(
     base: &Url,
     source: &WebDavSource,
     limits: &Limits,
     files: bool,
 ) -> Result<(CalibreLibrary, TempDir), AppError> {
-    let client = client(base, &addresses(base, &limits.local_hosts).await?)?;
+    let client = connect(base, &limits.local_hosts).await?;
     let folder = TempDir::new()?;
     let mut left = limits.total;
 

@@ -19,6 +19,11 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/libraries/:id/members/:user_id", delete(remove_member))
         .route("/libraries/:id/import", post(import_library))
+        .route("/libraries/:id/import/nextcloud", post(start_nextcloud))
+        .route(
+            "/libraries/:id/import/nextcloud/:ticket",
+            get(nextcloud_state).delete(end_nextcloud),
+        )
 }
 
 #[derive(sqlx::FromRow)]
@@ -279,16 +284,94 @@ struct ImportRequest {
     /// For a folder of the server. Not with `webdav`.
     #[serde(default)]
     path: Option<String>,
-    /// WebDAV source, such as Nextcloud: the content is downloaded, then imported.
+    /// WebDAV source: the content is downloaded, then imported.
     #[serde(default)]
     webdav: Option<crate::webdav::WebDavSource>,
+    /// Same, from a Nextcloud where the user has agreed.
+    #[serde(default)]
+    nextcloud: Option<NextcloudSource>,
     /// False (default) only gives the report, true imports.
     #[serde(default)]
     commit: bool,
 }
 
+#[derive(Deserialize)]
+struct NextcloudSource {
+    ticket: uuid::Uuid,
+    /// Remote folder of the Calibre library, which contains metadata.db.
+    remote_path: String,
+}
+
+#[derive(Deserialize)]
+struct NextcloudAddress {
+    url: String,
+}
+
+/// Starts the sign-in on the page of a Nextcloud.
+async fn start_nextcloud(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(library_id): Path<uuid::Uuid>,
+    Json(req): Json<NextcloudAddress>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    let limits = crate::webdav::Limits::from_env(0)?;
+    let started = state
+        .nextcloud
+        .start(user.id, &req.url, &limits.local_hosts)
+        .await?;
+    Ok(Json(
+        json!({ "ticket": started.ticket, "login": started.login }),
+    ))
+}
+
+/// Whether the user has agreed. Only for the one who started.
+async fn nextcloud_state(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((_, ticket)): Path<(uuid::Uuid, uuid::Uuid)>,
+) -> Result<Json<Value>, AppError> {
+    let granted = state.nextcloud.granted(ticket, user.id).await?;
+    Ok(Json(json!({ "granted": granted })))
+}
+
+/// Ends the agreement, and tells whether its app password is deleted.
+async fn end_nextcloud(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((_, ticket)): Path<(uuid::Uuid, uuid::Uuid)>,
+) -> Result<Json<Value>, AppError> {
+    let deleted = state.nextcloud.cancel(ticket, user.id).await?;
+    Ok(Json(json!({ "deleted": deleted })))
+}
+
+/// Imports a library over WebDAV, or reports what this would do.
+async fn import_webdav(
+    state: &AppState,
+    user: &AuthUser,
+    library_id: uuid::Uuid,
+    source: &crate::webdav::WebDavSource,
+    commit: bool,
+) -> Result<Json<Value>, AppError> {
+    let limits = crate::webdav::Limits::from_env(state.max_upload_bytes as u64)?;
+    // Downloaded to a temporary folder, then imported like any other.
+    let fetched = crate::webdav::fetch(source, &limits, user.id, commit).await?;
+    let lib = &fetched.library;
+    if !commit {
+        let report = crate::import::report(&state.pool, library_id, lib).await?;
+        return Ok(Json(
+            json!({ "dry_run": true, "report": serde_json::to_value(report).unwrap() }),
+        ));
+    }
+    let outcome = crate::import::import(&state.pool, &state.store, library_id, lib).await?;
+    audit::detail("books", outcome.imported);
+    Ok(Json(
+        json!({ "dry_run": false, "outcome": serde_json::to_value(outcome).unwrap() }),
+    ))
+}
+
 /// Imports a Calibre library, or reports what this would do.
-/// From a folder of the server, or from a WebDAV server.
+/// From a folder of the server, from a Nextcloud or from a WebDAV server.
 async fn import_library(
     State(state): State<AppState>,
     user: AuthUser,
@@ -300,7 +383,9 @@ async fn import_library(
         audit::skip();
     }
     // Not the address, which can hold a password.
-    let source = if req.webdav.is_some() {
+    let source = if req.nextcloud.is_some() {
+        "nextcloud"
+    } else if req.webdav.is_some() {
         "webdav"
     } else {
         "server"
@@ -308,28 +393,22 @@ async fn import_library(
     audit::detail("source", source);
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
 
-    match (req.path.as_deref(), req.webdav.as_ref()) {
-        // Downloaded to a temporary folder, then imported like any other.
-        (_, Some(source)) => {
-            let file = state.max_upload_bytes as u64;
-            let limits = crate::webdav::Limits::from_env(file)?;
-            let fetched = crate::webdav::fetch(source, &limits, user.id, req.commit).await?;
-            let lib = &fetched.library;
-
-            if !req.commit {
-                let report = crate::import::report(&state.pool, library_id, lib).await?;
-                return Ok(Json(
-                    json!({ "dry_run": true, "report": serde_json::to_value(report).unwrap() }),
-                ));
-            }
-
-            let outcome = crate::import::import(&state.pool, &state.store, library_id, lib).await?;
-            audit::detail("books", outcome.imported);
-            Ok(Json(
-                json!({ "dry_run": false, "outcome": serde_json::to_value(outcome).unwrap() }),
-            ))
+    if let Some(from) = &req.nextcloud {
+        let agreements = &state.nextcloud;
+        let open = agreements.open(from.ticket, user.id, &from.remote_path, req.commit);
+        let (source, using) = open.await?;
+        let done = import_webdav(&state, &user, library_id, &source, req.commit).await;
+        let refused = matches!(done, Err(AppError::Rejected("webdav_refused", _)));
+        using.finish(refused).await;
+        if refused {
+            let message = "Nextcloud does not accept the access any more";
+            return Err(AppError::rejected("nextcloud_refused", message));
         }
-        // Source locale : chemin serveur.
+        return done;
+    }
+    match (req.path.as_deref(), req.webdav.as_ref()) {
+        (_, Some(source)) => import_webdav(&state, &user, library_id, source, req.commit).await,
+        // A folder of the server.
         (Some(path), None) => {
             let folder = calibre_dir(&state)?
                 .existing(path)
@@ -353,7 +432,7 @@ async fn import_library(
         }
         (None, None) => Err(AppError::rejected(
             "import_source_needed",
-            "give either `path` or `webdav`",
+            "give `path`, `nextcloud` or `webdav`",
         )),
     }
 }
@@ -365,6 +444,37 @@ mod tests {
     use sqlx::PgPool;
 
     use crate::test_support::{TestApp, Token};
+
+    #[sqlx::test]
+    async fn nextcloud_is_for_the_administrators_of_the_library(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let path = format!("/libraries/{library}/import/nextcloud");
+        let start = || json!({ "url": "http://example.org" });
+        for who in [
+            app.user().await,
+            app.member(library, "read", true).await,
+            app.member(library, "read_write", true).await,
+        ] {
+            let status = app.post(&who, &path, start()).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+        }
+        let admin = app.member(library, "admin", true).await;
+        let (_, body) = app.post_any(&admin, &path, start()).await;
+        assert_eq!(body["code"], "webdav_address");
+
+        // Nothing is known about a ticket that is not one's own.
+        let ticket = uuid::Uuid::new_v4();
+        let one = format!("{path}/{ticket}");
+        let (status, _) = app.get(&admin, &one).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let end = app.delete_json(&admin, &one, json!({}));
+        assert_eq!(end.await, (StatusCode::OK, json!({ "deleted": false })));
+        let source = json!({ "nextcloud": { "ticket": ticket, "remote_path": "/Books" } });
+        let import = format!("/libraries/{library}/import");
+        let (_, body) = app.post_any(&admin, &import, source).await;
+        assert_eq!(body["code"], "nextcloud_over");
+    }
 
     async fn email_of(app: &TestApp, who: &Token) -> String {
         app.get_json(who, "/me").await["email"]

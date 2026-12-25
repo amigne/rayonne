@@ -13,8 +13,8 @@ What 0.0.0, the first release, will contain.
 - Libraries: create them, share them with roles, and add, edit, move to the trash
   and delete books. Files can be dropped on a library or among its
   books, or on a book to add a format or replace its file.
-- Import from and export to Calibre, from the browser, over WebDAV or from a folder
-  of the server.
+- Import from and export to Calibre, from the browser, from Nextcloud without giving
+  its password, over WebDAV or from a folder of the server.
 - Reading EPUB, PDF, CBZ and CBR in the browser, resuming where the reader stopped,
   with annotations.
 - Browsing as a list, a grid, a carousel or shelves, with filters, saved views and

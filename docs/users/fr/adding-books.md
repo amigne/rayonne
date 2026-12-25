@@ -41,12 +41,22 @@ plus correspondre au texte.
 Il faut être administrateur de la bibliothèque.
 
 1. Choisissez **Importer**.
-2. Donnez l'adresse WebDAV de votre serveur de fichiers, par exemple Nextcloud, et le
-   dossier qui contient `metadata.db`. Votre mot de passe n'est pas enregistré. Utilisez
-   de préférence un mot de passe d'application.
-3. **Analyser** indique ce que l'import ferait, sans rien écrire.
+2. Choisissez où se trouve votre bibliothèque :
+   - **Nextcloud** : donnez son adresse, comme dans votre navigateur, et le dossier qui
+     contient `metadata.db`. **Se connecter à Nextcloud** ouvre sa page dans un autre
+     onglet : connectez-vous et autorisez l'accès, dans les 20 minutes. Revenez ensuite à
+     Rayonne, qui continue de lui-même et ne voit jamais votre mot de passe.
+   - **WebDAV**, pour les autres serveurs de fichiers : donnez l'adresse, votre nom
+     d'utilisateur, votre mot de passe et le dossier qui contient `metadata.db`. Le mot de
+     passe n'est pas enregistré. Utilisez de préférence un mot de passe d'application, si
+     votre serveur en propose.
+3. L'analyse indique ce que l'import ferait, sans rien écrire.
 4. **Confirmer l’import** le lance. Les livres déjà présents sont laissés de côté : un import
    peut être recommencé.
+
+Après un import depuis Nextcloud, ou si vous renoncez, Rayonne fait supprimer son accès. Si
+Nextcloud ne le confirme pas, un message vous demande de supprimer vous-même _Rayonne_
+dans les paramètres personnels de Nextcloud, sous _Sécurité_, _Appareils et sessions_.
 
 Si l'administrateur du serveur l'a permis, **Chemin serveur** lit un dossier du
 serveur lui-même.

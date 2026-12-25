@@ -28,6 +28,7 @@ mod maintenance;
 mod metadata;
 mod migrations;
 mod names;
+mod nextcloud;
 mod poppler;
 mod proposals;
 mod ratelimit;
