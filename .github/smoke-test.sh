@@ -33,8 +33,8 @@ for _ in $(seq 60); do
   sleep 1
 done
 echo
-curl -fsS "$url/api/health" | grep -q '"database":"up"'
-curl -fsS "$url/" | grep -q '<div id="app"'
+grep -q '"database":"up"' <<<"$(curl -fsS "$url/api/health")"
+grep -q '<div id="app"' <<<"$(curl -fsS "$url/")"
 
 echo "Sign-in"
 body="{\"email\":\"$RAYONNE_ADMIN_EMAIL\",\"password\":\"$RAYONNE_ADMIN_PASSWORD\"}"
@@ -44,5 +44,5 @@ curl -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' 
   -d '{"name":"Smoke test"}' "$url/api/libraries" >/dev/null
 
 echo "Worker"
-compose ps --status running --services | grep -qx worker
+grep -qx worker <<<"$(compose ps --status running --services)"
 echo "All good"

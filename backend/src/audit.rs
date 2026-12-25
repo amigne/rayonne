@@ -435,7 +435,8 @@ mod tests {
             ]
         );
         // With a second factor, the password alone does not open a session.
-        sqlx::query("UPDATE users SET totp_secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'")
+        sqlx::query("UPDATE users SET totp_secret = $1")
+            .bind("JBSWY3DPEHPK3PXP".repeat(2))
             .execute(&pool)
             .await
             .unwrap();

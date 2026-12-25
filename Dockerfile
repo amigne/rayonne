@@ -29,6 +29,8 @@ LABEL org.opencontainers.image.source="https://github.com/amigne/rayonne"
 LABEL org.opencontainers.image.description="Multi-user library of ebooks"
 LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later"
 WORKDIR /app
+# Debian removes old versions of its packages, so pinning them would break the build.
+# hadolint ignore=DL3008
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates poppler-utils \
     && rm -rf /var/lib/apt/lists/*
