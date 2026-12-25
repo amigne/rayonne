@@ -55,6 +55,7 @@
    * « bibliothèque » : marque, titres de pages, titres d'ouvrages. */
   --font-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
   --text-xs: 0.75rem;
+  --footer-h: 1.75rem; /* fixed to the bottom of the window */
   --text-sm: 0.85rem;
   --text-base: 1rem;
   --text-lg: 1.15rem;
@@ -110,6 +111,10 @@ body,
   height: 100%;
   margin: 0;
 }
+html {
+  /* What gets the focus must not be behind the footer. */
+  scroll-padding-bottom: var(--footer-h);
+}
 body {
   background: var(--bg);
   color: var(--ink);
@@ -119,6 +124,7 @@ body {
   display: flex;
   flex-direction: column;
   min-height: 100%;
+  padding-bottom: var(--footer-h);
 }
 
 .appbar {
@@ -369,12 +375,17 @@ textarea::placeholder {
   margin: 0 auto;
 }
 .footer {
+  position: fixed;
+  inset: auto 0 0;
+  /* Above the page, below its menus and everything that opens over it. */
+  z-index: 4;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: var(--space-1) var(--space-3);
-  padding: var(--space-1) var(--space-4);
+  gap: var(--space-3);
+  height: var(--footer-h);
+  padding: 0 var(--space-4);
+  white-space: nowrap;
   background: var(--surface);
   border-top: 1px solid var(--line);
   color: var(--muted);
@@ -386,6 +397,11 @@ textarea::placeholder {
 }
 .footer__sep {
   color: var(--line);
+}
+.footer__copy {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .muted {
   color: var(--muted);
@@ -649,7 +665,7 @@ select.chip {
 .reader {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 110px);
+  height: calc(100dvh - 110px - var(--footer-h));
 }
 .reader__bar {
   display: flex;
@@ -853,10 +869,7 @@ select.chip {
     padding: 0.75rem;
   }
   .footer {
-    flex-direction: column;
-    gap: 0.2rem;
-  }
-  .footer__sep {
-    display: none;
+    gap: var(--space-2);
+    padding-inline: var(--space-2);
   }
 }
