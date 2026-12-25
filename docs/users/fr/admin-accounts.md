@@ -8,6 +8,8 @@
 
 Tout se trouve dans le menu du compte, sous **Administration**, dans des onglets.
 
+![La page d'administration : ses onglets à gauche, et le formulaire d'invitation](images/administration.png)
+
 ## Envoyer des e-mails
 
 Les invitations partent par votre serveur d'e-mail. Sous **Serveur d’e-mail**, donnez

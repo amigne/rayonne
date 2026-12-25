@@ -41,6 +41,8 @@ annotate or rate is not in it.
 choose **Combine libraries…**. If you give this set a name, it becomes a catalogue and
 stays in the bar on the left.
 
+![The window that combines libraries, with the name of a catalogue](images/catalogue.png)
+
 A catalogue is personal. The pencil next to its name changes or deletes it, which does
 not touch the books.
 

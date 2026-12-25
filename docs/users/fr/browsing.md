@@ -19,6 +19,8 @@ couverture. Dans **Carrousel**, utilisez les flèches du clavier, la souris ou l
 doigt. Vous pouvez aussi lancer les couvertures avec la souris : **Inertie** règle combien
 de temps elles continuent.
 
+![Le mode Rayons : un livre sort du rayon et montre sa couverture](images/shelves.png)
+
 Votre choix est retrouvé sur tous vos appareils.
 
 ## Trier et filtrer

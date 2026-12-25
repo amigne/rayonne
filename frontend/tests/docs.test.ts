@@ -68,6 +68,16 @@ describe('the documentation for users', () => {
     expect(unknown).toEqual([]);
   });
 
+  it('shows each of its illustrations, which both languages have', () => {
+    const images = (locale: Locale) => readdirSync(join(users, locale, 'images')).sort();
+    expect(images('fr')).toEqual(images('en'));
+    for (const locale of ['fr', 'en'] as const) {
+      const text = pages(locale).map((page) => read(join(users, locale, page)));
+      const unused = images(locale).filter((name) => !text.join().includes(`(images/${name})`));
+      expect(unused).toEqual([]);
+    }
+  });
+
   it('is linked from its first page', () => {
     for (const locale of ['fr', 'en'] as const) {
       const index = read(join(users, locale, 'README.md'));

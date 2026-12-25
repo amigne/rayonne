@@ -8,7 +8,7 @@ export interface Sample {
 }
 
 /** A ZIP archive, without compression. */
-function zip(files: [string, string | Buffer][]): Buffer {
+export function zip(files: [string, string | Buffer][]): Buffer {
   const parts: Buffer[] = [];
   const index: Buffer[] = [];
   let offset = 0;

@@ -3,7 +3,7 @@
 *[Français](../fr/README.md)*
 
 Rayonne keeps your ebooks, lets you read them in the browser and helps you find them
-again.
+again. Are you new here? Follow the [tutorial](tutorial.md).
 
 ## For readers
 

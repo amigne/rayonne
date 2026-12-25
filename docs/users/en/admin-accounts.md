@@ -8,6 +8,8 @@
 
 Everything is in the account menu, under **Administration**, in tabs.
 
+![The administration page: its tabs on the left, and the invitation form](images/administration.png)
+
 ## Sending email
 
 Invitations go through your mail server. Under **Email server**, give the host, the port,
