@@ -8,7 +8,10 @@ annotations, recherche sémantique et recommandations.
 - **Base de données :** PostgreSQL (plein texte, `pg_trgm`, `pgvector`)
 - **Interface web :** Svelte, servie par le même binaire
 - **Déploiement :** Docker Compose (images amd64 et arm64)
-- **Licence :** AGPL-3.0
+- **Licence :** AGPL-3.0-or-later, see [LICENSE](LICENSE)
+
+[CHANGELOG.md](CHANGELOG.md) lists the changes. [AGENTS.md](AGENTS.md) explains how to
+build, test and contribute.
 
 > État : échafaudage du **Lot 0** (socle). Voir la feuille de route interne.
 

@@ -1,0 +1,147 @@
+# Working on Rayonne
+
+Rules and commands for everyone who changes this repository, human or not.
+
+Rayonne is a multi-user web application that manages libraries of ebooks: a Rust
+server, a PostgreSQL database and a Svelte interface, released as one Docker image.
+
+## Layout
+
+| Path | Content |
+|---|---|
+| `backend/` | Server and worker: Rust, Axum, `sqlx` |
+| `backend/migrations/` | SQL migrations, applied when the server starts |
+| `frontend/` | Web interface: Svelte, TypeScript, Vite |
+| `docs/` | Documentation |
+| `.github/` | CI workflows and the scripts they run |
+| `Dockerfile`, `docker-compose*.yml` | Image and deployment |
+| `VERSION` | Version number of the whole project |
+
+`backend/` and `frontend/` stay at the root of the repository: do not move them into
+a `src/` folder.
+
+The repository uses SHA-256 Git objects. Clone it with Git 2.42 or later. Every
+GitHub Actions workflow needs `GIT_DEFAULT_HASH: sha256`, or its checkout fails.
+
+## Setting up
+
+Needed: [rustup](https://rustup.rs), which installs the version of Rust given by
+`rust-toolchain.toml`; Node 22 with Corepack, which provides the version of pnpm
+given by `frontend/package.json`; Docker; and `pdftotext`, from `poppler-utils`.
+
+Start a database for development and tests:
+
+```bash
+docker run -d --name rayonne-dev-db -e POSTGRES_PASSWORD=postgres \
+  -p 127.0.0.1:5432:5432 pgvector/pgvector:pg19
+export DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres
+```
+
+Run the server, on port 8080:
+
+```bash
+cd backend
+export RAYONNE_MASTER_KEY=$(openssl rand -hex 32)   # keep it to reuse the data
+RAYONNE_ADMIN_EMAIL=admin@example.org RAYONNE_ADMIN_PASSWORD=change-this-password cargo run
+```
+
+Run the interface, on port 5173, in another terminal:
+
+```bash
+cd frontend
+corepack enable
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+`.env.example` lists the other settings.
+
+## Checks
+
+CI runs all of these, and all must pass before a merge.
+
+```bash
+.github/check-version.sh
+
+cd backend                      # with DATABASE_URL set as above
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo build --locked
+cargo test --locked
+
+cd ../frontend
+pnpm run check
+pnpm run build
+```
+
+CI also builds the Docker image and starts it:
+
+```bash
+docker build -t ghcr.io/amigne/rayonne:smoke-test .
+.github/smoke-test.sh smoke-test
+```
+
+Tests create one database each on the server of `DATABASE_URL`, and never touch the
+others.
+
+## Rules for the code
+
+- Code, comments, commit messages, issues, pull requests and developer
+  documentation are in English. The interface is in French and in English: add each
+  text in both languages, in `frontend/src/lib/i18n.ts`.
+- Each change comes with its tests and, when it changes what people see or do, with
+  its documentation and an entry in `CHANGELOG.md` under *Unreleased*.
+- Never change a migration that has been merged: `sqlx` stores its checksum, and
+  servers refuse to start when it differs. Add a new one.
+- Routes check the rights of the caller themselves. Test that others are refused.
+- Lock files are committed, and versions of tools are pinned.
+
+## Secrets
+
+Never put a password, a token, a key or a `.env` file in the repository, an issue, a
+pull request or a CI log. Tests generate their own values.
+
+## Issues
+
+Every change starts with an issue. It has at least these labels:
+
+- `target:X.Y.Z`, the version that will contain it;
+- `priority:critical`, `high`, `medium`, `low` or `information`.
+
+It can also have `bug`, `security`, `enhancement`, `feature`, `epic`, and the parts
+concerned, such as `frontend`, `backend`, `ci`, `docs` or `docker`. Issues with
+`priority:information` wait for a decision of the maintainer.
+
+**Never describe a vulnerability in a public issue, commit or pull request.** Report
+it privately, with *Security → Report a vulnerability* on GitHub. It is fixed there,
+and published once the fix is released.
+
+## Branches and pull requests
+
+- `master` holds releases, `dev` prepares the next one, and `dev-X.Y.Z` receives the
+  work on version X.Y.Z.
+- Work on a branch named `issue/<number>-<short-description>`, made from
+  `dev-X.Y.Z`.
+
+For each issue:
+
+1. Make the change, and run the checks above.
+2. Commit, push the branch, and wait for CI to pass.
+3. Open a pull request to `dev-X.Y.Z`, and wait for CI to pass there too.
+4. Merge it with a merge commit, then delete the branch.
+5. Close the issue with a link to the pull request: GitHub only does it by itself
+   for merges into `master`.
+
+Never merge while CI is failing, never force-push, and never rewrite history that
+was pushed.
+
+Commit messages and titles of pull requests follow
+[Conventional Commits](https://www.conventionalcommits.org/), with the number of the
+issue: `feat: add login form (#12)`.
+
+## Versions
+
+`VERSION` decides the version number, which follows
+[Semantic Versioning](https://semver.org). It has the suffix `-dev` until the
+release. [docs/deployment.md](docs/deployment.md#releasing-maintainers) explains how
+to change it and how a release is published. Only the maintainer decides to release.
