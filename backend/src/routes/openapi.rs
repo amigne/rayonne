@@ -848,9 +848,28 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("Access removed"), "403": obj("Only for the administrators of the library, and not with an API token") } }
             },
             "/libraries/{id}/import": {
-                "post": { "summary": "Import a Calibre library from WebDAV, or from RAYONNE_CALIBRE_DIR if enabled (library admin)", "security": secured(),
+                "post": { "summary": "Import a Calibre library from Nextcloud, from WebDAV, or from RAYONNE_CALIBRE_DIR if enabled (library admin). Give { nextcloud: { ticket, remote_path } }, { webdav: { url, username, password, remote_path } } or { path }, and commit: true to import rather than to get a report", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("The report, or the result of the import"), "400": obj("Codes webdav_address, webdav_unreachable, webdav_refused, webdav_no_library, webdav_too_large or webdav_busy") } }
+                    "responses": { "200": obj("The report, or the result of the import"), "400": obj("Codes webdav_address, webdav_unreachable, webdav_refused, webdav_no_library, webdav_too_large, webdav_busy, nextcloud_refused or nextcloud_over") } }
+            },
+            "/libraries/{id}/import/nextcloud": {
+                "post": { "summary": "Start the sign-in on a Nextcloud, to import from it (library admin). Give { url }", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ ticket, login }. The user agrees on the page `login`, within 20 minutes"), "400": obj("Codes webdav_address, webdav_unreachable or nextcloud_not_found"), "403": obj("Not an admin"), "429": obj("Too many sign-ins in progress") } }
+            },
+            "/libraries/{id}/import/nextcloud/{ticket}": {
+                "get": { "summary": "Whether the user has agreed. Only for the one who started", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "ticket", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+                    ],
+                    "responses": { "200": obj("{ granted }"), "400": obj("Codes nextcloud_refused, nextcloud_over or nextcloud_not_found") } },
+                "delete": { "summary": "Give the access to Nextcloud up. An import does it by itself when it ends", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "ticket", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+                    ],
+                    "responses": { "200": obj("{ deleted }. If false, the app password may still be in Nextcloud, for the user to delete"), "400": obj("An import is using it: code webdav_busy") } }
             },
             "/libraries/{id}/export": {
                 "post": { "summary": "Prepare the download of the library, as a ZIP archive with a Calibre library (library admin)", "security": secured(),

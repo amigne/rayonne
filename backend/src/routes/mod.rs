@@ -46,6 +46,7 @@ pub struct AppState {
     pub settings: Arc<Settings>,
     pub comics: Arc<ComicCache>,
     pub exports: Arc<export::Exports>,
+    pub nextcloud: Arc<crate::nextcloud::Agreements>,
     /// Spaces the requests to Open Library out.
     pub pace: Arc<Pace>,
     /// Largest size of an upload, in bytes, for the error messages.
@@ -70,6 +71,7 @@ pub fn router(
         settings,
         comics: Arc::default(),
         exports: Arc::default(),
+        nextcloud: Arc::default(),
         pace,
         max_upload_bytes,
         calibre_dir,

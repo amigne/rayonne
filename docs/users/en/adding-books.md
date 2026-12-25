@@ -40,11 +40,21 @@ text.
 You need to be an administrator of the library.
 
 1. Choose **Import**.
-2. Give the WebDAV address of your file server, such as Nextcloud, and the folder that
-   holds `metadata.db`. Your password is not stored. Prefer an application password.
-3. **Analyze** tells what the import would do, without writing anything.
+2. Choose where your library is:
+   - **Nextcloud**: give its address, as in your browser, and the folder that holds
+     `metadata.db`. **Sign in to Nextcloud** opens its page in another tab: sign in there
+     and grant the access, within 20 minutes. Then come back to Rayonne, which goes on by
+     itself and never sees your password.
+   - **WebDAV**, for other file servers: give the address, your username, your password
+     and the folder that holds `metadata.db`. The password is not stored. Prefer an app
+     password, if your server offers them.
+3. The analysis tells what the import would do, without writing anything.
 4. **Confirm import** starts it. Books that are already there are left out: an import can
    be done again.
+
+After an import from Nextcloud, or if you give up, Rayonne has its access deleted. If
+Nextcloud does not confirm it, a message asks you to delete _Rayonne_ yourself, in the
+personal settings of Nextcloud, under _Security_, _Devices & sessions_.
 
 If the administrator of the server allows it, **Server path** reads a folder of the
 server itself.

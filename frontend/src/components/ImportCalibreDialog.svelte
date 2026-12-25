@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { api, type ImportAnswer, type ImportOutcome, type ImportReport } from '../lib/api';
+  import { onDestroy } from 'svelte';
+  import {
+    api,
+    ApiError,
+    type ImportAnswer,
+    type ImportOutcome,
+    type ImportReport,
+  } from '../lib/api';
   import { explain, t } from '../lib/i18n';
   import Modal from './Modal.svelte';
 
@@ -8,16 +15,31 @@
     serverPaths,
     onClose,
     onImported,
+    onAccessLeft,
   }: {
     libraryId: string;
     // False when the server does not allow imports from its own folders.
     serverPaths: boolean;
     onClose: () => void;
     onImported: () => void;
+    // Once this is closed: Nextcloud did not delete the app password of the import.
+    onAccessLeft: () => void;
   } = $props();
 
-  type Source = 'path' | 'webdav';
-  let source = $state<Source>('webdav');
+  type Source = 'path' | 'nextcloud' | 'webdav';
+  const sources = $derived<Source[]>([
+    'nextcloud',
+    'webdav',
+    ...(serverPaths ? (['path'] as const) : []),
+  ]);
+  let source = $state<Source>('nextcloud');
+
+  let ncUrl = $state('');
+  let ncRemotePath = $state('');
+  // The agreement given on the page of Nextcloud, or waited for.
+  let access = $state<{ ticket: string; login: string; granted: boolean } | null>(null);
+  let accessLeft = $state(false);
+  let closed = false;
 
   let path = $state('');
   let wdUrl = $state('');
@@ -30,10 +52,13 @@
   let report = $state<ImportReport | null>(null);
   let outcome = $state<ImportOutcome | null>(null);
 
+  const waiting = $derived(access !== null && !access.granted);
   const canSubmit = $derived(
     source === 'path'
       ? path.trim().length > 0
-      : wdUrl.trim().length > 0 &&
+      : source === 'nextcloud'
+        ? ncUrl.trim().length > 0 && ncRemotePath.trim().length > 0 && !waiting
+        : wdUrl.trim().length > 0 &&
           wdUser.trim().length > 0 &&
           wdPassword.length > 0 &&
           wdRemotePath.trim().length > 0,
@@ -49,13 +74,82 @@
   }
 
   function runImport(commit: boolean): Promise<ImportAnswer> {
-    return source === 'path'
-      ? api.importCalibre(libraryId, path.trim(), commit)
-      : api.importCalibreWebdav(libraryId, webdavPayload(), commit);
+    if (source === 'path') return api.importCalibre(libraryId, path.trim(), commit);
+    if (source === 'nextcloud') {
+      const nextcloud = { ticket: access?.ticket ?? '', remote_path: ncRemotePath.trim() };
+      return api.importCalibreNextcloud(libraryId, nextcloud, commit);
+    }
+    return api.importCalibreWebdav(libraryId, webdavPayload(), commit);
+  }
+
+  /** Gives the access to Nextcloud up, whatever its state. */
+  async function leaveNextcloud(): Promise<void> {
+    const ticket = access?.ticket;
+    access = null;
+    if (!ticket) return;
+    const answer = await api.endNextcloud(libraryId, ticket).catch(() => ({ deleted: false }));
+    if (answer.deleted) return;
+    if (closed) onAccessLeft();
+    else accessLeft = true;
+  }
+
+  onDestroy(() => {
+    closed = true;
+    // Otherwise, what is running does it at its end.
+    if (!busy) void leaveNextcloud();
+  });
+
+  async function signIn(): Promise<void> {
+    busy = true;
+    error = '';
+    accessLeft = false;
+    // Opened at once: browsers refuse it after a wait.
+    const tab = window.open('', '_blank');
+    try {
+      access = { ...(await api.startNextcloud(libraryId, ncUrl.trim())), granted: false };
+      if (tab) {
+        tab.opener = null;
+        tab.location.href = access.login;
+      }
+    } catch (err) {
+      tab?.close();
+      error = $explain(err);
+    }
+    busy = false;
+    if (closed) await leaveNextcloud();
+    else if (access) await waitForAccess(access.ticket);
+  }
+
+  async function waitForAccess(ticket: string): Promise<void> {
+    while (access?.ticket === ticket) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      if (access?.ticket !== ticket) return;
+      try {
+        const { granted } = await api.nextcloudState(libraryId, ticket);
+        if (access?.ticket !== ticket) return;
+        if (granted) {
+          access.granted = true;
+          return await analyze();
+        }
+      } catch (err) {
+        // The network can come back; an answer of the server is final.
+        if (!(err instanceof ApiError) || err.status !== 400) continue;
+        if (access?.ticket !== ticket) return;
+        error = $explain(err);
+        await leaveNextcloud();
+      }
+    }
+  }
+
+  /** After an error, an access that is over is of no use. */
+  function isOver(err: unknown): boolean {
+    return err instanceof ApiError && !!err.code?.startsWith('nextcloud_');
   }
 
   function selectSource(s: Source): void {
-    if (busy) return;
+    if (busy || s === source) return;
+    void leaveNextcloud();
+    accessLeft = false;
     source = s;
     report = null;
     outcome = null;
@@ -65,6 +159,7 @@
   async function analyze(e?: Event): Promise<void> {
     e?.preventDefault();
     if (!canSubmit || busy) return;
+    if (source === 'nextcloud' && !access) return signIn();
     busy = true;
     error = '';
     outcome = null;
@@ -74,8 +169,10 @@
       report = r.report ?? null;
     } catch (err) {
       error = $explain(err);
+      if (isOver(err)) await leaveNextcloud();
     }
     busy = false;
+    if (closed) await leaveNextcloud();
   }
 
   async function confirm(): Promise<void> {
@@ -88,12 +185,16 @@
       onImported();
     } catch (err) {
       error = $explain(err);
+      // The access ends with the import, even with one that failed.
+      if (source === 'nextcloud') report = null;
     }
+    await leaveNextcloud();
     busy = false;
   }
 </script>
 
 <Modal title={$t('import_calibre')} {onClose}>
+  {#if accessLeft}<p class="error" role="alert">{$t('nextcloud_access_left')}</p>{/if}
   {#if outcome}
     <div class="result">
       <p class="ok">{$t('import_done')}</p>
@@ -112,28 +213,19 @@
     </div>
   {:else}
     <form class="form" onsubmit={analyze}>
-      {#if serverPaths}
-        <div class="sources" role="tablist" aria-label={$t('import_source')}>
+      <div class="sources" role="tablist" aria-label={$t('import_source')}>
+        {#each sources as s (s)}
           <button
             type="button"
             role="tab"
-            aria-selected={source === 'path'}
-            class={source === 'path' ? 'active' : ''}
-            onclick={() => selectSource('path')}
+            aria-selected={source === s}
+            class={source === s ? 'active' : ''}
+            onclick={() => selectSource(s)}
           >
-            {$t('import_source_path')}
+            {$t(`import_source_${s}`)}
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={source === 'webdav'}
-            class={source === 'webdav' ? 'active' : ''}
-            onclick={() => selectSource('webdav')}
-          >
-            {$t('import_source_webdav')}
-          </button>
-        </div>
-      {/if}
+        {/each}
+      </div>
 
       {#if source === 'path'}
         <label class="field">
@@ -141,13 +233,46 @@
           <input bind:value={path} placeholder="my-library" autocomplete="off" />
           <small>{$t('calibre_path_hint')}</small>
         </label>
+      {:else if source === 'nextcloud'}
+        <label class="field">
+          <span>{$t('nextcloud_url')}</span>
+          <input
+            bind:value={ncUrl}
+            type="url"
+            placeholder="https://cloud.example.org"
+            autocomplete="off"
+            disabled={busy || access !== null}
+          />
+          <small>{$t('nextcloud_url_hint')}</small>
+        </label>
+        <label class="field">
+          <span>{$t('nextcloud_folder')}</span>
+          <input
+            bind:value={ncRemotePath}
+            placeholder="/Calibre"
+            autocomplete="off"
+            oninput={() => (report = null)}
+            disabled={busy || waiting}
+          />
+          <small>{$t('nextcloud_folder_hint')}</small>
+        </label>
+        {#if access && waiting}
+          <div class="waiting" role="status">
+            <p>{$t('nextcloud_waiting')}</p>
+            <a href={access.login} target="_blank" rel="noopener noreferrer">
+              {$t('nextcloud_open')}
+            </a>
+          </div>
+        {:else if access}
+          <p class="granted" role="status">{$t('nextcloud_granted')}</p>
+        {/if}
       {:else}
         <label class="field">
           <span>{$t('webdav_url')}</span>
           <input
             bind:value={wdUrl}
             type="url"
-            placeholder="https://cloud.exemple.org/remote.php/dav/files/alice"
+            placeholder="https://nas.example.org/webdav"
             autocomplete="off"
           />
           <small>{$t('webdav_url_hint')}</small>
@@ -197,7 +322,11 @@
 
       <div class="actions">
         <button type="button" onclick={onClose}>{$t('cancel')}</button>
-        {#if report}
+        {#if waiting}
+          <button type="button" class="primary" onclick={leaveNextcloud}>
+            {$t('nextcloud_give_up')}
+          </button>
+        {:else if report}
           <button type="button" onclick={() => analyze()} disabled={busy}>
             {$t('reanalyze')}
           </button>
@@ -206,7 +335,11 @@
           </button>
         {:else}
           <button type="submit" class="primary" disabled={busy || !canSubmit}>
-            {busy ? $t('analyzing') : $t('analyze')}
+            {#if source === 'nextcloud' && !access}
+              {$t('nextcloud_sign_in')}
+            {:else}
+              {busy ? $t('analyzing') : $t('analyze')}
+            {/if}
           </button>
         {/if}
       </div>
@@ -256,6 +389,15 @@
   .field small {
     color: var(--muted);
     font-size: var(--text-xs);
+  }
+  .waiting p,
+  .granted {
+    margin: 0;
+  }
+  .waiting {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
   }
   .report h3 {
     margin: 0 0 var(--space-2);
