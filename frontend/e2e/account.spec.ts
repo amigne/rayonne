@@ -33,7 +33,7 @@ test('signing in and out', async ({ page, language, newAccount }) => {
 test('an error is in the language of the interface', async ({ page, language }) => {
   const admin = new Person(page, language);
   await admin.signIn(administrator());
-  await admin.menu('account', 'admin');
+  await admin.administer('invitations');
   const form = page.locator('form', { has: admin.button('send_invite') });
   await form.getByPlaceholder(admin.t('account_email')).fill(administrator().email);
   await admin.button('send_invite').click();
@@ -43,7 +43,7 @@ test('an error is in the language of the interface', async ({ page, language }) 
 test('inviting someone, who creates an account', async ({ page, language, newPerson }) => {
   const admin = new Person(page, language);
   await admin.signIn(administrator());
-  await admin.menu('account', 'admin');
+  await admin.administer('invitations');
 
   const invited: Account = { email: newEmail(), password: newPassword() };
   const form = page.locator('form', { has: admin.button('send_invite') });
@@ -86,7 +86,7 @@ test('deactivating and deleting an account', async ({ page, language, newPerson,
 
   const admin = new Person(page, language);
   await admin.signIn(administrator());
-  await admin.menu('account', 'admin');
+  await admin.administer('accounts');
   const row = page.getByRole('row').filter({ hasText: account.email });
   const edit = admin.dialog(admin.t('account_edit'));
   const button = (key: string) => edit.getByRole('button', { name: admin.t(key) });

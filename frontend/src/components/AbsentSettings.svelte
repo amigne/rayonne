@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type Shop } from '../lib/api';
   import { explain, t } from '../lib/i18n';
+  import { follow } from '../lib/unsaved.svelte';
 
   // How many books that no library has are recommended, and where to find them.
   let source = $state<string | null>(null);
@@ -9,9 +10,11 @@
   let busy = $state(false);
   let saved = $state(false);
   let error = $state('');
+  const draft = follow(() => [share, shops]);
 
   function show(settings: { source: string | null; share: number; shops: Shop[] }): void {
     ({ source, share, shops } = settings);
+    draft.saved();
   }
 
   $effect(() => {

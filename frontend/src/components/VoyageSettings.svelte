@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type AiSettings } from '../lib/api';
   import { explain, t } from '../lib/i18n';
+  import { follow } from '../lib/unsaved.svelte';
 
   let settings = $state<AiSettings | null>(null);
   let model = $state('');
@@ -8,11 +9,13 @@
   let busy = $state(false);
   let saved = $state(false);
   let error = $state('');
+  const draft = follow(() => [model, key]);
 
   function show(s: AiSettings): void {
     settings = s;
     model = s.voyage_model ?? '';
     key = '';
+    draft.saved();
   }
 
   $effect(() => {

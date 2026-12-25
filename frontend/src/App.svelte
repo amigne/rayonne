@@ -2,7 +2,10 @@
   import { api, getToken, setToken, type User } from './lib/api';
   import { t } from './lib/i18n';
   import { forgetBrowsing } from './lib/browse.svelte';
+  import { isAdminAddress } from './lib/admin';
   import type { Passage } from './lib/search';
+  import { unsaved } from './lib/unsaved.svelte';
+  import UnsavedDialog from './components/UnsavedDialog.svelte';
   import Login from './components/Login.svelte';
   import Browse from './components/Browse.svelte';
   import Detail from './components/Detail.svelte';
@@ -36,7 +39,12 @@
     | { name: 'reader'; bookId: string; format: string; passage?: Passage }
     | { name: 'admin' };
 
-  let view = $state<View>({ name: 'browse' });
+  /** The administration page is found again when it is loaded again. */
+  const firstView = (): View => ({
+    name: isAdminAddress(window.location.hash) ? 'admin' : 'browse',
+  });
+  let view = $state<View>(firstView());
+  const toBooks = (): void => unsaved.leave(() => (view = { name: 'browse' }));
 
   $effect(() => {
     if (getToken()) {
@@ -52,7 +60,7 @@
 
   function onLogin(u: User): void {
     user = u;
-    view = { name: 'browse' };
+    view = firstView();
   }
 
   async function logout(): Promise<void> {
@@ -96,7 +104,7 @@
 {:else}
   <div class="app">
     <header class="appbar">
-      <button class="brand" onclick={() => (view = { name: 'browse' })} aria-label="Rayonne">
+      <button class="brand" onclick={toBooks} aria-label="Rayonne">
         <span class="brand__mark" aria-hidden="true">R</span>
         <span class="brand__name">Rayonne</span>
       </button>
@@ -106,7 +114,7 @@
         <AccountMenu
           {user}
           onAdmin={() => (view = { name: 'admin' })}
-          onLogout={logout}
+          onLogout={() => unsaved.leave(logout)}
           onPreferences={() => (prefsOpen = true)}
         />
       {/if}
@@ -133,13 +141,15 @@
           }}
         />
       {:else if view.name === 'admin'}
-        <AdminView {user} onBack={() => (view = { name: 'browse' })} />
+        <AdminView {user} onBack={toBooks} />
       {/if}
     </main>
 
     <Footer />
   </div>
 {/if}
+
+<UnsavedDialog />
 
 {#if prefsOpen && user}
   <PreferencesDialog {user} onUser={(u) => (user = u)} onClose={() => (prefsOpen = false)} />

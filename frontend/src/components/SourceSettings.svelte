@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type SourceSettings } from '../lib/api';
   import { explain, t } from '../lib/i18n';
+  import { follow } from '../lib/unsaved.svelte';
 
   let settings = $state<SourceSettings | null>(null);
   let openLibrary = $state(true);
@@ -8,11 +9,13 @@
   let busy = $state(false);
   let saved = $state(false);
   let error = $state('');
+  const draft = follow(() => [openLibrary, key]);
 
   function show(s: SourceSettings): void {
     settings = s;
     openLibrary = s.open_library;
     key = '';
+    draft.saved();
   }
 
   $effect(() => {

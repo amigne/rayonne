@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type Role } from '../lib/api';
   import { explain, t } from '../lib/i18n';
+  import { follow } from '../lib/unsaved.svelte';
 
   let {
     libraryId,
@@ -23,6 +24,8 @@
   let email = $state('');
   let role = $state<Role>('read');
   let canDownload = $state(false);
+  const draft = follow(() => email);
+  draft.saved();
 
   const roles: Role[] = ['read', 'read_write', 'admin'];
   const uid = $props.id();
@@ -70,6 +73,7 @@
       email = '';
       role = 'read';
       canDownload = false;
+      draft.saved();
       await load(libraryId);
     });
   }
