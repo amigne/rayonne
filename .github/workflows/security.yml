@@ -1,0 +1,68 @@
+name: Security
+
+# Runs .github/security-checks.sh, one job for each kind of check. Also every
+# day: advisories appear without any change here. GitHub only does this for the
+# default branch.
+on:
+  push:
+    branches: ["issue/**", dev, "dev-*", master]
+  pull_request:
+  schedule:
+    - cron: "17 4 * * *"
+
+concurrency:
+  group: security-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/issue/')) && 'latest' || github.sha }}
+  cancel-in-progress: true
+
+env:
+  # This repository uses SHA-256 objects: see ci.yml.
+  GIT_DEFAULT_HASH: sha256
+
+permissions:
+  contents: read
+
+# Branch protection requires these jobs by name: see ci.yml.
+jobs:
+  dependencies:
+    name: Dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: cargo-audit@0.23.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: frontend/package.json
+      - run: .github/security-checks.sh dependencies
+
+  code:
+    name: Static analysis
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: .github/security-checks.sh code
+
+  secrets:
+    name: Secrets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          # The whole history.
+          fetch-depth: 0
+      - run: .github/security-checks.sh secrets
+
+  scripts:
+    name: Scripts and Dockerfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: .github/security-checks.sh scripts

@@ -77,6 +77,17 @@ pnpm run build
 pnpm run test:e2e               # with DATABASE_URL too
 ```
 
+Then the security checks, which look for advisories about dependencies, dangerous
+code, secrets in the history, and mistakes in scripts, workflows and the Dockerfile:
+
+```bash
+cargo install --locked cargo-audit
+.github/security-checks.sh      # or only `dependencies`, `code`, `secrets` or `scripts`
+```
+
+They fail on findings of medium severity or above. An exception needs the agreement
+of the maintainer. It is written in the repository, next to its reason.
+
 CI also builds the Docker image and starts it:
 
 ```bash
