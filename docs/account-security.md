@@ -2,6 +2,13 @@
 
 Users manage their own account in their preferences.
 
+## Inviting someone
+
+Nobody can create an account alone, unless the administrator opens registration. To
+invite someone, a global administrator gives their address and their rights in the
+administration page. The link that Rayonne sends works once, for seven days. Inviting
+the same address again replaces the former link and its rights.
+
 ## Managing accounts
 
 Global administrators change the name, the address and the rights of an account in
