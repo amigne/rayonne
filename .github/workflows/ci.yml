@@ -161,8 +161,8 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends poppler-utils
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: Install the browser
-        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Install the browsers
+        run: pnpm exec playwright install --with-deps --only-shell chromium firefox
       - name: Tests
         run: pnpm run test:e2e
       # Traces show each step of a failed test: `pnpm exec playwright show-trace`.

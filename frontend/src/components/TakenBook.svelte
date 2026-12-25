@@ -32,9 +32,8 @@
     onLeave: (to: EventTarget | null) => void;
   } = $props();
 
+  /** Of the way out, and of the way back. */
   const DURATION = 480;
-  /** The book is put back faster than it is taken. */
-  const BACK = 1.6;
 
   const { color, ink } = untrack(() => look(book));
   // The place of the shelf is only measured once.
@@ -79,8 +78,12 @@
       untrack(onBack);
       return;
     }
-    // Backwards from where it is, even in the middle of its way.
-    animation.playbackRate = -BACK;
+    // Backwards from where it is, even in the middle of its way. Firefox needs it to be
+    // paused and told where it is: once over, it would otherwise end at once.
+    const { currentTime } = animation;
+    animation.pause();
+    animation.playbackRate = -1;
+    animation.currentTime = currentTime;
     animation.play();
     animation.finished.then(onBack).catch(() => {
       /* removed before the end */

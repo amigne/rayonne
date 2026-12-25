@@ -13,9 +13,9 @@ each user on the server (`/me/display`), and found again on any device.
 ## Shelves
 
 Leave the pointer on a book, or reach it with the Tab key: it comes off the shelf and
-turns to show its cover, then goes back to its place. A click opens it, or chooses it
-while books are being chosen. On a touch screen, a tap opens the book. If the system
-asks for reduced motion, the cover appears without moving.
+turns to show its cover, then goes back to its place the same way. A click opens it, or
+chooses it while books are being chosen. On a touch screen, a tap opens the book. If the
+system asks for reduced motion, the cover appears without moving.
 
 ## Carousel
 

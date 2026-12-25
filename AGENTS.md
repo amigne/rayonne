@@ -109,8 +109,9 @@ Tests of the server create one database each on that of `DATABASE_URL`, and neve
 touch the others. Those of the interface are in `frontend/tests/`.
 
 `pnpm run test:e2e` builds the server and the interface, then follows the main
-journeys in a browser, in French, in English and on a small screen. It needs its
-browser once: `pnpm exec playwright install --only-shell chromium`. These tests are in
+journeys in a browser, in French, in English and on a small screen, and those of the
+shelves in Firefox too. It needs its browsers once:
+`pnpm exec playwright install --only-shell chromium firefox`. These tests are in
 `frontend/e2e/`. They share one server with an empty database, so each one creates its
 own accounts and libraries. When one fails, `pnpm exec playwright show-trace` opens the
 trace kept in `frontend/test-results/`; CI keeps them as an artifact of the run.

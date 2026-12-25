@@ -18,7 +18,8 @@ What 0.0.0, the first release, will contain.
 - Reading EPUB, PDF, CBZ and CBR in the browser, resuming where the reader stopped,
   with annotations.
 - Browsing as a list, a grid, a carousel or shelves, with filters, saved views and
-  combined catalogues.
+  combined catalogues. On shelves, a book comes off to show its cover, then goes back
+  to its place the same way.
 - Search in the records and inside the books, by words and by meaning, with
   embeddings computed locally.
 - Metadata from public sources or from an AI, always validated by a person.
