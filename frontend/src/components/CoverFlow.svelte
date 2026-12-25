@@ -7,8 +7,8 @@
   import Cover from './Cover.svelte';
 
   // Covers standing side by side, the current one facing the user. It scrolls
-  // like anything else, so touch, wheels and scroll bars work; the mouse can
-  // also pull it. Only the covers in sight are in the page.
+  // like anything else, so touch and wheels work, but shows no scroll bar; the
+  // mouse can also pull it. Only the covers in sight are in the page.
   let {
     books,
     origins,
@@ -236,8 +236,13 @@
     isolation: isolate;
     padding: var(--space-3) 0;
     overflow: auto hidden;
+    scrollbar-width: none;
     cursor: grab;
     user-select: none;
+  }
+  /* Safari before 18.2. */
+  .covers::-webkit-scrollbar {
+    display: none;
   }
   .pulled {
     cursor: grabbing;
