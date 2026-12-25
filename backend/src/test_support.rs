@@ -14,6 +14,7 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+use crate::calibre_dir::CalibreDir;
 use crate::sealed::RecoveryPublicKey;
 use crate::settings::Settings;
 use crate::storage::{EncryptedStore, LocalStore, ObjectStore};
@@ -25,6 +26,37 @@ pub struct TestApp {
     router: Router,
     pub store: Arc<EncryptedStore>,
     pub dir: std::path::PathBuf,
+}
+
+/// What the program writes to its log, kept for a test.
+#[derive(Clone, Default)]
+pub struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Log {
+    /// Until the guard is dropped.
+    pub fn start() -> (Self, tracing::subscriber::DefaultGuard) {
+        let log = Self::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(move || writer.clone())
+            .finish();
+        (log, tracing::subscriber::set_default(subscriber))
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+impl std::io::Write for Log {
+    fn write(&mut self, text: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(text)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Session token of a test user. An empty one is not sent.
@@ -42,7 +74,16 @@ impl TestApp {
             pool,
             dir,
             EncryptedStore::new(backend, MASTER_KEY, recovery),
+            None,
         )
+    }
+
+    /// With a folder of the server for the imports from Calibre.
+    pub fn with_calibre_dir(pool: PgPool, calibre: &std::path::Path) -> Self {
+        let dir = std::env::temp_dir().join(format!("rayonne-test-{}", Uuid::new_v4()));
+        let backend = Box::new(LocalStore::new(&dir).unwrap());
+        let store = EncryptedStore::new(backend, MASTER_KEY, None);
+        Self::build(pool, dir, store, Some(CalibreDir::new(calibre).unwrap()))
     }
 
     /// With another place than the local disk for the files.
@@ -52,10 +93,16 @@ impl TestApp {
             pool,
             std::env::temp_dir().join("rayonne-test-unused"),
             store,
+            None,
         )
     }
 
-    fn build(pool: PgPool, dir: std::path::PathBuf, store: EncryptedStore) -> Self {
+    fn build(
+        pool: PgPool,
+        dir: std::path::PathBuf,
+        store: EncryptedStore,
+        calibre_dir: Option<CalibreDir>,
+    ) -> Self {
         let store = Arc::new(store);
         let settings = Arc::new(Settings::new(pool.clone(), MASTER_KEY));
         let router = crate::routes::router(
@@ -64,7 +111,7 @@ impl TestApp {
             settings,
             Arc::default(),
             1024 * 1024,
-            None,
+            calibre_dir,
         );
         Self {
             pool,

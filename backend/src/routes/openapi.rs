@@ -850,7 +850,7 @@ pub fn spec() -> Value {
             "/libraries/{id}/import": {
                 "post": { "summary": "Import a Calibre library from Nextcloud, from WebDAV, or from RAYONNE_CALIBRE_DIR if enabled (library admin). Give { nextcloud: { ticket, remote_path } }, { webdav: { url, username, password, remote_path } } or { path }, and commit: true to import rather than to get a report", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("The report, or the result of the import"), "400": obj("Codes webdav_address, webdav_unreachable, webdav_refused, webdav_no_library, webdav_too_large, webdav_busy, nextcloud_refused or nextcloud_over") } }
+                    "responses": { "200": obj("The report, or the result of the import"), "400": obj("Codes webdav_address, webdav_unreachable, webdav_refused, webdav_no_library, webdav_too_large, webdav_busy, nextcloud_refused, nextcloud_over, folder_not_found, folder_no_library or import_failed") } }
             },
             "/libraries/{id}/import/nextcloud": {
                 "post": { "summary": "Start the sign-in on a Nextcloud, to import from it (library admin). Give { url }", "security": secured(),

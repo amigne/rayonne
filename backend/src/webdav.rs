@@ -343,7 +343,7 @@ pub async fn fetch_from(
         Got::TooLarge => return Err(too_large()),
         Got::Missing => return Err(no_library()),
     }
-    let library = CalibreLibrary::open(folder.path()).map_err(|_| no_library())?;
+    let library = CalibreLibrary::open_chosen(folder.path())?;
     if !files {
         return Ok((library, folder));
     }
@@ -368,7 +368,7 @@ pub async fn fetch_from(
 }
 
 fn no_library() -> AppError {
-    let message = "there is no readable Calibre library in this remote folder";
+    let message = "there is no metadata.db in this remote folder";
     AppError::Rejected("webdav_no_library", message.to_string())
 }
 
@@ -544,7 +544,10 @@ mod tests {
         assert!(sent.len() > 1);
         assert_eq!(sent, received);
 
-        let (_, folder) = fetch_from(&base, &source, &limits, false).await.unwrap();
+        // As Calibre 9 leaves it.
+        crate::export::tests::upgrade_to_calibre_9(&root);
+        let (library, folder) = fetch_from(&base, &source, &limits, false).await.unwrap();
+        assert_eq!(library.books[0].isbn.as_deref(), Some("9782070000000"));
         assert_eq!(tree(folder.path()).len(), 1);
         let refused = fetch_from(&base, &source, &LIMITS, true).await;
         assert_eq!(code(refused), "webdav_unreachable");
@@ -554,6 +557,14 @@ mod tests {
         };
         let refused = fetch_from(&base, &source, &short, true).await;
         assert_eq!(code(refused), "webdav_too_large");
+
+        // Missing is not the same as unreadable.
+        std::fs::write(root.join("metadata.db"), "not a database").unwrap();
+        let refused = fetch_from(&base, &source, &short, true).await;
+        assert_eq!(code(refused), "import_failed");
+        std::fs::remove_file(root.join("metadata.db")).unwrap();
+        let refused = fetch_from(&base, &source, &short, true).await;
+        assert_eq!(code(refused), "webdav_no_library");
     }
 
     #[tokio::test]

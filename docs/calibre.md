@@ -1,5 +1,15 @@
 # Calibre import and export
 
+## Versions of Calibre
+
+Libraries of Calibre 9 and of earlier versions can be imported. Calibre changes the
+database of a library when a newer version opens it.
+
+An export has the format of Calibre 8, which Calibre 9 updates when it opens the library.
+
+When a `metadata.db` cannot be read, the log of the server tells why, after
+`a Calibre library cannot be read`. It does not tell the folder nor the address.
+
 ## Import from Nextcloud
 
 The user gives the address of their Nextcloud, and agrees on its own page, with

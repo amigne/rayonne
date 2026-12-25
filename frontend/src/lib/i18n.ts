@@ -625,7 +625,8 @@ export const messages: Record<Locale, Dict> = {
     rejected_webdav_unreachable:
       'Ce serveur ne répond pas, ou son adresse n’est pas autorisée. S’il est sur le réseau local, demandez à l’administrateur.',
     rejected_webdav_refused: 'Le serveur refuse ce nom d’utilisateur ou ce mot de passe.',
-    rejected_webdav_no_library: 'Aucune bibliothèque Calibre lisible dans ce dossier distant.',
+    rejected_webdav_no_library:
+      'Aucune bibliothèque Calibre dans ce dossier distant : il ne contient pas metadata.db.',
     rejected_webdav_too_large: 'Cette bibliothèque est trop volumineuse pour cet import.',
     rejected_webdav_busy: 'Un autre de vos imports est en cours. Attendez qu’il se termine.',
     webdav_url: 'URL du serveur WebDAV',
@@ -795,11 +796,13 @@ export const messages: Record<Locale, Dict> = {
     rejected_file_missing: 'Le fichier de ce livre manque sur le serveur.',
     rejected_file_needed: 'Choisissez un fichier.',
     rejected_file_too_large: 'Ce fichier est trop volumineux : {max} Mo au plus.',
+    rejected_folder_no_library:
+      'Aucune bibliothèque Calibre dans ce dossier : il ne contient pas metadata.db.',
     rejected_folder_not_found: 'Ce dossier n’existe pas dans le dossier Calibre du serveur.',
     rejected_forbidden: 'Vous n’avez pas le droit de faire cela.',
     rejected_format_not_found: 'Ce livre n’a pas ce format.',
     rejected_import_failed:
-      'Impossible de lire cette bibliothèque Calibre. Vérifiez l’adresse et le dossier.',
+      'Le fichier metadata.db de cette bibliothèque Calibre est illisible. L’administrateur du serveur en trouve la raison dans les journaux.',
     rejected_import_source_needed: 'Indiquez d’où importer.',
     rejected_internal: 'Le serveur a rencontré une erreur. Réessayez plus tard.',
     rejected_invitation_invalid: 'Cette invitation a expiré, ou a déjà servi.',
@@ -1451,7 +1454,8 @@ export const messages: Record<Locale, Dict> = {
     rejected_webdav_unreachable:
       'This server does not answer, or its address is not allowed. If it is on the local network, ask the administrator.',
     rejected_webdav_refused: 'The server refuses this user name or password.',
-    rejected_webdav_no_library: 'No readable Calibre library in this remote folder.',
+    rejected_webdav_no_library:
+      'No Calibre library in this remote folder: it does not contain metadata.db.',
     rejected_webdav_too_large: 'This library is too large for this import.',
     rejected_webdav_busy: 'Another of your imports is in progress. Wait until it ends.',
     webdav_url: 'WebDAV server URL',
@@ -1615,11 +1619,13 @@ export const messages: Record<Locale, Dict> = {
     rejected_file_missing: 'The file of this book is missing on the server.',
     rejected_file_needed: 'Choose a file.',
     rejected_file_too_large: 'This file is too large: {max} MB at most.',
+    rejected_folder_no_library:
+      'No Calibre library in this folder: it does not contain metadata.db.',
     rejected_folder_not_found: 'This folder does not exist in the Calibre folder of the server.',
     rejected_forbidden: 'You are not allowed to do this.',
     rejected_format_not_found: 'This book does not have this format.',
     rejected_import_failed:
-      'This Calibre library cannot be read. Check the address and the folder.',
+      'The metadata.db file of this Calibre library cannot be read. The administrator of the server finds the reason in the logs.',
     rejected_import_source_needed: 'Tell where to import from.',
     rejected_internal: 'The server met an error. Try again later.',
     rejected_invitation_invalid: 'This invitation has expired, or was already used.',
