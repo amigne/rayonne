@@ -292,7 +292,9 @@ async fn login(
         }
         None => audit::detail("reason", "unknown_account"),
     }
-    let Some(user) = user.filter(|u| auth::verify_password(&req.password, &u.password_hash)) else {
+    let hash = user.as_ref().map(|user| user.password_hash.as_str());
+    let accepted = auth::check_password(&req.password, hash);
+    let Some(user) = user.filter(|_| accepted) else {
         state.limiter.record_failure(&key);
         return Err(AppError::WrongCredentials);
     };
@@ -434,6 +436,7 @@ mod tests {
             ("Jane@Example.org", "password", StatusCode::OK),
             ("jane@example.org", "password", StatusCode::OK),
             ("jane@example.org", "Password", StatusCode::UNAUTHORIZED),
+            ("john@example.org", "password", StatusCode::UNAUTHORIZED),
         ] {
             let credentials = json!({ "email": email, "password": password });
             let status = app.post(&anyone, "/auth/login", credentials).await;

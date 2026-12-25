@@ -1,5 +1,7 @@
 pub mod bootstrap;
 
+use std::sync::LazyLock;
+
 use argon2::password_hash::{
     rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
 };
@@ -27,12 +29,26 @@ pub fn hash_password(password: &str) -> Result<String, AppError> {
 
 /// Checks a password against its hash.
 pub fn verify_password(password: &str, hash: &str) -> bool {
+    #[cfg(test)]
+    tests::VERIFIED.with_borrow_mut(|hashes| hashes.push(hash.to_string()));
     match PasswordHash::new(hash) {
         Ok(parsed) => Argon2::default()
             .verify_password(password.as_bytes(), &parsed)
             .is_ok(),
         Err(_) => false,
     }
+}
+
+/// A hash like those of the accounts, of a password that nobody knows.
+static NO_ACCOUNT: LazyLock<String> =
+    LazyLock::new(|| hash_password(&generate_token()).expect("hash of a random password"));
+
+/// Checks the password of an account, or of none: the work is the same.
+pub fn check_password(password: &str, hash: Option<&str>) -> bool {
+    // Made at the first call whatever the account, and only then.
+    let no_account = NO_ACCOUNT.as_str();
+    let matches = verify_password(password, hash.unwrap_or(no_account));
+    matches && hash.is_some()
 }
 
 /// Makes a token (32 random bytes in hexadecimal).
@@ -304,4 +320,36 @@ pub async fn library_access(
     .fetch_optional(pool)
     .await?;
     row.ok_or(AppError::Forbidden)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    thread_local! {
+        /// Hashes that passwords were compared with.
+        pub static VERIFIED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn cost(hash: &str) -> String {
+        let hash = PasswordHash::new(hash).unwrap();
+        let length = hash.hash.unwrap().len();
+        let (algorithm, version) = (hash.algorithm, hash.version);
+        format!("{algorithm} {version:?} {} {length}", hash.params)
+    }
+
+    #[test]
+    fn checking_no_account_is_the_same_work() {
+        let hash = hash_password("password").unwrap();
+        assert!(check_password("password", Some(&hash)));
+        assert!(!check_password("Password", Some(&hash)));
+        assert!(!check_password("password", None));
+
+        let verified = VERIFIED.take();
+        assert_eq!(verified.len(), 3);
+        assert_ne!(verified[2], hash);
+        assert_eq!(cost(&verified[2]), cost(&hash));
+    }
 }
