@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Checks that the packages, and the tag if any, have the version of `VERSION`.
+# Usage: .github/check-version.sh [vVERSION]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+version=$(cat VERSION)
+status=0
+check() {
+  if [ "$2" != "$version" ]; then
+    echo "$1 has version '$2' instead of '$version'"
+    status=1
+  fi
+}
+
+# Prints the version that follows the name of the package.
+cargo_version() { awk '/^name = "rayonne"$/ { getline; gsub(/version = |"/, ""); print }' "$1"; }
+
+if ! grep -qxE '(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}(-[0-9A-Za-z.-]+)?' <<<"$version"; then
+  echo "VERSION does not hold a semantic version: '$version'"
+  status=1
+fi
+check backend/Cargo.toml "$(cargo_version backend/Cargo.toml)"
+check backend/Cargo.lock "$(cargo_version backend/Cargo.lock)"
+check frontend/package.json "$(sed -n 's/^  "version": "\(.*\)",$/\1/p' frontend/package.json)"
+if [ $# -gt 0 ]; then check "The tag $1" "${1#v}"; fi
+
+if [ $status -eq 0 ]; then echo "Version $version everywhere"; fi
+exit $status

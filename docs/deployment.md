@@ -74,10 +74,19 @@ taking others. Debian packages are the current ones of the release.
 
 ## Releasing (maintainers)
 
-1. Set the version in `backend/Cargo.toml` and `frontend/package.json`, and merge.
-2. Once CI is green, tag that commit: `git tag v1.0.0 && git push origin v1.0.0`.
+The file `VERSION` decides the version, with a suffix such as `-dev` during
+development. To change it:
 
-The `Image` workflow checks that the tag matches the version, builds the image on a
+1. Write the new version in `VERSION`, `backend/Cargo.toml` and
+   `frontend/package.json`.
+2. Run `cargo update --workspace --offline` in `backend/`, which copies it to
+   `Cargo.lock`.
+3. Run `.github/check-version.sh`, as CI does, and merge.
+
+To release it, once CI is green, tag that commit:
+`git tag v1.0.0 && git push origin v1.0.0`.
+
+The `Image` workflow checks that the tag is exactly the version, builds the image on a
 machine of each architecture, starts it, signs in, and publishes `1.0.0`, one tag
 for both. `latest` follows the highest version, but not previews such as
 `v1.1.0-rc.1`.

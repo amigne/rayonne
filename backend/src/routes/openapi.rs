@@ -151,7 +151,7 @@ pub fn spec() -> Value {
         "openapi": "3.1.0",
         "info": {
             "title": "API Rayonne",
-            "version": "0.0.0",
+            "version": env!("CARGO_PKG_VERSION"),
             "description": "Gestionnaire de bibliothèques d'ebooks multi-utilisateur, chiffré. \
                             Authentification par jeton Bearer (session ou jeton personnel)."
         },

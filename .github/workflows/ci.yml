@@ -24,6 +24,14 @@ env:
 # Branch protection requires these jobs by name: renaming one means updating
 # the protection rules too.
 jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that all packages have the version of VERSION
+        run: .github/check-version.sh
+
   backend:
     name: Backend (Rust)
     runs-on: ubuntu-latest
