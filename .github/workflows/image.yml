@@ -2,9 +2,15 @@ name: Image
 
 # Builds the Docker image for each architecture, on a machine of that
 # architecture. Publishes it when a version is tagged: see docs/deployment.md.
+#
+# It also runs on development branches after a merge, without publishing: pull
+# requests can only reuse the build cache of their base branch, and the merged
+# commit is the one that gets released. It does not run on issue branches, whose
+# pull request builds the image anyway.
 on:
   pull_request:
   push:
+    branches: [dev, "dev-*", master]
     tags: ["v*"]
 
 env:

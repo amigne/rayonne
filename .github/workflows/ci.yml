@@ -1,9 +1,17 @@
 name: CI
 
+# Issue branches are checked before their pull request is opened, and the
+# others after each merge.
 on:
   push:
-    branches: [master]
+    branches: ["issue/**", dev, "dev-*", master]
   pull_request:
+
+# A newer push to an issue branch or a pull request makes the previous run
+# useless. On the other branches, every commit keeps its own result.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/issue/')) && 'latest' || github.sha }}
+  cancel-in-progress: true
 
 # Ce dépôt utilise le format d'objets Git SHA-256. Le git des runners
 # s'initialise par défaut en SHA-1, ce qui fait échouer le checkout avec
@@ -13,6 +21,8 @@ on:
 env:
   GIT_DEFAULT_HASH: sha256
 
+# Branch protection requires these jobs by name: renaming one means updating
+# the protection rules too.
 jobs:
   backend:
     name: Backend (Rust)
