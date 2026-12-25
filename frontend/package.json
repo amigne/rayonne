@@ -8,10 +8,11 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "check": "svelte-check --tsconfig ./tsconfig.json && tsc --project e2e/tsconfig.json",
     "lint": "prettier --check . && eslint --max-warnings 0 --report-unused-disable-directives .",
     "format": "prettier --write .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "vite build && cargo build --locked --manifest-path ../backend/Cargo.toml && playwright test"
   },
   "dependencies": {
     "epubjs": "^0.3.93",
@@ -19,13 +20,17 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "1.66.0",
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
     "@testing-library/svelte": "^5.4.2",
     "@testing-library/user-event": "^14.6.15",
+    "@types/node": "^22.20.8",
+    "@types/pg": "8.23.1",
     "eslint": "^10.17.0",
     "eslint-plugin-svelte": "^3.24.1",
     "globals": "^17.15.1",
     "jsdom": "^31.3.0",
+    "pg": "8.23.1",
     "prettier": "^3.10.3",
     "prettier-plugin-svelte": "^4.2.0",
     "svelte": "^5.0.0",

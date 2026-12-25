@@ -100,7 +100,8 @@
       languageCodes.get(name)!.some((code) => browse.filters.language.includes(code)),
     ),
   );
-  $effect(() => {
+  /** Also called when books changed: they may bring new values. */
+  export function refresh(): void {
     const asked = libraries;
     for (const field of ['languages', 'formats']) {
       api.suggestions(asked, field, '').then(
@@ -112,7 +113,8 @@
         () => {},
       );
     }
-  });
+  }
+  $effect(refresh);
 </script>
 
 {#snippet choices<T extends string>(

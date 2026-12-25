@@ -28,14 +28,20 @@
   /** How far to move the panel to the left, for it to stay on screen. */
   let shift = $state(0);
 
+  function place(): void {
+    const left = root?.getBoundingClientRect().left ?? 0;
+    const over = left + (panel?.offsetWidth ?? 0) + 8 - document.documentElement.clientWidth;
+    shift = Math.max(0, Math.min(over, left - 8));
+  }
+
+  $effect(() => {
+    // The chip gets wider with a value, and may move to the next line.
+    void value;
+    if (open && panel) place();
+  });
+
   $effect(() => {
     if (!open || !panel) return;
-    const place = () => {
-      const left = root?.getBoundingClientRect().left ?? 0;
-      const over = left + (panel?.offsetWidth ?? 0) + 8 - document.documentElement.clientWidth;
-      shift = Math.max(0, Math.min(over, left - 8));
-    };
-    place();
     focusables(panel)[0]?.focus({ preventScroll: true });
     // Not on click: what is clicked may already be gone from the panel then.
     const outside = (e: PointerEvent) => {

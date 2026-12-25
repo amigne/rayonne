@@ -70,10 +70,11 @@ cargo build --locked
 cargo test --locked
 
 cd ../frontend
-pnpm run lint                    # `pnpm run format` lays the code out
+pnpm run lint                   # `pnpm run format` lays the code out
 pnpm run check
 pnpm run test
 pnpm run build
+pnpm run test:e2e               # with DATABASE_URL too
 ```
 
 CI also builds the Docker image and starts it:
@@ -85,6 +86,13 @@ docker build -t ghcr.io/amigne/rayonne:smoke-test .
 
 Tests of the server create one database each on that of `DATABASE_URL`, and never
 touch the others. Those of the interface are in `frontend/tests/`.
+
+`pnpm run test:e2e` builds the server and the interface, then follows the main
+journeys in a browser, in French, in English and on a small screen. It needs its
+browser once: `pnpm exec playwright install --only-shell chromium`. These tests are in
+`frontend/e2e/`. They share one server with an empty database, so each one creates its
+own accounts and libraries. When one fails, `pnpm exec playwright show-trace` opens the
+trace kept in `frontend/test-results/`; CI keeps them as an artifact of the run.
 
 ## Rules for the code
 
