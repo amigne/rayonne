@@ -255,6 +255,18 @@ impl TestApp {
         name: &str,
         content: &[u8],
     ) -> StatusCode {
+        let path = format!("/libraries/{library}/books");
+        self.send_file(who, &path, name, content).await.0
+    }
+
+    /// Sends a file in a form.
+    pub async fn send_file(
+        &self,
+        who: &Token,
+        path: &str,
+        name: &str,
+        content: &[u8],
+    ) -> (StatusCode, Value) {
         let mut body = format!(
             "--boundary\r\nContent-Disposition: form-data; name=\"file\"; \
              filename=\"{name}\"\r\n\r\n"
@@ -262,11 +274,12 @@ impl TestApp {
         .into_bytes();
         body.extend_from_slice(content);
         body.extend_from_slice(b"\r\n--boundary--\r\n");
-        let request = Request::post(format!("/api/libraries/{library}/books")).header(
+        let request = Request::post(format!("/api{path}")).header(
             header::CONTENT_TYPE,
             "multipart/form-data; boundary=boundary",
         );
-        self.send(who, request, Body::from(body)).await.0
+        let (status, body) = self.send(who, request, Body::from(body)).await;
+        (status, serde_json::from_slice(&body).unwrap_or_default())
     }
 
     async fn send(&self, who: &Token, request: Builder, body: Body) -> (StatusCode, Vec<u8>) {

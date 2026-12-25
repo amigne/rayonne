@@ -38,3 +38,19 @@ export function dropped(data: DataTransfer | null): Dropped {
   }
   return { files, folders };
 }
+
+const FORMAT_OF_TYPE: Record<string, string> = {
+  'application/epub+zip': 'EPUB',
+  'application/pdf': 'PDF',
+  'application/vnd.comicbook+zip': 'CBZ',
+  'application/x-cbz': 'CBZ',
+  'application/vnd.comicbook-rar': 'CBR',
+  'application/x-cbr': 'CBR',
+};
+
+/** The format of the file being dragged. Its name is only known once it is dropped, and
+ * not every system tells its type. Nothing with several files. */
+export function draggedFormat(e: DragEvent): string | undefined {
+  const items = Array.from(e.dataTransfer?.items ?? []);
+  return items.length === 1 ? FORMAT_OF_TYPE[items[0].type] : undefined;
+}

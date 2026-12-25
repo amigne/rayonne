@@ -1,21 +1,6 @@
-import type { Locator, Page } from '@playwright/test';
-import { epub, type Sample } from './books';
+import { epub } from './books';
+import { drop } from './drag';
 import { expect, test, unique, type Person } from './fixtures';
-
-/** Drags files over an element, and drops them unless `end` is false. */
-async function drop(page: Page, target: Locator, books: Sample[], end = true): Promise<void> {
-  const files = books.map(({ name, buffer }) => ({ name, content: buffer.toString('base64') }));
-  const dataTransfer = await page.evaluateHandle((files) => {
-    const data = new DataTransfer();
-    for (const { name, content } of files) {
-      const bytes = Uint8Array.from(atob(content), (c) => c.charCodeAt(0));
-      data.items.add(new File([bytes], name));
-    }
-    return data;
-  }, files);
-  await target.dispatchEvent('dragover', { dataTransfer });
-  if (end) await target.dispatchEvent('drop', { dataTransfer });
-}
 
 const notice = (person: Person, key: string, name: string) =>
   person.page.getByRole('group', { name: person.t(key).replace('{name}', name) });

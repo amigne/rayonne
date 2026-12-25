@@ -13,6 +13,9 @@ export interface Item {
 
 export const FORMATS = ['epub', 'pdf', 'cbz', 'cbr'];
 
+/** The format that the name of a file tells. */
+export const formatOf = (file: File): string => file.name.split('.').pop()!.toLowerCase();
+
 const reject = (code: string): ApiError => new ApiError(400, code, code);
 
 /** Files sent to a library one after the other, and what became of each. */
@@ -35,7 +38,7 @@ export class Upload {
     for (const [i, file] of files.entries()) {
       const item = this.items[first + i];
       // The server checks it too, but only once it has the whole file.
-      if (!FORMATS.includes(file.name.split('.').pop()!.toLowerCase())) {
+      if (!FORMATS.includes(formatOf(file))) {
         item.state = 'error';
         item.error = reject('unsupported_format');
         continue;
