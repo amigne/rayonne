@@ -338,6 +338,8 @@ export interface AiSettings {
   ready: boolean;
   /** Of the model in use, in US dollars for a million tokens. */
   price: { input: number; output: number } | null;
+  /** What computes the vectors of the search by meaning. */
+  embeddings: 'local' | 'voyage' | null;
   voyage_key_set: boolean;
   voyage_model: string | null;
   anthropic_key_set: boolean;

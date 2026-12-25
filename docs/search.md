@@ -76,7 +76,7 @@ Give the same values to the server and to the worker. When the model or the size
 
 **With an NVIDIA card**, use the image `ghcr.io/ggml-org/llama.cpp:server-cuda-b13642`, add `--n-gpu-layers 99` to its command and `gpus: all` to the service. Then raise `RAYONNE_EMBEDDINGS_PARALLEL`, for example to 8, with `--parallel 9` and `--ctx-size 36864` (4,096 per text). This has not been tested.
 
-**With a Voyage key and no local server**, only the title, authors, tags and description of the books are sent to Voyage, never their text. If both are set up, the local server is used.
+**With a Voyage key and no local server**, given in the administration page or in `RAYONNE_VOYAGE_API_KEY`, only the title, authors, tags and description of the books are sent to Voyage, never their text. If both are set up, the local server is used.
 
 ### Indexing
 

@@ -112,6 +112,14 @@ export const messages: Record<Locale, Dict> = {
       'Le livre, ses fichiers, et les annotations et notes de tous les membres seront perdus.',
     upload_restored: 'Restauré depuis la corbeille',
     import_trashed: 'Laissés dans la corbeille',
+    voyage_settings: 'Recherche par le sens',
+    voyage_hint:
+      'Sans serveur de calcul local, Voyage peut comparer les fiches des livres : titre, auteurs, étiquettes et description. Le texte des livres ne lui est jamais envoyé.',
+    voyage_key: 'Clé d’API de Voyage',
+    voyage_model: 'Modèle de Voyage',
+    embeddings_local: 'Un serveur local est utilisé : la clé ne sert pas.',
+    embeddings_voyage: 'Voyage est utilisé.',
+    embeddings_none: 'La recherche par le sens est désactivée.',
     ai_settings: 'Propositions de métadonnées par IA',
     ai_settings_hint:
       'L’IA s’ajoute aux sources publiques pour compléter une fiche. La fiche est alors envoyée au fournisseur choisi, mais jamais le texte du livre.',
@@ -846,6 +854,14 @@ export const messages: Record<Locale, Dict> = {
       'The book, its files, and the annotations and ratings of all members will be lost.',
     upload_restored: 'Restored from the trash',
     import_trashed: 'Left in the trash',
+    voyage_settings: 'Search by meaning',
+    voyage_hint:
+      'Without a local embeddings server, Voyage can compare the records of the books: title, authors, tags and description. The text of the books is never sent to it.',
+    voyage_key: 'Voyage API key',
+    voyage_model: 'Voyage model',
+    embeddings_local: 'A local server is used: the key has no effect.',
+    embeddings_voyage: 'Voyage is used.',
+    embeddings_none: 'Search by meaning is off.',
     ai_settings: 'Metadata proposed by AI',
     ai_settings_hint:
       'AI joins the public sources to complete a record. The record is then sent to the chosen provider, but never the text of the book.',

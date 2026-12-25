@@ -767,7 +767,7 @@ pub fn spec() -> Value {
             },
             "/admin/settings/ai": {
                 "get": { "summary": "État des crédentials IA (admin global ; clés jamais renvoyées)", "security": secured(),
-                    "responses": { "200": obj("{ provider, ready, anthropic_key_set, anthropic_model, openai_url, openai_key_set, openai_model, price, voyage_key_set, voyage_model }"), "403": obj("Réservé à l'admin global") } },
+                    "responses": { "200": obj("{ embeddings, provider, ready, anthropic_key_set, anthropic_model, openai_url, openai_key_set, openai_model, price, voyage_key_set, voyage_model }"), "403": obj("Réservé à l'admin global") } },
                 "put": {
                     "summary": "Définir/faire tourner les crédentials IA (admin global)",
                     "security": secured(),

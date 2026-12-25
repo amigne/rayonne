@@ -9,6 +9,7 @@
   import AbsentSettings from './AbsentSettings.svelte';
   import LibraryMembers from './LibraryMembers.svelte';
   import SourceSettings from './SourceSettings.svelte';
+  import VoyageSettings from './VoyageSettings.svelte';
 
   let { user, onBack }: { user: User; onBack: () => void } = $props();
 
@@ -277,6 +278,8 @@
     <AbsentSettings />
 
     <AiSettings />
+
+    <VoyageSettings />
 
     <h3>{$t('audit')}</h3>
     <AuditLog />
