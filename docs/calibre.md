@@ -1,5 +1,24 @@
 # Calibre import and export
 
+## Import over WebDAV
+
+The server downloads the library to its temporary folder, then imports it. It
+connects over HTTPS, without going through a proxy, and only to addresses of the
+Internet. When your WebDAV server is on the local network, allow its name or
+address, as people write it:
+
+```bash
+RAYONNE_WEBDAV_LOCAL_HOSTS=nas.example.org,192.168.1.20
+```
+
+Any user can import into a library of their own, and so make the server connect to
+these hosts, on any port.
+
+- An import downloads at most 20 GiB. `RAYONNE_WEBDAV_MAX_BYTES` changes this limit,
+  in bytes: the temporary folder needs this much room.
+- Books larger than an upload can be (`RAYONNE_MAX_UPLOAD_BYTES`) are left out.
+- An import takes at most six hours, and each user has one at a time.
+
 ## Export
 
 An admin of a library downloads it with the **Export** button: a ZIP archive with

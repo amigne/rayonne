@@ -829,7 +829,7 @@ pub fn spec() -> Value {
             "/libraries/{id}/import": {
                 "post": { "summary": "Import a Calibre library from WebDAV, or from RAYONNE_CALIBRE_DIR if enabled (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("The report, or the result of the import") } }
+                    "responses": { "200": obj("The report, or the result of the import"), "400": obj("Codes webdav_address, webdav_unreachable, webdav_refused, webdav_no_library, webdav_too_large or webdav_busy") } }
             },
             "/libraries/{id}/export": {
                 "post": { "summary": "Prepare the download of the library, as a ZIP archive with a Calibre library (library admin)", "security": secured(),

@@ -96,6 +96,8 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("creating the first administrator")?;
 
+    // Each import reads them again.
+    webdav::Limits::from_env(0).context("invalid configuration")?;
     let days = audit::retention_days().context("invalid configuration")?;
     tokio::spawn(audit::keep_retention(pool.clone(), days));
     tokio::spawn(discarded::keep_removing(pool.clone(), store.clone()));
