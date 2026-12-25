@@ -289,15 +289,13 @@ async fn ensure_role(
 }
 
 /// Requires access to a library, and gives the role of the user and whether they can
-/// download. A global administrator has full access.
+/// download. Only the members of a library have rights on it: a global administrator
+/// manages the server, not the libraries of others.
 pub async fn library_access(
     pool: &sqlx::PgPool,
     user: &AuthUser,
     library_id: uuid::Uuid,
 ) -> Result<(String, bool), AppError> {
-    if user.is_global_admin {
-        return Ok(("admin".to_string(), true));
-    }
     let row: Option<(String, bool)> = sqlx::query_as(
         "SELECT role::text, can_download FROM library_members WHERE user_id = $1 AND library_id = $2",
     )

@@ -43,17 +43,17 @@
     | { name: 'admin' };
 
   /** The administration page is found again when it is loaded again. */
-  const firstView = (): View => ({
-    name: isAdminAddress(window.location.hash) ? 'admin' : 'browse',
+  const firstView = (u: User): View => ({
+    name: u.is_global_admin && isAdminAddress(window.location.hash) ? 'admin' : 'browse',
   });
-  let view = $state<View>(firstView());
+  let view = $state<View>({ name: 'browse' });
   const toBooks = (): void => unsaved.leave(() => (view = { name: 'browse' }));
 
   $effect(() => {
     if (getToken()) {
       api
         .me()
-        .then((u) => (user = u))
+        .then(onLogin)
         .catch(() => setToken(null))
         .finally(() => (ready = true));
     } else {
@@ -63,7 +63,7 @@
 
   function onLogin(u: User): void {
     user = u;
-    view = firstView();
+    view = firstView(u);
   }
 
   async function logout(): Promise<void> {

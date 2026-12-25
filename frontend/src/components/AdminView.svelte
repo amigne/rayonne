@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { addressOf, sectionsFor, tabOf, type Tab } from '../lib/admin';
+  import { addressOf, sections, tabOf, type Tab } from '../lib/admin';
   import type { User } from '../lib/api';
   import { t } from '../lib/i18n';
   import { unsaved } from '../lib/unsaved.svelte';
@@ -9,7 +9,6 @@
   import AiSettings from './AiSettings.svelte';
   import AuditLog from './AuditLog.svelte';
   import InvitationForm from './InvitationForm.svelte';
-  import LibraryAccess from './LibraryAccess.svelte';
   import MailSettings from './MailSettings.svelte';
   import RegistrationSettings from './RegistrationSettings.svelte';
   import SourceSettings from './SourceSettings.svelte';
@@ -17,10 +16,9 @@
 
   let { user, onBack }: { user: User; onBack: () => void } = $props();
 
-  const sections = $derived(sectionsFor(user.is_global_admin));
-  const tabs = $derived(sections.flatMap((section) => section.tabs));
+  const tabs = sections.flatMap((section): readonly Tab[] => section.tabs);
   let chosen = $state<Tab>();
-  const tab = $derived(chosen ?? tabOf(window.location.hash, user.is_global_admin));
+  const tab = $derived(chosen ?? tabOf(window.location.hash));
 
   // In the address, to be found again when the page is loaded again.
   function write(address: string): void {
@@ -121,8 +119,6 @@
         <InvitationForm />
       {:else if tab === 'registration'}
         <RegistrationSettings />
-      {:else if tab === 'access'}
-        <LibraryAccess {user} />
       {:else if tab === 'sources'}
         <SourceSettings />
       {:else if tab === 'absent'}

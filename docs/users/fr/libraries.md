@@ -8,8 +8,8 @@
 ## Créer une bibliothèque
 
 Dans la barre de gauche, choisissez **Nouvelle bibliothèque** et donnez-lui un nom. Vous en êtes
-l'administrateur, et personne d'autre ne la voit tant que vous ne la partagez pas. Les
-administrateurs du serveur ont toutefois accès à toutes les bibliothèques.
+l'administrateur, et personne d'autre ne la voit tant que vous ne la partagez pas, pas
+même les administrateurs du serveur.
 
 Sur un petit écran, le bouton en haut à gauche ouvre cette barre.
 

@@ -533,6 +533,8 @@ async fn create_invitation(
         audit::library(library_id);
         audit::detail("role", role.as_str());
         audit::detail("can_download", req.can_download);
+        // Only those who administer a library decide who has access to it.
+        auth::ensure_library_admin(&state.pool, &user, library_id).await?;
     }
 
     // The link would lead to a refusal.
@@ -764,6 +766,20 @@ mod tests {
 
         let status = app.post(&user, "/admin/invitations", wanted.clone()).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+        // Nor someone who manages the server, but not this library.
+        for role in [None, Some("read"), Some("read_write")] {
+            if let Some(role) = role {
+                app.join(library, &admin, role, true).await;
+            }
+            let status = app.post(&admin, "/admin/invitations", wanted.clone()).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{role:?}");
+        }
+        let sent: i64 = sqlx::query_scalar("SELECT count(*) FROM invitations")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        assert_eq!(sent, 0);
+        app.join(library, &admin, "admin", true).await;
         let token = invite(&app, &admin, wanted).await;
 
         let path = format!("/auth/invitations/{token}");

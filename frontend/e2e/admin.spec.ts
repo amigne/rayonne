@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { administrator, expect, Person, test } from './fixtures';
+import { administrator, expect, Person, test, unique } from './fixtures';
 
 const tab = (person: Person, name: string) =>
   person.page.getByRole('tab', { name: person.t(`tab_${name}`), exact: true });
@@ -14,15 +14,14 @@ async function administration(page: Page, language: 'fr' | 'en'): Promise<Person
 
 test('the administration shows one tab at a time', async ({ page, language }) => {
   const admin = await administration(page, language);
-  await expect(page.getByRole('tab')).toHaveCount(9);
-  await expect(page.getByRole('tablist')).toHaveCount(4);
+  await expect(page.getByRole('tab')).toHaveCount(8);
+  await expect(page.getByRole('tablist')).toHaveCount(3);
   await expect(page.getByRole('tablist', { name: admin.t('section_system') })).toBeVisible();
 
   const titles: [string, string][] = [
     ['accounts', 'admin_accounts'],
     ['invitations', 'invitations'],
     ['registration', 'registration'],
-    ['access', 'admin_access'],
     ['sources', 'src_settings'],
     ['absent', 'absent_settings'],
     ['ai', 'ai_settings'],
@@ -68,10 +67,10 @@ test('the tabs work with the keyboard', async ({ page, language }) => {
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
-  await expect(tab(admin, 'access')).toBeFocused();
+  await expect(tab(admin, 'sources')).toBeFocused();
   await expect(tab(admin, 'accounts')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Enter');
-  await expect(tab(admin, 'access')).toHaveAttribute('aria-selected', 'true');
+  await expect(tab(admin, 'sources')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('End');
   await expect(tab(admin, 'audit')).toBeFocused();
   await page.keyboard.press('ArrowDown');
@@ -105,4 +104,31 @@ test('changes that are not saved are not lost without a warning', async ({ page,
   await tab(admin, 'accounts').click();
   await expect(warning).toHaveCount(0);
   await expect(tab(admin, 'accounts')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('the libraries of others are not those of the server administrator', async ({
+  person,
+  newPerson,
+}) => {
+  const library = unique('Private');
+  await person.createLibrary(library);
+  // The address of the page does nothing for someone else.
+  await person.page.goto('/#admin/access');
+  await person.page.reload();
+  await expect(person.heading(library)).toBeVisible();
+  await expect(person.page.getByRole('tab')).toHaveCount(0);
+
+  const admin = await newPerson();
+  await admin.signIn(administrator());
+  await admin.openSidebar();
+  await expect(admin.button('new_library')).toBeVisible();
+  await expect(admin.page.getByText(library)).toHaveCount(0);
+
+  await admin.page.goto('/#admin/access');
+  await admin.page.reload();
+  await expect(tab(admin, 'accounts')).toHaveAttribute('aria-selected', 'true');
+  await tab(admin, 'invitations').click();
+  await expect(admin.page.getByText(admin.t('invite_libraries_hint'))).toBeVisible();
+  const choices = admin.page.getByRole('combobox', { name: admin.t('libraries') });
+  await expect(choices.getByRole('option', { name: library })).toHaveCount(0);
 });

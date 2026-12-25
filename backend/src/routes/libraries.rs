@@ -470,4 +470,93 @@ mod tests {
         assert_eq!(app.post(&owner, &members, demote).await, StatusCode::OK);
         assert_eq!(app.delete(&owner, &itself).await, StatusCode::FORBIDDEN);
     }
+
+    /// What a global administrator can do in a library: only what its members can.
+    #[sqlx::test]
+    async fn a_global_admin_has_no_rights_on_the_libraries_of_others(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let owner = app.member(library, "admin", true).await;
+        let book = app.book(library, "PDF", b"%PDF-1.4 content").await;
+        let admin = app.user().await;
+        let me = app.get_json(&admin, "/me").await["id"].clone();
+        sqlx::query("UPDATE users SET is_global_admin = true WHERE id = $1::uuid")
+            .bind(me.as_str().unwrap())
+            .execute(&app.pool)
+            .await
+            .unwrap();
+
+        let members = format!("/libraries/{library}/members");
+        let file = format!("/books/{book}/formats/PDF");
+        let record = format!("/books/{book}");
+        let audit = format!("/libraries/{library}/audit");
+        let books = format!("/libraries/{library}/books");
+        let search = format!("/libraries/{library}/search?q=test");
+        let feed = format!("/opds/libraries/{library}");
+        let reads = [&books, &search, &record, &feed];
+        let owned = [&members, &audit];
+        let itself = json!({ "user_id": me, "role": "admin", "can_download": true });
+        let change = json!({ "title": "Changed" });
+        let sees = || async {
+            let listed = app.get_json(&admin, "/libraries").await["libraries"].clone();
+            let (_, root) = app.get(&admin, "/opds").await;
+            let catalogue = String::from_utf8(root).unwrap();
+            let everywhere = app.get_json(&admin, "/books").await.to_string();
+            [
+                !listed.as_array().unwrap().is_empty(),
+                catalogue.contains(&library.to_string()),
+                everywhere.contains(&book.to_string()),
+            ]
+        };
+
+        // Not a member: nothing at all.
+        for path in reads.iter().chain(&owned).chain([&&file]) {
+            let status = app.get(&admin, path).await.0;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        }
+        assert_eq!(sees().await, [false; 3]);
+        let forbidden = StatusCode::FORBIDDEN;
+        assert_eq!(app.patch(&admin, &record, change.clone()).await, forbidden);
+        let trash = format!("{record}/trash");
+        assert_eq!(app.post(&admin, &trash, json!({})).await, forbidden);
+        let discarded = app.book(library, "PDF", b"%PDF-1.4 discarded").await;
+        let discarded = format!("/books/{discarded}");
+        let discard = format!("{discarded}/trash");
+        assert_eq!(app.post(&owner, &discard, json!({})).await, StatusCode::OK);
+        assert_eq!(app.delete(&admin, &discarded).await, forbidden);
+        let status = app
+            .upload(&admin, library, "New.pdf", b"%PDF-1.4 other")
+            .await;
+        assert_eq!(status, forbidden);
+        let export = format!("/libraries/{library}/export");
+        assert_eq!(app.post(&admin, &export, json!({})).await, forbidden);
+        assert_eq!(app.post(&admin, &members, itself.clone()).await, forbidden);
+        let theirs = app.get_json(&owner, &members).await["members"][0]["id"].clone();
+        let theirs = format!("{members}/{}", theirs.as_str().unwrap());
+        assert_eq!(app.delete(&admin, &theirs).await, forbidden);
+
+        // A member: the rights of the role, and those only.
+        app.join(library, &admin, "read", false).await;
+        for path in reads {
+            assert_eq!(app.get(&admin, path).await.0, StatusCode::OK, "{path}");
+        }
+        for path in owned.into_iter().chain([&file]) {
+            assert_eq!(app.get(&admin, path).await.0, forbidden, "{path}");
+        }
+        assert_eq!(sees().await, [true; 3]);
+        assert_eq!(app.patch(&admin, &record, change.clone()).await, forbidden);
+        assert_eq!(app.post(&admin, &members, itself.clone()).await, forbidden);
+
+        app.join(library, &admin, "read_write", true).await;
+        assert_eq!(app.get(&admin, &file).await.0, StatusCode::OK);
+        assert_eq!(app.patch(&admin, &record, change).await, StatusCode::OK);
+        assert_eq!(app.post(&admin, &members, itself.clone()).await, forbidden);
+
+        // An owner like any other.
+        app.join(library, &admin, "admin", true).await;
+        assert_eq!(app.get(&admin, &members).await.0, StatusCode::OK);
+        assert_eq!(app.delete(&admin, &theirs).await, StatusCode::OK);
+        let last = format!("{members}/{}", me.as_str().unwrap());
+        assert_eq!(app.delete(&admin, &last).await, StatusCode::BAD_REQUEST);
+    }
 }

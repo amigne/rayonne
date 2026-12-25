@@ -714,13 +714,13 @@ pub fn spec() -> Value {
                         "properties": {
                             "email": { "type": "string", "format": "email" },
                             "is_global_admin": { "type": "boolean" },
-                            "library_id": { "type": "string", "format": "uuid" },
+                            "library_id": { "type": "string", "format": "uuid", "description": "A library that the caller administers" },
                             "role": { "type": "string", "enum": ["read", "read_write", "admin"] },
                             "can_download": { "type": "boolean" },
                             "base_url": { "type": "string", "description": "Public address of the interface, for the link" }
                         }
                     }}}},
-                    "responses": { "200": obj("{ id, email, expires_at, accept_url }"), "403": obj("Only for global administrators") }
+                    "responses": { "200": obj("{ id, email, expires_at, accept_url }"), "403": obj("Only for global administrators, who also administer the library if there is one") }
                 }
             },
             "/admin/settings/smtp": {

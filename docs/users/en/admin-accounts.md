@@ -21,13 +21,15 @@ Without a mail server, pass on the link shown after each invitation yourself.
 ## Inviting
 
 Under **Invitations**, give the address of the person. You can open a library to them at
-once, with a role. Choose **Invite**.
+once, with a role, if you are its administrator. Choose **Invite**.
 
 The link works once, for seven days. A new invitation to the same address replaces the
 former one. Someone who already has an account does not need an invitation:
 [share a library with them](libraries.md#sharing-it).
 
-**Global admin** gives all rights, also on all libraries. A reader does not need it.
+**Global admin** lets someone manage the server: accounts, invitations and settings. It
+gives no right on the libraries of others: only their administrators
+[share them](libraries.md#sharing-it).
 
 ## Opening registration
 
@@ -44,11 +46,12 @@ Under **Accounts**, **Edit** changes the name, the address and the
 rights of a person. You can also:
 
 - **Deactivate**: the person can no longer sign in, and their API tokens are
-  refused, but nothing is erased. **Activate again** gives them everything back;
+  refused, but nothing is erased. **Activate again** gives them everything back. Until
+  then, nobody can share or manage the libraries that they alone administer;
 - **Delete account**: their annotations, ratings and other personal data are erased, and
   so are the libraries that nobody else administers. The screen lists these libraries and
-  the people who will lose access to them. To keep one, give it another administrator
-  first.
+  the people who will lose access to them. To keep one, ask its owner to give it another
+  administrator first.
 
 ## Audit log
 
