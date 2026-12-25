@@ -8,7 +8,7 @@ use super::AppState;
 use crate::absent;
 use crate::ai::{self, Model, Price, Provider};
 use crate::audit;
-use crate::auth::{self, AuthUser};
+use crate::auth::{self, AuthUser, SessionUser};
 use crate::embed::Embedder;
 use crate::error::AppError;
 use crate::mailer::Mailer;
@@ -106,7 +106,7 @@ struct AiSettings {
 /// empty one is removed. Keys are encrypted and never sent back.
 async fn set_ai_settings(
     State(state): State<AppState>,
-    user: AuthUser,
+    SessionUser(user): SessionUser,
     Json(req): Json<AiSettings>,
 ) -> Result<Json<Value>, AppError> {
     audit::fields(&[
@@ -197,7 +197,7 @@ struct Sources {
 
 async fn set_sources(
     State(state): State<AppState>,
-    user: AuthUser,
+    SessionUser(user): SessionUser,
     Json(req): Json<Sources>,
 ) -> Result<Json<Value>, AppError> {
     audit::fields(&[
@@ -243,7 +243,7 @@ struct AbsentSettings {
 
 async fn set_absent(
     State(state): State<AppState>,
-    user: AuthUser,
+    SessionUser(user): SessionUser,
     Json(req): Json<AbsentSettings>,
 ) -> Result<Json<Value>, AppError> {
     audit::fields(&[
@@ -334,7 +334,7 @@ async fn check_captcha(s: &settings::Settings, req: &RegistrationSettings) -> Re
 /// secret of the captcha is encrypted.
 async fn set_registration(
     State(state): State<AppState>,
-    user: AuthUser,
+    SessionUser(user): SessionUser,
     Json(req): Json<RegistrationSettings>,
 ) -> Result<Json<Value>, AppError> {
     audit::fields(&[
@@ -395,7 +395,7 @@ struct CreateUser {
 /// Creates an account, whatever the registration mode.
 async fn create_user(
     State(state): State<AppState>,
-    user: AuthUser,
+    SessionUser(user): SessionUser,
     Json(req): Json<CreateUser>,
 ) -> Result<Json<Value>, AppError> {
     audit::target("user", None, &req.email);
@@ -455,7 +455,7 @@ struct SmtpSettings {
 /// The password is encrypted.
 async fn set_smtp_settings(
     State(state): State<AppState>,
-    user: AuthUser,
+    SessionUser(user): SessionUser,
     Json(req): Json<SmtpSettings>,
 ) -> Result<Json<Value>, AppError> {
     audit::fields(&[
@@ -516,7 +516,7 @@ struct InvitationRow {
 /// stored; the token itself is in the link.
 async fn create_invitation(
     State(state): State<AppState>,
-    user: AuthUser,
+    SessionUser(user): SessionUser,
     Json(req): Json<CreateInvitation>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_global_admin(&user)?;
@@ -664,6 +664,37 @@ mod tests {
         app.put_json(&admin, REGISTRATION, locked).await;
         let status = app.post(&user, register, account("c@example.org")).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[sqlx::test]
+    async fn an_api_token_does_not_administer(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let admin = global_admin(&app).await;
+        let new = app.post_json(&admin, "/tokens", json!({ "name": "Script" }));
+        let token = Token(new.await["token"].as_str().unwrap().to_string());
+        // It still reads what its owner can.
+        assert_eq!(app.get(&token, "/admin/users").await.0, StatusCode::OK);
+
+        let account = json!({ "email": "a@example.org", "name": "A", "password": "password",
+            "is_global_admin": true });
+        let invitation = json!({ "email": "b@example.org", "is_global_admin": true,
+            "base_url": "https://books.example.org" });
+        for (path, body) in [
+            ("/admin/users", account),
+            ("/admin/invitations", invitation),
+        ] {
+            let status = app.post(&token, path, body.clone()).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+            let status = app.post(&admin, path, body).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+        }
+        for name in ["registration", "smtp", "ai", "sources", "absent"] {
+            let path = format!("/admin/settings/{name}");
+            let status = app.put_json(&token, &path, json!({})).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{name}");
+            let status = app.put_json(&admin, &path, json!({})).await;
+            assert_eq!(status, StatusCode::OK, "{name}");
+        }
     }
 
     #[sqlx::test]
