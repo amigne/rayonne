@@ -113,7 +113,7 @@ const AUTHOR: &str = "left(NULLIF(b.author_sort, ''), 200)";
 
 impl Scope {
     /// Adds the conditions on `books b`.
-    pub fn push(&self, query: &mut QueryBuilder<'_, Postgres>) {
+    pub fn push(&self, query: &mut QueryBuilder<Postgres>) {
         match self.libraries[..] {
             // Lets PostgreSQL read the books in the order of an index.
             [library] => query.push("b.library_id = ").push_bind(library),
@@ -180,7 +180,7 @@ impl Scope {
 }
 
 /// Adds the reading status of `books b` for this user.
-pub fn push_status(query: &mut QueryBuilder<'_, Postgres>, user: Uuid) {
+pub fn push_status(query: &mut QueryBuilder<Postgres>, user: Uuid) {
     query
         .push(
             "COALESCE((SELECT r.status FROM reading_status r \
@@ -192,7 +192,7 @@ pub fn push_status(query: &mut QueryBuilder<'_, Postgres>, user: Uuid) {
 
 /// Adds the overall rating of `books b`: the user's own, else the average of
 /// those shared with the library, else the one that came from Calibre.
-pub fn push_rating(query: &mut QueryBuilder<'_, Postgres>, user: Uuid) {
+pub fn push_rating(query: &mut QueryBuilder<Postgres>, user: Uuid) {
     query
         .push(
             "COALESCE((SELECT a.rating::float8 FROM appreciations a \
@@ -234,7 +234,7 @@ pub const PAGES: &str = "(SELECT max(f.pages) FROM book_formats f WHERE f.book_i
 impl Sort {
     /// Adds the sort keys of `books b`. Books without a value come last in both
     /// directions, and the identifier gives every book one place only.
-    pub fn push(self, query: &mut QueryBuilder<'_, Postgres>, order: Order, user: Uuid) {
+    pub fn push(self, query: &mut QueryBuilder<Postgres>, order: Order, user: Uuid) {
         match self {
             Sort::Title => {
                 query.push(TITLE);

@@ -173,11 +173,13 @@ async fn apply(
             "" => None,
             name => Some(upsert_named(&mut *db, table, library_id, name).await?),
         };
-        sqlx::query(&format!("UPDATE books SET {column} = $2 WHERE id = $1"))
-            .bind(book_id)
-            .bind(id)
-            .execute(&mut *db)
-            .await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE books SET {column} = $2 WHERE id = $1"
+        )))
+        .bind(book_id)
+        .bind(id)
+        .execute(&mut *db)
+        .await?;
     }
 
     if let Some(index) = edit.series_index {
@@ -478,11 +480,11 @@ async fn suggestions(
         "languages" | "formats" => 200,
         _ => 20,
     };
-    let values: Vec<String> = sqlx::query_scalar(&format!(
+    let values: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT name FROM {table} v \
          WHERE library_id = ANY($1) AND strpos(lower(name), lower($2)) > 0 AND EXISTS ({used}) \
          GROUP BY name ORDER BY strpos(lower(name), lower($2)), name LIMIT {limit}"
-    ))
+    )))
     .bind(&scope.libraries)
     .bind(query.q.trim())
     .fetch_all(&state.pool)

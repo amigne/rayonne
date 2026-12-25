@@ -72,9 +72,10 @@ impl Comic {
             open_rar(data)?
         } else if data.starts_with(b"PK") {
             let zip = open_zip(data)?;
-            let names = (0..zip.len())
-                .map(|i| zip.name_for_index(i).unwrap_or_default().to_string())
-                .collect();
+            let names = zip
+                .file_names()
+                .map(|name| Ok(name.map_err(zip_error)?.into_owned()))
+                .collect::<Result<_, AppError>>()?;
             (Archive::Zip(zip), names)
         } else {
             return Err(damaged());

@@ -146,7 +146,7 @@ impl Library {
                  '.000000', '') || '+00:00'"
             )
         };
-        let books = sqlx::query_as(&format!(
+        let books = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT id, calibre_id, calibre_uuid, title, title_sort, author_sort, series_index, \
              calibre_rating AS rating, {} AS pubdate, {} AS added_at, {} AS last_modified, isbn, \
              comments, cover_object_key AS cover \
@@ -154,7 +154,7 @@ impl Library {
             date("pubdate"),
             date("added_at"),
             date("last_modified"),
-        ))
+        )))
         .bind(id)
         .fetch_all(&mut *tx)
         .await?;
@@ -995,7 +995,7 @@ tous pour un.</p>');
             .write(&app.store, &mut data, &Progress::default())
             .unwrap();
         let zip = zip::ZipArchive::new(io::Cursor::new(data)).unwrap();
-        let names: Vec<&str> = zip.file_names().collect();
+        let names: Vec<_> = zip.file_names().map(Result::unwrap).collect();
         for name in &names {
             let parts: Vec<&str> = name.split('/').collect();
             // library/author/title/file, or library/metadata.db

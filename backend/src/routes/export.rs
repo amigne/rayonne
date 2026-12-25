@@ -336,7 +336,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(headers[header::CONTENT_TYPE], "application/zip");
         let zip = zip::ZipArchive::new(io::Cursor::new(data)).unwrap();
-        let mut names: Vec<_> = zip.file_names().collect();
+        let mut names: Vec<_> = zip.file_names().map(Result::unwrap).collect();
         names.sort();
         assert_eq!(
             names,

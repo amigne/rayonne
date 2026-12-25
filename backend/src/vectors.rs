@@ -114,9 +114,9 @@ impl VectorIndexer {
             .await?;
         for table in ["book_embeddings", "passage_embeddings"] {
             // Also creates the index again. `dimensions` is a number.
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "ALTER TABLE {table} ALTER COLUMN embedding TYPE halfvec({dimensions})"
-            ))
+            )))
             .execute(&mut *tx)
             .await?;
         }
@@ -292,7 +292,7 @@ async fn in_space(pool: &PgPool, embedder: &Embedder) -> Result<bool, sqlx::Erro
 /// Whether the vectors in the database can be compared with those of `embedder`.
 /// They then stay so until the end of the transaction.
 pub async fn hold_space(db: &mut PgConnection, embedder: &Embedder) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(&format!("{IN_SPACE} FOR SHARE"))
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("{IN_SPACE} FOR SHARE")))
         .bind(&embedder.model)
         .bind(embedder.dimensions as i32)
         .fetch_one(db)

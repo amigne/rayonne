@@ -76,7 +76,7 @@ impl Words {
         &self,
         libraries: &[Uuid],
         select: &str,
-    ) -> Result<QueryBuilder<'static, Postgres>, sqlx::Error> {
+    ) -> Result<QueryBuilder<Postgres>, sqlx::Error> {
         let mut values = PgArguments::default();
         values.add(libraries).map_err(sqlx::Error::Encode)?;
         for text in [&self.text, &self.pattern] {

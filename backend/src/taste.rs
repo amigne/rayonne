@@ -156,7 +156,7 @@ impl Profile {
     async fn load(pool: &PgPool, user: Uuid, libraries: &[Uuid]) -> sqlx::Result<Self> {
         // Those of libraries that the user has lost count no more: the reasons
         // would name books that they cannot open.
-        let mut rated: Vec<Rated> = sqlx::query_as(&format!(
+        let mut rated: Vec<Rated> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT b.id, b.title, a.rating, {AUTHORS} AS authors, {SERIES} AS series, \
              {TAGS} AS tags, {VECTOR} AS vector, \
              (SELECT v.code FROM book_languages l JOIN languages v ON v.id = l.language_id \
@@ -169,7 +169,7 @@ impl Profile {
              JOIN books b ON b.id = a.book_id \
              JOIN library_members m ON m.library_id = b.library_id AND m.user_id = $1 \
              WHERE b.deleted_at IS NULL ORDER BY abs(a.rating - 3) DESC, a.at DESC, b.id LIMIT $2"
-        ))
+        )))
         .bind(user)
         .bind(MAX_OPINIONS as i64)
         .fetch_all(pool)
@@ -357,16 +357,17 @@ impl Known {
 }
 
 async fn known(pool: &PgPool, user: Uuid) -> sqlx::Result<Known> {
-    let books: Vec<(String, Vec<String>, Option<f64>)> = sqlx::query_as(&format!(
-        "SELECT b.title, {AUTHORS}, CASE WHEN b.series_id IS NOT NULL THEN b.series_index END \
+    let books: Vec<(String, Vec<String>, Option<f64>)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT b.title, {AUTHORS}, CASE WHEN b.series_id IS NOT NULL THEN b.series_index END \
          FROM books b WHERE b.id IN ( \
            SELECT book_id FROM reading_status WHERE user_id = $1 \
            UNION SELECT book_id FROM appreciations WHERE user_id = $1 AND criterion <> 'ebook' \
            UNION SELECT book_id FROM dismissals WHERE user_id = $1)"
-    ))
-    .bind(user)
-    .fetch_all(pool)
-    .await?;
+        )))
+        .bind(user)
+        .fetch_all(pool)
+        .await?;
     let mut known = Known::default();
     for (title, authors, volume) in books {
         known.add(&title, &authors, volume);
@@ -489,10 +490,10 @@ async fn candidates(
     .await?;
     for centre in &profile.interests.centres {
         found.extend(
-            sqlx::query_as::<_, (Uuid, Option<Uuid>)>(&format!(
+            sqlx::query_as::<_, (Uuid, Option<Uuid>)>(sqlx::AssertSqlSafe(format!(
                 "SELECT b.id, b.series_id FROM book_embeddings e JOIN books b ON b.id = e.book_id \
                  WHERE {FRESH} ORDER BY e.embedding <=> $3::halfvec LIMIT $4"
-            ))
+            )))
             .bind(libraries)
             .bind(user)
             .bind(embed::to_pg(centre))
@@ -519,11 +520,11 @@ async fn candidates(
         ),
     ] {
         found.extend(
-            sqlx::query_as::<_, (Uuid, Option<Uuid>)>(&format!(
+            sqlx::query_as::<_, (Uuid, Option<Uuid>)>(sqlx::AssertSqlSafe(format!(
                 "SELECT b.id, b.series_id FROM {join} \
                  WHERE v.library_id = ANY($1) AND lower(v.name) = ANY($3) AND {FRESH} \
                  GROUP BY b.id ORDER BY count(*) DESC, b.added_at DESC, b.id LIMIT $4"
-            ))
+            )))
             .bind(libraries)
             .bind(user)
             .bind(names)
@@ -535,7 +536,7 @@ async fn candidates(
 
     // The volume after the last one that the user knows, else the first one.
     let series: HashSet<Uuid> = found.iter().filter_map(|(_, series)| *series).collect();
-    let volumes: Vec<Uuid> = sqlx::query_scalar(&format!(
+    let volumes: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT DISTINCT ON (b.series_id) b.id FROM books b \
          WHERE {FRESH} AND b.series_id = ANY($3) \
          ORDER BY b.series_id, b.series_index <= COALESCE(( \
@@ -544,7 +545,7 @@ async fn candidates(
                OR EXISTS (SELECT 1 FROM appreciations a \
                  WHERE a.book_id = k.id AND a.user_id = $2 AND a.criterion <> 'ebook')) \
            ), '-infinity'), b.series_index, b.id"
-    ))
+    )))
     .bind(libraries)
     .bind(user)
     .bind(series.into_iter().collect::<Vec<_>>())
@@ -553,11 +554,11 @@ async fn candidates(
     let alone = found.iter().filter(|(_, series)| series.is_none());
     let books: Vec<Uuid> = alone.map(|(book, _)| *book).chain(volumes).collect();
 
-    let mut books: Vec<Candidate> = sqlx::query_as(&format!(
+    let mut books: Vec<Candidate> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT b.id, b.library_id, b.title, b.has_cover, b.series_index, \
          {AUTHORS} AS authors, {SERIES} AS series, {TAGS} AS tags, {VECTOR} AS vector \
          FROM books b WHERE b.id = ANY($1) ORDER BY b.added_at DESC, b.id"
-    ))
+    )))
     .bind(books)
     .fetch_all(pool)
     .await?;
