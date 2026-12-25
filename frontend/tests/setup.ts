@@ -1,6 +1,9 @@
 // What jsdom lacks: it does not lay pages out, nor know the theme of the system.
 import { beforeEach } from 'vitest';
 
+// Tests are in French, unless they choose a language.
+Object.defineProperty(navigator, 'languages', { get: () => ['fr'], configurable: true });
+
 Element.prototype.getClientRects = function (this: Element) {
   const shown = !this.closest('[hidden]');
   return (shown ? [new DOMRect(0, 0, 10, 10)] : []) as unknown as DOMRectList;

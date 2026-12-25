@@ -35,12 +35,12 @@ export const administrator = (): Account => ({
 export class Person {
   constructor(
     readonly page: Page,
-    private readonly language: Locale,
+    private language: Locale,
   ) {}
 
-  /** A text of the interface. The page starts in French, for everyone. */
-  t(key: string, language = this.language): string {
-    const text = messages[language][key];
+  /** A text of the interface. */
+  t(key: string): string {
+    const text = messages[this.language][key];
     if (!text) throw new Error(`no text for ${key}`);
     return text;
   }
@@ -58,22 +58,23 @@ export class Person {
   }
 
   async fillSignIn({ email, password }: Account): Promise<void> {
-    await this.page.getByLabel(this.t('email', 'fr')).fill(email);
-    await this.page.getByLabel(this.t('password', 'fr')).fill(password);
-    await this.page.getByRole('button', { name: this.t('sign_in', 'fr'), exact: true }).click();
+    await this.page.getByLabel(this.t('email')).fill(email);
+    await this.page.getByLabel(this.t('password')).fill(password);
+    await this.button('sign_in').click();
   }
 
   async signIn(account: Account): Promise<void> {
     await this.page.goto('/');
     await this.fillSignIn(account);
-    await this.chooseLanguage();
+    await expect(this.button('account')).toBeVisible();
   }
 
-  async chooseLanguage(): Promise<void> {
-    await this.page.getByRole('button', { name: this.t('account', 'fr'), exact: true }).click();
-    await this.page.getByRole('menuitem', { name: this.t('preferences', 'fr') }).click();
-    const name = this.language === 'fr' ? 'Français' : 'English';
+  /** Chooses a language in the preferences, for the texts that follow too. */
+  async chooseLanguage(language: Locale): Promise<void> {
+    await this.menu('account', 'preferences');
+    const name = language === 'fr' ? 'Français' : 'English';
     await this.page.getByRole('button', { name, exact: true }).click();
+    this.language = language;
     const preferences = this.dialog(this.t('preferences'));
     await preferences.getByRole('button', { name: this.t('close'), exact: true }).click();
     await expect(preferences).toBeHidden();
@@ -175,7 +176,7 @@ export const test = base.extend<Fixtures & Options>({
   newPerson: async ({ browser, language }, use) => {
     const contexts: BrowserContext[] = [];
     await use(async () => {
-      const context = await browser.newContext();
+      const context = await browser.newContext({ locale: language });
       contexts.push(context);
       return new Person(await context.newPage(), language);
     });

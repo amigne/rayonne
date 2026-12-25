@@ -1528,9 +1528,29 @@ export const messages: Record<Locale, Dict> = {
   },
 };
 
-export const locale = writable<Locale>('fr');
+const LOCALE_KEY = 'language';
+const isLocale = (text: string | null): text is Locale => !!text && Object.hasOwn(messages, text);
 
+/** The language chosen in this browser, or else the first of its own that exists here. */
+export function firstLocale(): Locale {
+  try {
+    const kept = localStorage.getItem(LOCALE_KEY);
+    if (isLocale(kept)) return kept;
+  } catch {
+    // No storage.
+  }
+  return navigator.languages.map((tag) => tag.toLowerCase().split('-')[0]).find(isLocale) ?? 'en';
+}
+
+export const locale = writable<Locale>(firstLocale());
+
+/** Changes the language, and keeps the choice in this browser. */
 export function setLocale(l: Locale): void {
+  try {
+    localStorage.setItem(LOCALE_KEY, l);
+  } catch {
+    // It lasts until the page is closed.
+  }
   locale.set(l);
 }
 

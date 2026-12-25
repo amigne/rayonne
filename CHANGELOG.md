@@ -27,7 +27,8 @@ What 0.0.0, the first release, will contain.
 - Two-factor authentication, API tokens, an OPDS catalogue and an audit log.
 - Encrypted storage of files, on the local disk or in an S3-compatible bucket, with
   an offline recovery key.
-- Interface in French and English, with a light and a dark theme.
+- Interface in French and English, in the language of the browser or the one that was
+  chosen, with a light and a dark theme.
 - Docker images for amd64 and arm64.
 
 [Unreleased]: https://github.com/amigne/rayonne/commits/dev-0.0.0

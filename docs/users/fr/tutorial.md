@@ -20,7 +20,7 @@ puis choisissez **Se connecter**.
 Vous avez reçu une invitation ? Ouvrez d'abord son lien pour
 [créer votre compte](account.md#créer-un-compte).
 
-L'interface est en français au départ. Pour la passer en anglais, ouvrez le menu du
+L'interface est dans la langue de votre navigateur. Pour en changer, ouvrez le menu du
 compte, en haut à droite, puis **Préférences**.
 
 ## 2. Créer une bibliothèque
