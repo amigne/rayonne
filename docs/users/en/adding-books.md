@@ -12,6 +12,11 @@
 1. Open a library that you can write to, then choose **Add**.
 2. Drop your EPUB, PDF, CBZ or CBR files, or choose **Choose files**.
 
+It is quicker still to drop the files on a library in the bar on the left, or anywhere
+among the books on screen. While you drag them, Rayonne tells where they would go. With
+several libraries on screen, it asks **In which library?** and only offers those that you
+can write to. The progress and the results appear at the bottom right.
+
 Rayonne reads the title, the authors, the cover and the rest in each file. For each one,
 you see:
 

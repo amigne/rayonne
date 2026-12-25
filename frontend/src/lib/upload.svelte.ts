@@ -1,0 +1,56 @@
+import { api, ApiError } from './api';
+import type { Dropped } from './drop';
+
+export type ItemState = 'waiting' | 'uploading' | 'imported' | 'restored' | 'duplicate' | 'error';
+
+export interface Item {
+  name: string;
+  state: ItemState;
+  /** Title of the book, once it is there. */
+  title?: string;
+  error?: unknown;
+}
+
+export const FORMATS = ['epub', 'pdf', 'cbz', 'cbr'];
+
+const reject = (code: string): ApiError => new ApiError(400, code, code);
+
+/** Files sent to a library one after the other, and what became of each. */
+export class Upload {
+  items = $state<Item[]>([]);
+  busy = $derived(this.items.some(({ state }) => state === 'waiting' || state === 'uploading'));
+  done = $derived(
+    this.items.filter(({ state }) => state !== 'waiting' && state !== 'uploading').length,
+  );
+  failed = $derived(this.items.filter(({ state }) => state === 'error').length);
+
+  /** Tells whether the library may have changed. */
+  async send(library: string, { files, folders }: Dropped): Promise<boolean> {
+    const first = this.items.length;
+    this.items.push(
+      ...files.map((file): Item => ({ name: file.name, state: 'waiting' })),
+      ...folders.map((name): Item => ({ name, state: 'error', error: reject('folder') })),
+    );
+    let changed = false;
+    for (const [i, file] of files.entries()) {
+      const item = this.items[first + i];
+      // The server checks it too, but only once it has the whole file.
+      if (!FORMATS.includes(file.name.split('.').pop()!.toLowerCase())) {
+        item.state = 'error';
+        item.error = reject('unsupported_format');
+        continue;
+      }
+      item.state = 'uploading';
+      try {
+        const { status, title } = await api.uploadBook(library, file);
+        item.title = title;
+        item.state = status === 'duplicate' || status === 'restored' ? status : 'imported';
+        changed ||= status !== 'duplicate';
+      } catch (error) {
+        item.state = 'error';
+        item.error = error;
+      }
+    }
+    return changed;
+  }
+}

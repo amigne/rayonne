@@ -3,8 +3,11 @@
   import { t } from './lib/i18n';
   import { forgetBrowsing } from './lib/browse.svelte';
   import { isAdminAddress } from './lib/admin';
+  import { dragEnded, dragStarted, ignoreDrop } from './lib/drop';
+  import { notices } from './lib/notices.svelte';
   import type { Passage } from './lib/search';
   import { unsaved } from './lib/unsaved.svelte';
+  import Notices from './components/Notices.svelte';
   import UnsavedDialog from './components/UnsavedDialog.svelte';
   import Login from './components/Login.svelte';
   import Browse from './components/Browse.svelte';
@@ -73,8 +76,16 @@
     user = null;
     drawerBook = null;
     forgetBrowsing();
+    notices.clear();
   }
 </script>
+
+<svelte:window
+  ondragstart={dragStarted}
+  ondragend={dragEnded}
+  ondragover={ignoreDrop}
+  ondrop={ignoreDrop}
+/>
 
 {#if ready && user && view.name === 'browse'}
   <!-- The main view has the whole window, with its own sidebar and top bar. -->
@@ -150,6 +161,7 @@
 {/if}
 
 <UnsavedDialog />
+<Notices />
 
 {#if prefsOpen && user}
   <PreferencesDialog {user} onUser={(u) => (user = u)} onClose={() => (prefsOpen = false)} />
