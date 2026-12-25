@@ -22,9 +22,11 @@ mod second_factor;
 mod tokens;
 mod trash;
 
+use axum::http::{header, HeaderValue};
 use axum::{middleware, Router};
 use sqlx::PgPool;
 use std::sync::Arc;
+use tower_http::set_header::SetResponseHeader;
 
 use crate::calibre_dir::CalibreDir;
 use crate::comic::ComicCache;
@@ -102,7 +104,24 @@ pub fn router(
         ))
         .with_state(state);
 
+    // L'interface est une SPA : `index.html` ne doit pas rester figé dans le
+    // cache du navigateur (sinon un déploiement n'est pas visible tant que le
+    // cache n'est pas vidé). On le sert en `no-cache` (revalidation à chaque
+    // visite) ; les assets, nommés par hachage, restent cacheables.
+    let static_service = SetResponseHeader::overriding(
+        web::static_service(),
+        header::CACHE_CONTROL,
+        |res: &axum::http::Response<_>| {
+            let is_html = res
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.starts_with("text/html"));
+            is_html.then(|| HeaderValue::from_static("no-cache"))
+        },
+    );
+
     Router::new()
         .nest("/api", api)
-        .fallback_service(web::static_service())
+        .fallback_service(static_service)
 }
