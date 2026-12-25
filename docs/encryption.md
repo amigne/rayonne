@@ -12,7 +12,7 @@ Books and covers are encrypted before they are written to disk or S3. This docum
 | Key | Where it is | What it does |
 |---|---|---|
 | Object key | In the header of each object, wrapped | Encrypts one object. Random, never reused. |
-| Master key | `RAYONNE_MASTER_KEY` on the server | Wraps the object keys. Also encrypts the secret settings in the database. |
+| Master key | `RAYONNE_MASTER_KEY` on the server | Wraps the object keys. Also encrypts the secret settings and the secrets of authenticator apps in the database. |
 | Recovery public key | `RAYONNE_RECOVERY_PUBLIC_KEY` on the server | Wraps the object keys a second time. Cannot decrypt anything. |
 | Recovery private key | Offline, never on the server | Opens the files if the master key is lost. |
 
@@ -65,7 +65,8 @@ The recovery private key is needed for the time of the command. Prefer a trusted
    It protects each file with the new master key, after comparing it with the SHA-256 recorded in the database when there is one.
 4. Set the new `RAYONNE_MASTER_KEY` on the server and start it.
 5. Enter the secret settings again (API keys, mail password). They are encrypted with the lost master key only; the command lists them.
-6. Create a new recovery key, since the private key has been used, and set it up as described above. `upgrade-files` replaces the envelope of every file.
+6. Help those who use an authenticator app, whose accounts the command lists: their secrets were also encrypted with the lost master key only. They sign in with a [recovery code](account-security.md#two-factor-authentication), then turn the second factor off and on again. Those who have no recovery code left need the SQL command given there.
+7. Create a new recovery key, since the private key has been used, and set it up as described above. `upgrade-files` replaces the envelope of every file.
 
 ### Change the master key
 
@@ -144,9 +145,15 @@ There is no associated data, so swapped objects are not detected. This version i
 
 It can only be decrypted whole, so opening a PDF downloads all of it first. For large PDFs, set up a recovery key and run `upgrade-files`.
 
+### Secrets of authenticator apps
+
+They are in `totp_secret` and `totp_pending_secret` of the table `users`, as `v1:` followed by the Base64 of a random 12-byte nonce, the ciphertext and the tag. The plaintext is the secret in Base32. Key: the master key. Associated data: `rayonne totp secret v1 ` with its final space, then the 16 bytes of the identifier of the account, so a secret copied to another account does not open.
+
+When it starts, the server encrypts the secrets stored before this format, all of them or none.
+
 ### Test files
 
-`backend/testdata/object-v1.bin` and `object-v2.bin` were made from this description by a separate Python program using OpenSSL. They contain `The Count of Monte Cristo`. The name is `0123456789abcdef`, the master key 32 bytes `07`, and the recovery private key 32 bytes `09`.
+`backend/testdata/object-v1.bin` and `object-v2.bin` were made from this description by a separate Python program using OpenSSL. They contain `The Count of Monte Cristo`. The name is `0123456789abcdef`, the master key 32 bytes `07`, and the recovery private key 32 bytes `09`. `totp-secret-v1.txt` was made the same way, for the account whose identifier is 16 bytes `01`.
 
 ## Limits
 
@@ -155,4 +162,4 @@ It can only be decrypted whole, so opening a PDF downloads all of it first. For 
 - Anyone with the public key can create an object that the recovery key opens. This is why `recover-files` checks the SHA-256 from the database. Covers have none recorded.
 - Damage late in a large file is found while it is being sent. The download then breaks off instead of ending normally.
 - Files are decrypted as they are sent, but uploads, the commands above and the comic reader still hold a whole file in memory.
-- Names, sizes and dates of objects are not hidden, nor is anything in the database other than the secret settings. This includes the [text extracted for the search](search.md#decisions).
+- Names, sizes and dates of objects are not hidden, nor is anything in the database other than the secret settings and the secrets of authenticator apps. This includes the [text extracted for the search](search.md#decisions).

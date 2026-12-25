@@ -69,6 +69,10 @@ async fn main() -> anyhow::Result<()> {
     migrations::run(&pool)
         .await
         .context("applying the migrations")?;
+    let protected = auth::totp_secret::protect(&pool, &config.master_key).await?;
+    if protected > 0 {
+        tracing::info!(accounts = protected, "secrets of second factors encrypted");
+    }
     let store = std::sync::Arc::new(open_store(&config)?);
     match &config.recovery_key {
         Some(key) => tracing::info!(id = %key.id(), "recovery key set up"),

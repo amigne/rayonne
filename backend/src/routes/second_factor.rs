@@ -15,8 +15,9 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::AppState;
-use crate::auth::{self, AuthUser, SessionUser};
+use crate::auth::{self, totp_secret, AuthUser, SessionUser};
 use crate::error::AppError;
+use crate::sealed::Key;
 
 const RECOVERY_CODES: usize = 10;
 const RECOVERY_CODE_LEN: usize = 12;
@@ -91,8 +92,9 @@ async fn setup(
         return Err(AppError::Rejected("already_on", message));
     }
     let secret = auth::new_totp_secret();
+    let sealed = totp_secret::seal(state.settings.master_key(), user.id, &secret)?;
     sqlx::query("UPDATE users SET totp_pending_secret = $1 WHERE id = $2")
-        .bind(&secret)
+        .bind(&sealed)
         .bind(user.id)
         .execute(&state.pool)
         .await?;
@@ -116,17 +118,18 @@ async fn verify(
     Json(req): Json<FirstCode>,
 ) -> Result<Json<Value>, AppError> {
     let mut tx = state.pool.begin().await?;
-    let secret: Option<String> =
+    let sealed: Option<String> =
         sqlx::query_scalar("SELECT totp_pending_secret FROM users WHERE id = $1 FOR UPDATE")
             .bind(user.id)
             .fetch_one(&mut *tx)
             .await?;
-    let secret = secret.ok_or_else(|| {
+    let sealed = sealed.ok_or_else(|| {
         AppError::rejected(
             "second_factor_not_started",
             "the second factor is not being set up",
         )
     })?;
+    let secret = totp_secret::open(state.settings.master_key(), user.id, &sealed)?;
     let Some(step) = auth::totp_step(&secret, &normalized(&req.code)) else {
         let message = "wrong code".to_string();
         return Err(AppError::Rejected("wrong_code", message));
@@ -135,7 +138,7 @@ async fn verify(
         "UPDATE users SET totp_secret = $1, totp_pending_secret = NULL, totp_last_step = $2 \
          WHERE id = $3",
     )
-    .bind(&secret)
+    .bind(&sealed)
     .bind(step)
     .bind(user.id)
     .execute(&mut *tx)
@@ -224,12 +227,17 @@ pub enum Used {
 /// Uses a code to sign in: from the app, or a recovery code. Neither works twice.
 pub async fn use_code(
     pool: &PgPool,
+    master: &Key,
     user: Uuid,
-    secret: &str,
+    sealed: &str,
     code: &str,
 ) -> Result<Option<Used>, AppError> {
     let code = normalized(code);
-    if let Some(step) = auth::totp_step(secret, &code) {
+    // Recovery codes still work when the master key was lost.
+    let secret = totp_secret::open(master, user, sealed)
+        .inspect_err(|e| tracing::error!(%user, "secret of the second factor: {e:#}"))
+        .ok();
+    if let Some(step) = secret.and_then(|secret| auth::totp_step(&secret, &code)) {
         let new = sqlx::query(
             "UPDATE users SET totp_last_step = $1 \
              WHERE id = $2 AND (totp_last_step IS NULL OR totp_last_step < $1)",
@@ -391,6 +399,47 @@ mod tests {
         assert_eq!(state, json!({ "enabled": false, "recovery_codes": 0 }));
         let status = app.post(&after, path, password()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[sqlx::test]
+    async fn the_secret_is_not_readable_in_the_database(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let (email, who) = person(&app).await;
+        let stored = |column: &str| {
+            let sql = format!("SELECT {column} FROM users WHERE email = $1::citext");
+            sqlx::query_scalar::<_, Option<String>>(sqlx::AssertSqlSafe(sql))
+                .bind(email.clone())
+                .fetch_one(&app.pool)
+        };
+        let ready = app.post_json(&who, "/auth/totp/setup", password()).await;
+        let secret = ready["secret"].as_str().unwrap();
+        let pending = stored("totp_pending_secret").await.unwrap().unwrap();
+        assert!(!pending.contains(secret));
+
+        let (secret, _, codes) = turn_on(&app, &who).await;
+        let on = stored("totp_secret").await.unwrap().unwrap();
+        assert!(!on.contains(&secret));
+
+        // That of someone else, put in its place, opens nothing.
+        let (other, other_session) = person(&app).await;
+        turn_on(&app, &other_session).await;
+        sqlx::query("UPDATE users SET totp_secret = $1 WHERE email = $2::citext")
+            .bind(on)
+            .bind(&other)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let next = auth::totp_code(&secret, 1);
+        let (status, _) = sign_in(&app, &other, Some(&next)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        // Recovery codes work without the secret.
+        sqlx::query("UPDATE users SET totp_secret = 'v1:lost' WHERE email = $1::citext")
+            .bind(&email)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        assert!(sign_in(&app, &email, Some(&codes[0])).await.1["token"].is_string());
     }
 
     #[sqlx::test]

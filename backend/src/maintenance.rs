@@ -10,6 +10,7 @@ use std::sync::Arc;
 use anyhow::{bail, ensure, Context, Result};
 use sqlx::PgPool;
 
+use crate::auth::totp_secret;
 use crate::config::Config;
 use crate::sealed::{Key, RecoveryPrivateKey};
 use crate::storage::{self, EncryptedStore};
@@ -112,6 +113,8 @@ async fn rotate_master_key() -> Result<()> {
     );
     let settings = rotate_settings(&pool, &config.master_key, &new).await?;
     println!("Secret settings protected with the new key: {settings}");
+    let accounts = totp_secret::rotate(&pool, &config.master_key, &new).await?;
+    println!("Second factors protected with the new key: {accounts}");
     for_each_file(&pool, store, move |store, file| {
         store.change_master(&file.name, &new)
     })
@@ -133,6 +136,13 @@ async fn recover_files() -> Result<()> {
     if !lost.is_empty() {
         println!(
             "These settings cannot be recovered, enter them again in the administration: {}",
+            lost.join(", ")
+        );
+    }
+    let lost = totp_secret::lost(&pool, &config.master_key).await?;
+    if !lost.is_empty() {
+        println!(
+            "The authenticator apps of these accounts no longer work, see docs/encryption.md: {}",
             lost.join(", ")
         );
     }

@@ -128,6 +128,21 @@ fn recovery_section(recovery: &RecoveryPublicKey, name: &str, key: &Key) -> Resu
     Ok([&recovery.id[..], &ciphertext[..], &wrapped].concat())
 }
 
+// ----- Short values -----------------------------------------------------
+
+/// Encrypts a short value: random nonce, then ciphertext and tag.
+pub fn seal_value(key: &Key, aad: &[u8], value: &[u8]) -> Result<Vec<u8>> {
+    let nonce = random();
+    let sealed = encrypt(key, &nonce, aad, value)?;
+    Ok([&nonce[..], &sealed].concat())
+}
+
+pub fn open_value(key: &Key, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>> {
+    ensure!(sealed.len() > NONCE_LEN + TAG_LEN, "too short");
+    let (nonce, sealed) = sealed.split_at(NONCE_LEN);
+    decrypt(key, nonce, aad, sealed)
+}
+
 // ----- Object keys ------------------------------------------------------
 
 /// Where the master key section is, and what it authenticates besides the key:
@@ -147,9 +162,7 @@ fn master_section(object: &[u8], name: &str) -> Result<(Range<usize>, Vec<u8>)> 
 }
 
 fn wrap_for_master(master: &Key, aad: &[u8], key: &Key) -> Result<Vec<u8>> {
-    let nonce = random();
-    let wrapped = encrypt(master, &nonce, aad, key)?;
-    Ok([&nonce[..], &wrapped].concat())
+    seal_value(master, aad, key)
 }
 
 /// Returns the key of an object, from its header.
