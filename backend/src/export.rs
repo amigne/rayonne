@@ -673,7 +673,7 @@ pub async fn export(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::Path;
 
     use rusqlite::types::ValueRef;
@@ -683,7 +683,7 @@ mod tests {
     use crate::test_support::TestApp;
 
     /// A library as Calibre makes them, with everything that is kept.
-    fn calibre_library(root: &Path) {
+    pub(crate) fn calibre_library(root: &Path) {
         std::fs::create_dir_all(root).unwrap();
         let db = Connection::open(root.join("metadata.db")).unwrap();
         db.execute_batch(SCHEMA).unwrap();

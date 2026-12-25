@@ -41,10 +41,15 @@ These pages explain how the features work, and their limits:
 
 The server describes its API at `/api/docs`.
 
+## Calibre libraries over WebDAV
+
+Calibre libraries can be imported over WebDAV (e.g. Nextcloud), with HTTPS. Two
+settings, described in [docs/calibre.md](docs/calibre.md#import-over-webdav), allow
+servers of the local network and change the size limit.
+
 ## Calibre folder on the server
 
-Calibre libraries can be imported over WebDAV (e.g. Nextcloud). Importing from a
-folder of the server itself is disabled by default. To enable it, create a
+Importing from a folder of the server itself is disabled by default. To enable it, create a
 dedicated folder and set `RAYONNE_CALIBRE_DIR` to its path:
 
 - Imports cannot leave this folder. Paths are relative to it.

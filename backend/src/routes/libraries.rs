@@ -311,22 +311,19 @@ async fn import_library(
     match (req.path.as_deref(), req.webdav.as_ref()) {
         // Downloaded to a temporary folder, then imported like any other.
         (_, Some(source)) => {
-            let (tmp, lib) = crate::webdav::fetch_metadata(source)
-                .await
-                .map_err(|e| AppError::Rejected("import_failed", format!("WebDAV: {e:#}")))?;
+            let file = state.max_upload_bytes as u64;
+            let limits = crate::webdav::Limits::from_env(file)?;
+            let fetched = crate::webdav::fetch(source, &limits, user.id, req.commit).await?;
+            let lib = &fetched.library;
 
             if !req.commit {
-                let report = crate::import::report(&state.pool, library_id, &lib).await?;
+                let report = crate::import::report(&state.pool, library_id, lib).await?;
                 return Ok(Json(
                     json!({ "dry_run": true, "report": serde_json::to_value(report).unwrap() }),
                 ));
             }
 
-            crate::webdav::fetch_referenced(source, &tmp, &lib)
-                .await
-                .map_err(|e| AppError::Rejected("import_failed", format!("WebDAV: {e:#}")))?;
-            let outcome =
-                crate::import::import(&state.pool, &state.store, library_id, &lib).await?;
+            let outcome = crate::import::import(&state.pool, &state.store, library_id, lib).await?;
             audit::detail("books", outcome.imported);
             Ok(Json(
                 json!({ "dry_run": false, "outcome": serde_json::to_value(outcome).unwrap() }),
