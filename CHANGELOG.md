@@ -26,6 +26,8 @@ What 0.0.0, the first release, will contain.
 - Accounts by invitation or open registration, that administrators can edit,
   deactivate and delete.
 - Two-factor authentication, API tokens, an OPDS catalogue and an audit log.
+- Settings of the server in the administration page. Keys and passwords are never
+  shown again: asterisks tell that one is saved.
 - Encrypted storage of files, on the local disk or in an S3-compatible bucket, with
   an offline recovery key.
 - Interface in French and English, in the language of the browser or the one that was

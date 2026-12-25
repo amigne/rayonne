@@ -2,6 +2,7 @@
   import { api, type SourceSettings } from '../lib/api';
   import { explain, t } from '../lib/i18n';
   import { follow } from '../lib/unsaved.svelte';
+  import SecretField from './SecretField.svelte';
 
   let settings = $state<SourceSettings | null>(null);
   let openLibrary = $state(true);
@@ -52,15 +53,11 @@
     <label class="check">
       <input type="checkbox" bind:checked={openLibrary} /> Open Library
     </label>
-    <label>
-      <span>{$t('src_google_key')} {settings.google_books_key_set ? '✓' : ''}</span>
-      <input
-        type="password"
-        bind:value={key}
-        placeholder={settings.google_books_key_set ? $t('leave_blank_keep') : ''}
-        autocomplete="new-password"
-      />
-    </label>
+    <SecretField
+      label={$t('src_google_key')}
+      saved={settings.google_books_key_set}
+      bind:value={key}
+    />
     <p class="muted">{$t(settings.google_books ? 'src_google_on' : 'src_google_off')}</p>
     <div class="actions">
       <button type="submit" class="primary" disabled={busy}>{$t('save')}</button>
@@ -98,7 +95,6 @@
     align-items: center;
     gap: var(--space-2);
   }
-  label span,
   .muted {
     margin: 0;
     font-size: var(--text-sm);

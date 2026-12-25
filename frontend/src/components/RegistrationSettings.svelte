@@ -2,6 +2,7 @@
   import { api, type Registration } from '../lib/api';
   import { explain, t } from '../lib/i18n';
   import { follow } from '../lib/unsaved.svelte';
+  import SecretField from './SecretField.svelte';
 
   let loaded = $state(false);
   let open = $state(false);
@@ -72,16 +73,7 @@
         <span>{$t('captcha_site_key')}</span>
         <input bind:value={siteKey} required autocomplete="off" />
       </label>
-      <label>
-        <span>{$t('captcha_secret')} {secretSet ? '✓' : ''}</span>
-        <input
-          type="password"
-          bind:value={secret}
-          required={!secretSet}
-          placeholder={secretSet ? $t('leave_blank_keep') : ''}
-          autocomplete="new-password"
-        />
-      </label>
+      <SecretField label={$t('captcha_secret')} saved={secretSet} bind:value={secret} required />
     {:else if open}
       <p class="warning">{$t('captcha_missing')}</p>
     {/if}

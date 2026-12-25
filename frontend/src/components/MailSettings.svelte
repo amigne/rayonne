@@ -2,6 +2,7 @@
   import { api } from '../lib/api';
   import { explain, t } from '../lib/i18n';
   import { follow } from '../lib/unsaved.svelte';
+  import SecretField from './SecretField.svelte';
 
   let form = $state({ smtp_host: '', smtp_port: '', smtp_username: '', smtp_from: '' });
   let password = $state('');
@@ -64,15 +65,7 @@
     <label>
       <span>{$t('smtp_from')}</span><input bind:value={form.smtp_from} autocomplete="off" />
     </label>
-    <label>
-      <span>{$t('smtp_password')} {passwordSet ? '✓' : ''}</span>
-      <input
-        type="password"
-        bind:value={password}
-        placeholder={passwordSet ? $t('leave_blank_keep') : ''}
-        autocomplete="new-password"
-      />
-    </label>
+    <SecretField label={$t('smtp_password')} saved={passwordSet} bind:value={password} />
     <p class="muted">{$t('smtp_hint')}</p>
     <div class="actions">
       <button type="submit" class="primary" disabled={busy}>{$t('save')}</button>

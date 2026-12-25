@@ -2,6 +2,7 @@
   import { api, type AiSettings } from '../lib/api';
   import { explain, t } from '../lib/i18n';
   import { follow } from '../lib/unsaved.svelte';
+  import SecretField from './SecretField.svelte';
 
   let settings = $state<AiSettings | null>(null);
   let model = $state('');
@@ -49,15 +50,7 @@
 {#if settings}
   <form onsubmit={save}>
     <p class="muted">{$t('voyage_hint')}</p>
-    <label>
-      <span>{$t('voyage_key')} {settings.voyage_key_set ? '✓' : ''}</span>
-      <input
-        type="password"
-        bind:value={key}
-        placeholder={settings.voyage_key_set ? $t('leave_blank_keep') : ''}
-        autocomplete="new-password"
-      />
-    </label>
+    <SecretField label={$t('voyage_key')} saved={settings.voyage_key_set} bind:value={key} />
     <label>
       <span>{$t('voyage_model')}</span>
       <input bind:value={model} placeholder="voyage-4-nano" autocomplete="off" />

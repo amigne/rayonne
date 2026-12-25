@@ -2,6 +2,7 @@
   import { api, type AiSettings, type Provider } from '../lib/api';
   import { explain, t } from '../lib/i18n';
   import { follow } from '../lib/unsaved.svelte';
+  import SecretField from './SecretField.svelte';
 
   let settings = $state<AiSettings | null>(null);
   let provider = $state<Provider>('anthropic');
@@ -120,15 +121,7 @@
         autocomplete="off"
       />
     </label>
-    <label>
-      <span>{$t('ai_key')} {keySet ? '✓' : ''}</span>
-      <input
-        type="password"
-        bind:value={key}
-        placeholder={keySet ? $t('leave_blank_keep') : ''}
-        autocomplete="new-password"
-      />
-    </label>
+    <SecretField label={$t('ai_key')} saved={!!keySet} bind:value={key} />
     <fieldset>
       <legend>{$t('ai_price')}</legend>
       <label>
