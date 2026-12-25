@@ -235,6 +235,13 @@ impl TestApp {
         self.send(who, request, Body::empty()).await.0
     }
 
+    /// Sends a DELETE request with a JSON body, and gives the JSON answer.
+    pub async fn delete_json(&self, who: &Token, path: &str, body: Value) -> (StatusCode, Value) {
+        let method = axum::http::Method::DELETE;
+        let (status, answer) = self.raw(who, method, path, &body.to_string()).await;
+        (status, serde_json::from_slice(&answer).unwrap())
+    }
+
     /// Number of objects in storage.
     pub fn stored_objects(&self) -> usize {
         std::fs::read_dir(&self.dir).unwrap().count()

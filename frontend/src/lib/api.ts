@@ -295,7 +295,17 @@ export interface Member {
 export interface Account {
   id: string;
   email: string;
+  name: string | null;
   is_global_admin: boolean;
+  active: boolean;
+}
+
+/** What is deleted with an account. */
+export interface Deletion {
+  /** `people` are the addresses of the others who have access. */
+  libraries: { id: string; name: string; books: number; people: string[] }[];
+  /** To send back, so that nothing else is deleted than what was shown. */
+  confirmation: string;
 }
 
 /** Whether and how anyone can make an account. */
@@ -571,6 +581,19 @@ export const api = {
   },
   adminUsers(): Promise<{ users: Account[] }> {
     return request('/admin/users');
+  },
+  /** What is absent does not change. */
+  changeAccount(id: string, change: Partial<Omit<Account, 'id'>>): Promise<unknown> {
+    return request(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(change) });
+  },
+  accountDeletion(id: string): Promise<Deletion> {
+    return request(`/admin/users/${id}/deletion`);
+  },
+  deleteAccount(id: string, confirmation: string): Promise<unknown> {
+    return request(`/admin/users/${id}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ confirmation }),
+    });
   },
   createInvitation(payload: {
     email: string;

@@ -22,8 +22,9 @@ What 0.0.0, the first release, will contain.
   embeddings computed locally.
 - Metadata from public sources or from an AI, always validated by a person.
 - Ratings by criterion, reviews, and explained recommendations.
-- Accounts by invitation or open registration, two-factor authentication, API
-  tokens, an OPDS catalogue and an audit log.
+- Accounts by invitation or open registration, that administrators can edit,
+  deactivate and delete.
+- Two-factor authentication, API tokens, an OPDS catalogue and an audit log.
 - Encrypted storage of files, on the local disk or in an S3-compatible bucket, with
   an offline recovery key.
 - Interface in French and English, with a light and a dark theme.

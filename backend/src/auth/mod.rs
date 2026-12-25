@@ -114,7 +114,7 @@ async fn session_user(pool: &sqlx::PgPool, token: &str) -> Result<Option<AuthUse
     let row: Option<AuthRow> = sqlx::query_as(
         "SELECT u.id, u.email::text AS email, u.is_global_admin \
          FROM sessions s JOIN users u ON u.id = s.user_id \
-         WHERE s.token_hash = $1 AND s.expires_at > now()",
+         WHERE s.token_hash = $1 AND s.expires_at > now() AND u.deactivated_at IS NULL",
     )
     .bind(token_hash(token))
     .fetch_optional(pool)
@@ -128,7 +128,7 @@ async fn api_token_user(pool: &sqlx::PgPool, token: &str) -> Result<Option<AuthU
     let row: Option<AuthRow> = sqlx::query_as(
         "SELECT u.id, u.email::text AS email, u.is_global_admin \
          FROM api_tokens t JOIN users u ON u.id = t.user_id \
-         WHERE t.token_hash = $1 AND NOT t.revoked",
+         WHERE t.token_hash = $1 AND NOT t.revoked AND u.deactivated_at IS NULL",
     )
     .bind(&hash)
     .fetch_optional(pool)

@@ -29,6 +29,8 @@ pub enum AppError {
 
 /// Every `code` of the API.
 pub const CODES: &[&str] = &[
+    "account_deactivated",
+    "account_not_found",
     "address_invalid",
     "ai_busy",
     "ai_failed",
@@ -53,6 +55,7 @@ pub const CODES: &[&str] = &[
     "cover_not_jpeg",
     "damaged",
     "date_invalid",
+    "deletion_changed",
     "display_invalid",
     "email_invalid",
     "email_taken",
@@ -71,6 +74,7 @@ pub const CODES: &[&str] = &[
     "invitation_invalid",
     "language_invalid",
     "last_admin",
+    "last_global_admin",
     "library_not_found",
     "member_needed",
     "mode_unknown",

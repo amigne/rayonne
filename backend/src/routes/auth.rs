@@ -259,6 +259,7 @@ struct LoginUser {
     password_hash: String,
     is_global_admin: bool,
     totp_secret: Option<String>,
+    deactivated: bool,
 }
 
 /// Authentifie par e-mail + mot de passe (et TOTP si activé), émet un jeton.
@@ -275,7 +276,8 @@ async fn login(
     }
 
     let user: Option<LoginUser> = sqlx::query_as(
-        "SELECT id, email::text AS email, password_hash, is_global_admin, totp_secret \
+        "SELECT id, email::text AS email, password_hash, is_global_admin, totp_secret, \
+             deactivated_at IS NOT NULL AS deactivated \
          FROM users WHERE email = $1::citext",
     )
     .bind(&req.email)
@@ -294,6 +296,15 @@ async fn login(
         state.limiter.record_failure(&key);
         return Err(AppError::WrongCredentials);
     };
+
+    // Only told to those who know the password.
+    if user.deactivated {
+        audit::detail("reason", "deactivated");
+        return Err(AppError::rejected(
+            "account_deactivated",
+            "this account is deactivated",
+        ));
+    }
 
     // Second facteur : si le TOTP est activé, un code valide est exigé.
     if let Some(secret) = &user.totp_secret {
