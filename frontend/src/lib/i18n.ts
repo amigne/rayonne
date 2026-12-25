@@ -1534,7 +1534,7 @@ export function setLocale(l: Locale): void {
   locale.set(l);
 }
 
-/** Traduction réactive : `$t('clé')`. */
+/** The text of a key, in the language of the interface: `$t('key')`. */
 export const t = derived(
   locale,
   ($locale) =>

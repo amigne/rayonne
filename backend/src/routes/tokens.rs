@@ -25,7 +25,7 @@ struct CreateToken {
     name: String,
 }
 
-/// Crée un jeton ; la valeur en clair n'est renvoyée qu'une seule fois.
+/// Creates a token. Its value is only given this once.
 async fn create_token(
     State(state): State<AppState>,
     SessionUser(user): SessionUser,

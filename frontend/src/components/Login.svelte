@@ -64,7 +64,7 @@
       .catch(() => {});
   });
 
-  // Charge et affiche le widget captcha (Turnstile) quand il est requis.
+  // Loads and shows the captcha (Turnstile) when it is needed.
   $effect(() => {
     if (mode !== 'register' || !reg.captcha_enabled || !reg.captcha_site_key || !captchaEl) return;
     const ts = () => window.turnstile;

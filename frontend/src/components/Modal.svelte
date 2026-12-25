@@ -12,8 +12,8 @@
 
   let dialogEl = $state<HTMLDivElement>();
 
-  // À l'ouverture : focus le premier élément du corps (sinon la croix) ;
-  // au démontage : rend le focus à l'élément déclencheur.
+  // Opening moves the focus to the first element of the content, or else to the cross.
+  // Closing gives it back.
   $effect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const body = dialogEl?.querySelector<HTMLElement>('.body');

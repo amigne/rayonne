@@ -29,13 +29,13 @@ pub fn decrypt_value(master: &Key, blob: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Analyse une clé maîtresse en hexadécimal (64 caractères → 32 octets).
+/// Reads a master key in hexadecimal (64 characters → 32 bytes).
 pub fn parse_master_key(hex_key: &str) -> Result<[u8; 32]> {
-    let bytes = hex::decode(hex_key.trim()).context("clé maîtresse : hexadécimal invalide")?;
+    let bytes = hex::decode(hex_key.trim()).context("master key: not hexadecimal")?;
     bytes
         .as_slice()
         .try_into()
-        .map_err(|_| anyhow!("clé maîtresse : 32 octets (64 caractères hex) attendus"))
+        .map_err(|_| anyhow!("master key: 32 bytes (64 hexadecimal characters) expected"))
 }
 
 /// An object being read from a backend, and its size when known.
@@ -52,7 +52,7 @@ pub trait ObjectStore: Send + Sync {
     fn delete(&self, key: &str) -> Result<()>;
 }
 
-/// Dorsal local sur disque (développement).
+/// Storage on the local disk.
 pub struct LocalStore {
     root: PathBuf,
 }
@@ -60,7 +60,7 @@ pub struct LocalStore {
 impl LocalStore {
     pub fn new(root: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
-        fs::create_dir_all(&root).with_context(|| format!("création de {}", root.display()))?;
+        fs::create_dir_all(&root).with_context(|| format!("creating {}", root.display()))?;
         Ok(Self { root })
     }
 
@@ -81,7 +81,7 @@ impl ObjectStore for LocalStore {
         };
         write()
             .inspect_err(|_| drop(fs::remove_file(&temporary)))
-            .with_context(|| format!("écriture de l'objet {key}"))
+            .with_context(|| format!("writing the object {key}"))
     }
 
     fn get(&self, key: &str) -> Result<Object> {
@@ -90,7 +90,7 @@ impl ObjectStore for LocalStore {
             let len = file.metadata()?.len();
             Ok::<_, std::io::Error>((file, len))
         };
-        let (file, len) = open().with_context(|| format!("lecture de l'objet {key}"))?;
+        let (file, len) = open().with_context(|| format!("reading the object {key}"))?;
         Ok((Box::new(file), Some(len)))
     }
 
@@ -101,7 +101,7 @@ impl ObjectStore for LocalStore {
             file.seek(SeekFrom::Start(range.start))?;
             Ok::<_, std::io::Error>((file.take(range.end - range.start), len))
         };
-        let (part, len) = open().with_context(|| format!("lecture de l'objet {key}"))?;
+        let (part, len) = open().with_context(|| format!("reading the object {key}"))?;
         Ok((Box::new(part), len))
     }
 
@@ -109,7 +109,7 @@ impl ObjectStore for LocalStore {
         match fs::remove_file(self.path(key)) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e).with_context(|| format!("suppression de l'objet {key}")),
+            Err(e) => Err(e).with_context(|| format!("deleting the object {key}")),
         }
     }
 }
@@ -159,7 +159,7 @@ impl EncryptedStore {
         sealed::open(object, len, |head| {
             sealed::key_from_master(&self.master, name, head)
         })
-        .with_context(|| format!("objet {name}"))
+        .with_context(|| format!("object {name}"))
     }
 
     /// Decrypts only some bytes of an object. Returns nothing for objects
@@ -186,7 +186,7 @@ impl EncryptedStore {
                 total: section.len,
             }))
         };
-        read().with_context(|| format!("objet {name}"))
+        read().with_context(|| format!("object {name}"))
     }
 
     /// Decrypts a whole object in memory.
@@ -195,7 +195,7 @@ impl EncryptedStore {
         let mut out = Vec::with_capacity(plain.len.unwrap_or(0) as usize);
         plain
             .read_to_end(&mut out)
-            .with_context(|| format!("objet {name}"))?;
+            .with_context(|| format!("object {name}"))?;
         Ok(out)
     }
 
@@ -306,14 +306,15 @@ mod tests {
         let plaintext = b"Contenu EPUB factice";
         let key = store.store(plaintext).unwrap();
 
-        // Nom d'objet neutre : hexadécimal d'un uuid (32 caractères), sans titre ni extension.
+        // A neutral name: a uuid in hexadecimal (32 characters), without title nor
+        // extension.
         assert_eq!(key.len(), 32);
 
-        // Les octets sur disque sont chiffrés (différents du clair).
+        // What is on the disk is encrypted.
         let on_disk = fs::read(dir.join(&key)).unwrap();
         assert_ne!(on_disk, plaintext);
 
-        // La relecture déchiffre à l'identique.
+        // Reading decrypts it.
         assert_eq!(store.load(&key).unwrap(), plaintext);
 
         store.delete(&key).unwrap();

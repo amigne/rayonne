@@ -62,6 +62,21 @@ to return to the previous version, restore the backup.
 `docker-compose.yml` changes at times. The notes of the release say when to
 download it again.
 
+### Databases created before the first release
+
+The comments of the first migrations were translated just before the first release.
+Their statements are the same, but a server refuses to start with a database that
+applied the former files. To update such a database:
+
+1. Stop the server, and make a backup of the database.
+2. Run `rayonne update-migrations`, with the settings of the server. With Docker:
+   `docker compose run --rm app rayonne update-migrations`. From the sources:
+   `cargo run -- update-migrations`, in `backend/`.
+3. Start the server.
+
+The command only accepts the exact files that were translated. It changes nothing if
+another migration differs, and can be run again without harm.
+
 ## Building from the sources
 
 ```bash

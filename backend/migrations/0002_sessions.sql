@@ -1,4 +1,4 @@
--- Sessions web : jeton opaque stocké sous forme d'empreinte, avec expiration.
+-- Web sessions. Only the hash of the token is stored. They expire.
 CREATE TABLE sessions (
     token_hash text PRIMARY KEY,
     user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

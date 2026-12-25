@@ -16,7 +16,7 @@ use crate::audit;
 use crate::error::AppError;
 use crate::routes::AppState;
 
-/// Hache un mot de passe avec Argon2id.
+/// Hashes a password with Argon2id.
 pub fn hash_password(password: &str) -> Result<String, AppError> {
     let salt = SaltString::generate(&mut OsRng);
     let hash = Argon2::default()
@@ -25,7 +25,7 @@ pub fn hash_password(password: &str) -> Result<String, AppError> {
     Ok(hash.to_string())
 }
 
-/// Vérifie un mot de passe contre son empreinte Argon2.
+/// Checks a password against its hash.
 pub fn verify_password(password: &str, hash: &str) -> bool {
     match PasswordHash::new(hash) {
         Ok(parsed) => Argon2::default()
@@ -35,19 +35,19 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
     }
 }
 
-/// Génère un jeton de session opaque (hex de 32 octets aléatoires).
+/// Makes a token (32 random bytes in hexadecimal).
 pub fn generate_token() -> String {
     let mut bytes = [0u8; 32];
     OsRng.fill_bytes(&mut bytes);
     hex::encode(bytes)
 }
 
-/// Empreinte stockée en base pour un jeton (le jeton brut n'est jamais stocké).
+/// What is stored of a token, never the token itself.
 pub fn token_hash(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
-/// Génère un nouveau secret TOTP encodé en base32.
+/// Makes a TOTP secret, in base32.
 pub fn new_totp_secret() -> String {
     Secret::generate_secret().to_encoded().to_string()
 }
@@ -55,7 +55,7 @@ pub fn new_totp_secret() -> String {
 fn build_totp(secret_b32: &str, account: &str) -> Result<TOTP, AppError> {
     let bytes = Secret::Encoded(secret_b32.to_string())
         .to_bytes()
-        .map_err(|e| AppError::Internal(format!("secret TOTP invalide : {e:?}")))?;
+        .map_err(|e| AppError::Internal(format!("invalid TOTP secret: {e:?}")))?;
     TOTP::new(
         Algorithm::SHA1,
         6,
@@ -89,12 +89,12 @@ pub fn totp_code(secret_b32: &str, later: u64) -> String {
     totp.generate((totp_now() + later) * 30)
 }
 
-/// URL `otpauth://` pour l'enrôlement (présentée en QR code côté interface).
+/// The `otpauth://` address that the QR code holds.
 pub fn totp_url(secret_b32: &str, account: &str) -> Result<String, AppError> {
     Ok(build_totp(secret_b32, account)?.get_url())
 }
 
-/// Utilisateur authentifié, extrait de l'en-tête `Authorization: Bearer <jeton>`.
+/// Who is signed in, from the header `Authorization: Bearer <token>`.
 #[derive(Debug, Clone)]
 pub struct AuthUser {
     pub id: uuid::Uuid,
@@ -246,7 +246,7 @@ fn ask_password() -> Response {
     (ask, AppError::Unauthorized).into_response()
 }
 
-/// Vérifie que l'utilisateur est administrateur global.
+/// Requires a global administrator.
 pub fn ensure_global_admin(user: &AuthUser) -> Result<(), AppError> {
     if user.is_global_admin {
         Ok(())
@@ -288,8 +288,8 @@ async fn ensure_role(
     }
 }
 
-/// Vérifie l'accès en lecture de l'utilisateur à une bibliothèque et renvoie
-/// son rôle et son droit de téléchargement. Un administrateur global a tout accès.
+/// Requires access to a library, and gives the role of the user and whether they can
+/// download. A global administrator has full access.
 pub async fn library_access(
     pool: &sqlx::PgPool,
     user: &AuthUser,

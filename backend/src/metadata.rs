@@ -139,8 +139,8 @@ fn date(text: &str) -> Option<String> {
 }
 
 fn node_text(n: Node) -> String {
-    // On ne ramasse que les nœuds texte : sur roxmltree, `text()` renvoie aussi
-    // le texte d'un élément (son premier enfant), ce qui doublerait le contenu.
+    // Only text nodes: `text()` of roxmltree also gives the text of an element (its
+    // first child), which would double the content.
     n.descendants()
         .filter(|d| d.is_text())
         .filter_map(|d| d.text())
@@ -182,7 +182,7 @@ pub fn open_package(zip: &mut Zip) -> Result<(String, String)> {
         doc.descendants()
             .find(|n| n.has_tag_name("rootfile"))
             .and_then(|n| n.attribute("full-path"))
-            .ok_or_else(|| anyhow!("rootfile introuvable dans container.xml"))?
+            .ok_or_else(|| anyhow!("no rootfile in container.xml"))?
             .to_string()
     };
     let opf_dir = opf_path

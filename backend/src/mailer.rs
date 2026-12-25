@@ -1,9 +1,8 @@
-//! Envoi d'e-mails (invitations).
+//! Sends emails, for invitations.
 //!
-//! La configuration SMTP vient des réglages applicatifs (modifiables à chaud,
-//! mot de passe chiffré au repos). **Sans hôte configuré**, le courriel est
-//! journalisé au lieu d'être envoyé — repli pratique en développement et en CI,
-//! où aucun serveur SMTP n'est disponible.
+//! The SMTP server comes from the settings of the application, which can change at any
+//! time. **Without a host**, emails are logged instead of sent, which helps in
+//! development and in CI.
 
 use anyhow::{Context, Result};
 use lettre::message::Mailbox;
@@ -12,9 +11,9 @@ use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
 use crate::settings::{self, Settings};
 
-/// Configuration SMTP résolue, ou repli journalisé.
+/// The SMTP server, or the log.
 pub enum Mailer {
-    /// Aucun hôte configuré : les courriels sont journalisés (dev/CI).
+    /// There is no host: emails are logged.
     Log { from: String },
     Smtp {
         host: String,
@@ -26,7 +25,7 @@ pub enum Mailer {
 }
 
 impl Mailer {
-    /// Construit le mailer à partir des réglages (relu à chaque envoi).
+    /// From the settings, read again for each email.
     pub async fn resolve(s: &Settings) -> Result<Self, crate::error::AppError> {
         let from = s
             .get_text(settings::SMTP_FROM)
@@ -52,13 +51,13 @@ impl Mailer {
         }
     }
 
-    /// Envoie (ou journalise) un courriel en texte brut.
+    /// Sends an email in plain text, or logs it.
     pub async fn send(&self, to: &str, subject: &str, body: &str) -> Result<()> {
         match self {
             Mailer::Log { from } => {
                 tracing::info!(
                     %from, %to, %subject,
-                    "SMTP non configuré : courriel journalisé (non envoyé)\n{body}"
+                    "there is no SMTP server: this email is logged and not sent\n{body}"
                 );
                 Ok(())
             }
@@ -69,23 +68,23 @@ impl Mailer {
                 password,
                 from,
             } => {
-                let from_mbox: Mailbox = from.parse().context("adresse SMTP_FROM invalide")?;
-                let to_mbox: Mailbox = to.parse().context("adresse destinataire invalide")?;
+                let from_mbox: Mailbox = from.parse().context("invalid sender address")?;
+                let to_mbox: Mailbox = to.parse().context("invalid recipient address")?;
                 let message = Message::builder()
                     .from(from_mbox)
                     .to(to_mbox)
                     .subject(subject)
                     .body(body.to_string())
-                    .context("construction du message")?;
+                    .context("writing the message")?;
 
                 let mut builder = AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host)
-                    .context("initialisation SMTP")?
+                    .context("SMTP client")?
                     .port(*port);
                 if let (Some(u), Some(p)) = (username, password) {
                     builder = builder.credentials(Credentials::new(u.clone(), p.clone()));
                 }
                 let transport = builder.build();
-                transport.send(message).await.context("envoi SMTP")?;
+                transport.send(message).await.context("sending over SMTP")?;
                 Ok(())
             }
         }

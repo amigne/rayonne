@@ -1,7 +1,6 @@
-# pnpm 12 échoue (ERR_PNPM_IGNORED_BUILDS, CI comprise) tant que les scripts
-# de build des dépendances ne sont pas explicitement autorisés via allowBuilds.
-# core-js/es5-ext n'affichent qu'un message de financement ; esbuild pose son
-# binaire natif. Écrit par `pnpm approve-builds`.
+# pnpm 12 fails (ERR_PNPM_IGNORED_BUILDS) until the build scripts of dependencies are
+# allowed here. Those of core-js and es5-ext only show a message; esbuild installs its
+# program. Written by `pnpm approve-builds`.
 allowBuilds:
   core-js: true
   es5-ext: true

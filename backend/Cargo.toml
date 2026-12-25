@@ -3,7 +3,7 @@ name = "rayonne"
 version = "0.0.0-dev"
 edition = "2021"
 license = "AGPL-3.0-or-later"
-description = "Rayonne — gestionnaire de bibliothèques d'ebooks multi-utilisateur"
+description = "Rayonne: libraries of ebooks for many users"
 
 [dependencies]
 axum = { version = "0.7", features = ["multipart"] }

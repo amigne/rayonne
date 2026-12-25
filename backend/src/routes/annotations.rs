@@ -24,7 +24,7 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-/// Accès en lecture au livre (appartenance à la bibliothèque).
+/// Requires access to the book, as a member of its library.
 async fn ensure_access(state: &AppState, user: &AuthUser, book_id: Uuid) -> Result<Uuid, AppError> {
     let library_id = book_library(&state.pool, book_id).await?;
     auth::library_access(&state.pool, user, library_id).await?;

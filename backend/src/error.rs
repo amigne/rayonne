@@ -4,7 +4,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
 
-/// Erreur applicative convertie en réponse HTTP JSON.
+/// An error of the application, answered in JSON.
 ///
 /// Answers have a `code` that does not change, for interfaces to translate, and an
 /// `error` in English, for programs and people who write them. [`CODES`] lists the

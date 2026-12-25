@@ -1,7 +1,6 @@
--- Lot 1 : modèle de données des livres.
--- Inspiré du schéma de Calibre pour permettre un aller-retour import/export fidèle.
--- Auteurs, séries, éditeurs, langues et étiquettes sont propres à chaque bibliothèque
--- (une bibliothèque Rayonne correspond à une bibliothèque Calibre).
+-- Books. Close to the schema of Calibre, so that an import followed by an export loses
+-- nothing. Authors, series, publishers, languages and tags belong to one library, as a
+-- library of Rayonne corresponds to one of Calibre.
 
 CREATE TABLE authors (
     id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -45,8 +44,8 @@ CREATE TABLE tags (
 CREATE TABLE books (
     id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     library_id       uuid NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
-    calibre_id       bigint,               -- identifiant d'origine dans Calibre
-    calibre_uuid     text,                 -- uuid Calibre d'origine (clé de doublon)
+    calibre_id       bigint,               -- its id in Calibre
+    calibre_uuid     text,                 -- its uuid in Calibre, to find duplicates
     title            text NOT NULL,
     title_sort       text,
     author_sort      text,
@@ -59,7 +58,7 @@ CREATE TABLE books (
     isbn             text,
     comments         text,
     has_cover        boolean NOT NULL DEFAULT false,
-    cover_object_key text,                 -- nom d'objet neutre dans le stockage chiffré
+    cover_object_key text,                 -- neutral name in the encrypted storage
     UNIQUE (library_id, calibre_uuid)
 );
 
@@ -94,25 +93,25 @@ CREATE TABLE book_identifiers (
     PRIMARY KEY (book_id, type)
 );
 
--- Fichiers : un livre peut avoir plusieurs formats.
--- object_key est le nom neutre dans le stockage objet chiffré (NULL tant que non téléversé).
+-- Files: a book can have several formats.
+-- object_key is the neutral name in the encrypted storage (NULL until it is uploaded).
 CREATE TABLE book_formats (
     id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     book_id       uuid NOT NULL REFERENCES books(id) ON DELETE CASCADE,
     format        text NOT NULL,           -- EPUB, PDF, CBZ, CBR…
-    original_name text NOT NULL,           -- nom de fichier sans extension (data.name chez Calibre)
+    original_name text NOT NULL,           -- name without extension (data.name in Calibre)
     file_size     bigint NOT NULL DEFAULT 0,
     object_key    text,
-    sha256        text,                    -- empreinte du contenu en clair (détection de doublons)
+    sha256        text,                    -- hash of the content before encryption, to find duplicates
     UNIQUE (book_id, format)
 );
 
--- Colonnes personnalisées de Calibre, conservées pour la fidélité de l'import.
+-- Custom columns of Calibre, kept for the exports.
 CREATE TABLE custom_columns (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     library_id  uuid NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
-    label       text NOT NULL,             -- clé technique (#label)
-    name        text NOT NULL,             -- libellé affiché
+    label       text NOT NULL,             -- technical name (#label)
+    name        text NOT NULL,             -- name that is shown
     datatype    text NOT NULL,             -- text, comments, int, float, bool, datetime, rating, enumeration, series…
     is_multiple boolean NOT NULL DEFAULT false,
     display     jsonb NOT NULL DEFAULT '{}'::jsonb,

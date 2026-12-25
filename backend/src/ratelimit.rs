@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// Nombre d'échecs tolérés par clé sur la fenêtre.
+/// Failures allowed for a key within the window.
 const MAX_ATTEMPTS: u32 = 5;
-/// Durée de la fenêtre glissante.
+/// Length of the sliding window.
 const WINDOW: Duration = Duration::from_secs(15 * 60);
 
 struct Attempt {
@@ -12,7 +12,7 @@ struct Attempt {
     first: Instant,
 }
 
-/// Limiteur de tentatives en mémoire, par clé (p. ex. l'e-mail de connexion).
+/// Limits the attempts for each key, such as the address of an account, in memory.
 #[derive(Default)]
 pub struct RateLimiter {
     inner: Mutex<HashMap<String, Attempt>>,
@@ -23,7 +23,7 @@ impl RateLimiter {
         Self::default()
     }
 
-    /// Indique si une nouvelle tentative est autorisée pour cette clé.
+    /// Whether one more attempt is allowed for this key.
     pub fn check(&self, key: &str) -> bool {
         let mut map = self.inner.lock().unwrap();
         match map.get(key) {
@@ -36,7 +36,7 @@ impl RateLimiter {
         }
     }
 
-    /// Enregistre un échec pour cette clé.
+    /// Records a failure for this key.
     pub fn record_failure(&self, key: &str) {
         let mut map = self.inner.lock().unwrap();
         let entry = map.entry(key.to_string()).or_insert(Attempt {
@@ -50,7 +50,7 @@ impl RateLimiter {
         entry.count += 1;
     }
 
-    /// Réinitialise le compteur (après une connexion réussie).
+    /// Starts the count again, after a success.
     pub fn reset(&self, key: &str) {
         self.inner.lock().unwrap().remove(key);
     }

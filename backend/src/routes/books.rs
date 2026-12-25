@@ -1,4 +1,4 @@
-//! Consultation : liste et détail des livres, couverture, téléchargement de fichier.
+//! Lists books, gives their details, cover and files.
 
 use std::io::Read;
 use std::ops::Range;
@@ -28,8 +28,8 @@ use crate::words::{self, Words};
 use crate::{import, metadata};
 
 pub fn routes(max_upload_bytes: usize) -> Router<AppState> {
-    // La route d'upload relève la limite de corps (défaut Axum : 2 Mo), trop basse
-    // pour un ebook. Les autres routes conservent la limite par défaut.
+    // Uploads have their own limit: the one of Axum, 2 MB, is too low for books. The
+    // other routes keep it.
     let upload = Router::new()
         .route("/libraries/:id/books", get(list_books).post(upload_book))
         .layer(DefaultBodyLimit::max(max_upload_bytes));
@@ -48,7 +48,7 @@ fn ext_format(filename: &str) -> Option<String> {
     filename.rsplit_once('.').map(|(_, e)| e.to_uppercase())
 }
 
-/// Téléversement d'un fichier (EPUB, PDF, CBZ…) comme nouveau livre.
+/// Uploads a file (EPUB, PDF, CBZ…) as a new book.
 /// Requires write access to the library. Duplicates are detected by SHA-256.
 async fn upload_book(
     State(state): State<AppState>,
@@ -58,8 +58,7 @@ async fn upload_book(
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_write(&state.pool, &user, library_id).await?;
 
-    // Un corps dépassant la limite fait échouer la lecture multipart avec un statut
-    // 413 : on le traduit en erreur claire plutôt qu'en « Bad Request » opaque.
+    // Beyond the limit, reading fails with status 413: say so clearly.
     let max_bytes = state.max_upload_bytes;
     let map_mp = |e: axum::extract::multipart::MultipartError| -> AppError {
         if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
@@ -102,7 +101,7 @@ async fn upload_book(
 
     let sha = hex::encode(Sha256::digest(&data));
 
-    // Déduplication : même empreinte de contenu déjà présente dans la bibliothèque.
+    // The same content is already in the library.
     let existing: Option<(Uuid, String, bool)> = sqlx::query_as(
         "SELECT b.id, b.title, b.deleted_at IS NOT NULL AS trashed \
          FROM book_formats f JOIN books b ON b.id = f.book_id \
@@ -166,7 +165,7 @@ struct PositionQuery {
     format: String,
 }
 
-/// Dernière position de lecture de l'utilisateur pour ce livre et ce format.
+/// Where the user stopped reading this format of the book.
 async fn get_position(
     State(state): State<AppState>,
     user: AuthUser,

@@ -86,7 +86,7 @@ impl Exports {
         });
         let busy = |e: &&Arc<Export>| matches!(e.step(), Step::Ready | Step::Running);
         if exports.values().filter(busy).count() >= MAX_RUNNING {
-            let message = "trop d'exports en cours, réessayez plus tard".to_string();
+            let message = "too many exports at the same time, try again later".to_string();
             return Err(AppError::Rejected("too_many_exports", message));
         }
         let ticket = auth::generate_token();

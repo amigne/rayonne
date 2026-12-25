@@ -355,7 +355,7 @@
 <svelte:window onscroll={onScroll} onpagehide={saveDisplay} />
 
 <div class={['shell', rail && 'rail', navOpen && 'nav-open']}>
-  <!-- Barre latérale : marque + navigation des bibliothèques (fixe à gauche). -->
+  <!-- Sidebar: the brand and the libraries, fixed to the left. -->
   <aside class="sidebar">
     <div class="sidebar__brand">
       <button class="brand" onclick={() => (q = browse.query = '')} aria-label="Rayonne">
@@ -448,7 +448,7 @@
   </aside>
 
   <div class="main-col">
-    <!-- Top bar : garde la classe .appbar, que BookList mesure pour son en-tête collant. -->
+    <!-- Top bar. BookList measures .appbar to place its own header below. -->
     <header class="appbar">
       <button
         class="nav-toggle ghost"
@@ -616,7 +616,7 @@
 
   <Footer />
 
-  <!-- Voile qui ferme la barre latérale glissée sur petit écran. -->
+  <!-- Closes the sidebar on a small screen. -->
   <button class="nav-scrim" aria-label={$t('cancel')} onclick={() => (navOpen = false)}></button>
 </div>
 
@@ -721,7 +721,7 @@
 {/if}
 
 <style>
-  /* ============ Shell : grille fixe à gauche, contenu qui défile (fenêtre) ============ */
+  /* ============ The sidebar is fixed, the content scrolls with the window ============ */
   .shell {
     --sidebar-w: 252px;
     --top-h: 3.9rem;
@@ -907,7 +907,7 @@
     display: none;
   }
 
-  /* ============ Colonne principale (défile avec la fenêtre) ============ */
+  /* ============ Main column ============ */
   .main-col {
     margin-left: var(--sidebar-w);
     min-height: 100vh;
@@ -921,7 +921,7 @@
     padding: var(--space-5) var(--space-6) var(--space-8);
   }
 
-  /* La top bar réutilise .appbar (globale) ; on règle juste sa hauteur et le menu. */
+  /* The rest of .appbar is in app.css. */
   .appbar :global(.theme-toggle) {
     color: var(--muted);
   }
@@ -944,7 +944,7 @@
     stroke-linejoin: round;
   }
 
-  /* Recherche en pilule avec icône. */
+  /* Search field with its icon. */
   .search {
     position: relative;
     flex: 1;
@@ -1002,7 +1002,7 @@
     line-height: var(--leading-normal);
   }
 
-  /* ============ En-tête de page ============ */
+  /* ============ Header of the page ============ */
   .page-head {
     display: flex;
     align-items: center;
@@ -1053,7 +1053,7 @@
     margin: 0 0 var(--space-3);
   }
 
-  /* Voile de la barre latérale (petit écran seulement). */
+  /* Behind the sidebar, on a small screen only. */
   .nav-scrim {
     display: none;
     position: fixed;
@@ -1069,7 +1069,7 @@
     transform: none;
   }
 
-  /* ============ Petit écran : barre latérale glissante ============ */
+  /* ============ Small screen: the sidebar slides ============ */
   @media (max-width: 820px) {
     .main {
       padding-inline: var(--space-4);
@@ -1113,7 +1113,7 @@
     .nav-toggle {
       display: grid;
     }
-    /* Le rail n'a pas de sens quand la barre est un panneau glissant. */
+    /* A sidebar that slides is never narrow. */
     .shell.rail {
       --sidebar-w: 252px;
     }

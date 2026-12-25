@@ -1,34 +1,37 @@
 /*
- * Design tokens — source de vérité unique du style (couleur, espacement,
- * typographie, rayons, élévation). Aucune valeur de couleur ne doit être
- * codée en dur dans les composants : tout dérive d'un token.
- * Palette beige « façon Calibre », contrastes conformes WCAG AA pour le texte.
+ * Design tokens: the only place for the values of colours, spaces, text, radii and
+ * shadows. Components always use a token. The palette is beige, like that of Calibre,
+ * and the contrast of texts conforms to WCAG AA.
  */
 :root {
-  /* Couleurs — thème clair (papier chaud) */
+  /* Colours of the light theme (warm paper) */
   --bg: #f6f1ea;
   --surface: #fffdfa;
-  --surface-2: #f1e9dd; /* surface alternative / surélevée */
-  --surface-3: #ece2d2; /* survol de surface */
+  --surface-2: #f1e9dd; /* another surface, or a raised one */
+  --surface-3: #ece2d2; /* under the pointer */
   --ink: #241d16;
-  --muted: #6d6150; /* AA sur --bg */
+  --muted: #6d6150; /* AA on --bg */
   --faint: #857863; /* icons and scroll bars, never text */
   --line: #e7ddce;
-  --line-soft: #efe8dc; /* séparateurs internes, plus légers */
-  --accent: #9f502c; /* terracotta profonde */
-  --accent-2: #c7794a; /* accent clair, pour dégradés de marque */
-  --accent-strong: color-mix(in srgb, var(--accent) 88%, var(--ink)); /* survol d'un bouton plein */
-  --accent-weak: #f4e7dc; /* fond de survol teinté accent */
+  --line-soft: #efe8dc; /* lighter, inside a block */
+  --accent: #9f502c; /* deep terracotta */
+  --accent-2: #c7794a; /* lighter, for the gradients of the brand */
+  --accent-strong: color-mix(
+    in srgb,
+    var(--accent) 88%,
+    var(--ink)
+  ); /* full button under the pointer */
+  --accent-weak: #f4e7dc; /* tinted background under the pointer */
   --accent-ink: #fffaf4;
 
-  /* Couleurs sémantiques */
+  /* Colours with a meaning */
   --danger: #b23227;
   --danger-strong: color-mix(in srgb, var(--danger) 88%, var(--ink));
   --success: #2c6e31;
   --warning: #8a5a0b;
-  --star: #b07d12; /* doré assombri pour rester lisible */
-  --highlight: #ffd54a; /* surlignage d'annotation */
-  --shelf: #a5825f; /* planche des rayons */
+  --star: #b07d12; /* dark gold, to stay readable */
+  --highlight: #ffd54a; /* highlighted passage */
+  --shelf: #a5825f; /* board of the shelves */
   --spine-shade: linear-gradient(
     to right,
     #0004,
@@ -37,9 +40,9 @@
     #0005
   ); /* round back of a book */
   --scrim: rgba(25, 15, 6, 0.5); /* behind a dialog, or a button on a cover */
-  --reader-page: #ffffff; /* fond de page de lecture (contenu du livre) */
+  --reader-page: #ffffff; /* page of a book */
 
-  /* Échelle d'espacement */
+  /* Spaces */
   --space-0: 0.125rem;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -57,17 +60,16 @@
   --radius-lg: 20px;
   --radius-pill: 999px;
 
-  /* Élévation */
+  /* Shadows */
   --shadow-sm: 0 1px 2px rgba(60, 40, 20, 0.06);
   --shadow: 0 6px 18px rgba(60, 40, 20, 0.1);
   --shadow-lg: 0 20px 48px rgba(50, 32, 16, 0.22);
-  --shadow-cover: 0 10px 24px rgba(40, 25, 12, 0.28); /* ombre portée des couvertures */
+  --shadow-cover: 0 10px 24px rgba(40, 25, 12, 0.28); /* of a cover */
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 
-  /* Typographie */
+  /* Text */
   --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  /* Serif éditoriale (pile système, sans dépendance réseau) pour l'identité
-   * « bibliothèque » : marque, titres de pages, titres d'ouvrages. */
+  /* Serif fonts of the system, for the brand and the titles of pages and books. */
   --font-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
   --text-xs: 0.75rem;
   --footer-h: 1.75rem; /* fixed to the bottom of the window */
@@ -87,9 +89,9 @@
 }
 
 /*
- * Thème sombre, piloté par l'attribut data-theme sur <html> (défini par
- * src/lib/theme.ts et le script anti-FOUC d'index.html). Le thème « system »
- * est résolu en JS vers data-theme="light" ou "dark", donc pas de @media ici.
+ * Dark theme, chosen by the data-theme attribute of <html>. src/lib/theme.ts and the
+ * script of index.html set it to "light" or "dark", also when the theme follows the
+ * system: no @media is needed here.
  */
 :root[data-theme='dark'] {
   --bg: #171310;
@@ -97,7 +99,7 @@
   --surface-2: #2a231b;
   --surface-3: #332a20;
   --ink: #efe6d9;
-  --muted: #b2a28c; /* AA sur --bg sombre */
+  --muted: #b2a28c; /* AA on the dark --bg */
   --faint: #8a7c67;
   --line: #382f24;
   --line-soft: #2e271e;
@@ -195,7 +197,7 @@ body {
   color: var(--accent);
 }
 
-/* Menu de compte : pastille avatar + menu déroulant */
+/* Account menu: round button and its menu */
 .account {
   position: relative;
 }
@@ -358,7 +360,7 @@ button:disabled {
   cursor: default;
 }
 
-/* Anneau de focus clavier cohérent et accessible. */
+/* The same focus ring everywhere, for the keyboard. */
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -528,14 +530,14 @@ input[type='range'] {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
 }
-/* Champ de recherche : proéminent, en pilule. */
+/* Search field. */
 .toolbar .search {
   flex: 1;
   min-width: 200px;
   border-radius: var(--radius-pill);
   padding-inline: var(--space-4);
 }
-/* Modes de vue : contrôle segmenté, en pilule. */
+/* View modes: buttons side by side. */
 .modes {
   display: inline-flex;
   gap: var(--space-0);
@@ -566,7 +568,7 @@ input[type='range'] {
   stroke-linejoin: round;
 }
 
-/* Puce : un réglage de la liste, coloré quand il est actif. */
+/* Chip: a setting of the list, coloured when it is on. */
 .chip {
   display: inline-flex;
   align-items: center;
@@ -612,10 +614,8 @@ select.chip {
   scroll-snap-align: start;
 }
 
-/* Carte de la grille : « couverture d'abord ». Le cadre de la carte est
- * transparent (pas de bordure/fond visibles) et c'est la couverture qui porte
- * l'ombre et l'animation. La géométrie (padding + bordure 1px transparente) est
- * préservée, car BookList calcule la hauteur des lignes à partir d'elle. */
+/* Card of the grid. Its frame is transparent: the cover has the shadow and moves.
+ * BookList computes the height of the rows from its padding and its border of 1px. */
 .card {
   display: flex;
   flex-direction: column;
@@ -759,7 +759,7 @@ select.chip {
   background: var(--reader-page);
   box-shadow: var(--shadow-sm);
 }
-/* La surface EPUB suit le thème (le contenu est thématisé via epub.js). */
+/* Follows the theme. Reader.svelte gives its colours to the content. */
 .reader__epub {
   background: var(--surface);
 }
@@ -862,7 +862,7 @@ select.chip {
   margin-bottom: var(--space-2);
 }
 
-/* Appréciations */
+/* Ratings */
 .appreciation {
   margin-top: var(--space-5);
   border-top: 1px solid var(--line);

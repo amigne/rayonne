@@ -1,4 +1,4 @@
-// La spec OpenAPI est construite avec un gros json! ; on relève la limite.
+// The description of the API is one large `json!`, beyond the usual limit.
 #![recursion_limit = "512"]
 
 mod absent;
@@ -25,6 +25,7 @@ mod looks;
 mod mailer;
 mod maintenance;
 mod metadata;
+mod migrations;
 mod names;
 mod poppler;
 mod proposals;
@@ -61,13 +62,13 @@ async fn main() -> anyhow::Result<()> {
     }
     init_tracing();
 
-    let config = config::Config::from_env().context("configuration invalide")?;
+    let config = config::Config::from_env().context("invalid configuration")?;
     let pool = db::connect(&config)
         .await
-        .context("connexion à la base de données")?;
-    db::run_migrations(&pool)
+        .context("connecting to the database")?;
+    migrations::run(&pool)
         .await
-        .context("exécution des migrations")?;
+        .context("applying the migrations")?;
     let store = std::sync::Arc::new(open_store(&config)?);
     match &config.recovery_key {
         Some(key) => tracing::info!(id = %key.id(), "recovery key set up"),
@@ -93,9 +94,9 @@ async fn main() -> anyhow::Result<()> {
 
     auth::bootstrap::ensure_admin(&pool)
         .await
-        .context("création de l'administrateur initial")?;
+        .context("creating the first administrator")?;
 
-    let days = audit::retention_days().context("configuration invalide")?;
+    let days = audit::retention_days().context("invalid configuration")?;
     tokio::spawn(audit::keep_retention(pool.clone(), days));
     tokio::spawn(discarded::keep_removing(pool.clone(), store.clone()));
 
@@ -117,9 +118,9 @@ async fn main() -> anyhow::Result<()> {
         config.calibre_dir,
     );
 
-    let addr: SocketAddr = config.bind_addr.parse().context("RAYONNE_BIND invalide")?;
+    let addr: SocketAddr = config.bind_addr.parse().context("invalid RAYONNE_BIND")?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    tracing::info!("Rayonne écoute sur http://{addr}");
+    tracing::info!("Rayonne listens on http://{addr}");
     axum::serve(listener, app).await?;
     Ok(())
 }
@@ -128,12 +129,12 @@ async fn main() -> anyhow::Result<()> {
 fn open_store(config: &config::Config) -> anyhow::Result<storage::EncryptedStore> {
     let backend: Box<dyn storage::ObjectStore> = match s3::S3Config::from_env()? {
         Some(cfg) => {
-            tracing::info!(bucket = %cfg.bucket, endpoint = %cfg.endpoint, "stockage objet : S3");
-            Box::new(s3::S3Store::new(cfg).context("initialisation du dorsal S3")?)
+            tracing::info!(bucket = %cfg.bucket, endpoint = %cfg.endpoint, "files are stored in S3");
+            Box::new(s3::S3Store::new(cfg).context("setting S3 up")?)
         }
         None => {
-            tracing::info!(dir = %config.storage_dir.display(), "stockage objet : disque local");
-            Box::new(storage::LocalStore::new(&config.storage_dir).context("stockage objet")?)
+            tracing::info!(dir = %config.storage_dir.display(), "files are stored on the local disk");
+            Box::new(storage::LocalStore::new(&config.storage_dir).context("storage folder")?)
         }
     };
     Ok(storage::EncryptedStore::new(

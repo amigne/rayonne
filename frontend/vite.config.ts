@@ -20,7 +20,7 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
-    // Proxy des appels API vers le backend Axum en développement.
+    // Sends the API calls to the server, in development.
     proxy: {
       '/api': 'http://localhost:8080',
     },

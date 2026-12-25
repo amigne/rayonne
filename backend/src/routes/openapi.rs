@@ -1,5 +1,5 @@
-//! Squelette OpenAPI 3.1 : spécification servie à `/api/openapi.json`
-//! et documentation interactive (Redoc) à `/api/docs`.
+//! OpenAPI 3.1 description, at `/api/openapi.json`, and its documentation (Redoc), at
+//! `/api/docs`.
 
 use axum::response::Html;
 use axum::routing::get;
@@ -17,11 +17,11 @@ pub fn routes() -> Router<AppState> {
 async fn openapi_docs() -> Html<&'static str> {
     Html(
         r#"<!doctype html>
-<html lang="fr">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>API Rayonne — documentation</title>
+    <title>API of Rayonne</title>
   </head>
   <body>
     <redoc spec-url="/api/openapi.json"></redoc>
@@ -168,7 +168,7 @@ fn view() -> Value {
     })
 }
 
-/// Référence un schéma de sécurité Bearer sur une opération.
+/// Marks an operation that needs a session or a token.
 fn secured() -> Value {
     json!([{ "bearerAuth": [] }])
 }
@@ -179,8 +179,8 @@ pub fn spec() -> Value {
         "info": {
             "title": "API Rayonne",
             "version": env!("CARGO_PKG_VERSION"),
-            "description": "Gestionnaire de bibliothèques d'ebooks multi-utilisateur, chiffré. \
-                            Authentification par jeton Bearer (session ou jeton personnel)."
+            "description": "Manages libraries of ebooks, for many users, with encrypted files. \
+                            Send a session or personal API token as `Authorization: Bearer`."
         },
         "servers": [{ "url": "/api" }],
         "components": {
@@ -191,7 +191,7 @@ pub fn spec() -> Value {
         "paths": {
             "/auth/login": {
                 "post": {
-                    "summary": "Connexion (mot de passe, puis TOTP si activé)",
+                    "summary": "Sign in (password, then the second factor if it is on)",
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
                         "required": ["email", "password"],
@@ -202,67 +202,67 @@ pub fn spec() -> Value {
                         }
                     }}}},
                     "responses": {
-                        "200": obj("Jeton de session, ou { totp_required: true }"),
-                        "401": obj("Identifiants invalides"),
-                        "429": obj("Trop de tentatives")
+                        "200": obj("A session token, or { totp_required: true }"),
+                        "401": obj("Wrong address or password"),
+                        "429": obj("Too many attempts")
                     }
                 }
             },
             "/auth/register": {
                 "post": {
-                    "summary": "Inscription libre (si le mode est ouvert ; verrouillé par défaut)",
+                    "summary": "Register (only when registration is open)",
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
                         "required": ["email", "password"],
                         "properties": {
                             "email": { "type": "string", "format": "email" },
                             "name": { "type": "string" },
-                            "password": { "type": "string", "description": "8 caractères minimum" },
-                            "captcha_token": { "type": "string", "description": "Requis si le captcha est activé" }
+                            "password": { "type": "string", "description": "At least 8 characters" },
+                            "captcha_token": { "type": "string", "description": "Needed when the captcha is on" }
                         }
                     }}}},
                     "responses": {
-                        "200": obj("Compte créé (non-admin, sans bibliothèque)"),
-                        "400": obj("E-mail invalide/déjà utilisé, mot de passe trop court, ou captcha invalide"),
-                        "403": obj("Inscription libre fermée"),
-                        "429": obj("Trop de tentatives")
+                        "200": obj("Account created, without rights nor libraries"),
+                        "400": obj("Code email_invalid, email_taken, password_too_short, captcha_needed or captcha_refused"),
+                        "403": obj("Registration is not open"),
+                        "429": obj("Too many attempts")
                     }
                 }
             },
             "/auth/registration": {
                 "get": {
-                    "summary": "État public d'inscription (mode ouvert, captcha, clé publique)",
+                    "summary": "Whether registration is open, and its captcha (public)",
                     "responses": { "200": obj("{ open, captcha_enabled, captcha_site_key }") }
                 }
             },
             "/auth/invitations/{token}": {
                 "get": {
-                    "summary": "Valider un jeton d'invitation (public)",
+                    "summary": "Check the token of an invitation (public)",
                     "parameters": [ { "name": "token", "in": "path", "required": true, "schema": { "type": "string" } } ],
                     "responses": { "200": obj("{ valid, email? }") }
                 }
             },
             "/auth/accept-invitation": {
                 "post": {
-                    "summary": "Finaliser un compte depuis une invitation (public)",
+                    "summary": "Create the account of an invitation (public)",
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
                         "required": ["token", "name", "password"],
                         "properties": {
                             "token": { "type": "string" },
                             "name": { "type": "string" },
-                            "password": { "type": "string", "description": "8 caractères minimum" }
+                            "password": { "type": "string", "description": "At least 8 characters" }
                         }
                     }}}},
                     "responses": {
-                        "200": obj("Compte créé ; l'utilisateur peut se connecter"),
-                        "400": obj("Invitation invalide/expirée, e-mail déjà utilisé, ou données invalides")
+                        "200": obj("Account created: the person can sign in"),
+                        "400": obj("Code invitation_invalid, email_taken, name_needed or password_too_short")
                     }
                 }
             },
             "/auth/logout": {
-                "post": { "summary": "Révoque la session courante", "security": secured(),
-                    "responses": { "200": obj("Session révoquée") } }
+                "post": { "summary": "Close the current session", "security": secured(),
+                    "responses": { "200": obj("Session closed") } }
             },
             "/auth/totp": {
                 "get": { "summary": "State of the second factor (not with an API token)", "security": secured(),
@@ -314,8 +314,8 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("{ entries: [{ id, at, actor, action, outcome, library, target_kind, target, details }], more, retention_days }"), "403": obj("Not an admin") } }
             },
             "/me": {
-                "get": { "summary": "Utilisateur courant", "security": secured(),
-                    "responses": { "200": obj("Profil"), "401": obj("Non authentifié") } },
+                "get": { "summary": "Current user", "security": secured(),
+                    "responses": { "200": obj("The profile"), "401": obj("Not signed in") } },
                 "patch": { "summary": "Change the name shown to other members", "security": secured(),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
                         "required": ["name"], "properties": { "name": { "type": "string", "maxLength": 100 } } } } } },
@@ -332,10 +332,10 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("{ application, version, exported_at, books: [{ title, authors, series, series_index, publisher, identifiers, ratings, annotations }] }") } }
             },
             "/libraries": {
-                "get": { "summary": "Bibliothèques accessibles", "security": secured(),
-                    "responses": { "200": obj("Liste des bibliothèques") } },
-                "post": { "summary": "Créer une bibliothèque (le créateur en devient l'admin)", "security": secured(),
-                    "responses": { "200": obj("Bibliothèque créée") } }
+                "get": { "summary": "Libraries that the user has access to", "security": secured(),
+                    "responses": { "200": obj("The libraries") } },
+                "post": { "summary": "Create a library, whose creator becomes the administrator", "security": secured(),
+                    "responses": { "200": obj("Library created") } }
             },
             "/libraries/{id}/books": {
                 "get": {
@@ -349,7 +349,7 @@ pub fn spec() -> Value {
                         { "name": "limit", "in": "query", "schema": { "type": "integer", "maximum": 200 } },
                         { "name": "offset", "in": "query", "schema": { "type": "integer" } }
                     ])),
-                    "responses": { "200": obj("{ total, limit, offset, books: [{id,library_id,title,series,series_index,has_cover,authors,formats,status,rating}] }"), "403": obj("Accès refusé") }
+                    "responses": { "200": obj("{ total, limit, offset, books: [{id,library_id,title,series,series_index,has_cover,authors,formats,status,rating}] }"), "403": obj("No access") }
                 },
                 "post": {
                     "summary": "Upload a file as a new book (write access)",
@@ -371,9 +371,9 @@ pub fn spec() -> Value {
                 }
             },
             "/books/{id}": {
-                "get": { "summary": "Détail d'un livre", "security": secured(),
+                "get": { "summary": "Details of a book", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("Métadonnées complètes"), "403": obj("Accès refusé") } },
+                    "responses": { "200": obj("All its metadata"), "403": obj("No access") } },
                 "delete": { "summary": "Permanently delete a trashed book and its files (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Deleted"), "400": obj("Not in the trash"), "403": obj("Library admin required") } },
@@ -554,9 +554,9 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("{ values }") } }
             },
             "/books/{id}/cover": {
-                "get": { "summary": "Couverture (image déchiffrée)", "security": secured(),
+                "get": { "summary": "Cover", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("image/jpeg"), "404": obj("Pas de couverture") } },
+                    "responses": { "200": obj("image/jpeg"), "404": obj("No cover") } },
                 "put": { "summary": "Replace the cover with a JPEG image (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "image/jpeg": {} } },
@@ -591,12 +591,12 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("Saved") } }
             },
             "/books/{id}/formats/{format}": {
-                "get": { "summary": "Télécharger un format (déchiffré)", "security": secured(),
+                "get": { "summary": "Download a format", "security": secured(),
                     "parameters": [
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
                         { "name": "format", "in": "path", "required": true, "schema": { "type": "string" } }
                     ],
-                    "responses": { "200": obj("Flux du fichier"), "403": obj("Téléchargement non autorisé") } }
+                    "responses": { "200": obj("The file"), "403": obj("Downloading is not allowed") } }
             },
             "/books/{id}/formats/{format}/read": {
                 "get": { "summary": "Read a format online (no download right needed)", "security": secured(),
@@ -608,13 +608,13 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("File content"), "206": obj("Part of the content"), "403": obj("No access to the library"), "412": obj("The file was replaced"), "416": obj("After the end of the file") } }
             },
             "/books/{id}/position": {
-                "get": { "summary": "Position de lecture", "security": secured(),
+                "get": { "summary": "Where the user stopped reading", "security": secured(),
                     "parameters": [
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
                         { "name": "format", "in": "query", "required": true, "schema": { "type": "string" } }
                     ],
                     "responses": { "200": obj("{ position }") } },
-                "put": { "summary": "Enregistrer la position de lecture", "security": secured(),
+                "put": { "summary": "Save where the user stopped reading", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
@@ -625,7 +625,7 @@ pub fn spec() -> Value {
                             "finished": { "type": "boolean", "description": "The end was reached: the book becomes read" }
                         }
                     }}}},
-                    "responses": { "200": obj("Enregistré") } }
+                    "responses": { "200": obj("Saved") } }
             },
             "/books/{id}/status": {
                 "put": { "summary": "Change the user's own reading status of a book", "security": secured(),
@@ -638,28 +638,28 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("{ status }") } }
             },
             "/tokens": {
-                "get": { "summary": "Jetons personnels", "security": secured(),
-                    "responses": { "200": obj("Liste (sans la valeur en clair)") } },
-                "post": { "summary": "Créer un jeton personnel", "security": secured(),
-                    "responses": { "200": obj("Jeton en clair, renvoyé une seule fois") } }
+                "get": { "summary": "Personal API tokens", "security": secured(),
+                    "responses": { "200": obj("The tokens, without their values") } },
+                "post": { "summary": "Create a personal API token", "security": secured(),
+                    "responses": { "200": obj("The token, which is only given this once") } }
             },
             "/tokens/{id}": {
-                "delete": { "summary": "Révoquer un jeton", "security": secured(),
+                "delete": { "summary": "Revoke a token", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("Révoqué") } }
+                    "responses": { "200": obj("Revoked") } }
             },
             "/opds": {
                 "get": { "summary": "Catalogue OPDS 1.2 (navigation)", "security": secured(),
-                    "responses": { "200": obj("Flux Atom OPDS"), "401": obj("WWW-Authenticate: Basic") } }
+                    "responses": { "200": obj("Atom feed (OPDS)"), "401": obj("WWW-Authenticate: Basic") } }
             },
             "/opds/libraries/{id}": {
-                "get": { "summary": "Flux OPDS d'acquisition d'une bibliothèque", "security": secured(),
+                "get": { "summary": "OPDS feed of the books of a library", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("Flux Atom OPDS") } }
+                    "responses": { "200": obj("Atom feed (OPDS)") } }
             },
             "/admin/users": {
-                "post": { "summary": "Créer un utilisateur (admin global)", "security": secured(),
-                    "responses": { "200": obj("Utilisateur créé"), "403": obj("Réservé à l'admin global") } }
+                "post": { "summary": "Create an account (global administrators)", "security": secured(),
+                    "responses": { "200": obj("Account created"), "403": obj("Only for global administrators") } }
             },
             "/admin/users/{id}": {
                 "patch": {
@@ -696,7 +696,7 @@ pub fn spec() -> Value {
             },
             "/admin/invitations": {
                 "post": {
-                    "summary": "Créer une invitation et envoyer le lien par e-mail (admin global)",
+                    "summary": "Create an invitation and send its link by email (global administrators)",
                     "security": secured(),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
@@ -707,38 +707,38 @@ pub fn spec() -> Value {
                             "library_id": { "type": "string", "format": "uuid" },
                             "role": { "type": "string", "enum": ["read", "read_write", "admin"] },
                             "can_download": { "type": "boolean" },
-                            "base_url": { "type": "string", "description": "Origine publique pour le lien d'acceptation" }
+                            "base_url": { "type": "string", "description": "Public address of the interface, for the link" }
                         }
                     }}}},
-                    "responses": { "200": obj("{ id, email, expires_at, accept_url }"), "403": obj("Réservé à l'admin global") }
+                    "responses": { "200": obj("{ id, email, expires_at, accept_url }"), "403": obj("Only for global administrators") }
                 }
             },
             "/admin/settings/smtp": {
-                "get": { "summary": "Configuration SMTP (admin global ; mot de passe jamais renvoyé)", "security": secured(),
-                    "responses": { "200": obj("{ smtp_host, smtp_port, smtp_username, smtp_from, smtp_password_set }"), "403": obj("Réservé à l'admin global") } },
+                "get": { "summary": "SMTP settings, without the password (global administrators)", "security": secured(),
+                    "responses": { "200": obj("{ smtp_host, smtp_port, smtp_username, smtp_from, smtp_password_set }"), "403": obj("Only for global administrators") } },
                 "put": {
-                    "summary": "Définir la configuration SMTP (admin global)",
+                    "summary": "Change the SMTP settings (global administrators)",
                     "security": secured(),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
                         "properties": {
-                            "smtp_host": { "type": "string", "description": "Vide pour effacer ; absent pour laisser inchangé" },
+                            "smtp_host": { "type": "string", "description": "Empty to remove it, absent to keep it" },
                             "smtp_port": { "type": "string" },
                             "smtp_username": { "type": "string" },
                             "smtp_from": { "type": "string" },
-                            "smtp_password": { "type": "string", "description": "Vide pour effacer ; chiffré au repos" }
+                            "smtp_password": { "type": "string", "description": "Empty to remove it. It is encrypted" }
                         }
                     }}}},
-                    "responses": { "200": obj("Configuration mise à jour (mot de passe jamais renvoyé)"), "403": obj("Réservé à l'admin global") }
+                    "responses": { "200": obj("The new settings, without the password"), "403": obj("Only for global administrators") }
                 }
             },
             "/admin/settings": {
-                "get": { "summary": "Réglages d'inscription (admin global)", "security": secured(),
-                    "responses": { "200": obj("{ registration_mode, captcha_enabled, captcha_site_key, captcha_verify_url, captcha_secret_set }"), "403": obj("Réservé à l'admin global") } }
+                "get": { "summary": "Settings of registration (global administrators)", "security": secured(),
+                    "responses": { "200": obj("{ registration_mode, captcha_enabled, captcha_site_key, captcha_verify_url, captcha_secret_set }"), "403": obj("Only for global administrators") } }
             },
             "/admin/settings/registration": {
                 "put": {
-                    "summary": "Configurer le mode d'inscription et le captcha (admin global)",
+                    "summary": "Change the registration mode and the captcha (global administrators)",
                     "security": secured(),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
@@ -747,10 +747,10 @@ pub fn spec() -> Value {
                             "captcha_enabled": { "type": "boolean" },
                             "captcha_site_key": { "type": "string" },
                             "captcha_verify_url": { "type": "string" },
-                            "captcha_secret": { "type": "string", "description": "Vide pour effacer ; chiffré au repos" }
+                            "captcha_secret": { "type": "string", "description": "Empty to remove it. It is encrypted" }
                         }
                     }}}},
-                    "responses": { "200": obj("Réglages mis à jour"), "403": obj("Réservé à l'admin global") }
+                    "responses": { "200": obj("The new settings"), "403": obj("Only for global administrators") }
                 }
             },
             "/admin/settings/sources": {
@@ -767,17 +767,17 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("{ open_library, google_books, google_books_key_set }"), "403": obj("Global admin only") } }
             },
             "/admin/settings/ai": {
-                "get": { "summary": "État des crédentials IA (admin global ; clés jamais renvoyées)", "security": secured(),
-                    "responses": { "200": obj("{ embeddings, provider, ready, anthropic_key_set, anthropic_model, openai_url, openai_key_set, openai_model, price, voyage_key_set, voyage_model }"), "403": obj("Réservé à l'admin global") } },
+                "get": { "summary": "Settings of the AI, without the keys (global administrators)", "security": secured(),
+                    "responses": { "200": obj("{ embeddings, provider, ready, anthropic_key_set, anthropic_model, openai_url, openai_key_set, openai_model, price, voyage_key_set, voyage_model }"), "403": obj("Only for global administrators") } },
                 "put": {
-                    "summary": "Définir/faire tourner les crédentials IA (admin global)",
+                    "summary": "Change the keys and models of the AI (global administrators)",
                     "security": secured(),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
                         "properties": {
-                            "voyage_api_key": { "type": "string", "description": "Vide pour effacer ; absent pour laisser inchangé" },
+                            "voyage_api_key": { "type": "string", "description": "Empty to remove it, absent to keep it" },
                             "voyage_model": { "type": "string" },
-                            "anthropic_api_key": { "type": "string", "description": "Vide pour effacer ; absent pour laisser inchangé" },
+                            "anthropic_api_key": { "type": "string", "description": "Empty to remove it, absent to keep it" },
                             "anthropic_model": { "type": "string" },
                             "provider": { "type": "string", "enum": ["anthropic", "openai"], "description": "`openai` is any server with the chat completions of OpenAI" },
                             "openai_url": { "type": "string", "description": "https://api.openai.com/v1 if empty" },
@@ -786,14 +786,14 @@ pub fn spec() -> Value {
                             "price": { "type": "object", "description": "Of the model in use, in US dollars for a million tokens", "properties": { "input": { "type": "number" }, "output": { "type": "number" } } }
                         }
                     }}}},
-                    "responses": { "200": obj("État mis à jour (clés jamais renvoyées en clair)"), "403": obj("Réservé à l'admin global") }
+                    "responses": { "200": obj("The new settings, without the keys"), "403": obj("Only for global administrators") }
                 }
             },
             "/libraries/{id}/members": {
-                "get": { "summary": "Membres d'une bibliothèque (admin de la bibliothèque)", "security": secured(),
+                "get": { "summary": "Members of a library (its administrators)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ members }"), "403": obj("Réservé à l'admin de la bibliothèque") } },
-                "post": { "summary": "Partager / mettre à jour l'accès d'un membre (read|read_write|admin)", "security": secured(),
+                    "responses": { "200": obj("{ members }"), "403": obj("Only for the administrators of the library") } },
+                "post": { "summary": "Give someone access, or change it (read, read_write or admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
@@ -806,20 +806,20 @@ pub fn spec() -> Value {
                             "can_download": { "type": "boolean" }
                         }
                     }}}},
-                    "responses": { "200": obj("Membre enregistré"), "400": obj("Unknown account, already a member, or last administrator"), "403": obj("Réservé à l'admin de la bibliothèque") } }
+                    "responses": { "200": obj("Saved"), "400": obj("Unknown account, already a member, or last administrator"), "403": obj("Only for the administrators of the library") } }
             },
             "/libraries/{id}/members/{user_id}": {
-                "delete": { "summary": "Retirer l'accès d'un membre (admin de la bibliothèque)", "security": secured(),
+                "delete": { "summary": "Take away the access of a member (administrators of the library)", "security": secured(),
                     "parameters": [
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
                         { "name": "user_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
                     ],
-                    "responses": { "200": obj("Accès retiré"), "403": obj("Réservé à l'admin de la bibliothèque") } }
+                    "responses": { "200": obj("Access removed"), "403": obj("Only for the administrators of the library") } }
             },
             "/libraries/{id}/import": {
                 "post": { "summary": "Import a Calibre library from WebDAV, or from RAYONNE_CALIBRE_DIR if enabled (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("Rapport (dry-run) ou bilan d'import") } }
+                    "responses": { "200": obj("The report, or the result of the import") } }
             },
             "/libraries/{id}/export": {
                 "post": { "summary": "Prepare the download of the library, as a ZIP archive with a Calibre library (library admin)", "security": secured(),
@@ -914,7 +914,7 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("Done") } }
             },
             "/books/{id}/similar": {
-                "get": { "summary": "Livres similaires (plus proches voisins)", "security": secured(),
+                "get": { "summary": "Similar books", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("{ results }") } }
             },
@@ -991,7 +991,7 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("{ averages: [{ criterion, format, count, average }], reviews }") } }
             },
             "/health": {
-                "get": { "summary": "État du service et de la base", "responses": { "200": obj("ok") } }
+                "get": { "summary": "State of the service and of its database", "responses": { "200": obj("ok") } }
             }
         }
     })

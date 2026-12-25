@@ -1,5 +1,5 @@
--- Lot 4 : recherche sémantique. Vecteurs d'embedding stockés en halfvec
--- (demi-précision, 2 octets/dim) avec index HNSW cosinus pour l'ANN.
+-- Search by meaning. Vectors are stored as halfvec (half precision, 2 bytes for each
+-- dimension), with an HNSW index on the cosine distance.
 CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE TABLE book_embeddings (
