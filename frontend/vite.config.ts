@@ -4,9 +4,8 @@ import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { pdfjsAssets } from './pdfjs-assets';
 
-// Source de vérité unique de la version : le `package.json` du frontend.
-// On l'expose au code client sous `import.meta.env.VITE_APP_VERSION`
-// afin d'éviter toute valeur codée en dur dans les composants.
+// Shown in the footer, as `import.meta.env.VITE_APP_VERSION`. CI checks that
+// `package.json` has the version of the `VERSION` file.
 const pkg = JSON.parse(
   readFileSync(fileURLToPath(new URL('./package.json', import.meta.url)), 'utf-8'),
 ) as { version: string };

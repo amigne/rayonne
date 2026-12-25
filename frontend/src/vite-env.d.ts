@@ -2,7 +2,7 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
-  /** Version de l'application, injectée au build depuis `package.json`. */
+  /** Version of the application, taken from `package.json` by the build. */
   readonly VITE_APP_VERSION: string;
 }
 
