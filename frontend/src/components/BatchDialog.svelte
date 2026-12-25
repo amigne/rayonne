@@ -324,7 +324,6 @@
     gap: var(--space-2);
   }
   .error {
-    color: var(--danger);
     overflow-wrap: anywhere;
   }
 </style>

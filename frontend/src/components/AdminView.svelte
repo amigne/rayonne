@@ -348,9 +348,6 @@
     align-items: center;
     gap: var(--space-1);
   }
-  .error {
-    color: var(--danger);
-  }
   .smtp {
     display: flex;
     flex-direction: column;
@@ -368,10 +365,6 @@
   }
   .smtp__hint {
     font-size: var(--text-sm);
-  }
-  .ok {
-    color: var(--ink);
-    font-weight: var(--weight-medium);
   }
   code {
     word-break: break-all;

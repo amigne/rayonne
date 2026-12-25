@@ -12,5 +12,10 @@
   <span class="footer__sep" aria-hidden="true">·</span>
   <span class="footer__version">{$t('version')}&nbsp;{version}</span>
   <span class="footer__sep" aria-hidden="true">·</span>
-  <span class="footer__copy">© {year} Rayonne. {$t('all_rights_reserved')}</span>
+  <span class="footer__copy">
+    © {year} Rayonne ·
+    <a href="https://github.com/amigne/rayonne" target="_blank" rel="noreferrer">
+      {$t('free_software')}
+    </a>
+  </span>
 </footer>

@@ -190,7 +190,4 @@
     align-items: center;
     gap: var(--space-2);
   }
-  .error {
-    color: var(--danger);
-  }
 </style>

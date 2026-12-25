@@ -1001,17 +1001,6 @@
     font-size: var(--text-xs);
     line-height: var(--leading-normal);
   }
-  .primary {
-    background: var(--accent);
-    color: var(--accent-ink);
-    border-color: var(--accent);
-    font-weight: var(--weight-medium);
-  }
-  .primary:hover:not(:disabled) {
-    background: var(--accent-strong);
-    border-color: var(--accent-strong);
-    color: var(--accent-ink);
-  }
 
   /* ============ En-tête de page ============ */
   .page-head {
@@ -1112,10 +1101,11 @@
     }
     .sidebar {
       transform: translateX(-100%);
-      box-shadow: var(--shadow-lg);
     }
     .shell.nav-open .sidebar {
       transform: none;
+      /* Not when it is hidden: the shadow would show at the edge. */
+      box-shadow: var(--shadow-lg);
     }
     .shell.nav-open .nav-scrim {
       display: block;

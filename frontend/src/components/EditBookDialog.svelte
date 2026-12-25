@@ -351,7 +351,6 @@
   }
   .error {
     margin: 0;
-    color: var(--danger);
   }
   .actions {
     display: flex;

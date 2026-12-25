@@ -172,9 +172,11 @@
       </p>
     {/if}
 
-    {#if error}<p class="error">{error}</p>{/if}
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-    <button type="submit" disabled={busy}>{busy ? $t('signing_in') : $t('sign_in')}</button>
+    <button type="submit" class="primary" disabled={busy}>
+      {busy ? $t('signing_in') : $t('sign_in')}
+    </button>
 
     {#if reg.open}
       <p class="switch">
@@ -196,7 +198,7 @@
   <div class="login done">
     <h1>Rayonne</h1>
     <p class="ok">{$t('account_ready')}</p>
-    <button onclick={backToLogin}>{$t('sign_in')}</button>
+    <button class="primary" onclick={backToLogin}>{$t('sign_in')}</button>
   </div>
 {:else}
   <form class="login" onsubmit={registerSubmit}>
@@ -220,9 +222,11 @@
       <div class="captcha" bind:this={captchaEl}></div>
     {/if}
 
-    {#if error}<p class="error">{error}</p>{/if}
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-    <button type="submit" disabled={busy}>{busy ? $t('creating') : $t('create_account')}</button>
+    <button type="submit" class="primary" disabled={busy}>
+      {busy ? $t('creating') : $t('create_account')}
+    </button>
     <p class="switch">
       <button
         type="button"
@@ -251,9 +255,6 @@
     text-decoration: underline;
     cursor: pointer;
     font: inherit;
-  }
-  .ok {
-    font-weight: var(--weight-medium);
   }
   .captcha {
     min-height: 1rem;

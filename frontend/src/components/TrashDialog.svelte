@@ -137,9 +137,4 @@
   .error {
     color: var(--danger);
   }
-  .danger {
-    border-color: var(--danger);
-    background: var(--danger);
-    color: var(--accent-ink);
-  }
 </style>

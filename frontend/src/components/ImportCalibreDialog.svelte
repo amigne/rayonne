@@ -273,7 +273,6 @@
   }
   .ok {
     margin: 0;
-    font-weight: var(--weight-medium);
   }
   .actions {
     display: flex;
@@ -283,6 +282,5 @@
   }
   .error {
     margin: 0;
-    color: var(--danger);
   }
 </style>

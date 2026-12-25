@@ -125,7 +125,7 @@
         <button disabled={busy} onclick={() => change({ active: !account.active })}>
           {$t(account.active ? 'account_deactivate' : 'account_activate')}
         </button>
-        <button class="danger" disabled={busy} onclick={() => run(show)}>
+        <button class="danger ghost" disabled={busy} onclick={() => run(show)}>
           {$t('account_delete')}…
         </button>
       </div>
@@ -163,8 +163,5 @@
   li {
     margin-bottom: var(--space-2);
     overflow-wrap: anywhere;
-  }
-  .danger {
-    color: var(--danger);
   }
 </style>

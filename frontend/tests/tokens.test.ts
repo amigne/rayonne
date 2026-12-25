@@ -81,6 +81,7 @@ describe.each([
     ['--ink', '--surface-3'],
     ['--muted', '--surface-3'],
     ['--accent-ink', '--accent'],
+    ['--accent-ink', '--danger'],
   ];
   it.each(pairs)('has %s readable on %s', (text, surface) => {
     // WCAG AA, for text of any size.

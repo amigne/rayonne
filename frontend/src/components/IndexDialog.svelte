@@ -148,7 +148,6 @@
     margin-top: var(--space-4);
   }
   .error {
-    color: var(--danger);
     overflow-wrap: anywhere;
   }
 </style>
