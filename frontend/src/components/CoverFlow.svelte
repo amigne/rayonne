@@ -2,13 +2,14 @@
   import { onDestroy, tick, untrack } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import type { BookPages } from '../lib/books.svelte';
-  import { place } from '../lib/browse.svelte';
+  import { browse, place } from '../lib/browse.svelte';
+  import { glide, position, speedAt, Tracker, type Glide } from '../lib/glide';
   import { locale, t } from '../lib/i18n';
   import Cover from './Cover.svelte';
 
   // Covers standing side by side, the current one facing the user. It scrolls
   // like anything else, so touch and wheels work, but shows no scroll bar; the
-  // mouse can also pull it. Only the covers in sight are in the page.
+  // mouse can also pull it, and throw it. Only the covers in sight are in the page.
   let {
     books,
     origins,
@@ -54,19 +55,46 @@
   function moving(): void {
     clearTimeout(settled);
     settled = setTimeout(() => {
-      if (touched || start) return;
+      if (touched || start || frame) return;
       target = null;
       pulled = false;
       if (root && Math.abs(root.scrollLeft - current * step) > 1) go(current);
     }, 150);
   }
   function onTouch(e: TouchEvent): void {
+    stop();
     touched = e.touches.length > 0;
     moving();
   }
-  onDestroy(() => clearTimeout(settled));
+  onDestroy(() => {
+    stop();
+    clearTimeout(settled);
+  });
+
+  /** The movement that follows a throw, if there is one. */
+  let frame = 0;
+  /** Covers go past too fast to be seen: those that arrive are not asked for. */
+  let rushing = $state(false);
+  function throwTo(way: Glide): void {
+    const since = performance.now();
+    const move = (now: number): void => {
+      if (!root) return;
+      const elapsed = Math.max(0, now - since);
+      rushing = Math.abs(speedAt(way, elapsed)) > step / 100;
+      frame = elapsed < way.duration ? requestAnimationFrame(move) : 0;
+      root.scrollLeft = position(way, elapsed);
+      moving();
+    };
+    frame = requestAnimationFrame(move);
+  }
+  function stop(): void {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    rushing = false;
+  }
 
   function go(index: number): void {
+    stop();
     target = inside(index);
     // Going through thousands of covers takes too long.
     const far = Math.abs(target - current) > 20;
@@ -96,6 +124,7 @@
       await tick();
       if (!root || (placed?.books === books && placed.step === step)) return;
       if (!placed) root.scrollIntoView({ block: 'nearest' });
+      stop();
       placed = { books, step };
       root.scrollLeft = inside(place.current?.index ?? 0) * step;
       left = root.scrollLeft;
@@ -122,11 +151,22 @@
   // Pulling with the mouse; fingers scroll without help.
   let start: { x: number; left: number } | null = null;
   let pulled = $state(false);
+  let pointer = new Tracker();
   function onDown(e: PointerEvent): void {
-    if (e.pointerType === 'mouse' && e.button === 0 && root) start = { x: e.clientX, left };
+    if (e.pointerType !== 'mouse' || e.button !== 0 || !root) return;
+    // Catches it: this is not a click on a cover.
+    if (frame) {
+      stop();
+      pulled = true;
+      root.setPointerCapture(e.pointerId);
+    }
+    start = { x: e.clientX, left: root.scrollLeft };
+    pointer = new Tracker();
+    pointer.add(-e.clientX, e.timeStamp);
   }
   function onMove(e: PointerEvent): void {
     if (!start || !root) return;
+    pointer.add(-e.clientX, e.timeStamp);
     const by = e.clientX - start.x;
     if (!pulled && Math.abs(by) < 5) return;
     if (!pulled) root.setPointerCapture(e.pointerId);
@@ -134,8 +174,14 @@
     root.scrollLeft = start.left - by;
     moving();
   }
-  function onUp(): void {
-    if (start && pulled && root) go(Math.round(root.scrollLeft / step));
+  function onUp(e: PointerEvent): void {
+    if (start && pulled && root) {
+      const speed = e.type === 'pointerup' ? pointer.speed(e.timeStamp) : 0;
+      const inertia = prefersReducedMotion.current ? 0 : browse.inertia;
+      const way = glide(root.scrollLeft, speed, inertia, step, inside(Infinity) * step);
+      if (way) throwTo(way);
+      else go(Math.round(root.scrollLeft / step));
+    }
     start = null;
   }
   function onClick(e: MouseEvent): void {
@@ -168,6 +214,7 @@
     ontouchstart={onTouch}
     ontouchend={onTouch}
     ontouchcancel={onTouch}
+    onwheel={stop}
     ondragstart={(e) => e.preventDefault()}
     onclick={onClick}
   >
@@ -191,7 +238,7 @@
             style:transform={pose(index)}
           >
             {#if item}
-              <Cover bookId={item.id} hasCover={item.has_cover} alt={item.title} />
+              <Cover bookId={item.id} hasCover={item.has_cover} alt={item.title} wait={rushing} />
             {:else}
               <div class="cover"></div>
             {/if}

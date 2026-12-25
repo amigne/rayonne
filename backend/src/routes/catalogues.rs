@@ -235,16 +235,25 @@ struct Display {
     columns: Vec<Column>,
     /// Width of the covers in the grid, in pixels.
     cover_size: u16,
+    /// How long the carousel goes on after a throw: 0 for none, 100 for the longest.
+    #[serde(default = "usual_inertia")]
+    inertia: u8,
+}
+
+fn usual_inertia() -> u8 {
+    50
 }
 
 async fn get_display(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Result<Json<Value>, AppError> {
-    let display: Option<Value> = sqlx::query_scalar("SELECT display FROM users WHERE id = $1")
-        .bind(user.id)
-        .fetch_one(&state.pool)
-        .await?;
+    // Read as what it is, so that settings saved before others existed get their defaults.
+    let display: Option<Jsonb<Display>> =
+        sqlx::query_scalar("SELECT display FROM users WHERE id = $1")
+            .bind(user.id)
+            .fetch_one(&state.pool)
+            .await?;
     Ok(Json(json!({ "display": display })))
 }
 
@@ -253,7 +262,10 @@ async fn put_display(
     user: AuthUser,
     Json(display): Json<Display>,
 ) -> Result<Json<Value>, AppError> {
-    if !(80..=300).contains(&display.cover_size) || display.columns.len() > 12 {
+    if !(80..=300).contains(&display.cover_size)
+        || display.inertia > 100
+        || display.columns.len() > 12
+    {
         return Err(AppError::rejected(
             "display_invalid",
             "invalid display settings",
@@ -486,14 +498,33 @@ mod tests {
         let app = TestApp::new(pool);
         let (ada, bob) = (app.user().await, app.user().await);
         let display = json!({ "mode": "list", "sort": "pages", "order": "desc",
-            "columns": ["author", "library"], "cover_size": 200 });
+            "columns": ["author", "library"], "cover_size": 200, "inertia": 80 });
         assert!(app.get_json(&ada, "/me/display").await["display"].is_null());
         let status = app.put_json(&ada, "/me/display", display.clone()).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(app.get_json(&ada, "/me/display").await["display"], display);
         assert!(app.get_json(&bob, "/me/display").await["display"].is_null());
 
-        for (field, value) in [("cover_size", json!(5000)), ("columns", json!(["secret"]))] {
+        // From a client that does not know the inertia, and saved before it existed.
+        let mut former = display.clone();
+        former.as_object_mut().unwrap().remove("inertia");
+        let mut usual = display.clone();
+        usual["inertia"] = json!(50);
+        let status = app.put_json(&ada, "/me/display", former.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(app.get_json(&ada, "/me/display").await["display"], usual);
+        sqlx::query("UPDATE users SET display = $1 WHERE display IS NOT NULL")
+            .bind(&former)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        assert_eq!(app.get_json(&ada, "/me/display").await["display"], usual);
+
+        for (field, value) in [
+            ("cover_size", json!(5000)),
+            ("inertia", json!(101)),
+            ("columns", json!(["secret"])),
+        ] {
             let mut wrong = display.clone();
             wrong[field] = value;
             let status = app.put_json(&ada, "/me/display", wrong).await;

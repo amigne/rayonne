@@ -22,3 +22,98 @@ test('the carousel scrolls without a scroll bar', async ({ person }) => {
   await covers.evaluate((e) => e.scrollBy({ left: e.scrollWidth }));
   await expect(title).toHaveText('Gamma');
 });
+
+test('the carousel goes on when it is thrown with the mouse', async ({ person }) => {
+  test.skip(test.info().project.name === 'mobile', 'needs a mouse');
+  const { page } = person;
+  const last = 24;
+  await person.createLibrary(unique('Carousel'));
+  const names = Array.from({ length: last + 1 }, (_, i) => `Book ${String(i).padStart(2, '0')}`);
+  await person.addBooks(...names.map((name) => epub(name, 'A', 1)));
+  await person.button('view_carousel').click();
+
+  const covers = page.getByRole('listbox', { name: person.t('view_carousel') });
+  await expect(page.locator('.caption .title')).toHaveText('Book 00');
+  const left = () => covers.evaluate((e) => e.scrollLeft);
+  const end = await covers.evaluate((e) => e.scrollWidth - e.clientWidth);
+  const step = end / last;
+  /** Waits until it no longer moves, then gives the cover that is in the middle. */
+  const stopped = async () => {
+    await expect
+      .poll(async () => {
+        const before = await left();
+        await page.waitForTimeout(300);
+        return (await left()) - before;
+      })
+      .toBe(0);
+    const index = (await left()) / step;
+    expect(Math.abs(index - Math.round(index))).toBeLessThan(0.02);
+    return Math.round(index);
+  };
+  const box = (await covers.boundingBox())!;
+  const y = box.y + box.height / 2;
+  /** Pulls the covers by 150 pixels to the left, and lets them go at full speed. */
+  const throwIt = async () => {
+    await page.mouse.move(box.x + box.width / 2 + 75, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 - 75, y, { steps: 6 });
+    await page.mouse.up();
+  };
+
+  // On a busy machine, the mouse may be too slow for a throw: it is thrown again.
+  await expect(async () => {
+    await covers.press('Home');
+    expect(await stopped()).toBe(0);
+    await throwIt();
+    expect(await stopped()).toBeGreaterThan(Math.round(150 / step));
+  }).toPass();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // A press catches it, and is not a click.
+  await expect(async () => {
+    await page.mouse.up();
+    await covers.press('Home');
+    expect(await stopped()).toBe(0);
+    await throwIt();
+    await page.mouse.down();
+    const caught = await left();
+    await page.waitForTimeout(300);
+    expect(await left()).toBe(caught);
+    await page.mouse.up();
+    expect(await stopped()).toBe(Math.round(caught / step));
+  }).toPass();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // Without inertia, it goes to the nearest cover. The choice is kept.
+  await person.button('inertia').click();
+  const saved = page.waitForResponse(
+    (answer) => answer.url().endsWith('/me/display') && answer.request().method() === 'PUT',
+  );
+  await page.getByRole('slider', { name: person.t('inertia') }).fill('0');
+  await saved;
+  await page.reload();
+  await person.chooseLanguage();
+  await covers.press('Home');
+  expect(await stopped()).toBe(0);
+  await throwIt();
+  expect(await stopped()).toBe(Math.round(150 / step));
+});
+
+test('the carousel does not go on for those who asked for less motion', async ({ person }) => {
+  test.skip(test.info().project.name === 'mobile', 'needs a mouse');
+  const { page } = person;
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await person.createLibrary(unique('Carousel'));
+  await person.addBooks(...['A', 'B', 'C', 'D', 'E', 'F', 'G'].map((name) => epub(name, 'A', 1)));
+  await person.button('view_carousel').click();
+  const covers = page.getByRole('listbox', { name: person.t('view_carousel') });
+  await expect(page.locator('.caption .title')).toHaveText('A');
+  const box = (await covers.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 - 60, box.y + 80, { steps: 4 });
+  await page.mouse.up();
+  const near = await covers.evaluate((e) => e.scrollLeft);
+  await page.waitForTimeout(400);
+  expect(await covers.evaluate((e) => e.scrollLeft)).toBe(near);
+});

@@ -84,6 +84,8 @@ describe('display', () => {
       order: 'desc',
       columns: ['author', 'status'],
       cover_size: 200,
+      // Saved before this setting existed.
+      inertia: 50,
     });
     expect(browse.savedDisplay).toBe(JSON.stringify(currentDisplay()));
   });
