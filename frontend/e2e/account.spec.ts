@@ -66,7 +66,7 @@ test('inviting someone, who creates an account', async ({ page, language, newPer
   const form = page.locator('form', { has: admin.button('send_invite') });
   await form.getByPlaceholder(admin.t('account_email')).fill(invited.email);
   await admin.button('send_invite').click();
-  const link = await page.getByText(admin.t('invite_sent')).locator('code').innerText();
+  const link = await page.getByText(admin.t('invite_not_sent')).locator('code').innerText();
 
   const guest = await newPerson();
   await guest.page.goto(link);

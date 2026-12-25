@@ -583,16 +583,19 @@ async fn create_invitation(
          Open this link to create your account (valid for 7 days):\n{accept_url}\n"
     );
     let mailer = Mailer::resolve(&state.settings).await?;
-    mailer
-        .send(&req.email, subject, &body)
-        .await
-        .map_err(|e| AppError::Internal(format!("sending the invitation: {e}")))?;
+    if let Some(mailer) = &mailer {
+        mailer
+            .send(&req.email, subject, &body)
+            .await
+            .map_err(|e| AppError::Internal(format!("sending the invitation: {e}")))?;
+    }
 
     Ok(Json(json!({
         "id": row.id,
         "email": req.email,
         "expires_at": row.expires_at,
         "accept_url": accept_url,
+        "email_sent": mailer.is_some(),
     })))
 }
 
@@ -664,6 +667,46 @@ mod tests {
         app.put_json(&admin, REGISTRATION, locked).await;
         let status = app.post(&user, register, account("c@example.org")).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    /// Keeps what is logged.
+    #[derive(Clone, Default)]
+    struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, text: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(text)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[sqlx::test]
+    async fn without_smtp_the_administrator_passes_the_link_on(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let admin = global_admin(&app).await;
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(move || writer.clone())
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+        tracing::info!("the log is kept");
+
+        let new = json!({ "email": "new@example.org", "base_url": "https://books.example.org" });
+        let answer = app.post_json(&admin, "/admin/invitations", new).await;
+        drop(guard);
+        assert_eq!(answer["email_sent"], false);
+        let link = answer["accept_url"].as_str().unwrap();
+        let (_, token) = link.split_once("?invite=").unwrap();
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("the log is kept"));
+        assert!(!log.contains(token));
+        let invitation = format!("/auth/invitations/{token}");
+        assert_eq!(app.get_json(&admin, &invitation).await["valid"], true);
     }
 
     #[sqlx::test]
