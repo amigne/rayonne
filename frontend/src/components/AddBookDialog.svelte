@@ -137,17 +137,17 @@
   .add {
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: var(--space-3);
   }
   .dropzone {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.5rem;
-    padding: 1.5rem 1rem;
-    border: 2px dashed var(--line, #ccc);
-    border-radius: var(--radius, 0.5rem);
-    background: var(--surface-2, var(--surface, #fafafa));
+    gap: var(--space-2);
+    padding: var(--space-5) var(--space-4);
+    border: 2px dashed var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
     text-align: center;
     cursor: pointer;
     transition:
@@ -155,22 +155,22 @@
       background 0.15s;
   }
   .dropzone.over {
-    border-color: var(--accent, #3b82f6);
-    background: color-mix(in srgb, var(--accent, #3b82f6) 8%, transparent);
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
   }
   .dz-main {
     margin: 0;
-    font-weight: var(--weight-bold, 600);
+    font-weight: var(--weight-bold);
   }
   .dz-or {
     margin: 0;
-    color: var(--muted, #666);
-    font-size: 0.85rem;
+    color: var(--muted);
+    font-size: var(--text-sm);
   }
   .dz-formats {
-    margin: 0.25rem 0 0;
-    color: var(--muted, #666);
-    font-size: 0.78rem;
+    margin: var(--space-1) 0 0;
+    color: var(--muted);
+    font-size: var(--text-xs);
   }
   .hidden-input {
     display: none;
@@ -181,7 +181,7 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.3rem;
+    gap: var(--space-1);
     max-height: 14rem;
     overflow: auto;
   }
@@ -189,11 +189,11 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
-    gap: 0 0.75rem;
-    padding: 0.35rem 0.5rem;
-    border-radius: var(--radius-sm, 0.35rem);
-    background: var(--surface-2, var(--surface, #f5f5f5));
-    font-size: 0.85rem;
+    gap: 0 var(--space-3);
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    font-size: var(--text-sm);
   }
   .fname {
     max-width: 100%;
@@ -203,21 +203,21 @@
   }
   .status {
     overflow-wrap: anywhere;
-    color: var(--muted, #666);
+    color: var(--muted);
   }
   .row.imported .status {
-    color: var(--success, #2e7d32);
+    color: var(--success);
   }
   .row.duplicate .status {
-    color: var(--warning, #b7791f);
+    color: var(--warning);
   }
   .row.error .status {
-    color: var(--danger, #c0392b);
+    color: var(--danger);
   }
   .actions {
     display: flex;
     justify-content: flex-end;
-    gap: 0.5rem;
-    margin-top: 0.25rem;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
   }
 </style>

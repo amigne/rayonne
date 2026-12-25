@@ -101,13 +101,13 @@
 
 <style>
   h3 {
-    margin: 0.5rem 0 0;
+    margin: var(--space-2) 0 0;
   }
   form,
   label {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: var(--space-2);
     max-width: 40rem;
   }
   .share input {
@@ -117,7 +117,7 @@
     display: flex;
     flex-direction: column;
     align-items: start;
-    gap: 0.5rem;
+    gap: var(--space-2);
     margin: 0;
     padding: 0;
     border: 0;
@@ -126,7 +126,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--space-2);
     width: 100%;
   }
   .name {
@@ -144,13 +144,13 @@
   legend,
   .muted {
     margin: 0;
-    font-size: 0.82rem;
+    font-size: var(--text-sm);
     color: var(--muted);
   }
   .actions {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--space-2);
   }
   .error {
     margin: 0;

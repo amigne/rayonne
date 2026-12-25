@@ -385,7 +385,7 @@
   /* It is a button, but does not look like one, even when hovered. */
   .scrim,
   .scrim:is(:hover, :active):not(:disabled) {
-    background: rgba(25, 15, 6, 0.5);
+    background: var(--scrim);
     transform: none;
   }
 
@@ -466,11 +466,11 @@
     overflow-wrap: anywhere;
   }
   .hero__meta h2 {
-    margin: 0 0 2px;
+    margin: 0 0 var(--space-0);
     font-family: var(--font-serif);
     font-weight: var(--weight-medium);
     font-size: var(--text-xl);
-    line-height: 1.2;
+    line-height: var(--leading-tight);
   }
   .authors {
     margin: 0;
@@ -540,8 +540,8 @@
     stroke: none;
   }
   .action--read:hover:not(:disabled) {
-    background: var(--accent-2);
-    border-color: var(--accent-2);
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
     color: var(--accent-ink);
   }
 
@@ -605,11 +605,11 @@
   .tags {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: var(--space-1);
   }
   .tag {
     max-width: 100%;
-    padding: 3px 10px;
+    padding: var(--space-0) var(--space-2);
     border: none;
     border-radius: var(--radius-pill);
     background: var(--accent-weak);
@@ -623,8 +623,8 @@
   }
 
   .blurb {
-    font-size: 0.92rem;
-    line-height: 1.65;
+    font-size: var(--text-sm);
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
   }
   .blurb p {
@@ -638,7 +638,7 @@
     overflow: hidden;
   }
   .cut.long {
-    mask-image: linear-gradient(#000 60%, transparent);
+    mask-image: linear-gradient(black 60%, transparent);
   }
   .link {
     position: relative;

@@ -91,22 +91,22 @@
 
 <style>
   h3 {
-    margin: 0.5rem 0 0;
+    margin: var(--space-2) 0 0;
   }
   form,
   label {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: var(--space-2);
     max-width: 26rem;
   }
   label {
-    gap: 0.25rem;
+    gap: var(--space-1);
   }
   .check {
     flex-direction: row;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--space-2);
   }
   p {
     margin: 0;
@@ -114,7 +114,7 @@
   label span,
   .muted,
   .warning {
-    font-size: 0.82rem;
+    font-size: var(--text-sm);
   }
   label span,
   .muted {
@@ -123,7 +123,7 @@
   .actions {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--space-2);
   }
   .error,
   .warning {

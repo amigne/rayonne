@@ -163,7 +163,7 @@
   }
   h3 {
     margin: 0 0 var(--space-2);
-    font-size: var(--text-md, 1rem);
+    font-size: var(--text-base);
   }
   form,
   label {

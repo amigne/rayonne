@@ -225,7 +225,7 @@
     gap: var(--space-3);
     width: 100%;
     /* Leaves room for the button that dismisses. */
-    padding-right: 2.5rem;
+    padding-right: var(--space-7);
     text-align: left;
   }
   .cover {
@@ -267,11 +267,11 @@
     right: 0;
     bottom: 0;
     left: 0;
-    padding: 0.1rem;
+    padding: var(--space-0);
     background: var(--ink);
     color: var(--surface);
-    font-size: 0.75rem;
-    font-weight: 600;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-medium);
     text-align: center;
   }
   .text > .links {
@@ -281,12 +281,12 @@
     margin: 0;
   }
   .links a {
-    padding: 0.25rem 0;
+    padding: var(--space-1) 0;
     color: var(--accent);
   }
   .title {
     font-size: var(--text-base);
-    font-weight: 600;
+    font-weight: var(--weight-medium);
   }
   .text > .reason {
     -webkit-line-clamp: 5;

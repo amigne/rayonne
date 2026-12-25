@@ -240,20 +240,20 @@
 
 <style>
   .switch {
-    font-size: 0.85rem;
-    color: var(--muted, #666);
+    font-size: var(--text-sm);
+    color: var(--muted);
   }
   .link {
     padding: 0;
     border: none;
     background: none;
-    color: var(--accent, #6b4f2a);
+    color: var(--accent);
     text-decoration: underline;
     cursor: pointer;
     font: inherit;
   }
   .ok {
-    font-weight: 600;
+    font-weight: var(--weight-medium);
   }
   .captcha {
     min-height: 1rem;

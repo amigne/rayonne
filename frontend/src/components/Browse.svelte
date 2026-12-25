@@ -783,7 +783,7 @@
     padding: var(--space-3) var(--space-2);
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-0);
   }
   .nav__label {
     padding: var(--space-3) var(--space-3) var(--space-1);
@@ -791,7 +791,7 @@
     font-weight: var(--weight-medium);
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: var(--faint);
+    color: var(--muted);
   }
   .shell.rail .nav__label {
     height: 0.6rem;
@@ -806,7 +806,7 @@
     width: 100%;
     padding: var(--space-2) var(--space-3);
     border: 1px solid transparent;
-    border-radius: 10px;
+    border-radius: var(--radius);
     background: transparent;
     color: var(--ink);
     text-align: left;
@@ -829,7 +829,7 @@
     top: 20%;
     bottom: 20%;
     width: 3px;
-    border-radius: 0 3px 3px 0;
+    border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
     background: var(--accent);
   }
   .nav__muted {
@@ -853,7 +853,7 @@
     flex: 0 0 auto;
     width: 0.6rem;
     height: 0.6rem;
-    margin: 0 0.27rem;
+    margin: 0 var(--space-1);
     border-radius: var(--radius-pill);
   }
   .nav__item .txt {
@@ -867,7 +867,7 @@
     display: flex;
   }
   .nav__row .nav__item {
-    padding-right: 2.75rem;
+    padding-right: var(--space-7);
   }
   /* Beside the button of the catalogue, not in it: large enough for a finger. */
   .nav__edit {
@@ -968,7 +968,7 @@
   .search__input {
     width: 100%;
     border-radius: var(--radius-pill);
-    padding-left: 2.5rem;
+    padding-left: var(--space-7);
   }
   .pill {
     display: inline-flex;
@@ -999,7 +999,7 @@
     background: var(--accent);
     color: var(--accent-ink);
     font-size: var(--text-xs);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
   }
   .primary {
     background: var(--accent);
@@ -1008,8 +1008,8 @@
     font-weight: var(--weight-medium);
   }
   .primary:hover:not(:disabled) {
-    background: var(--accent-2);
-    border-color: var(--accent-2);
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
     color: var(--accent-ink);
   }
 
@@ -1076,7 +1076,7 @@
   /* It is a button, but does not look like one, even when hovered. */
   .nav-scrim,
   .nav-scrim:is(:hover, :active):not(:disabled) {
-    background: rgba(25, 15, 6, 0.45);
+    background: var(--scrim);
     transform: none;
   }
 
@@ -1133,7 +1133,6 @@
     .shell.rail .nav__item .txt,
     .shell.rail .nav__label {
       display: revert;
-      color: var(--faint);
       height: auto;
     }
     .shell.rail .nav__edit {

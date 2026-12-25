@@ -12,31 +12,45 @@
   --surface-3: #ece2d2; /* survol de surface */
   --ink: #241d16;
   --muted: #6d6150; /* AA sur --bg */
-  --faint: #9a8d79; /* hints, méta discrète (usage non-texte critique) */
+  --faint: #857863; /* icons and scroll bars, never text */
   --line: #e7ddce;
   --line-soft: #efe8dc; /* séparateurs internes, plus légers */
-  --accent: #a4542f; /* terracotta profonde */
+  --accent: #9f502c; /* terracotta profonde */
   --accent-2: #c7794a; /* accent clair, pour dégradés de marque */
+  --accent-strong: color-mix(in srgb, var(--accent) 88%, var(--ink)); /* survol d'un bouton plein */
   --accent-weak: #f4e7dc; /* fond de survol teinté accent */
   --accent-ink: #fffaf4;
 
   /* Couleurs sémantiques */
   --danger: #b23227;
+  --success: #2c6e31;
+  --warning: #8a5a0b;
   --star: #b07d12; /* doré assombri pour rester lisible */
   --highlight: #ffd54a; /* surlignage d'annotation */
   --shelf: #a5825f; /* planche des rayons */
+  --spine-shade: linear-gradient(
+    to right,
+    #0004,
+    #0000 18%,
+    #0000 82%,
+    #0005
+  ); /* round back of a book */
+  --scrim: rgba(25, 15, 6, 0.5); /* behind a dialog, or a button on a cover */
   --reader-page: #ffffff; /* fond de page de lecture (contenu du livre) */
 
   /* Échelle d'espacement */
+  --space-0: 0.125rem;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
   --space-4: 1rem;
   --space-5: 1.5rem;
   --space-6: 2rem;
+  --space-7: 2.5rem;
   --space-8: 3rem;
 
   /* Rayons */
+  --radius-xs: 3px;
   --radius-sm: 9px;
   --radius: 13px;
   --radius-lg: 20px;
@@ -92,6 +106,8 @@
   --accent-ink: #1a140f;
 
   --danger: #e67c6f;
+  --success: #7fbf83;
+  --warning: #e3b05a;
   --star: #e3b341;
   --highlight: #d8a53a;
   --shelf: #5a4531;
@@ -247,7 +263,7 @@ body {
   align-items: center;
   justify-content: center;
   padding: var(--space-4);
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--scrim);
 }
 .dialog {
   width: 100%;
@@ -489,8 +505,8 @@ textarea::placeholder {
 /* Modes de vue : contrôle segmenté, en pilule. */
 .modes {
   display: inline-flex;
-  gap: 2px;
-  padding: 3px;
+  gap: var(--space-0);
+  padding: var(--space-0);
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
   background: var(--surface);
@@ -609,19 +625,19 @@ select.chip {
 .card__meta {
   display: flex;
   flex-direction: column;
-  gap: 0.1rem;
+  gap: var(--space-0);
   min-width: 0;
 }
 .card__title {
   font-weight: var(--weight-medium);
-  font-size: 0.9rem;
-  line-height: 1.3;
+  font-size: var(--text-sm);
+  line-height: var(--leading-tight);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .card__authors {
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
 }
 
 /* The library that a book comes from, where there are several */
@@ -653,7 +669,7 @@ select.chip {
   justify-content: center;
   padding: var(--space-3);
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   font-family: var(--font-serif);
   line-height: var(--leading-tight);
   text-align: center;
@@ -725,7 +741,7 @@ select.chip {
   box-shadow: var(--shadow-sm);
 }
 .reader__panel h3 {
-  margin: 0 0 0.5rem;
+  margin: 0 0 var(--space-2);
 }
 .reader__panel ul {
   list-style: none;
@@ -733,14 +749,14 @@ select.chip {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: var(--space-2);
 }
 .reader__panel li {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--space-1);
   border-bottom: 1px solid var(--line);
-  padding-bottom: 0.5rem;
+  padding-bottom: var(--space-2);
 }
 .anno-go {
   text-align: left;
@@ -807,22 +823,22 @@ select.chip {
   color: var(--ink);
 }
 .similar {
-  margin-top: 1.5rem;
+  margin-top: var(--space-5);
 }
 .similar h3 {
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--space-2);
 }
 
 /* Appréciations */
 .appreciation {
-  margin-top: 1.5rem;
+  margin-top: var(--space-5);
   border-top: 1px solid var(--line);
-  padding-top: 1rem;
+  padding-top: var(--space-4);
 }
 .appreciation textarea {
   width: 100%;
   font: inherit;
-  padding: 0.5rem;
+  padding: var(--space-2);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface);
@@ -831,17 +847,17 @@ select.chip {
 }
 .stars {
   display: flex;
-  gap: 0.15rem;
-  margin-bottom: 0.5rem;
+  gap: var(--space-0);
+  margin-bottom: var(--space-2);
 }
 .star {
-  font-size: 1.5rem;
+  font-size: var(--text-xl);
   line-height: 1;
   background: none;
   border: none;
   cursor: pointer;
   color: var(--line);
-  padding: 0 0.1rem;
+  padding: 0 var(--space-0);
 }
 .star.on,
 .star:hover {
@@ -850,15 +866,15 @@ select.chip {
 .reviews {
   list-style: none;
   padding: 0;
-  margin: 0.5rem 0 0;
+  margin: var(--space-2) 0 0;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 .reviews li {
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  padding: 0.5rem 0.7rem;
+  padding: var(--space-2) var(--space-3);
 }
 .rev-head {
   color: var(--star);
@@ -866,7 +882,7 @@ select.chip {
 
 @media (max-width: 640px) {
   .content {
-    padding: 0.75rem;
+    padding: var(--space-3);
   }
   .footer {
     gap: var(--space-2);

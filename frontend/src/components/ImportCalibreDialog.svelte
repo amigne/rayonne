@@ -219,70 +219,70 @@
   .result {
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: var(--space-3);
   }
   .sources {
     display: flex;
-    gap: 0.25rem;
-    padding: 0.2rem;
-    border: 1px solid var(--line, #ccc);
-    border-radius: var(--radius, 0.5rem);
-    background: var(--surface-2, var(--surface, #f5f5f5));
+    gap: var(--space-1);
+    padding: var(--space-0);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
   }
   .sources button {
     flex: 1;
-    padding: 0.4rem 0.6rem;
+    padding: var(--space-2) var(--space-2);
     border: none;
     background: transparent;
-    border-radius: var(--radius-sm, 0.35rem);
+    border-radius: var(--radius-sm);
     cursor: pointer;
     color: inherit;
     font: inherit;
   }
   .sources button.active {
-    background: var(--surface, #fff);
-    font-weight: var(--weight-bold, 600);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    background: var(--surface);
+    font-weight: var(--weight-bold);
+    box-shadow: var(--shadow-sm);
   }
   .field {
     display: flex;
     flex-direction: column;
-    gap: 0.35rem;
+    gap: var(--space-1);
   }
   .field span {
-    font-size: 0.85rem;
-    color: var(--muted, #666);
+    font-size: var(--text-sm);
+    color: var(--muted);
   }
   .field small {
-    color: var(--muted, #666);
-    font-size: 0.78rem;
+    color: var(--muted);
+    font-size: var(--text-xs);
   }
   .report h3 {
-    margin: 0 0 0.4rem;
-    font-size: 0.95rem;
+    margin: 0 0 var(--space-2);
+    font-size: var(--text-base);
   }
   .report ul,
   .result ul {
     margin: 0;
-    padding-left: 1.1rem;
+    padding-left: var(--space-4);
   }
   .dups {
     max-height: 9rem;
     overflow: auto;
-    font-size: 0.82rem;
+    font-size: var(--text-sm);
   }
   .ok {
     margin: 0;
-    font-weight: 600;
+    font-weight: var(--weight-medium);
   }
   .actions {
     display: flex;
     justify-content: flex-end;
-    gap: 0.5rem;
-    margin-top: 0.25rem;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
   }
   .error {
     margin: 0;
-    color: var(--danger, #c0392b);
+    color: var(--danger);
   }
 </style>

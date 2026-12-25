@@ -83,7 +83,7 @@
   }
   .title {
     padding: 0;
-    font-weight: 600;
+    font-weight: var(--weight-medium);
     overflow-wrap: anywhere;
   }
   .title:hover {
@@ -97,7 +97,7 @@
     border-left: 3px solid var(--line);
     border-radius: 0;
     font-size: var(--text-sm);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     white-space: normal;
     overflow-wrap: anywhere;
   }
@@ -105,8 +105,8 @@
     border-color: var(--accent);
   }
   mark {
-    background: #ffd54a66;
+    background: color-mix(in srgb, var(--highlight) 40%, transparent);
     color: inherit;
-    font-weight: 600;
+    font-weight: var(--weight-medium);
   }
 </style>

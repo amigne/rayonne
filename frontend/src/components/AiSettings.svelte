@@ -147,36 +147,36 @@
 
 <style>
   h3 {
-    margin: 0.5rem 0 0;
+    margin: var(--space-2) 0 0;
   }
   form,
   label {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: var(--space-2);
     max-width: 26rem;
   }
   label {
-    gap: 0.25rem;
+    gap: var(--space-1);
   }
   label span,
   .muted {
     margin: 0;
-    font-size: 0.82rem;
+    font-size: var(--text-sm);
     color: var(--muted);
   }
   fieldset {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 0.5rem;
+    gap: var(--space-2);
     min-width: 0;
     margin: 0;
     padding: 0;
     border: none;
   }
   legend {
-    padding: 0 0 0.25rem;
-    font-size: 0.82rem;
+    padding: 0 0 var(--space-1);
+    font-size: var(--text-sm);
     color: var(--muted);
   }
   fieldset input {
@@ -188,7 +188,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--space-2);
   }
   .error {
     color: var(--danger);
