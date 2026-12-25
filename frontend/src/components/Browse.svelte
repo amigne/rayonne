@@ -615,10 +615,10 @@
           <p class="muted">{$t('loading')}</p>
         {/if}
       </div>
-
-      <Footer />
     </main>
   </div>
+
+  <Footer />
 
   <!-- Voile qui ferme la barre latérale glissée sur petit écran. -->
   <button class="nav-scrim" aria-label={$t('cancel')} onclick={() => (navOpen = false)}></button>
@@ -736,7 +736,7 @@
 
   .sidebar {
     position: fixed;
-    inset: 0 auto 0 0;
+    inset: 0 auto var(--footer-h) 0;
     z-index: 30;
     width: var(--sidebar-w);
     display: flex;
@@ -894,6 +894,7 @@
   .main-col {
     margin-left: var(--sidebar-w);
     min-height: 100vh;
+    padding-bottom: var(--footer-h);
     display: flex;
     flex-direction: column;
     transition: margin-left 0.26s var(--ease);

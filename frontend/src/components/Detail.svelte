@@ -391,9 +391,7 @@
 
   .drawer {
     position: fixed;
-    top: 0;
-    right: 0;
-    height: 100%;
+    inset: 0 0 var(--footer-h) auto;
     width: min(460px, 94vw);
     z-index: 50;
     display: flex;
