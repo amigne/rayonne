@@ -38,3 +38,23 @@ test('all lists of the toolbar have the same arrow', async ({ person }) => {
   await sort.selectOption({ label: person.t('sort_author') });
   await expect(sort).toHaveValue('author');
 });
+
+test('a filter opened while a record closes stays open', async ({ person }) => {
+  const { page } = person;
+  await person.createLibrary(unique('Filters'));
+  await person.addBooks(epub('Emma', 'Jane Austen'));
+  const record = await person.open('Emma');
+  await record.getByRole('button', { name: person.t('close') }).click();
+  // The record is still sliding away.
+  await person.button('reading_status').click();
+  await expect(record).toBeHidden();
+  await page.waitForTimeout(500);
+  const choices = page.getByRole('group', { name: person.t('reading_status'), exact: true });
+  await expect(choices).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Otherwise the book has the focus again.
+  await (await person.open('Emma')).getByRole('button', { name: person.t('close') }).click();
+  await expect(record).toBeHidden();
+  await expect(page.locator('[data-book]').first()).toBeFocused();
+});
