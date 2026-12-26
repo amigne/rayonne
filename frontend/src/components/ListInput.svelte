@@ -7,22 +7,39 @@
     values = $bindable(),
     suggest,
     known = false,
+    find,
+    refusal,
+    disabled = false,
   }: {
     label: string;
     values: string[];
     suggest?: (text: string) => Promise<string[]>;
     /** Only takes values that are suggested. */
     known?: boolean;
+    /** The known value that a text means, even if it is written in another way. */
+    find?: (text: string) => string | undefined;
+    /** What to say of a text that is not a known value. */
+    refusal?: string;
+    /** Nothing can be added for now. */
+    disabled?: boolean;
   } = $props();
 
   const id = $props.id();
   let text = $state('');
   let options = $state<string[]>([]);
+  let refused = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  /** Adds the text being typed, if any. */
-  export function commit(): void {
-    if (!known || options.includes(text.trim())) add(text.trim());
+  /** Adds the text being typed, if any. False if it cannot be: it stays there. */
+  export function commit(): boolean {
+    const typed = text.trim();
+    const value = !known || options.includes(typed) ? typed : find?.(typed);
+    if (value === undefined) {
+      refused = typed !== '';
+      return !refused;
+    }
+    add(value);
+    return true;
   }
 
   /** Adds the suggestion that is the nearest to the text. */
@@ -32,8 +49,9 @@
     const found = await suggest(typed).catch(() => []);
     if (text.trim() !== typed) return;
     const same = (v: string) => v.toLowerCase() === typed.toLowerCase();
-    const value = found.find(same) ?? found[0];
+    const value = find?.(typed) ?? found.find(same) ?? found[0];
     if (value) add(value);
+    else refused = true;
   }
 
   function add(value: string): void {
@@ -41,10 +59,24 @@
     if (value && !values.includes(value)) values = [...values, value];
     text = '';
     options = [];
+    refused = false;
   }
 
-  function onInput(): void {
-    if (options.includes(text)) return commit();
+  /** Shows what is most used before anything is typed. */
+  async function onFocus(): Promise<void> {
+    if (!find || !suggest || text) return;
+    const found = await suggest('').catch(() => []);
+    if (!text) options = found.filter((v) => !values.includes(v));
+  }
+
+  function onInput(e: Event): void {
+    refused = false;
+    // Letters typed one by one can be the start of a longer value.
+    const typing = /^(insertText|insertComposition|delete)/.test((e as InputEvent).inputType ?? '');
+    if (options.includes(text) && !typing) {
+      commit();
+      return;
+    }
     clearTimeout(timer);
     const typed = text.trim();
     if (!suggest || !typed) {
@@ -91,15 +123,20 @@
     {id}
     list={`${id}-options`}
     bind:value={text}
+    {disabled}
     oninput={onInput}
     onkeydown={onKeydown}
+    onfocus={onFocus}
     onblur={commit}
+    aria-invalid={refusal && refused ? 'true' : undefined}
+    aria-describedby={refusal && refused ? `${id}-refusal` : undefined}
     placeholder={$t('add_value')}
     autocomplete="off"
   />
   <datalist id={`${id}-options`}>
     {#each options as option (option)}<option value={option}></option>{/each}
   </datalist>
+  {#if refusal && refused}<p id={`${id}-refusal`} role="alert">{refusal}</p>{/if}
 </div>
 
 <style>
@@ -131,6 +168,11 @@
     background: var(--accent-weak);
     font-size: var(--text-sm);
     overflow-wrap: anywhere;
+  }
+  p {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--danger);
   }
   li button {
     padding: var(--space-1);

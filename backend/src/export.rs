@@ -3,7 +3,7 @@
 //! The archive is written as it is sent. Each file is decrypted on the way, and
 //! `metadata.db` comes last: it only names the files that could be read.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -19,6 +19,7 @@ use crate::articles::{self, Article};
 use crate::calibre_marks;
 use crate::issues::{Frequency, PERIODICAL};
 use crate::kind::Kind;
+use crate::languages;
 use crate::roles::Role;
 use crate::routes::edit::{author_sort, title_sort};
 use crate::storage::EncryptedStore;
@@ -40,6 +41,8 @@ pub struct Progress {
     pub bytes: AtomicU64,
     /// Files that could not be read, and are not in the archive.
     pub missing: Mutex<Vec<String>>,
+    /// Left out, because Calibre does not know them.
+    pub unknown_languages: Mutex<BTreeSet<String>>,
 }
 
 impl Progress {
@@ -421,6 +424,11 @@ impl Library {
         let file = TempFile::new();
         let mut db = Database::create(&file.0, self)?;
         let mut zip = ZipStream::new(out);
+        for book in &self.books {
+            let stored = self.languages.get(&book.id).into_iter();
+            let unknown = stored.flat_map(|stored| languages::sort_out(stored).1);
+            progress.unknown_languages.lock().unwrap().extend(unknown);
+        }
 
         for (book, number) in self.books.iter().zip(numbers(&self.books)) {
             let author = self.authors.get(&book.id).and_then(|a| a.first());
@@ -733,8 +741,9 @@ impl Database {
                 [number, id],
             )?;
         }
-        let languages = library.languages.get(&book.id).into_iter().flatten();
-        for (order, code) in languages.enumerate() {
+        let stored = library.languages.get(&book.id);
+        let codes = stored.map(|stored| languages::sort_out(stored).0);
+        for (order, code) in codes.iter().flatten().enumerate() {
             let id = self.number("languages", code, |db| {
                 db.insert("INSERT INTO languages (lang_code) VALUES (?1)", [code])
             })?;
@@ -1146,6 +1155,69 @@ tous pour un.</p>');
         let report = crate::import::report(&app.pool, library, &exported).await;
         std::fs::remove_dir_all(&folder).ok();
         assert_eq!(report.unwrap().duplicate_books, 2);
+    }
+
+    #[sqlx::test]
+    async fn languages_come_back_in_order_and_those_unknown_are_told(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        let path = format!("/books/{}", app.book(library, "EPUB", b"x").await);
+        let edit = serde_json::json!({ "languages": ["nl", "Breton", "fra"] });
+        app.patch(&writer, &path, edit).await;
+        // Stored before languages were checked.
+        sqlx::query("UPDATE languages SET code = 'elvish' WHERE code = 'bre'")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+
+        let content = Library::read(&app.pool, library).await.unwrap();
+        let progress = Progress::default();
+        content
+            .write(&app.store, &mut Vec::new(), &progress)
+            .unwrap();
+        let told = progress.unknown_languages.into_inner().unwrap();
+        assert_eq!(told, BTreeSet::from(["elvish".to_string()]));
+
+        let folder = std::env::temp_dir().join(format!("rayonne-languages-{}", Uuid::new_v4()));
+        export(&app.pool, &app.store, library, &folder)
+            .await
+            .unwrap();
+        let exported = CalibreLibrary::open(&folder).unwrap();
+        assert_eq!(exported.books[0].languages, ["nld", "fra"]);
+        assert!(exported.books[0].unknown_languages.is_empty());
+
+        // What another program wrote in a Calibre library is not always a language.
+        let db = Connection::open(folder.join("metadata.db")).unwrap();
+        db.execute_batch(
+            "UPDATE languages SET lang_code = 'fr-CA' WHERE lang_code = 'fra';
+             INSERT INTO languages (id, lang_code) VALUES (90, 'klingonese'), (91, 'fre');
+             INSERT INTO books_languages_link (book, lang_code, item_order)
+             SELECT id, 90, 7 FROM books UNION ALL SELECT id, 91, 8 FROM books;",
+        )
+        .unwrap();
+        drop(db);
+        let changed = CalibreLibrary::open(&folder).unwrap();
+        let known = crate::import::report(&app.pool, library, &changed).await;
+        assert!(known.unwrap().unknown_languages.is_empty());
+        let other = app.library().await;
+        let left_out = BTreeSet::from(["klingonese".to_string()]);
+        let report = crate::import::report(&app.pool, other, &changed).await;
+        assert_eq!(report.unwrap().unknown_languages, left_out);
+        let outcome = crate::import::import(&app.pool, &app.store, other, &changed)
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(&folder).ok();
+        assert_eq!((outcome.imported, outcome.unknown_languages), (1, left_out));
+        let stored: Vec<String> = sqlx::query_scalar(
+            "SELECT l.code FROM book_languages b JOIN languages l ON l.id = b.language_id \
+             WHERE l.library_id = $1 ORDER BY b.position",
+        )
+        .bind(other)
+        .fetch_all(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(stored, ["nld", "fra"]);
     }
 
     #[sqlx::test]

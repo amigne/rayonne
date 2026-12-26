@@ -10,8 +10,10 @@
   import type { Snippet } from 'svelte';
   import googleLogo from '../assets/powered-by-google.png';
   import { api, authBlob, type BookRecord, type Proposals } from '../lib/api';
-  import { explain, languageName, locale, t, tFor } from '../lib/i18n';
+  import { explain, t, tFor } from '../lib/i18n';
+  import { languageName } from '../lib/languages';
   import Cover from './Cover.svelte';
+  import LanguagesInput from './LanguagesInput.svelte';
   import ListInput from './ListInput.svelte';
 
   type Field =
@@ -64,13 +66,14 @@
     series_index: 1 as number | null,
     publisher: '',
     pubdate: '',
-    languages: '',
+    languages: [] as string[],
     isbn: '',
   });
   let saving = $state(false);
   let error = $state('');
   let tagInput = $state<ListInput>();
   let authorInput = $state<ListInput>();
+  let languageInput = $state<LanguagesInput>();
 
   const asking = $derived(Object.values(states).some((s) => s.asking));
   const found = $derived(merge());
@@ -120,7 +123,7 @@
       );
       add('publisher', p.publisher);
       add('pubdate', p.pubdate);
-      add('languages', p.languages?.[0]);
+      add('languages', p.languages?.map($languageName).join(', '));
       add('isbn', p.isbn);
     }
     return out;
@@ -160,6 +163,8 @@
       form.series_index = p.series_index ?? 1;
     } else if (field === 'authors') {
       form.authors = p.authors ?? [];
+    } else if (field === 'languages') {
+      form.languages = p.languages ?? [];
     } else {
       form[field] = candidate.text;
     }
@@ -196,7 +201,7 @@
     }
     if (taken.publisher) out.publisher = now.publisher;
     if (taken.pubdate) out.pubdate = now.pubdate;
-    if (taken.languages) out.languages = now.languages.trim() ? [now.languages.trim()] : [];
+    if (taken.languages) out.languages = now.languages;
     if (taken.isbn) {
       const others = original.identifiers.filter((i) => i.type.toLowerCase() !== 'isbn');
       const isbn = now.isbn.trim();
@@ -209,7 +214,7 @@
     e.preventDefault();
     tagInput?.commit();
     authorInput?.commit();
-    if (saving || !count) return;
+    if (saving || !count || languageInput?.commit() === false) return;
     saving = true;
     error = '';
     try {
@@ -243,7 +248,7 @@
     series: original.series ? `${original.series} #${original.series_index}` : '',
     publisher: original.publisher ?? '',
     pubdate: (original.pubdate ?? '').slice(0, 10),
-    languages: original.languages.map((c: string) => languageName(c, $locale)).join(', '),
+    languages: original.languages.map($languageName).join(', '),
     isbn: original.isbn ?? '',
   });
 </script>
@@ -301,7 +306,6 @@
               {#if name === 'cover'}
                 <img src={images[candidate.key].url} alt={$t('src_cover')} />
                 {images[candidate.key].size}
-              {:else if name === 'languages'}{languageName(candidate.text, $locale)}
               {:else}{candidate.text}{/if}
             </label>
             {@render from(candidate.origins)}
@@ -420,7 +424,12 @@
     {@render field('pubdate', pubdate)}
 
     {#snippet lang()}
-      <input bind:value={form.languages} aria-label={labels.languages} />
+      <LanguagesInput
+        bind:this={languageInput}
+        library={original.library_id}
+        label={labels.languages}
+        bind:values={form.languages}
+      />
     {/snippet}
     {@render field('languages', lang)}
 

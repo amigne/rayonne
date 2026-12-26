@@ -5,7 +5,7 @@
 //! volumes and the duplicates **before anything is written**.
 #![allow(dead_code)] // not everything that is read is imported
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{anyhow, ensure, Result};
@@ -17,6 +17,7 @@ use crate::calibre_marks;
 use crate::error::AppError;
 use crate::issues::IssueEdit;
 use crate::kind::Kind;
+use crate::languages;
 use crate::roles::{Role, Roles};
 
 #[derive(Debug, Clone)]
@@ -71,7 +72,10 @@ pub struct CalibreBook {
     pub last_modified: Option<String>,
     pub isbn: Option<String>,
     pub tags: Vec<String>,
+    /// Codes, in order.
     pub languages: Vec<String>,
+    /// What the library has as languages, and that are none.
+    pub unknown_languages: Vec<String>,
     pub identifiers: Vec<(String, String)>,
     pub comments: Option<String>,
     pub path: String,
@@ -123,6 +127,8 @@ pub struct ImportReport {
     pub formats: usize,
     pub custom_columns: usize,
     pub duplicates: Vec<String>, // "title (uuid)" of those already in the target library
+    /// Of the new books: the import leaves them out.
+    pub unknown_languages: BTreeSet<String>,
 }
 
 /// True if `path` only goes down from its base: no `..`, no root, no prefix.
@@ -357,6 +363,7 @@ impl CalibreLibrary {
                  JOIN languages lg ON lg.id = l.lang_code WHERE l.book = ?1 ORDER BY l.item_order",
                 id,
             )?;
+            let (languages, unknown_languages) = languages::sort_out(&languages);
             let series = conn
                 .query_row(
                     "SELECT s.name FROM books_series_link l JOIN series s ON s.id = l.series \
@@ -445,6 +452,7 @@ impl CalibreLibrary {
                 isbn,
                 tags,
                 languages,
+                unknown_languages,
                 identifiers,
                 comments,
                 path,
@@ -500,6 +508,7 @@ impl CalibreLibrary {
         let mut series = HashSet::new();
         let mut formats = 0usize;
         let mut duplicates = Vec::new();
+        let mut unknown_languages = BTreeSet::new();
 
         for b in &self.books {
             for a in &b.authors {
@@ -511,6 +520,8 @@ impl CalibreLibrary {
             formats += b.formats.len();
             if !b.uuid.is_empty() && existing_uuids.contains(&b.uuid) {
                 duplicates.push(format!("{} ({})", b.title, b.uuid));
+            } else {
+                unknown_languages.extend(b.unknown_languages.iter().cloned());
             }
         }
 
@@ -524,6 +535,7 @@ impl CalibreLibrary {
             formats,
             custom_columns: self.custom_columns.len(),
             duplicates,
+            unknown_languages,
         }
     }
 }

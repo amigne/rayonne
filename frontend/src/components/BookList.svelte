@@ -12,16 +12,8 @@
   } from '../lib/browse.svelte';
   import type { Book, BookPages } from '../lib/books.svelte';
   import { covers } from '../lib/covers';
-  import {
-    byline,
-    cardTitle,
-    inSeries,
-    issueDate,
-    languageName,
-    locale,
-    shownTitle,
-    t,
-  } from '../lib/i18n';
+  import { byline, cardTitle, inSeries, issueDate, locale, shownTitle, t } from '../lib/i18n';
+  import { languageName } from '../lib/languages';
   import { spine, SPINE, THINNEST } from '../lib/looks';
   import type { Box } from '../lib/taken';
   import Cover from './Cover.svelte';
@@ -343,7 +335,7 @@
         if (book.issue) return book.issue.date ? $issueDate(book.issue.date, true) : '';
         return book.published ? utcDay.format(new Date(book.published)) : '';
       case 'language':
-        return book.languages.map((code) => languageName(code, $locale)).join(', ');
+        return book.languages.map($languageName).join(', ');
       case 'format':
         return book.formats.join(', ');
       case 'pages':

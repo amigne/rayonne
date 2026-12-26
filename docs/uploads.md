@@ -43,6 +43,8 @@ open them once downloaded.
 | PDF | document information and XMP: title, authors. Cover: first page |
 | CBZ, CBR | `ComicInfo.xml`: title, series and number, writers and pencillers, language, publisher, summary, genres and tags, date. Cover: first page |
 
+A language that is not [one that Calibre knows](calibre.md#languages) is left out.
+
 Without a title, the file name is used. That is also the case when a PDF only has
 the name of its source file, such as `Microsoft Word - report.doc`.
 

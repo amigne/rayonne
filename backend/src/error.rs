@@ -48,6 +48,7 @@ pub const CODES: &[&str] = &[
     "batch_empty",
     "batch_not_found",
     "batch_too_big",
+    "book_language_unknown",
     "book_not_found",
     "captcha_keys",
     "captcha_needed",

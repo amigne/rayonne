@@ -193,6 +193,12 @@
   }
 </script>
 
+{#snippet unknown(languages: string[] | undefined)}
+  {#if languages?.length}
+    <li>{$t('import_unknown_languages')} : <strong>{languages.join(', ')}</strong></li>
+  {/if}
+{/snippet}
+
 <Modal title={$t('import_calibre')} {onClose}>
   {#if accessLeft}<p class="error" role="alert">{$t('nextcloud_access_left')}</p>{/if}
   {#if outcome}
@@ -206,6 +212,7 @@
         {/if}
         <li>{$t('import_formats_stored')} : <strong>{outcome.formats_stored}</strong></li>
         <li>{$t('import_covers_stored')} : <strong>{outcome.covers_stored}</strong></li>
+        {@render unknown(outcome.unknown_languages)}
       </ul>
       <div class="actions">
         <button type="button" class="primary" onclick={onClose}>{$t('close')}</button>
@@ -308,6 +315,7 @@
             <li>{$t('import_authors')} : <strong>{report.distinct_authors}</strong></li>
             <li>{$t('import_series')} : <strong>{report.distinct_series}</strong></li>
             <li>{$t('import_formats')} : <strong>{report.formats}</strong></li>
+            {@render unknown(report.unknown_languages)}
           </ul>
           {#if report.duplicates?.length}
             <details>

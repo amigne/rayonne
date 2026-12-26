@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type BookRecord } from '../lib/api';
-  import { explain, languageName, locale, t } from '../lib/i18n';
+  import { explain, locale, t } from '../lib/i18n';
+  import { languageName } from '../lib/languages';
   import Modal from './Modal.svelte';
   import ProposalReview, { type State } from './ProposalReview.svelte';
   import SourceChoice, { answerLanguage, preferredLanguage } from './SourceChoice.svelte';
@@ -11,7 +12,9 @@
   // The dialog works on the book as it was when it opened.
   // svelte-ignore state_referenced_locally
   const original = book;
-  const bookLanguage: string | undefined = original.languages[0];
+  const bookLanguage: string | undefined = original.languages.find((code) =>
+    /^[a-z]{3}$/.test(code),
+  );
 
   let language = $state(preferredLanguage(bookLanguage, $locale));
   let asked = $state<string[]>(original.sources.map((s) => s.id));
@@ -47,7 +50,7 @@
       sources={original.sources}
       bind:asked
       bind:language
-      bookLanguage={bookLanguage && languageName(bookLanguage, $locale)}
+      bookLanguage={bookLanguage && $languageName(bookLanguage)}
       disabled={asking}
     />
     <button type="submit" disabled={asking || !asked.length}>{$t('src_ask')}</button>

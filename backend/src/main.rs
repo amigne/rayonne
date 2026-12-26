@@ -27,6 +27,7 @@ mod import;
 mod indexer;
 mod issues;
 mod kind;
+mod languages;
 mod looks;
 mod mailer;
 mod maintenance;
@@ -81,6 +82,12 @@ async fn main() -> anyhow::Result<()> {
     let protected = auth::totp_secret::protect(&pool, &config.master_key).await?;
     if protected > 0 {
         tracing::info!(accounts = protected, "secrets of second factors encrypted");
+    }
+    let converted = languages::convert_stored(&pool)
+        .await
+        .context("converting the languages of documents")?;
+    if converted > 0 {
+        tracing::info!(converted, "languages now have the code that Calibre uses");
     }
     let store = std::sync::Arc::new(open_store(&config)?);
     match &config.recovery_key {

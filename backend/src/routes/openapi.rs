@@ -471,7 +471,7 @@ pub fn spec() -> Value {
                             "series_index": { "type": "number" },
                             "publisher": { "type": "string" },
                             "pubdate": { "type": "string", "format": "date" },
-                            "languages": { "type": "array", "items": { "type": "string" } },
+                            "languages": { "type": "array", "description": "In order. Codes, as `fra`, `fr` and `fr-CA`, or names in English or in French, that are stored as ISO 639-3 codes. Others are refused, with the code book_language_unknown", "items": { "type": "string" } },
                             "tags": { "type": "array", "items": { "type": "string" } },
                             "identifiers": { "type": "array", "items": { "type": "object",
                                 "properties": { "type": { "type": "string" }, "val": { "type": "string" } } } },
@@ -668,6 +668,10 @@ pub fn spec() -> Value {
                 "delete": { "summary": "Delete a view", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("{ ok }") } }
+            },
+            "/languages": {
+                "get": { "summary": "Languages that documents can have, with their names in English and in French, and their other codes and names", "security": secured(),
+                    "responses": { "200": obj("{ languages: [{code,en,fr,also}] }") } }
             },
             "/libraries/{id}/suggestions": {
                 "get": { "summary": "Values already used in a library", "security": secured(),
@@ -987,7 +991,7 @@ pub fn spec() -> Value {
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
                         { "name": "ticket", "in": "path", "required": true, "schema": { "type": "string" } }
                     ],
-                    "responses": { "200": obj("{ state: ready|running|done|failed, books, total, bytes, missing_count, missing }") } }
+                    "responses": { "200": obj("{ state: ready|running|done|failed, books, total, bytes, missing_count, missing, unknown_languages }") } }
             },
             "/exports/{ticket}": {
                 "get": { "summary": "Download an export. The ticket is enough, without a session",

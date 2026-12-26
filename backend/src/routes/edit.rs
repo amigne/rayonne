@@ -21,6 +21,7 @@ use crate::filters::Scope;
 use crate::import::{upsert_language, upsert_named};
 use crate::issues::{self, Among, IssueEdit, PERIODICAL};
 use crate::kind::Kind;
+use crate::languages;
 use crate::metadata::is_date;
 use crate::roles::{self, Roles};
 
@@ -292,11 +293,19 @@ async fn apply(
     issues::rebuild_titles(&mut *db, Among::Books(&[book_id])).await?;
 
     if let Some(languages) = &edit.languages {
+        let (languages, unknown) = languages::sort_out(languages);
+        if let Some(unknown) = unknown.first() {
+            return Err(AppError::RejectedWith(
+                "book_language_unknown",
+                format!("{unknown}: not a language of ISO 639-3"),
+                json!({ "language": unknown }),
+            ));
+        }
         sqlx::query("DELETE FROM book_languages WHERE book_id = $1")
             .bind(book_id)
             .execute(&mut *db)
             .await?;
-        for (position, code) in clean_list(languages).iter().enumerate() {
+        for (position, code) in languages.iter().enumerate() {
             let id = upsert_language(&mut *db, library_id, code).await?;
             sqlx::query(
                 "INSERT INTO book_languages (book_id, language_id, position) VALUES ($1, $2, $3)",
@@ -308,7 +317,7 @@ async fn apply(
             .await?;
         }
         // The text is indexed according to the language: do it again.
-        if let Some(code) = clean_list(languages).first() {
+        if let Some(code) = languages.first() {
             sqlx::query(
                 "UPDATE book_formats SET text_key = NULL \
                  WHERE book_id = $1 AND text_language <> search_language($2)",
@@ -577,10 +586,18 @@ async fn suggestions(
         "languages" | "formats" => 200,
         _ => 20,
     };
+    let order = match query.field.as_str() {
+        // The most used first.
+        "languages" => {
+            "sum((SELECT count(*) FROM book_languages l JOIN books b ON b.id = l.book_id \
+             WHERE l.language_id = v.id AND b.deleted_at IS NULL)) DESC"
+        }
+        _ => "strpos(lower(name), lower($2))",
+    };
     let values: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT name FROM {table} v \
          WHERE library_id = ANY($1) AND strpos(lower(name), lower($2)) > 0 AND EXISTS ({used}) \
-         GROUP BY name ORDER BY strpos(lower(name), lower($2)), name LIMIT {limit}"
+         GROUP BY name ORDER BY {order}, name LIMIT {limit}"
     )))
     .bind(&scope.libraries)
     .bind(query.q.trim())
@@ -765,6 +782,86 @@ mod tests {
         }
         let path = format!("/libraries/{library}/suggestions?field=tags&q=");
         assert_eq!(app.get(&other, &path).await.0, StatusCode::FORBIDDEN);
+    }
+
+    #[sqlx::test]
+    async fn only_languages_that_exist_are_taken(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        let path = format!("/books/{}", app.book(library, "EPUB", b"x").await);
+        let edit = |languages: &[&str]| json!({ "languages": languages, "title": "New" });
+
+        let (status, refused) = app
+            .patch_any(&writer, &path, edit(&["fra", "qwertzuiop"]))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(refused["code"], "book_language_unknown");
+        assert_eq!(refused["params"]["language"], "qwertzuiop");
+        // Nothing else changed.
+        let detail = app.get_json(&writer, &path).await;
+        assert_eq!(
+            (&detail["title"], &detail["languages"]),
+            (&json!("Test book"), &json!([]))
+        );
+
+        for text in [
+            "français",
+            "Francais",
+            "French",
+            "fr",
+            "fre",
+            "fra",
+            "fr-CA",
+        ] {
+            let edit = edit(&["eng", text, "French", "English"]);
+            assert_eq!(app.patch(&writer, &path, edit).await, StatusCode::OK);
+            let detail = app.get_json(&writer, &path).await;
+            assert_eq!(detail["languages"], json!(["eng", "fra"]), "{text}");
+        }
+        for (filter, count) in [("fr", 1), ("français", 1), ("fra", 1), ("deu", 0), ("?", 0)] {
+            let filtered = format!("/libraries/{library}/books?language={filter}");
+            assert_eq!(
+                app.get_json(&writer, &filtered).await["total"],
+                count,
+                "{filter}"
+            );
+        }
+
+        // The most used first.
+        let other = format!("/books/{}", app.book(library, "EPUB", b"y").await);
+        app.patch(&writer, &other, edit(&["fra"])).await;
+        let suggested = format!("/libraries/{library}/suggestions?field=languages&q=");
+        let values = app.get_json(&writer, &suggested).await;
+        assert_eq!(values["values"], json!(["fra", "eng"]));
+
+        app.patch(&writer, &path, edit(&[])).await;
+        assert_eq!(app.get_json(&writer, &path).await["languages"], json!([]));
+    }
+
+    #[sqlx::test]
+    async fn an_unknown_language_stays_until_languages_change(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        let path = format!("/books/{}", app.book(library, "EPUB", b"x").await);
+        app.patch(&writer, &path, json!({ "languages": ["fra"] }))
+            .await;
+        sqlx::query("UPDATE languages SET code = 'elvish'")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let title = json!({ "title": "Other" });
+        assert_eq!(app.patch(&writer, &path, title).await, StatusCode::OK);
+        let kept = app.get_json(&writer, &path).await;
+        assert_eq!(kept["languages"], json!(["elvish"]));
+        for (languages, status) in [
+            (json!(["elvish", "eng"]), StatusCode::BAD_REQUEST),
+            (json!(["eng"]), StatusCode::OK),
+        ] {
+            let edit = json!({ "languages": languages });
+            assert_eq!(app.patch(&writer, &path, edit).await, status);
+        }
     }
 
     #[sqlx::test]

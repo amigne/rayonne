@@ -163,6 +163,7 @@ async fn progress(
         Step::Failed => "failed",
     };
     let missing = export.progress.missing.lock().unwrap();
+    let unknown_languages = export.progress.unknown_languages.lock().unwrap();
     Ok(Json(json!({
         "state": state,
         "books": export.progress.books.load(Ordering::Relaxed),
@@ -170,6 +171,7 @@ async fn progress(
         "bytes": export.progress.bytes.load(Ordering::Relaxed),
         "missing_count": missing.len(),
         "missing": missing.iter().take(100).collect::<Vec<_>>(),
+        "unknown_languages": *unknown_languages,
     })))
 }
 
@@ -371,6 +373,7 @@ mod tests {
         let end = app.get_json(&admin, &format!("{path}/{ticket}")).await;
         assert_eq!((&end["state"], &end["books"]), (&json!("done"), &json!(2)));
         assert_eq!(end["missing"], json!(["Test book - test.pdf"]));
+        assert_eq!(end["unknown_languages"], json!([]));
     }
 
     #[test]
