@@ -2,6 +2,7 @@
 
 - [Modes d'affichage](#modes-daffichage)
 - [Trier et filtrer](#trier-et-filtrer)
+- [Parcourir les numéros d'un journal](#parcourir-les-numéros-dun-journal)
 - [Enregistrer une vue](#enregistrer-une-vue)
 - [Chercher](#chercher)
 
@@ -28,12 +29,24 @@ Votre choix est retrouvé sur tous vos appareils.
 Choisissez l'ordre avec le bouton de tri. Le bouton voisin l'inverse.
 
 **Filtres** ajoute des critères : type, auteur, série, étiquette, éditeur, langue, format,
-statut de lecture, note ou date d'ajout. Un livre doit remplir tous les critères, mais
+statut de lecture, note, date de parution ou date d'ajout. Un livre doit remplir tous les critères, mais
 une seule des valeurs de chacun : *auteur* Hugo ou Dumas, **et** *format* EPUB.
 **Effacer les filtres** les retire tous.
 
 Sous **Type**, **Journaux et magazines** choisit les deux à la fois. Ce filtre apparaît quand les
 bibliothèques affichées ont des documents de plusieurs types.
+
+## Parcourir les numéros d'un journal
+
+Sur la fiche d'un numéro, choisissez le nom du journal ou du magazine : tous ses numéros
+s'affichent, dans l'ordre de leurs dates. Vous pouvez aussi ajouter le filtre **Journal ou
+magazine**, ou **Périodicité** pour voir par exemple tous les quotidiens.
+
+Au-dessus de la liste, choisissez une année, puis un mois. Un second clic revient en arrière. Un
+numéro daté d'une semaine, d'un mois ou d'une année compte à partir de son premier jour. Les
+numéros sans date sont à la fin de la liste complète.
+
+La recherche trouve aussi un numéro par son nom, son numéro, sa date ou son édition.
 
 ## Enregistrer une vue
 

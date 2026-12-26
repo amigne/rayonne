@@ -19,6 +19,7 @@ use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 use crate::filters::Scope;
 use crate::import::{upsert_language, upsert_named};
+use crate::issues::{self, Among, IssueEdit, PERIODICAL};
 use crate::kind::Kind;
 use crate::metadata::is_date;
 use crate::roles::{self, Roles};
@@ -62,12 +63,16 @@ struct BookEdit {
     comments: Option<String>,
     /// Values by custom column label.
     custom: Option<BTreeMap<String, Vec<String>>>,
+    /// For newspapers and magazines, whose name is that of the series. With an empty
+    /// title, theirs is made from all this.
+    issue: Option<IssueEdit>,
 }
 
 impl BookEdit {
     /// The names of the fields to change. As in Calibre, custom columns start
     /// with `#`.
     fn fields(&self) -> Vec<String> {
+        let issue = |has: fn(&IssueEdit) -> bool| self.issue.as_ref().is_some_and(has);
         let fields = [
             ("type", self.kind.is_some()),
             ("title", self.title.is_some()),
@@ -81,6 +86,10 @@ impl BookEdit {
             ("tags", self.tags.is_some()),
             ("identifiers", self.identifiers.is_some()),
             ("comments", self.comments.is_some()),
+            ("issue_number", issue(|i| i.number.is_some())),
+            ("issue_date", issue(|i| i.date.is_some())),
+            ("issue_edition", issue(|i| i.edition.is_some())),
+            ("frequency", issue(|i| i.frequency.is_some())),
         ];
         let custom = self.custom.iter().flat_map(|custom| custom.keys());
         let named = fields
@@ -151,6 +160,7 @@ async fn change_types(
     if change.books.as_ref().is_some_and(|b| b.len() > MAX_CHOSEN) {
         return Err(AppError::rejected("too_many_chosen", "too many books"));
     }
+    let mut tx = state.pool.begin().await?;
     let mut query = QueryBuilder::new("UPDATE books b SET last_modified = now(), kind = ");
     query.push_bind(change.kind).push(" WHERE b.kind <> ");
     query.push_bind(change.kind).push(" AND ");
@@ -158,7 +168,12 @@ async fn change_types(
     if let Some(books) = change.books {
         query.push(" AND b.id = ANY(").push_bind(books).push(")");
     }
-    let changed = query.build().execute(&state.pool).await?.rows_affected();
+    query.push(" RETURNING b.id");
+    let changed: Vec<Uuid> = query.build_query_scalar().fetch_all(&mut *tx).await?;
+    // The number or the date comes first according to the type.
+    issues::rebuild_titles(&mut tx, Among::Books(&changed)).await?;
+    tx.commit().await?;
+    let changed = changed.len();
     if changed == 0 {
         audit::skip();
     }
@@ -183,15 +198,17 @@ async fn apply(
 
     if let Some(title) = &edit.title {
         let title = title.trim();
-        if title.is_empty() {
-            return Err(AppError::rejected("title_needed", "a title is needed"));
-        }
-        sqlx::query("UPDATE books SET title = $2, title_sort = $3 WHERE id = $1")
+        // Without one, it is made once the rest is known.
+        if !title.is_empty() {
+            sqlx::query(
+                "UPDATE books SET title = $2, title_sort = $3, title_built = false WHERE id = $1",
+            )
             .bind(book_id)
             .bind(title)
             .bind(title_sort(title))
             .execute(&mut *db)
             .await?;
+        }
     }
 
     if edit.authors.is_some() || edit.roles.is_some() {
@@ -244,13 +261,35 @@ async fn apply(
             ));
         }
         sqlx::query(
-            "UPDATE books SET pubdate = NULLIF($2, '')::timestamp AT TIME ZONE 'UTC' WHERE id = $1",
+            "UPDATE books SET pubdate = NULLIF($2, '')::timestamp AT TIME ZONE 'UTC', \
+             date_precision = NULL WHERE id = $1",
         )
         .bind(book_id)
         .bind(date)
         .execute(&mut *db)
         .await?;
     }
+
+    if let Some(issue) = &edit.issue {
+        issue.apply(&mut *db, book_id).await?;
+    }
+    if edit
+        .title
+        .as_ref()
+        .is_some_and(|title| title.trim().is_empty())
+    {
+        let built = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE books b SET title_built = true \
+             WHERE b.id = $1 AND {PERIODICAL} AND b.series_id IS NOT NULL"
+        )))
+        .bind(book_id)
+        .execute(&mut *db)
+        .await?;
+        if built.rows_affected() == 0 {
+            return Err(AppError::rejected("title_needed", "a title is needed"));
+        }
+    }
+    issues::rebuild_titles(&mut *db, Among::Books(&[book_id])).await?;
 
     if let Some(languages) = &edit.languages {
         sqlx::query("DELETE FROM book_languages WHERE book_id = $1")
@@ -507,6 +546,11 @@ async fn suggestions(
         "series" => (
             "series",
             "SELECT 1 FROM books WHERE series_id = v.id AND deleted_at IS NULL",
+        ),
+        "publications" => (
+            "series",
+            "SELECT 1 FROM books b WHERE b.series_id = v.id AND b.deleted_at IS NULL \
+             AND b.kind IN ('newspaper', 'magazine')",
         ),
         "publishers" => (
             "publishers",

@@ -14,6 +14,7 @@ use super::AppState;
 use crate::auth::AuthUser;
 use crate::error::AppError;
 use crate::filters::{Order, Sort, Status};
+use crate::issues::Frequency;
 use crate::kind::Kind;
 
 pub fn routes() -> Router<AppState> {
@@ -188,6 +189,8 @@ struct ViewFilters {
     r#type: Vec<Kind>,
     author: Vec<String>,
     series: Vec<String>,
+    publication: Vec<String>,
+    frequency: Vec<Frequency>,
     tag: Vec<String>,
     publisher: Vec<String>,
     language: Vec<String>,
@@ -197,6 +200,8 @@ struct ViewFilters {
     rating: String,
     from: String,
     to: String,
+    published_from: String,
+    published_to: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -543,8 +548,10 @@ mod tests {
             json!({ "mode": "list", "sort": sort, "order": "desc", "filters": {
                 "type": ["comic"],
                 "author": ["Ada, B"], "series": [], "tag": [], "publisher": [], "language": [],
+                "publication": ["Le Temps"], "frequency": ["weekly"],
                 "format": ["EPUB"], "status": ["unread"], "rating": "4",
-                "from": "2026-01-31", "to": "" } })
+                "from": "2026-01-31", "to": "",
+                "published_from": "2025-01-01", "published_to": "" } })
         };
         for (who, sort) in [(&user, "title"), (&user, "rating"), (&other, "added")] {
             let body = json!({ "name": "To read", "settings": settings(sort) });

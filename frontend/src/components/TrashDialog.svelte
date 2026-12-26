@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type TrashedBook } from '../lib/api';
-  import { explain, t } from '../lib/i18n';
+  import { explain, shownTitle, t } from '../lib/i18n';
   import Modal from './Modal.svelte';
 
   let {
@@ -61,7 +61,7 @@
       {#each books as b (b.id)}
         <li>
           <div class="book">
-            <strong>{b.title}</strong>
+            <strong>{$shownTitle(b)}</strong>
             <span class="muted">
               {[
                 ...b.authors,

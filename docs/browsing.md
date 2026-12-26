@@ -23,10 +23,13 @@ of the values is enough: *author* Hugo or Dumas, **and** *format* EPUB.
 | --- | --- |
 | `type` | `book`, `comic`, `newspaper` or `magazine` |
 | `author`, `series`, `tag`, `publisher` | Exact names, as given by `/libraries/{id}/suggestions`. `author` finds all the people of a comic |
+| `publication` | Names of newspapers or magazines, as given by `/libraries/{id}/publications` |
+| `frequency` | `daily`, `weekly`, `monthly` or `other`: that of the publication |
 | `language`, `format` | Codes in use in the library, such as `fra` and `EPUB` |
 | `status` | The user's own reading status: `unread`, `reading` or `read` |
 | `rating` | Lowest rating, up to 5 |
 | `added_from`, `added_before` | Moments between which the book was added; the second is not included |
+| `published_from`, `published_before` | The same for the day of publication, as `YYYY-MM-DD` |
 
 They are repeated to give several values, and work for the list of books
 (`GET /libraries/{id}/books`) as for the search (`GET /libraries/{id}/search`):
@@ -53,9 +56,45 @@ artists, and people whose role is not known. An OPDS catalogue gives the others 
 
 Books keep their roles if they were comics, but the interface only shows them for comics.
 
+## Newspapers and magazines
+
+The name of a publication is the `series` of its issues. The rest is in `issue`, in
+`GET /books/{id}`, in lists and in search results, where it is null for books and comics:
+
+| Field | Meaning |
+| --- | --- |
+| `publication` | The same as `series` |
+| `frequency` | `daily`, `weekly`, `monthly` or `other`, or null. That of all the issues |
+| `number` | A text, such as `12-13` |
+| `date` | Only what is known: `2026-03-12`, `2026-W11` (weeks of ISO 8601), `2026-03` or `2026` |
+| `edition` | Such as `Lausanne` |
+| `title_built` | The issue has no title of its own: `title` is made from the rest, in no particular language |
+
+`PATCH /books/{id}` takes `issue` with `number`, `date`, `edition` and `frequency`: those that are
+absent stay, and an empty text removes one. An empty `title` makes one from the rest.
+
+- The frequency decides which dates are accepted: a day for a daily, a week or a day for a weekly,
+  a month or a day for a monthly, and any of them otherwise. Dates that were there before the
+  frequency changed stay, until someone changes them.
+- `pubdate` is the first day of a week, a month or a year: this is what sorting and filters use.
+- Titles have the date before the number for newspapers and weeklies, and the number first for
+  other magazines.
+- Authors are kept, but not given, except in `GET /books/{id}`.
+
+`sort=series` sorts issues by date, then by number (2 before 10), then by edition. Those without a
+date come last.
+
+`GET /libraries/{id}/publications` lists the publications, and `GET /libraries/{id}/periods` the
+months when issues came out, with how many there are. Both take the filters, and the latter ignores
+the period among them. `/publications` and `/periods` do it for several libraries.
+
+An OPDS catalogue gives all this as categories, with the schemes `urn:rayonne:publication`,
+`urn:rayonne:frequency`, `urn:rayonne:issue-number`, `urn:rayonne:issue-date` and
+`urn:rayonne:issue-edition`.
+
 ## Sorting
 
-`sort` is `title`, `author`, `series`, `publisher`, `added`, `rating` or `status`,
+`sort` is `title`, `author`, `series`, `publisher`, `published`, `added`, `rating` or `status`,
 and `order` is `asc` or `desc`. Titles are sorted without their leading article,
 as in Calibre. Books without a value (no series, no rating) come last in both
 directions.

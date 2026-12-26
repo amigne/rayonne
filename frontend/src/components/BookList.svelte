@@ -12,7 +12,16 @@
   } from '../lib/browse.svelte';
   import type { Book, BookPages } from '../lib/books.svelte';
   import { covers } from '../lib/covers';
-  import { byline, inSeries, languageName, locale, t } from '../lib/i18n';
+  import {
+    byline,
+    cardTitle,
+    inSeries,
+    issueDate,
+    languageName,
+    locale,
+    shownTitle,
+    t,
+  } from '../lib/i18n';
   import { spine, SPINE, THINNEST } from '../lib/looks';
   import type { Box } from '../lib/taken';
   import Cover from './Cover.svelte';
@@ -331,6 +340,7 @@
       case 'publisher':
         return book.publisher ?? '';
       case 'published':
+        if (book.issue) return book.issue.date ? $issueDate(book.issue.date, true) : '';
         return book.published ? utcDay.format(new Date(book.published)) : '';
       case 'language':
         return book.languages.map((code) => languageName(code, $locale)).join(', ');
@@ -402,7 +412,7 @@
             aria-pressed={selected?.has(book.id)}
             onclick={() => onOpen(book.id)}
           >
-            {book.title}
+            {$shownTitle(book)}
           </button>
         </div>
         {#each shownColumns as column (column)}
@@ -449,7 +459,7 @@
           }}
           onblur={(e) => putBack(e.relatedTarget)}
           title={[
-            book.title,
+            $cardTitle(book),
             by,
             book.type !== 'book' && $t(`type_${book.type}`),
             origins?.get(book.library_id),
@@ -457,7 +467,7 @@
             .filter(Boolean)
             .join(' — ')}
         >
-          <span class="card__title">{book.title}</span>
+          <span class="card__title">{$cardTitle(book)}</span>
           {#if by}<span class="by">{by}</span>{/if}
         </button>
       {:else}
@@ -534,9 +544,9 @@
               aria-pressed={selected?.has(book.id)}
               onclick={() => onOpen(book.id)}
             >
-              <Cover bookId={book.id} hasCover={book.has_cover} alt={book.title} />
+              <Cover bookId={book.id} hasCover={book.has_cover} alt={$shownTitle(book)} />
               <div class="card__meta">
-                <span class="card__title">{book.title}</span>
+                <span class="card__title">{$cardTitle(book)}</span>
                 <span class="card__authors">{$byline(book)}</span>
                 {#if origins}<span class="origin">{origins.get(book.library_id)}</span>{/if}
               </div>

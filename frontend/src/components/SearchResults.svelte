@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from '../lib/i18n';
+  import { cardTitle, issueLine, t } from '../lib/i18n';
   import type { Passage, SearchResult } from '../lib/search';
   import Cover from './Cover.svelte';
   import TypeBadge from './TypeBadge.svelte';
@@ -25,9 +25,9 @@
         <Cover bookId={book.id} hasCover={book.has_cover} alt="" />
       </button>
       <div class="book">
-        <button class="title" onclick={() => onOpen(book.id)}>{book.title}</button>
+        <button class="title" onclick={() => onOpen(book.id)}>{$cardTitle(book)}</button>
         <span class="muted">
-          {book.authors.join(', ')}
+          {$issueLine(book)}
           <TypeBadge type={book.type} />
           {#if origins}<span class="origin">{origins.get(book.library_id)}</span>{/if}
         </span>

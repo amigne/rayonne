@@ -23,6 +23,7 @@ mod export;
 mod filters;
 mod import;
 mod indexer;
+mod issues;
 mod kind;
 mod looks;
 mod mailer;

@@ -2,6 +2,7 @@
 
 - [Display modes](#display-modes)
 - [Sorting and filtering](#sorting-and-filtering)
+- [Going through the issues of a newspaper](#going-through-the-issues-of-a-newspaper)
 - [Saving a view](#saving-a-view)
 - [Searching](#searching)
 
@@ -27,12 +28,24 @@ Your choice is found again on all your devices.
 Choose the order with the sort button. The one next to it reverses it.
 
 **Filters** adds criteria: type, author, series, tag, publisher, language, format, reading
-status, rating or date added. A book must meet every criterion, but only one of the
+status, rating, publication date or date added. A book must meet every criterion, but only one of the
 values of each: *author* Hugo or Dumas, **and** *format* EPUB. **Clear the filters** removes
 them all.
 
 Under **Type**, **Newspapers and magazines** chooses both at once. This filter appears when the
 libraries on screen have documents of several types.
+
+## Going through the issues of a newspaper
+
+On the page of an issue, choose the name of the newspaper or magazine: all its issues are shown,
+in the order of their dates. You can also add the filter **Newspaper or magazine**, or
+**Frequency** to see all the dailies, for instance.
+
+Above the list, choose a year, then a month. A second click goes back. An issue dated with a week,
+a month or a year counts from its first day. Issues without a date are at the end of the whole
+list.
+
+The search also finds an issue by its name, number, date or edition.
 
 ## Saving a view
 

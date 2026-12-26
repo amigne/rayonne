@@ -2,15 +2,16 @@
   import { api } from '../lib/api';
   import {
     browse,
+    choosePublications,
     countFilters,
     noFilters,
-    periodicals,
     types,
     type DocumentType,
     type Filters,
     type Status,
   } from '../lib/browse.svelte';
   import { languageName, locale, t } from '../lib/i18n';
+  import { frequencies, periodicals } from '../lib/issues';
   import ListInput from './ListInput.svelte';
   import Menu from './Menu.svelte';
   import Popover from './Popover.svelte';
@@ -33,13 +34,32 @@
     tag: 'tags',
     author: 'authors',
     series: 'series',
+    publication: 'publications',
     publisher: 'publishers',
   } as const;
   type Name = keyof typeof names;
-  type Criterion = Name | 'type' | 'language' | 'rating' | 'status' | 'format' | 'added';
+  type Criterion =
+    | Name
+    | 'type'
+    | 'language'
+    | 'rating'
+    | 'status'
+    | 'format'
+    | 'added'
+    | 'frequency'
+    | 'published';
 
   const usual: Criterion[] = ['type', 'tag', 'language', 'rating', 'status'];
-  const others: Criterion[] = ['author', 'series', 'publisher', 'format', 'added'];
+  const others: Criterion[] = [
+    'author',
+    'series',
+    'publication',
+    'frequency',
+    'publisher',
+    'published',
+    'format',
+    'added',
+  ];
   const labels: Record<Criterion, string> = {
     type: 'type',
     tag: 'tags',
@@ -48,7 +68,10 @@
     status: 'reading_status',
     author: 'column_author',
     series: 'series',
+    publication: 'publication',
+    frequency: 'frequency',
     publisher: 'publisher',
+    published: 'sort_published',
     format: 'formats',
     added: 'sort_added',
   };
@@ -62,6 +85,12 @@
   /** "Dune", "Dune +2". */
   const some = (values: string[]) =>
     values.length > 1 ? `${values[0]} +${values.length - 1}` : (values[0] ?? '');
+
+  /** The first and last days of the criteria that have them. */
+  const bounds = {
+    added: ['from', 'to'],
+    published: ['published_from', 'published_to'],
+  } as const;
 
   /** What a criterion is set to, in short, or ''. */
   function summary(criterion: Criterion): string {
@@ -80,11 +109,13 @@
         return some(filters.status.map((status) => $t(`status_${status}`)));
       case 'rating':
         return filters.rating && stars(filters.rating);
-      case 'added': {
-        const [from, to] = [filters.from, filters.to].map((d) =>
-          d ? day.format(new Date(d)) : '…',
-        );
-        return filters.from || filters.to ? `${from} – ${to}` : '';
+      case 'frequency':
+        return some(filters.frequency.map((frequency) => $t(`frequency_${frequency}`)));
+      case 'added':
+      case 'published': {
+        const dates = bounds[criterion].map((bound) => filters[bound]);
+        const [from, to] = dates.map((d) => (d ? day.format(new Date(d)) : '…'));
+        return dates.some(Boolean) ? `${from} – ${to}` : '';
       }
     }
   }
@@ -93,8 +124,9 @@
 
   function clear(criterion: Criterion): void {
     const none: Filters = noFilters();
-    if (criterion === 'added') Object.assign(browse.filters, { from: none.from, to: none.to });
-    else Object.assign(browse.filters, { [criterion]: none[criterion] });
+    if (criterion === 'added' || criterion === 'published') {
+      for (const bound of bounds[criterion]) browse.filters[bound] = '';
+    } else Object.assign(browse.filters, { [criterion]: none[criterion] });
   }
 
   const shown = $derived([
@@ -107,7 +139,13 @@
     ...others.filter((c) => c === opened || summary(c)),
   ]);
   const addable = $derived(
-    others.filter((c) => !shown.includes(c) && (c !== 'format' || formats.length)),
+    others.filter(
+      (c) =>
+        !shown.includes(c) &&
+        (c !== 'format' || formats.length) &&
+        (!['publication', 'frequency'].includes(c) ||
+          periodicals.some((type) => present.includes(type))),
+    ),
   );
 
   function toggled<T>(values: T[], value: T): T[] {
@@ -188,7 +226,13 @@
       {#if isName(criterion)}
         <ListInput
           label={$t(names[criterion])}
-          bind:values={browse.filters[criterion]}
+          bind:values={
+            () => browse.filters[criterion],
+            (values) => {
+              if (criterion === 'publication') choosePublications(values);
+              else browse.filters[criterion] = values;
+            }
+          }
           suggest={async (text) =>
             (await api.suggestions(libraries, names[criterion], text)).values}
           known
@@ -208,6 +252,13 @@
             </label>
           </div>
         {/if}
+      {:else if criterion === 'frequency'}
+        {@render choices(
+          [...frequencies],
+          (frequency) => $t(`frequency_${frequency}`),
+          browse.filters.frequency,
+          (values) => (browse.filters.frequency = values),
+        )}
       {:else if criterion === 'status'}
         {@render choices(
           statuses,
@@ -243,21 +294,22 @@
             </label>
           {/each}
         </div>
-      {:else}
+      {:else if criterion === 'added' || criterion === 'published'}
+        {const [from, to] = $derived(bounds[criterion])}
         <div class="dates">
-          <label for="{id}-from">{$t('added_from')}</label>
+          <label for="{id}-{from}">{$t(`${criterion}_from`)}</label>
           <input
-            id="{id}-from"
+            id="{id}-{from}"
             type="date"
-            bind:value={browse.filters.from}
-            max={browse.filters.to}
+            bind:value={browse.filters[from]}
+            max={browse.filters[to]}
           />
-          <label for="{id}-to">{$t('added_to')}</label>
+          <label for="{id}-{to}">{$t(`${criterion}_to`)}</label>
           <input
-            id="{id}-to"
+            id="{id}-{to}"
             type="date"
-            bind:value={browse.filters.to}
-            min={browse.filters.from}
+            bind:value={browse.filters[to]}
+            min={browse.filters[from]}
           />
         </div>
       {/if}

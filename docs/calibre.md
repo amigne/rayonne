@@ -109,6 +109,21 @@ _Colorists_, _Letterers_, _Cover artists_ and _Translators_, with labels such as
 - To rename or remove a writer or an artist in Calibre, change both the authors and the
   column: someone who is still in the column is an author again after the import.
 
+### Newspapers and magazines
+
+An issue has the name of its publication as series, the title that Rayonne gives it as title, and
+no author: Calibre then shows an unknown one, that an import leaves out. The number is also that in
+the series if it is a whole number.
+
+What Calibre has no place for is in custom columns, recognised in the same way, for the
+publications that have it: _Frequency_ (`daily`, `weekly`, `monthly` or `other`), _Issue number_,
+_Issue date_ and _Edition_. The date has the forms described in
+[browsing.md](browsing.md#newspapers-and-magazines), and wins over that of Calibre, which always has
+a day. An import leaves out a value that is not one of these.
+
+An import keeps the frequency that the publication already has in Rayonne, if any. A title made by
+Rayonne goes on following the rest of the record, unless you changed it in Calibre.
+
 ## What is lost
 
 What Rayonne does not import cannot be exported:

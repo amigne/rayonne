@@ -10,6 +10,7 @@ mod catalogues;
 pub mod edit;
 mod export;
 mod health;
+mod issues;
 mod libraries;
 mod names;
 mod opds;
@@ -79,6 +80,7 @@ pub fn router(
 
     let api = Router::new()
         .merge(health::routes())
+        .merge(issues::routes())
         .merge(auth::routes())
         .merge(accounts::routes())
         .merge(admin::routes())

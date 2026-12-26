@@ -4,9 +4,11 @@
   import { api, type User } from '../lib/api';
   import {
     browse,
+    choosePublications,
     countFilters,
     currentDisplay,
     filterParams,
+    noFilters,
     place,
     restoreDisplay,
     sortBy,
@@ -45,6 +47,7 @@
   import ChipSelect from './ChipSelect.svelte';
   import Modal from './Modal.svelte';
   import NamesDialog from './NamesDialog.svelte';
+  import Periods from './Periods.svelte';
   import Recommendations from './Recommendations.svelte';
   import ReviewDialog from './ReviewDialog.svelte';
   import TrashDialog from './TrashDialog.svelte';
@@ -95,6 +98,7 @@
   let showMembers = $state(false);
   let bookFilters = $state<BookFilters>();
   let recommendations = $state<Recommendations>();
+  let periods = $state<Periods>();
   /** Types of the documents of the libraries on screen. */
   let present = $state.raw<DocumentType[]>([]);
 
@@ -165,8 +169,17 @@
   export async function refresh(): Promise<void> {
     if (canWrite) void countReviews(library);
     bookFilters?.refresh();
+    periods?.refresh();
     await loadBooks();
     await recommendations?.load();
+  }
+
+  /** Shows all the issues of a newspaper or a magazine, in their order. */
+  export function showPublication(name: string): void {
+    clearTimeout(searchTimer);
+    q = browse.query = '';
+    browse.filters = noFilters();
+    choosePublications([name]);
   }
 
   const modes: { mode: ViewMode; icon: string }[] = [
@@ -667,6 +680,10 @@
             {#if !q.trim()}<DisplayOptions />{/if}
           </div>
         </div>
+      {/if}
+
+      {#if browse.filters.publication.length === 1 && !q.trim()}
+        <Periods bind:this={periods} libraries={browse.libraries} />
       {/if}
 
       {#if error}<p class="error">{error}</p>{/if}

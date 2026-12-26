@@ -18,6 +18,10 @@ What 0.0.0, the first release, will contain.
   again after an export to Calibre.
 - People of comics with their roles, read from `ComicInfo.xml` or edited: writers,
   artists, inkers, colorists, letterers, cover artists and translators.
+- Newspapers and magazines with a name, a frequency, a number, a date and an edition
+  instead of authors. A date can be a day, a week, a month or a year. Issues are shown
+  together in their order, by year and by month, and all this survives an export to
+  Calibre.
 - Import from and export to Calibre, from the browser, from Nextcloud without giving
   its password, over WebDAV or from a folder of the server. Libraries of Calibre 9 are
   read too.

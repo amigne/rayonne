@@ -8,11 +8,14 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
+use serde_json::Value;
+use sqlx::types::Json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::absent::{Absent, Outside};
 use crate::embed;
+use crate::issues::{ISSUE, PERIODICAL};
 use crate::kind::Kind;
 use crate::names::Field;
 use crate::sources::{self, Question, Topic};
@@ -47,7 +50,8 @@ const FRESH: &str = "b.library_id = ANY($1) AND b.deleted_at IS NULL \
 
 const AUTHORS: &str =
     "ARRAY(SELECT v.name FROM book_authors l JOIN authors v ON v.id = l.author_id \
-     WHERE l.book_id = b.id AND l.main ORDER BY l.position)";
+     WHERE l.book_id = b.id AND l.main AND b.kind NOT IN ('newspaper', 'magazine') \
+     ORDER BY l.position)";
 const TAGS: &str = "ARRAY(SELECT v.name FROM book_tags l JOIN tags v ON v.id = l.tag_id \
      WHERE l.book_id = b.id ORDER BY v.name)";
 const SERIES: &str = "(SELECT v.name FROM series v WHERE v.id = b.series_id)";
@@ -98,6 +102,8 @@ pub struct Candidate {
     #[serde(rename = "type")]
     kind: Kind,
     has_cover: bool,
+    /// Only for newspapers and magazines.
+    issue: Option<Json<Value>>,
     #[serde(flatten)]
     #[sqlx(flatten)]
     about: About,
@@ -546,17 +552,20 @@ async fn candidates(
         );
     }
 
-    // The volume after the last one that the user knows, else the first one.
+    // The volume after the last one that the user knows, else the first one. Of a
+    // newspaper or a magazine, the last issue.
+    const NUMBER: &str =
+        "CASE WHEN b.kind IN ('newspaper', 'magazine') THEN 0 ELSE b.series_index END";
     let series: HashSet<Uuid> = found.iter().filter_map(|(_, series)| *series).collect();
     let volumes: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT DISTINCT ON (b.series_id) b.id FROM books b \
          WHERE {FRESH} AND b.series_id = ANY($3) \
-         ORDER BY b.series_id, b.series_index <= COALESCE(( \
+         ORDER BY b.series_id, {NUMBER} <= COALESCE(( \
              SELECT max(k.series_index) FROM books k WHERE k.series_id = b.series_id AND ( \
                EXISTS (SELECT 1 FROM reading_status s WHERE s.book_id = k.id AND s.user_id = $2) \
                OR EXISTS (SELECT 1 FROM appreciations a \
                  WHERE a.book_id = k.id AND a.user_id = $2 AND a.criterion <> 'ebook')) \
-           ), '-infinity'), b.series_index, b.id"
+           ), '-infinity'), {NUMBER}, b.pubdate DESC NULLS LAST, b.id"
     )))
     .bind(libraries)
     .bind(user)
@@ -568,6 +577,7 @@ async fn candidates(
 
     let mut books: Vec<Candidate> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT b.id, b.library_id, b.kind, b.title, b.has_cover, b.series_index, \
+         CASE WHEN {PERIODICAL} THEN {ISSUE} END AS issue, \
          {AUTHORS} AS authors, {SERIES} AS series, {TAGS} AS tags, {VECTOR} AS vector \
          FROM books b WHERE b.id = ANY($1) ORDER BY b.added_at DESC, b.id"
     )))

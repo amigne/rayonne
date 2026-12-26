@@ -285,6 +285,14 @@ impl TestApp {
             .0
     }
 
+    /// Same as [`Self::patch`], for the status and the answer.
+    pub async fn patch_any(&self, who: &Token, path: &str, body: Value) -> (StatusCode, Value) {
+        let request =
+            Request::patch(format!("/api{path}")).header(header::CONTENT_TYPE, "application/json");
+        let (status, answer) = self.send(who, request, Body::from(body.to_string())).await;
+        (status, serde_json::from_slice(&answer).unwrap())
+    }
+
     /// Sends raw bytes in a PUT request to a path below `/api`.
     pub async fn put_bytes(&self, who: &Token, path: &str, body: &[u8]) -> StatusCode {
         let request = Request::put(format!("/api{path}"));

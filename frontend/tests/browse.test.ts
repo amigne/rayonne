@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   browse,
+  choosePublications,
   countFilters,
   currentDisplay,
   currentView,
@@ -41,6 +42,26 @@ describe('filters', () => {
       ['added_from', new Date(2026, 1, 28).toISOString()],
       ['added_before', new Date(2026, 2, 1).toISOString()],
     ]);
+  });
+
+  it('take the days of publication as they are everywhere', () => {
+    const filters = { ...noFilters(), published_from: '2024-02-29', published_to: '2024-12-31' };
+    expect(filterParams(filters)).toEqual([
+      ['published_from', '2024-02-29'],
+      ['published_before', '2025-01-01'],
+    ]);
+  });
+
+  it('put the issues of a publication in their order, unless another is asked for', () => {
+    choosePublications(['Le Temps']);
+    expect(browse.sort).toBe('series');
+    browse.sort = 'title';
+    choosePublications(['Le Temps', 'Science']);
+    expect(browse.sort).toBe('title');
+    choosePublications([]);
+    browse.sort = 'added';
+    choosePublications(['Science']);
+    expect(browse.sort).toBe('added');
   });
 });
 

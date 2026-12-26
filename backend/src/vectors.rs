@@ -139,7 +139,8 @@ impl VectorIndexer {
         let books: Vec<Book> = sqlx::query_as(
             "SELECT b.id, s.xmin::text AS version, b.title, b.comments, \
              ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
-                   WHERE ba.book_id = b.id AND ba.main ORDER BY ba.position) AS authors, \
+                   WHERE ba.book_id = b.id AND ba.main \
+         AND b.kind NOT IN ('newspaper', 'magazine') ORDER BY ba.position) AS authors, \
              ARRAY(SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id \
                    WHERE bt.book_id = b.id ORDER BY t.name) AS tags \
              FROM books b JOIN book_search s ON s.book_id = b.id \

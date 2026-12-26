@@ -4,7 +4,7 @@
   import type { BookPages } from '../lib/books.svelte';
   import { browse, place } from '../lib/browse.svelte';
   import { glide, position, speedAt, Tracker, type Glide } from '../lib/glide';
-  import { byline, locale, t } from '../lib/i18n';
+  import { byline, cardTitle, locale, shownTitle, t } from '../lib/i18n';
   import Cover from './Cover.svelte';
   import TypeBadge from './TypeBadge.svelte';
 
@@ -233,13 +233,18 @@
             data-index={index}
             role="option"
             aria-selected={index === current}
-            aria-label={item?.title}
+            aria-label={item && $shownTitle(item)}
             aria-posinset={index + 1}
             aria-setsize={books.total}
             style:transform={pose(index)}
           >
             {#if item}
-              <Cover bookId={item.id} hasCover={item.has_cover} alt={item.title} wait={rushing} />
+              <Cover
+                bookId={item.id}
+                hasCover={item.has_cover}
+                alt={$shownTitle(item)}
+                wait={rushing}
+              />
             {:else}
               <div class="cover"></div>
             {/if}
@@ -259,7 +264,9 @@
     </button>
     <div class="book">
       {#if book}
-        <button class="title card__title" onclick={() => onOpen(book.id)}>{book.title}</button>
+        <button class="title card__title" onclick={() => onOpen(book.id)}>
+          {$cardTitle(book)}
+        </button>
         <span class="muted">{$byline(book)}</span>
         <TypeBadge type={book.type} />
         {#if origins}<span class="origin">{origins.get(book.library_id)}</span>{/if}

@@ -8,12 +8,15 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
+use serde_json::Value;
+use sqlx::types::Json as Jsonb;
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::AppState;
 use crate::auth::{self, ReaderUser};
 use crate::error::AppError;
+use crate::issues::{ISSUE, PERIODICAL};
 use crate::kind::Kind;
 
 const NAV: &str = "application/atom+xml;profile=opds-catalog;kind=navigation";
@@ -112,6 +115,8 @@ struct FeedBook {
     has_cover: bool,
     updated: Option<String>,
     authors: Vec<String>,
+    /// Only for newspapers and magazines.
+    issue: Option<Jsonb<Value>>,
     /// Who else took part.
     others: Vec<String>,
 }
@@ -129,15 +134,16 @@ async fn library_feed(
         .await?
         .ok_or_else(|| AppError::rejected("library_not_found", "no such library"))?;
 
-    let books: Vec<FeedBook> = sqlx::query_as(
-        "SELECT b.id, b.kind, b.title, b.comments, b.has_cover, \
+    let books: Vec<FeedBook> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT b.id, b.kind, CASE WHEN {PERIODICAL} THEN {ISSUE} END AS issue, b.title, b.comments, b.has_cover, \
          to_char(b.last_modified AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS updated, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
-           JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main), '{}') AS authors, \
+           JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main \
+         AND b.kind NOT IN ('newspaper', 'magazine')), '{{}}') AS authors, \
          ARRAY(SELECT a.name FROM book_authors bo JOIN authors a ON a.id = bo.author_id \
                WHERE bo.book_id = b.id AND NOT bo.main ORDER BY bo.position) AS others \
-         FROM books b WHERE b.library_id = $1 AND b.deleted_at IS NULL ORDER BY b.title",
-    )
+         FROM books b WHERE b.library_id = $1 AND b.deleted_at IS NULL ORDER BY b.title"
+    )))
     .bind(library_id)
     .fetch_all(&state.pool)
     .await?;
@@ -178,6 +184,20 @@ async fn library_feed(
             "<category scheme=\"urn:rayonne:type\" term=\"{}\"/>\n",
             b.kind.name()
         ));
+        for (field, scheme) in [
+            ("publication", "publication"),
+            ("frequency", "frequency"),
+            ("number", "issue-number"),
+            ("date", "issue-date"),
+            ("edition", "issue-edition"),
+        ] {
+            if let Some(value) = b.issue.as_ref().and_then(|issue| issue[field].as_str()) {
+                let value = esc(value);
+                x.push_str(&format!(
+                    "<category scheme=\"urn:rayonne:{scheme}\" term=\"{value}\"/>\n"
+                ));
+            }
+        }
         let authors = b.authors.iter().map(|name| ("author", name));
         for (element, name) in authors.chain(b.others.iter().map(|name| ("contributor", name))) {
             let name = esc(name);

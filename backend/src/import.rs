@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
 use crate::error::AppError;
+use crate::issues;
 use crate::kind::Kind;
 use crate::metadata::ExtractedMeta;
 use crate::names::{Field, Spellings};
@@ -406,6 +407,7 @@ async fn import_book(
         None => None,
     };
     let formats = book.formats.iter().map(|f| f.format.as_str());
+    let kind = book.kind.unwrap_or_else(|| Kind::of_formats(formats));
     let calibre_uuid = (!book.uuid.is_empty()).then_some(book.uuid.as_str());
 
     let book_id: Uuid = sqlx::query_scalar(
@@ -421,7 +423,7 @@ async fn import_book(
     .bind(calibre_uuid)
     .bind(&book.title)
     .bind(book.sort.as_deref())
-    .bind(book.author_sort.as_deref())
+    .bind(book.author_sort.as_deref().filter(|_| !kind.is_periodical()))
     .bind(series_id)
     .bind(book.series_index)
     .bind(publisher_id)
@@ -431,15 +433,21 @@ async fn import_book(
     .bind(book.isbn.as_deref())
     .bind(book.comments.as_deref())
     .bind(book.rating.map(|rating| rating as i16))
-    .bind(book.kind.unwrap_or_else(|| Kind::of_formats(formats)))
+    .bind(kind)
     .fetch_one(pool)
     .await?;
 
-    let mut seen = HashSet::new();
-    let authors = book.authors.iter().filter(|name| seen.insert(*name));
-    let authors = roles::with_main(authors.cloned().collect(), &book.roles);
     let mut tx = pool.begin().await?;
-    roles::store(&mut tx, library_id, book_id, &authors, &book.roles).await?;
+    if kind.is_periodical() {
+        // Calibre needs authors: those that it has are not real.
+        let (name, issue) = (book.series.as_deref(), &book.issue);
+        issues::import(&mut tx, book_id, kind, name, &book.title, issue).await?;
+    } else {
+        let mut seen = HashSet::new();
+        let authors = book.authors.iter().filter(|name| seen.insert(*name));
+        let authors = roles::with_main(authors.cloned().collect(), &book.roles);
+        roles::store(&mut tx, library_id, book_id, &authors, &book.roles).await?;
+    }
     tx.commit().await?;
 
     for name in &book.tags {

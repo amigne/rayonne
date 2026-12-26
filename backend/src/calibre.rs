@@ -14,6 +14,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use crate::calibre_marks;
 use crate::error::AppError;
+use crate::issues::IssueEdit;
 use crate::kind::Kind;
 use crate::roles::{Role, Roles};
 
@@ -56,6 +57,8 @@ pub struct CalibreBook {
     pub authors: Vec<String>,
     /// Those that an export of Rayonne gives.
     pub roles: Roles,
+    /// The same, for a newspaper or a magazine.
+    pub issue: IssueEdit,
     pub series: Option<String>,
     pub series_index: f64,
     /// In half stars.
@@ -180,13 +183,21 @@ fn take_marked(columns: &mut Vec<CalibreCustomColumn>, books: &mut [CalibreBook]
         .collect();
     for book in books.iter_mut().filter(|_| !marks.is_empty()) {
         for custom in book.custom.extract_if(.., |v| marks.contains_key(&v.label)) {
-            if let Some(role) = Role::from_name(marks[&custom.label]) {
+            let mark = marks[&custom.label];
+            if let Some(role) = Role::from_name(mark) {
                 let names = book.roles.entry(role).or_default();
                 if !names.contains(&custom.value) {
                     names.push(custom.value);
                 }
-            } else {
-                book.kind = Kind::from_name(&custom.value).or(book.kind);
+                continue;
+            }
+            let value = custom.value;
+            match mark {
+                calibre_marks::FREQUENCY => book.issue.frequency = Some(value),
+                calibre_marks::NUMBER => book.issue.number = Some(value),
+                calibre_marks::DATE => book.issue.date = Some(value),
+                calibre_marks::EDITION => book.issue.edition = Some(value),
+                _ => book.kind = Kind::from_name(&value).or(book.kind),
             }
         }
     }
@@ -418,6 +429,7 @@ impl CalibreLibrary {
                 author_sort,
                 authors,
                 roles: Roles::new(),
+                issue: IssueEdit::default(),
                 series,
                 series_index: series_index.unwrap_or(1.0),
                 rating,

@@ -1,6 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { api } from './api';
 import type { DocumentType, Status } from './browse.svelte';
+import type { Issue } from './issues';
 
 export interface Book {
   id: string;
@@ -10,6 +11,8 @@ export interface Book {
   authors: string[];
   series: string | null;
   series_index: number;
+  /** Only for newspapers and magazines. */
+  issue: Issue | null;
   tags: string[];
   languages: string[];
   publisher: string | null;

@@ -13,6 +13,7 @@ use futures_util::{stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use sqlx::types::Json as Jsonb;
 use sqlx::QueryBuilder;
 use uuid::Uuid;
 
@@ -22,6 +23,7 @@ use crate::auth::{self, AuthUser, ReaderUser};
 use crate::comic::blocking;
 use crate::error::AppError;
 use crate::filters::{self, Order, Scope, Sort, Status};
+use crate::issues::{ISSUE, PERIODICAL};
 use crate::kind::Kind;
 use crate::roles::{self, Roles};
 use crate::sealed::Plain;
@@ -398,6 +400,8 @@ struct BookSummary {
     #[serde(rename = "type")]
     kind: Kind,
     title: String,
+    /// Only for newspapers and magazines.
+    issue: Option<Jsonb<Value>>,
     series: Option<String>,
     series_index: f64,
     has_cover: bool,
@@ -476,7 +480,8 @@ async fn list_books(
         "SELECT b.id, b.library_id, b.kind, b.title, b.series_index, b.has_cover, \
          (SELECT name FROM series s WHERE s.id = b.series_id) AS series, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
-           JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main), '{}') AS authors, \
+           JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main \
+         AND b.kind NOT IN ('newspaper', 'magazine')), '{}') AS authors, \
          COALESCE((SELECT array_agg(bf.format ORDER BY bf.format) FROM book_formats bf \
            WHERE bf.book_id = b.id), '{}') AS formats, \
          COALESCE((SELECT array_agg(t.name ORDER BY t.name) FROM book_tags bt \
@@ -488,6 +493,12 @@ async fn list_books(
          to_char(b.added_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS added, \
          b.cover_color, ",
     );
+    query
+        .push("CASE WHEN ")
+        .push(PERIODICAL)
+        .push(" THEN ")
+        .push(ISSUE);
+    query.push(" END AS issue, ");
     query.push(filters::PAGES).push(" AS pages, ");
     filters::push_status(&mut query, scope.user);
     query.push(" AS status, ");
@@ -519,7 +530,8 @@ struct BookDetailRow {
     comments: Option<String>,
     has_cover: bool,
     authors: Vec<String>,
-    roles: sqlx::types::Json<Roles>,
+    roles: Jsonb<Roles>,
+    issue: Jsonb<Value>,
     tags: Vec<String>,
     languages: Vec<String>,
     calibre_rating: Option<i16>,
@@ -544,7 +556,7 @@ async fn book_detail(
          (SELECT name FROM publishers p WHERE p.id = b.publisher_id) AS publisher, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
            JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main), '{{}}') AS authors, \
-         {} AS roles, \
+         {} AS roles, {ISSUE} AS issue, \
          COALESCE((SELECT array_agg(t.name ORDER BY t.name) FROM book_tags bt \
            JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = b.id), '{{}}') AS tags, \
          COALESCE((SELECT array_agg(lg.code ORDER BY bl.position) FROM book_languages bl \
@@ -630,6 +642,8 @@ async fn book_detail(
         "can_download": can_download,
         "authors": row.authors,
         "roles": row.roles,
+        // Kept, but of no use, for books and comics.
+        "issue": row.issue,
         "tags": row.tags,
         "languages": row.languages,
         // From 0 to 5, by halves.
