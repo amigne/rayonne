@@ -96,6 +96,18 @@ test('the carousel goes on when it is thrown with the mouse', async ({ person })
   expect(await stopped()).toBe(0);
   await throwIt();
   expect(await stopped()).toBe(Math.round(150 / step));
+
+  // A press catches it on the way there too.
+  await covers.press('Home');
+  expect(await stopped()).toBe(0);
+  await throwIt();
+  await page.mouse.down();
+  const caught = await left();
+  await page.waitForTimeout(300);
+  expect(await left()).toBe(caught);
+  await page.mouse.up();
+  expect(await stopped()).toBe(Math.round(caught / step));
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
 test('the carousel does not go on for those who asked for less motion', async ({ person }) => {

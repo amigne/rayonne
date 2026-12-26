@@ -155,9 +155,11 @@
   let pointer = new Tracker();
   function onDown(e: PointerEvent): void {
     if (e.pointerType !== 'mouse' || e.button !== 0 || !root) return;
-    // Catches it: this is not a click on a cover.
-    if (frame) {
+    // Catches it, also while it goes to the nearest cover: this is not a click on one.
+    if (frame || pulled) {
       stop();
+      target = null;
+      root.scrollTo({ left: root.scrollLeft, behavior: 'instant' });
       pulled = true;
       root.setPointerCapture(e.pointerId);
     }
