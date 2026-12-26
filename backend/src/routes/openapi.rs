@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use super::AppState;
 use crate::kind::Kind;
+use crate::roles::Role;
 use crate::web;
 
 pub fn routes() -> Router<AppState> {
@@ -85,6 +86,12 @@ fn with_errors(mut spec: Value) -> Value {
 /// Type of a document.
 fn kind() -> Value {
     json!({ "type": "string", "enum": Kind::ALL })
+}
+
+fn roles() -> Value {
+    let names = json!({ "type": "array", "items": { "type": "string" } });
+    let roles = Role::ALL.map(|role| (role.name().to_string(), names.clone()));
+    Value::Object(roles.into_iter().collect())
 }
 
 fn obj(description: &str) -> Value {
@@ -414,7 +421,7 @@ pub fn spec() -> Value {
             "/books/{id}": {
                 "get": { "summary": "Details of a book", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("All its metadata"), "403": obj("No access") } },
+                    "responses": { "200": obj("All its metadata. authors has the main people; roles has the names by role: writer, artist, inker, colorist, letterer, cover_artist, translator"), "403": obj("No access") } },
                 "delete": { "summary": "Permanently delete a trashed book and its files (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Deleted"), "400": obj("Not in the trash"), "403": obj("Library admin required") } },
@@ -426,6 +433,7 @@ pub fn spec() -> Value {
                             "type": kind(),
                             "title": { "type": "string" },
                             "authors": { "type": "array", "items": { "type": "string" } },
+                            "roles": { "type": "object", "description": "Names by role, in order. Replaces all roles. Writers and artists are added to the authors; other people without a role stay", "properties": roles(), "additionalProperties": false },
                             "series": { "type": "string" },
                             "series_index": { "type": "number" },
                             "publisher": { "type": "string" },

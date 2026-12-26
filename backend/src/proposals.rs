@@ -47,7 +47,7 @@ pub async fn record(pool: &PgPool, book_id: Uuid) -> Result<Record, AppError> {
     let mut record: Record = sqlx::query_as(
         "SELECT b.kind, b.title, b.isbn, b.comments AS description, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
-           JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id), '{}') AS authors, \
+           JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main), '{}') AS authors, \
          (SELECT name FROM series s WHERE s.id = b.series_id) AS series, \
          (SELECT name FROM publishers p WHERE p.id = b.publisher_id) AS publisher, \
          to_char(b.pubdate AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS published, \

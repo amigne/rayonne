@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::calibre_marks;
 use crate::kind::Kind;
+use crate::roles::Role;
 use crate::routes::edit::{author_sort, title_sort};
 use crate::storage::EncryptedStore;
 use crate::zip_stream::{Added, ZipStream};
@@ -135,6 +136,25 @@ fn type_column(others: &[Column]) -> Column {
     }
 }
 
+/// A column for the people who had a role.
+fn role_column(role: Role, others: &[Column]) -> Column {
+    let label = format!("rayonne_{}", role.name());
+    Column {
+        id: Uuid::new_v4(),
+        label: calibre_marks::free_label(&label, others.iter().map(|c| c.label.as_str())),
+        name: role.title().to_string(),
+        datatype: "text".to_string(),
+        is_multiple: true,
+        display: calibre_marks::settings(
+            role.name(),
+            "Read by Rayonne when it imports this library",
+            serde_json::json!({ "is_names": true }),
+        ),
+        normalized: true,
+        editable: true,
+    }
+}
+
 fn per_book<T>(rows: impl IntoIterator<Item = (Uuid, T)>) -> PerBook<T> {
     let mut map = PerBook::new();
     for (book, value) in rows {
@@ -185,7 +205,7 @@ impl Library {
         for query in [
             "SELECT l.book_id, jsonb_build_object('name', n.name, 'sort', n.sort, 'link', n.link) \
              FROM book_authors l JOIN authors n ON n.id = l.author_id \
-             WHERE n.library_id = $1 ORDER BY l.book_id, l.position",
+             WHERE n.library_id = $1 AND l.main ORDER BY l.book_id, l.position",
             "SELECT b.id, jsonb_build_object('name', n.name, 'sort', n.sort, 'link', n.link) \
              FROM books b JOIN series n ON n.id = b.series_id WHERE b.library_id = $1",
             "SELECT b.id, jsonb_build_object('name', n.name, 'sort', n.sort, 'link', n.link) \
@@ -249,6 +269,29 @@ impl Library {
             });
         }
         columns.push(column);
+        let people: Vec<(Uuid, Role, String)> = sqlx::query_as(
+            "SELECT r.book_id, r.role, a.name FROM book_roles r \
+             JOIN authors a ON a.id = r.author_id WHERE a.library_id = $1 \
+             ORDER BY r.book_id, r.position",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        for role in Role::ALL {
+            let mut people = people.iter().filter(|(_, r, _)| *r == role).peekable();
+            if people.peek().is_none() {
+                continue;
+            }
+            let column = role_column(role, &columns);
+            for (book, _, name) in people {
+                custom.entry(*book).or_default().push(CustomValue {
+                    column: column.id,
+                    value: name.clone(),
+                    extra: None,
+                });
+            }
+            columns.push(column);
+        }
 
         Ok(Self {
             id,

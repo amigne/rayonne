@@ -12,6 +12,7 @@ use crate::comic::{blocking, Comic};
 use crate::cover;
 use crate::error::AppError;
 use crate::poppler::{self, PdfError};
+use crate::roles::{self, Role, Roles};
 use crate::text::resolve;
 
 const OPF_NS: &str = "http://www.idpf.org/2007/opf";
@@ -25,6 +26,7 @@ const MAX_TAGS: usize = 50;
 pub struct ExtractedMeta {
     pub title: String,
     pub authors: Vec<String>,
+    pub roles: Roles,
     pub language: Option<String>,
     pub publisher: Option<String>,
     pub description: Option<String>,
@@ -306,9 +308,15 @@ fn comic_info(xml: &[u8]) -> ExtractedMeta {
     });
     let mut tags = list(&["Genre", "Tags"]);
     tags.truncate(MAX_TAGS);
+    let roles: Roles = Role::ALL
+        .into_iter()
+        .map(|role| (role, list(&[role.element()])))
+        .filter(|(_, names)| !names.is_empty())
+        .collect();
     ExtractedMeta {
         title: title.unwrap_or_default(),
-        authors: list(&["Writer", "Penciller"]),
+        authors: roles::with_main(Vec::new(), &roles),
+        roles,
         language: one("LanguageISO"),
         publisher: one("Publisher"),
         description: field("Summary").and_then(|text| description(&text)),
@@ -564,6 +572,10 @@ mod tests {
             let expected = ExtractedMeta {
                 title: "Tintin #4".into(),
                 authors: vec!["Hergé".into(), "Ada".into()],
+                roles: Roles::from([
+                    (Role::Writer, vec!["Hergé".into(), "Ada".into()]),
+                    (Role::Artist, vec!["Hergé".into()]),
+                ]),
                 language: Some("fr".into()),
                 publisher: Some("Casterman".into()),
                 description: Some("One.\nTwo.".into()),

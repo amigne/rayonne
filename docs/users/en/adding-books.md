@@ -4,6 +4,7 @@
 - [Importing a Calibre library](#importing-a-calibre-library)
 - [Editing a record](#editing-a-record)
 - [Choosing the type](#choosing-the-type)
+- [The people of a comic](#the-people-of-a-comic)
 - [Completing a record](#completing-a-record)
 - [Completing several books](#completing-several-books)
 - [Making names consistent](#making-names-consistent)
@@ -77,6 +78,19 @@ newspaper or a magazine in a PDF or an EPUB.
 
 Your choice stays when you add or replace a file, and nothing else in the record is lost: you
 can change it back.
+
+## The people of a comic
+
+For a comic, **Edit metadata** has one field for each role: **Writing**, **Art**, **Inks**,
+**Colours**, **Lettering**, **Cover art** and **Translation**. Each one takes several people,
+shown in the order in which you add them, and the same person can be in several fields.
+
+Rayonne fills them in when the CBZ or CBR file says who did what. The people of the comics that
+were there before are under **Authors without a known role**: to give them one, remove them from
+this field and add them to the right one.
+
+Lists only name those who wrote or drew the comic, and those without a known role. The search and
+the author filter find everyone.
 
 ## Completing a record
 

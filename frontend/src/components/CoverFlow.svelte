@@ -4,7 +4,7 @@
   import type { BookPages } from '../lib/books.svelte';
   import { browse, place } from '../lib/browse.svelte';
   import { glide, position, speedAt, Tracker, type Glide } from '../lib/glide';
-  import { locale, t } from '../lib/i18n';
+  import { byline, locale, t } from '../lib/i18n';
   import Cover from './Cover.svelte';
   import TypeBadge from './TypeBadge.svelte';
 
@@ -260,7 +260,7 @@
     <div class="book">
       {#if book}
         <button class="title card__title" onclick={() => onOpen(book.id)}>{book.title}</button>
-        <span class="muted">{book.authors.join(', ')}</span>
+        <span class="muted">{$byline(book)}</span>
         <TypeBadge type={book.type} />
         {#if origins}<span class="origin">{origins.get(book.library_id)}</span>{/if}
       {/if}

@@ -158,7 +158,7 @@ async fn collect(state: &AppState, user: Uuid, book: Option<Uuid>) -> Result<Exp
         "SELECT b.id, b.title, s.name AS series, p.name AS publisher, \
          CASE WHEN s.id IS NOT NULL THEN b.series_index END AS series_index, \
          ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
-           WHERE ba.book_id = b.id ORDER BY ba.position) AS authors, \
+           WHERE ba.book_id = b.id AND ba.main ORDER BY ba.position) AS authors, \
          (SELECT COALESCE(jsonb_object_agg(i.type, i.val), '{}') || CASE \
              WHEN b.isbn <> '' THEN jsonb_build_object('isbn', b.isbn) ELSE '{}' END \
            FROM book_identifiers i WHERE i.book_id = b.id) AS identifiers \

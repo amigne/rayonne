@@ -21,6 +21,7 @@ use crate::filters::Scope;
 use crate::import::{upsert_language, upsert_named};
 use crate::kind::Kind;
 use crate::metadata::is_date;
+use crate::roles::{self, Roles};
 
 const MAX_COVER_BYTES: usize = 10 * 1024 * 1024;
 
@@ -48,6 +49,8 @@ struct BookEdit {
     kind: Option<Kind>,
     title: Option<String>,
     authors: Option<Vec<String>>,
+    /// Those who wrote or drew it are authors too.
+    roles: Option<Roles>,
     series: Option<String>,
     series_index: Option<f64>,
     publisher: Option<String>,
@@ -69,6 +72,7 @@ impl BookEdit {
             ("type", self.kind.is_some()),
             ("title", self.title.is_some()),
             ("authors", self.authors.is_some()),
+            ("roles", self.roles.is_some()),
             ("series", self.series.is_some()),
             ("series_index", self.series_index.is_some()),
             ("publisher", self.publisher.is_some()),
@@ -190,27 +194,17 @@ async fn apply(
             .await?;
     }
 
-    if let Some(authors) = &edit.authors {
-        let authors = clean_list(authors);
-        sqlx::query("DELETE FROM book_authors WHERE book_id = $1")
-            .bind(book_id)
-            .execute(&mut *db)
-            .await?;
-        for (position, name) in authors.iter().enumerate() {
-            let id = upsert_named(&mut *db, "authors", library_id, name).await?;
-            sqlx::query(
-                "INSERT INTO book_authors (book_id, author_id, position) VALUES ($1, $2, $3)",
-            )
-            .bind(book_id)
-            .bind(id)
-            .bind(position as i32)
-            .execute(&mut *db)
-            .await?;
-        }
-        let sort: Vec<String> = authors.iter().map(|a| author_sort(a)).collect();
+    if edit.authors.is_some() || edit.roles.is_some() {
+        let authors = edit.authors.as_deref().map(clean_list);
+        let roles = edit.roles.as_ref().map(|roles| {
+            let lists = roles.iter().map(|(role, names)| (*role, clean_list(names)));
+            lists.filter(|(_, names)| !names.is_empty()).collect()
+        });
+        let (authors, roles) = roles::edited(&mut *db, book_id, authors, roles).await?;
+        roles::store(&mut *db, library_id, book_id, &authors, &roles).await?;
         sqlx::query("UPDATE books SET author_sort = NULLIF($2, '') WHERE id = $1")
             .bind(book_id)
-            .bind(sort.join(" & "))
+            .bind(roles::sort_key(&authors))
             .execute(&mut *db)
             .await?;
     }

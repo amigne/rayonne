@@ -12,7 +12,7 @@
   } from '../lib/browse.svelte';
   import type { Book, BookPages } from '../lib/books.svelte';
   import { covers } from '../lib/covers';
-  import { languageName, locale, t } from '../lib/i18n';
+  import { byline, inSeries, languageName, locale, t } from '../lib/i18n';
   import { spine, SPINE, THINNEST } from '../lib/looks';
   import type { Box } from '../lib/taken';
   import Cover from './Cover.svelte';
@@ -325,7 +325,7 @@
       case 'author':
         return book.authors.join(', ');
       case 'series':
-        return book.series ? `${book.series} #${number.format(book.series_index)}` : '';
+        return $inSeries(book);
       case 'tags':
         return book.tags.join(', ');
       case 'publisher':
@@ -423,7 +423,7 @@
       {const book = $derived(books.get(index))}
       {#if book}
         {const look = $derived(spine(book))}
-        {const by = $derived(book.authors.join(', '))}
+        {const by = $derived($byline(book))}
         <button
           data-book={book.id}
           class={[
@@ -537,7 +537,7 @@
               <Cover bookId={book.id} hasCover={book.has_cover} alt={book.title} />
               <div class="card__meta">
                 <span class="card__title">{book.title}</span>
-                <span class="card__authors">{book.authors.join(', ')}</span>
+                <span class="card__authors">{$byline(book)}</span>
                 {#if origins}<span class="origin">{origins.get(book.library_id)}</span>{/if}
               </div>
               <span class="badges">

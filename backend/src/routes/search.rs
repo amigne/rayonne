@@ -467,7 +467,7 @@ async fn present(
     let details: Vec<(Uuid, Uuid, Kind, String, Vec<String>, bool)> = sqlx::query_as(
         "SELECT b.id, b.library_id, b.kind, b.title, \
          ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
-               WHERE ba.book_id = b.id ORDER BY ba.position), b.has_cover \
+               WHERE ba.book_id = b.id AND ba.main ORDER BY ba.position), b.has_cover \
          FROM books b WHERE b.id = ANY($1) ORDER BY array_position($1, b.id)",
     )
     .bind(books)
@@ -558,7 +558,7 @@ async fn similar(
     let rows = sqlx::query_as::<_, Similar>(
         "SELECT b.id, b.kind, b.title, \
          (SELECT COALESCE(array_agg(a.name ORDER BY ba.position), '{}') \
-          FROM book_authors ba JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id), \
+          FROM book_authors ba JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main), \
          b.has_cover, (e.embedding <=> ref.embedding)::float8 AS dist \
          FROM book_embeddings ref \
          JOIN book_embeddings e ON e.book_id <> ref.book_id \

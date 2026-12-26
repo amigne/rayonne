@@ -136,15 +136,16 @@ export function pdf(title: string, pages = 4): Sample {
 }
 
 /** A comic, with pages of different colours. */
-export function comic(title: string, pages = 4): Sample {
+export function comic(title: string, pages = 4, info?: string): Sample {
   return {
     name: `${title}.cbz`,
     mimeType: 'application/vnd.comicbook+zip',
-    buffer: zip(
-      Array.from({ length: pages }, (_, i): [string, Buffer] => [
+    buffer: zip([
+      ...Array.from({ length: pages }, (_, i): [string, Buffer] => [
         `${i + 1}.png`,
         png(200, 300, [60 * i, 90, 160]),
       ]),
-    ),
+      ...(info ? [['ComicInfo.xml', Buffer.from(info)] as [string, Buffer]] : []),
+    ]),
   };
 }

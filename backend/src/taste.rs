@@ -47,7 +47,7 @@ const FRESH: &str = "b.library_id = ANY($1) AND b.deleted_at IS NULL \
 
 const AUTHORS: &str =
     "ARRAY(SELECT v.name FROM book_authors l JOIN authors v ON v.id = l.author_id \
-     WHERE l.book_id = b.id ORDER BY l.position)";
+     WHERE l.book_id = b.id AND l.main ORDER BY l.position)";
 const TAGS: &str = "ARRAY(SELECT v.name FROM book_tags l JOIN tags v ON v.id = l.tag_id \
      WHERE l.book_id = b.id ORDER BY v.name)";
 const SERIES: &str = "(SELECT v.name FROM series v WHERE v.id = b.series_id)";
@@ -519,7 +519,8 @@ async fn candidates(
     for (names, join) in [
         (
             both_orders(lowercase(liked().flat_map(|r| &r.authors))),
-            "authors v JOIN book_authors l ON l.author_id = v.id JOIN books b ON b.id = l.book_id",
+            "authors v JOIN book_authors l ON l.author_id = v.id AND l.main \
+             JOIN books b ON b.id = l.book_id",
         ),
         (
             lowercase(liked().filter_map(|r| r.series.as_ref())),

@@ -4,6 +4,7 @@
 - [Importer une bibliothèque Calibre](#importer-une-bibliothèque-calibre)
 - [Modifier une fiche](#modifier-une-fiche)
 - [Choisir le type](#choisir-le-type)
+- [Les auteurs d'une bande dessinée](#les-auteurs-dune-bande-dessinée)
 - [Compléter une fiche](#compléter-une-fiche)
 - [Compléter plusieurs livres](#compléter-plusieurs-livres)
 - [Harmoniser les noms](#harmoniser-les-noms)
@@ -81,6 +82,20 @@ ou un EPUB.
 
 Votre choix reste quand vous ajoutez ou remplacez un fichier, et rien d'autre ne se perd dans la
 fiche : vous pouvez revenir en arrière.
+
+## Les auteurs d'une bande dessinée
+
+Pour une bande dessinée, **Modifier les métadonnées** a un champ par rôle : **Scénario**,
+**Dessin**, **Encrage**, **Couleurs**, **Lettrage**, **Couverture** et **Traduction**. Chacun
+accepte plusieurs personnes, affichées dans l'ordre où vous les ajoutez, et une même personne peut
+être dans plusieurs champs.
+
+Rayonne les remplit quand le fichier CBZ ou CBR dit qui a fait quoi. Les personnes des bandes
+dessinées déjà présentes sont sous **Auteurs sans rôle précisé** : pour leur en donner un,
+retirez-les de ce champ et ajoutez-les au bon.
+
+Les listes ne nomment que ceux qui ont écrit ou dessiné la bande dessinée, et ceux dont le rôle
+n'est pas précisé. La recherche et le filtre par auteur trouvent tout le monde.
 
 ## Compléter une fiche
 

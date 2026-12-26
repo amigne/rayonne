@@ -335,6 +335,16 @@ export const messages: Record<Locale, Dict> = {
     edit_metadata: 'Modifier les métadonnées',
     book_title: 'Titre',
     authors: 'Auteurs',
+    role_writer: 'Scénario',
+    role_artist: 'Dessin',
+    role_inker: 'Encrage',
+    role_colorist: 'Couleurs',
+    role_letterer: 'Lettrage',
+    role_cover_artist: 'Couverture',
+    role_translator: 'Traduction',
+    role_none: 'Auteurs sans rôle précisé',
+    in_series: '{series} #{number}',
+    in_series__comic: '{series}, tome {number}',
     series_index: 'Numéro dans la série',
     series__newspaper: 'Titre du journal',
     series__magazine: 'Titre du magazine',
@@ -546,6 +556,7 @@ export const messages: Record<Locale, Dict> = {
     audit_value_duplicate: 'déjà présent',
     audit_value_title: 'titre',
     audit_value_authors: 'auteurs',
+    audit_value_roles: 'rôles',
     audit_value_series: 'série',
     audit_value_series_index: 'numéro dans la série',
     audit_value_publisher: 'éditeur',
@@ -1209,6 +1220,16 @@ export const messages: Record<Locale, Dict> = {
     edit_metadata: 'Edit metadata',
     book_title: 'Title',
     authors: 'Authors',
+    role_writer: 'Writing',
+    role_artist: 'Art',
+    role_inker: 'Inks',
+    role_colorist: 'Colours',
+    role_letterer: 'Lettering',
+    role_cover_artist: 'Cover art',
+    role_translator: 'Translation',
+    role_none: 'Authors without a known role',
+    in_series: '{series} #{number}',
+    in_series__comic: '{series}, vol. {number}',
     series_index: 'Number in series',
     series__newspaper: 'Name of the newspaper',
     series__magazine: 'Name of the magazine',
@@ -1418,6 +1439,7 @@ export const messages: Record<Locale, Dict> = {
     audit_value_duplicate: 'already there',
     audit_value_title: 'title',
     audit_value_authors: 'authors',
+    audit_value_roles: 'roles',
     audit_value_series: 'series',
     audit_value_series_index: 'number in the series',
     audit_value_publisher: 'publisher',
@@ -1814,6 +1836,35 @@ export const tFor = derived(t, ($t) => (key: string, type: DocumentType | undefi
   const text = $t(own);
   return text === own ? $t(key) : text;
 });
+
+interface InSeries {
+  type: DocumentType;
+  series: string | null;
+  series_index: number;
+}
+
+/** "Dune #2", or "Nemo, vol. 2" for a comic. Empty without a series. */
+export const inSeries = derived(
+  [tFor, fill, locale],
+  ([$tFor, $fill, $locale]) =>
+    (book: InSeries): string => {
+      if (!book.series) return '';
+      const format = new Intl.NumberFormat($locale, { maximumFractionDigits: 1 });
+      const number = format.format(book.series_index);
+      return $fill($tFor('in_series', book.type), { series: book.series, number });
+    },
+);
+
+/** What goes under a title: the authors, after the volume of a comic. */
+export const byline = derived(
+  inSeries,
+  ($inSeries) =>
+    (book: InSeries & { authors: string[] }): string => {
+      const authors = book.authors.join(', ');
+      if (book.type !== 'comic') return authors;
+      return [$inSeries(book), authors].filter(Boolean).join(' · ');
+    },
+);
 
 /** "1 document", or "50,000 comics" if they are all of this type. */
 export const countBooks = derived(

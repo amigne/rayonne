@@ -10,7 +10,7 @@
   import type { Snippet } from 'svelte';
   import googleLogo from '../assets/powered-by-google.png';
   import { api, authBlob, type BookRecord, type Proposals } from '../lib/api';
-  import { explain, languageName, locale, t } from '../lib/i18n';
+  import { explain, languageName, locale, t, tFor } from '../lib/i18n';
   import Cover from './Cover.svelte';
   import ListInput from './ListInput.svelte';
 
@@ -230,7 +230,7 @@
     cover: $t('src_cover'),
     authors: $t('authors'),
     comments: $t('comments'),
-    series: $t('series'),
+    series: $tFor('series', original.type),
     publisher: $t('publisher'),
     pubdate: $t('published'),
     languages: $t('languages'),
@@ -403,7 +403,7 @@
           type="number"
           step="any"
           bind:value={form.series_index}
-          aria-label={$t('series_index')}
+          aria-label={$tFor('series_index', original.type)}
         />
       </div>
     {/snippet}

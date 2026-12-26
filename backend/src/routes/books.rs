@@ -23,6 +23,7 @@ use crate::comic::blocking;
 use crate::error::AppError;
 use crate::filters::{self, Order, Scope, Sort, Status};
 use crate::kind::Kind;
+use crate::roles::{self, Roles};
 use crate::sealed::Plain;
 use crate::sources::Source;
 use crate::words::{self, Words};
@@ -475,7 +476,7 @@ async fn list_books(
         "SELECT b.id, b.library_id, b.kind, b.title, b.series_index, b.has_cover, \
          (SELECT name FROM series s WHERE s.id = b.series_id) AS series, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
-           JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id), '{}') AS authors, \
+           JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main), '{}') AS authors, \
          COALESCE((SELECT array_agg(bf.format ORDER BY bf.format) FROM book_formats bf \
            WHERE bf.book_id = b.id), '{}') AS formats, \
          COALESCE((SELECT array_agg(t.name ORDER BY t.name) FROM book_tags bt \
@@ -518,6 +519,7 @@ struct BookDetailRow {
     comments: Option<String>,
     has_cover: bool,
     authors: Vec<String>,
+    roles: sqlx::types::Json<Roles>,
     tags: Vec<String>,
     languages: Vec<String>,
     calibre_rating: Option<i16>,
@@ -530,6 +532,7 @@ async fn book_detail(
     Path(book_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     let row: Option<BookDetailRow> = sqlx::query_as(
+        sqlx::AssertSqlSafe(format!(
         "SELECT b.id, b.library_id, \
          (SELECT name FROM libraries l WHERE l.id = b.library_id) AS library, \
          b.kind, b.title, b.title_sort, b.author_sort, b.series_index, \
@@ -540,13 +543,15 @@ async fn book_detail(
          (SELECT name FROM series s WHERE s.id = b.series_id) AS series, \
          (SELECT name FROM publishers p WHERE p.id = b.publisher_id) AS publisher, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
-           JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id), '{}') AS authors, \
+           JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main), '{{}}') AS authors, \
+         {} AS roles, \
          COALESCE((SELECT array_agg(t.name ORDER BY t.name) FROM book_tags bt \
-           JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = b.id), '{}') AS tags, \
+           JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = b.id), '{{}}') AS tags, \
          COALESCE((SELECT array_agg(lg.code ORDER BY bl.position) FROM book_languages bl \
-           JOIN languages lg ON lg.id = bl.language_id WHERE bl.book_id = b.id), '{}') AS languages \
+           JOIN languages lg ON lg.id = bl.language_id WHERE bl.book_id = b.id), '{{}}') AS languages \
          FROM books b WHERE b.id = $1 AND b.deleted_at IS NULL",
-    )
+        roles::OF_BOOK
+    )))
     .bind(book_id)
     .bind(user.id)
     .fetch_optional(&state.pool)
@@ -624,6 +629,7 @@ async fn book_detail(
         "has_cover": row.has_cover,
         "can_download": can_download,
         "authors": row.authors,
+        "roles": row.roles,
         "tags": row.tags,
         "languages": row.languages,
         // From 0 to 5, by halves.

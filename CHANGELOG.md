@@ -16,6 +16,8 @@ What 0.0.0, the first release, will contain.
 - Types of documents: books, comics, newspapers and magazines, chosen when a file is
   added, that people can correct for one document or for several, filter by, and find
   again after an export to Calibre.
+- People of comics with their roles, read from `ComicInfo.xml` or edited: writers,
+  artists, inkers, colorists, letterers, cover artists and translators.
 - Import from and export to Calibre, from the browser, from Nextcloud without giving
   its password, over WebDAV or from a folder of the server. Libraries of Calibre 9 are
   read too.
