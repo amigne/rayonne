@@ -328,6 +328,7 @@ impl Cleaner {
              clean_key = $4, clean_tries = 0, clean_result = 'cleaned', clean_detail = NULL, \
              clean_log = $9, cleaned_at = now(), clean_number = nextval('clean_numbers'), \
              text_key = CASE WHEN text_key = $3 THEN $4 ELSE text_key END, \
+             isbn_key = CASE WHEN isbn_key = $3 THEN $4 ELSE isbn_key END, \
              contents_key = CASE WHEN contents_key = $3 THEN $4 ELSE contents_key END, \
              vectors_key = CASE WHEN vectors_key = $3 THEN $4 ELSE vectors_key END, \
              pages_key = CASE WHEN pages_key = $3 AND $10 THEN $4 ELSE pages_key END \

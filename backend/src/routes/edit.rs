@@ -363,6 +363,17 @@ async fn apply(
                 .execute(&mut *db)
                 .await?;
         }
+        // From now on it is theirs, even if they removed it.
+        sqlx::query(
+            "INSERT INTO book_origins (book_id, field, origin) \
+             SELECT id, 'isbn', 'person' FROM books \
+             WHERE id = $1 AND NULLIF(isbn, '') IS DISTINCT FROM $2 \
+             ON CONFLICT (book_id, field) DO UPDATE SET origin = EXCLUDED.origin",
+        )
+        .bind(book_id)
+        .bind(identifiers.get("isbn"))
+        .execute(&mut *db)
+        .await?;
         sqlx::query("UPDATE books SET isbn = $2 WHERE id = $1")
             .bind(book_id)
             .bind(identifiers.get("isbn"))

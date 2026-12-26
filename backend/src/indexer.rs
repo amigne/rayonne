@@ -12,6 +12,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::contents;
+use crate::isbn;
 use crate::storage::EncryptedStore;
 use crate::text::{self, Passage, PdfError};
 
@@ -67,7 +68,7 @@ impl Indexer {
     /// Reads one waiting file. Returns false if there is none.
     pub async fn next(&mut self) -> Result<bool> {
         // Much faster to read than the text, and shown at once.
-        Ok(self.next_contents().await? || self.next_text().await?)
+        Ok(self.next_contents().await? || self.next_isbn().await? || self.next_text().await?)
     }
 
     /// The content of a file, unless it cannot be read from storage for now.
@@ -136,6 +137,53 @@ impl Indexer {
         .bind(chapters)
         .execute(&self.pool)
         .await?;
+        Ok(true)
+    }
+
+    /// Looks for the ISBN of a book whose text was read, or of a comic.
+    async fn next_isbn(&mut self) -> Result<bool> {
+        let job: Option<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT f.book_id, f.format, f.object_key \
+             FROM book_formats f JOIN books b ON b.id = f.book_id \
+             WHERE f.object_key IS NOT NULL AND f.isbn_key IS DISTINCT FROM f.object_key \
+             AND (f.format IN ('CBZ', 'CBR') \
+               OR f.format = ANY($1) AND f.text_key = f.object_key) \
+             AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
+             LIMIT 1",
+        )
+        .bind(&self.formats)
+        .bind(&self.unavailable)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((book, format, key)) = job else {
+            return Ok(false);
+        };
+        let Some(bytes) = self.load(book, &key).await? else {
+            return Ok(true);
+        };
+        let declared = isbn::declared(&format, bytes).await;
+        let passages: Vec<(i64, i64, String)> = sqlx::query_as(
+            "SELECT * FROM (SELECT row_number() OVER (ORDER BY position), count(*) OVER (), \
+               content FROM passages WHERE book_id = $1 AND format = $2) p (n, total, content) \
+             WHERE n <= $3 OR n > total - $3 ORDER BY n",
+        )
+        .bind(book)
+        .bind(&format)
+        .bind(isbn::PASSAGES)
+        .fetch_all(&self.pool)
+        .await?;
+        let (mut start, mut end) = (String::new(), String::new());
+        for (n, _, content) in passages {
+            let text = if n <= isbn::PASSAGES {
+                &mut start
+            } else {
+                &mut end
+            };
+            text.push_str(&content);
+            text.push('\n');
+        }
+        let found = isbn::find(&format, &declared, &start, &end);
+        isbn::save(&self.pool, book, &format, &key, found).await?;
         Ok(true)
     }
 

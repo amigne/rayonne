@@ -86,6 +86,31 @@ the price of the model. Months are those of the calendar, in UTC.
 - When a server does not tell what it used, an estimate from the length of the texts
   is counted.
 
+## The ISBN of a file
+
+Only an ISBN tells the exact edition of a book. The server looks for it in each new file,
+and in each one that replaces another, in the background:
+
+- in the metadata: identifiers of an EPUB, properties of a PDF, and the `GTIN` field of the
+  `ComicInfo.xml` of a comic, whose pages are images;
+- then in the first and last pages of the text of EPUB and PDF files.
+
+Its check digit has to be right. A number of 10 digits needs the word ISBN before it. Lists
+of other books, such as "By the same author", are left out.
+
+Books often name several ISBNs. The words around each one tell which edition it is:
+
+1. that of the format of the file ("ePub" for an EPUB) wins;
+2. then that of a digital edition ("ebook", "numérique"…);
+3. then one that nothing describes. The metadata of the file count as such.
+
+That of an edition on paper or in another format is never taken. When two are as likely,
+none is sure: the server keeps both as candidates, and the book gets no ISBN.
+
+An ISBN that someone wrote is kept, and one that someone removed does not come back. Books
+that were there before this version stay as they are. The text of a book never leaves the
+server for this.
+
 ## One spelling for each name
 
 What sources propose is written as the library already does, whatever the case,

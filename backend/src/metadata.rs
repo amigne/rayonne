@@ -11,6 +11,7 @@ use crate::archive::{damaged, open_zip};
 use crate::comic::{blocking, Comic};
 use crate::cover;
 use crate::error::AppError;
+use crate::isbn;
 use crate::poppler::{self, PdfError};
 use crate::roles::{self, Role, Roles};
 use crate::text::resolve;
@@ -31,7 +32,10 @@ pub struct ExtractedMeta {
     pub language: Option<String>,
     pub publisher: Option<String>,
     pub description: Option<String>,
+    /// Others than ISBNs.
     pub identifiers: Vec<(String, String)>,
+    /// If only one is declared. The text of the file can then tell more.
+    pub isbn: Option<String>,
     pub series: Option<String>,
     pub series_index: Option<f64>,
     /// `YYYY-MM-DD`
@@ -230,7 +234,9 @@ pub fn of_epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
                     .or_else(|| n.attribute("scheme"))
                     .unwrap_or("unknown")
                     .to_lowercase();
-                meta.identifiers.extend(text().map(|val| (scheme, val)));
+                let identifier = text().map(|val| (scheme, val));
+                let identifier = identifier.filter(|(scheme, val)| !is_isbn(scheme, val));
+                meta.identifiers.extend(identifier);
             }
             "meta" => {
                 let content = n.attribute("content").unwrap_or_default();
@@ -244,6 +250,7 @@ pub fn of_epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
             _ => {}
         }
     }
+    meta.isbn = isbn::find("EPUB", &package_isbns(&package), "", "").sure;
     meta.authors = names(meta.authors.iter().map(String::as_str));
     meta.tags = names(subjects.iter().map(String::as_str));
     meta.tags.truncate(MAX_TAGS);
@@ -259,6 +266,49 @@ pub fn of_epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
         .and_then(|href| zip_entry(&mut zip, &resolve(&folder, href), MAX_ENTRY_BYTES).ok())
         .and_then(|image| cover::from_image(&image));
     Ok(meta)
+}
+
+fn is_isbn(scheme: &str, value: &str) -> bool {
+    scheme.contains("isbn") || value.to_lowercase().contains("isbn")
+}
+
+/// The identifiers of a package that can be an ISBN. Its source is often the edition on
+/// paper.
+fn package_isbns(package: &roxmltree::Document) -> Vec<String> {
+    let nodes = package.descendants();
+    let identifiers = nodes.filter(|n| n.tag_name().name() == "identifier");
+    identifiers
+        .filter_map(|n| {
+            let scheme = n.attribute((OPF_NS, "scheme")).or(n.attribute("scheme"));
+            let text = clean(&node_text(n))?;
+            let named = is_isbn(&scheme.unwrap_or_default().to_lowercase(), &text);
+            let is_uuid = text.to_lowercase().contains("uuid");
+            (!is_uuid).then(|| if named { format!("ISBN {text}") } else { text })
+        })
+        .collect()
+}
+
+pub fn epub_isbns(data: &[u8]) -> Vec<String> {
+    let package = open_zip(data)
+        .ok()
+        .and_then(|mut zip| open_package(&mut zip).ok());
+    let Some((_, package)) = package else {
+        return Vec::new();
+    };
+    xml::parse(&package)
+        .map(|package| package_isbns(&package))
+        .unwrap_or_default()
+}
+
+/// From the number that some programs write in `ComicInfo.xml`.
+pub fn comic_isbns(xml: &[u8]) -> Vec<String> {
+    let (xml, _, _) = encoding_rs::UTF_8.decode(xml);
+    let Ok(document) = xml::parse(&xml) else {
+        return Vec::new();
+    };
+    let nodes = document.root_element().children();
+    let numbers = nodes.filter(|n| matches!(n.tag_name().name(), "GTIN" | "ISBN"));
+    numbers.map(|n| format!("ISBN {}", node_text(n))).collect()
 }
 
 // ----- Comics -----------------------------------------------------------
@@ -316,6 +366,7 @@ fn comic_info(xml: &[u8]) -> ExtractedMeta {
         .filter(|(_, names)| !names.is_empty())
         .collect();
     ExtractedMeta {
+        isbn: isbn::find("CBZ", &comic_isbns(xml.as_bytes()), "", "").sure,
         title: title.unwrap_or_default(),
         authors: roles::with_main(Vec::new(), &roles),
         roles,
@@ -366,11 +417,41 @@ async fn pdf(data: &[u8]) -> ExtractedMeta {
     );
     let cover = blocking(move || Ok(cover::from_image(&page))).await;
     ExtractedMeta {
+        isbn: isbn::find("PDF", &xmp_isbns(&String::from_utf8_lossy(&xmp)), "", "").sure,
         title: title.unwrap_or_default(),
         authors,
         cover: cover.ok().flatten(),
         ..ExtractedMeta::default()
     }
+}
+
+/// The ISBNs in the properties of a PDF.
+pub async fn pdf_isbns(data: &[u8]) -> Vec<String> {
+    let run = |arguments: &'static [&'static str]| async move {
+        let output = poppler::run("pdfinfo", arguments, data, 4 << 20, PDF_TIMEOUT).await;
+        String::from_utf8_lossy(&output.unwrap_or_default()).into_owned()
+    };
+    let (info, xmp) = tokio::join!(run(&["-enc", "UTF-8", "-"]), run(&["-meta", "-"]));
+    let mut found = xmp_isbns(&xmp);
+    let lines = info.lines().filter(|line| is_isbn("", line));
+    found.extend(lines.map(str::to_string));
+    found
+}
+
+fn xmp_isbns(xmp: &str) -> Vec<String> {
+    let Ok(xmp) = xml::parse(xmp.trim()) else {
+        return Vec::new();
+    };
+    let named = |name: &str| name.to_lowercase().contains("isbn");
+    let mut found = Vec::new();
+    for node in xmp.descendants().filter(Node::is_element) {
+        if named(node.tag_name().name()) {
+            found.push(format!("ISBN {}", node_text(node)));
+        }
+        let attributes = node.attributes().filter(|a| named(a.name()));
+        found.extend(attributes.map(|a| format!("ISBN {}", a.value())));
+    }
+    found
 }
 
 /// Title and authors, from what `pdfinfo` prints and from the XMP metadata,
