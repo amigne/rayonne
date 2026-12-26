@@ -1,0 +1,340 @@
+//! Makes the files of books smaller, without losing anything that a reader could see:
+//! useless files and copies are left out, and images are compressed better.
+//!
+//! In doubt, everything stays as it is. The new file is then compared with the original
+//! (see `verify.rs`), without trusting what was planned.
+
+mod epub;
+pub mod images;
+pub mod job;
+pub mod log;
+mod refs;
+#[cfg(test)]
+mod tests;
+mod verify;
+
+use std::collections::{HashMap, HashSet};
+use std::io::{Cursor, Read, Write};
+
+use flate2::write::DeflateEncoder;
+use flate2::Compression;
+use zip::write::ZipWriter;
+use zip::{CompressionMethod, ZipArchive};
+
+use crate::archive::open_zip;
+use crate::error::AppError;
+use log::{Code, Log};
+
+/// Largest file: it is held in memory, with up to two copies of the new one.
+pub const MAX_FILE: u64 = 512 << 20;
+const MAX_ENTRY: u64 = 256 << 20;
+/// The best that all readers can open.
+const LEVEL: i64 = 9;
+
+/// Why a file is left as it was.
+#[derive(Debug, PartialEq)]
+pub enum Reason {
+    Format,
+    Protected,
+    Signed,
+    Damaged,
+    TooLarge,
+    /// The new file was not the same book. Says what differs.
+    Refused(String),
+}
+
+impl Reason {
+    /// Kept in the database.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Format => "format",
+            Self::Protected => "protected",
+            Self::Signed => "signed",
+            Self::Damaged => "damaged",
+            Self::TooLarge => "too_large",
+            Self::Refused(_) => "refused",
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Cleaned(Vec<u8>),
+    /// Nothing to gain.
+    Unchanged,
+    Left(Reason),
+}
+
+type Source<'a> = ZipArchive<Cursor<&'a [u8]>>;
+
+struct Entry {
+    name: String,
+    /// In the archive.
+    packed: u64,
+    folder: bool,
+}
+
+/// What becomes of the files of an archive that do not stay as they are.
+#[derive(Default)]
+struct Plan {
+    changes: HashMap<usize, Change>,
+}
+
+enum Change {
+    Remove,
+    /// A copy, in favour of another file.
+    Merge(usize),
+    Write {
+        name: String,
+        content: Vec<u8>,
+    },
+}
+
+/// Cleans a file, whose format is the one it is known by.
+pub fn clean(format: &str, data: &[u8]) -> (Outcome, Log) {
+    let mut log = Log::default();
+    let outcome = match work(format, data, &mut log) {
+        Ok(Some(file)) => Outcome::Cleaned(file),
+        Ok(None) => Outcome::Unchanged,
+        Err(reason) => Outcome::Left(reason),
+    };
+    (outcome, log)
+}
+
+fn work(format: &str, data: &[u8], log: &mut Log) -> Result<Option<Vec<u8>>, Reason> {
+    if !matches!(format, "EPUB" | "CBZ") || !data.starts_with(b"PK") {
+        return Err(Reason::Format);
+    }
+    if data.len() as u64 > MAX_FILE {
+        return Err(Reason::TooLarge);
+    }
+    let mut zip = open_zip(data).map_err(|e| match e {
+        AppError::Rejected("archive_limits", _) => Reason::TooLarge,
+        AppError::Rejected("encrypted", _) => Reason::Protected,
+        _ => Reason::Damaged,
+    })?;
+    // Programs would not agree on the one to read.
+    if zip.metadata().has_duplicate_names() {
+        return Err(Reason::Damaged);
+    }
+    let entries = entries(&mut zip)?;
+    let plan = match format {
+        "EPUB" => epub::plan(&mut zip, &entries, log)?,
+        _ => comic(&mut zip, &entries, log)?,
+    };
+    let file = write(&mut zip, &entries, &plan)?;
+    if file.len() >= data.len() {
+        return Ok(None);
+    }
+    let kept: Vec<Option<String>> = (0..entries.len())
+        .map(|i| match plan.changes.get(&i) {
+            Some(Change::Remove) => None,
+            Some(Change::Merge(other)) => Some(match plan.changes.get(other) {
+                Some(Change::Write { name, .. }) => name.clone(),
+                _ => entries[*other].name.clone(),
+            }),
+            Some(Change::Write { name, .. }) => Some(name.clone()),
+            None => Some(entries[i].name.clone()),
+        })
+        .collect();
+    let names = entries.iter().map(|e| e.name.clone()).zip(kept).collect();
+    drop(plan);
+    verify::check(format, data, &file, &names)
+        .map_err(|e| Reason::Refused(format!("{e:#}").chars().take(300).collect()))?;
+    Ok(Some(file))
+}
+
+fn entries(zip: &mut Source) -> Result<Vec<Entry>, Reason> {
+    let mut entries = Vec::new();
+    for i in 0..zip.len() {
+        let file = zip.by_index_raw(i).map_err(|_| Reason::Damaged)?;
+        if file.encrypted() {
+            return Err(Reason::Protected);
+        }
+        if file.is_symlink() {
+            return Err(Reason::Format);
+        }
+        entries.push(Entry {
+            name: file.name().map_err(|_| Reason::Damaged)?.into_owned(),
+            packed: file.compressed_size(),
+            folder: file.is_dir(),
+        });
+    }
+    Ok(entries)
+}
+
+/// The content of a file, whose checksum is verified.
+fn read(zip: &mut Source, index: usize) -> Result<Vec<u8>, Reason> {
+    let file = zip.by_index(index).map_err(|_| Reason::Damaged)?;
+    let mut content = Vec::new();
+    file.take(MAX_ENTRY + 1)
+        .read_to_end(&mut content)
+        .map_err(|_| Reason::Damaged)?;
+    if content.len() as u64 > MAX_ENTRY {
+        return Err(Reason::TooLarge);
+    }
+    Ok(content)
+}
+
+/// Size of a content once compressed.
+fn deflated(data: &[u8]) -> usize {
+    struct Counter(usize);
+    impl Write for Counter {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0 += data.len();
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut encoder = DeflateEncoder::new(Counter(0), Compression::new(LEVEL as u32));
+    match encoder.write_all(data).and_then(|()| encoder.finish()) {
+        Ok(counter) => counter.0,
+        Err(_) => usize::MAX,
+    }
+}
+
+fn write(zip: &mut Source, entries: &[Entry], plan: &Plan) -> Result<Vec<u8>, Reason> {
+    let mut out = ZipWriter::new(Cursor::new(Vec::new()));
+    let problem = |_| Reason::Damaged;
+    for (i, entry) in entries.iter().enumerate() {
+        let (name, new) = match plan.changes.get(&i) {
+            Some(Change::Remove | Change::Merge(_)) => continue,
+            Some(Change::Write { name, content }) => (name, Some(content)),
+            None => (&entry.name, None),
+        };
+        // Must stay as it is, and first.
+        if entry.folder || entry.name == "mimetype" {
+            let file = zip.by_index_raw(i).map_err(problem)?;
+            out.raw_copy_file(file).map_err(problem)?;
+            continue;
+        }
+        let old;
+        let content = match new {
+            Some(content) => content,
+            None => {
+                old = read(zip, i)?;
+                &old
+            }
+        };
+        let packed = deflated(content);
+        let least = packed.min(content.len()) as u64;
+        let file = zip.by_index_raw(i).map_err(problem)?;
+        if new.is_none() && file.compressed_size() <= least {
+            out.raw_copy_file(file).map_err(problem)?;
+            continue;
+        }
+        let method = match packed < content.len() {
+            true => CompressionMethod::Deflated,
+            false => CompressionMethod::Stored,
+        };
+        let level = (method == CompressionMethod::Deflated).then_some(LEVEL);
+        let options = file.options();
+        let options = options.compression_method(method).compression_level(level);
+        drop(file);
+        out.start_file(name.as_str(), options).map_err(problem)?;
+        out.write_all(content).map_err(|_| Reason::Damaged)?;
+    }
+    Ok(out.finish().map_err(problem)?.into_inner())
+}
+
+/// What programs and systems leave in archives.
+fn is_junk(name: &str) -> bool {
+    let mut parts = name.trim_end_matches('/').split('/');
+    let file = parts.next_back().unwrap_or(name);
+    let names = [
+        "calibre_bookmarks.txt",
+        "itunesmetadata.plist",
+        "itunesartwork",
+        "thumbs.db",
+        "ehthumbs.db",
+        ".ds_store",
+        "desktop.ini",
+        "__macosx",
+    ];
+    names.contains(&file.to_ascii_lowercase().as_str())
+        || file.starts_with("._")
+        || parts.any(|folder| folder == "__MACOSX")
+}
+
+/// Another name for an image that becomes a PNG one.
+fn png_name(name: &str, used: &mut HashSet<String>) -> String {
+    let folder = name.rfind('/').map_or(0, |i| i + 1);
+    let stem = match name[folder..].rfind('.') {
+        Some(dot) if dot > 0 => &name[..folder + dot],
+        _ => name,
+    };
+    let free = (0..).map(|i| match i {
+        0 => format!("{stem}.png"),
+        i => format!("{stem}-{i}.png"),
+    });
+    let mut free = free.filter(|name| !used.contains(&name.to_lowercase()));
+    let name = free.next().expect("without end");
+    used.insert(name.to_lowercase());
+    name
+}
+
+// ----- Comics -----------------------------------------------------------
+
+fn comic(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result<Plan, Reason> {
+    let mut plan = Plan::default();
+    let mut names: Vec<String> = Vec::new();
+    // Other files could name the pages.
+    let mut others = String::new();
+    for (i, entry) in entries.iter().enumerate() {
+        names.push(entry.name.clone());
+        if is_junk(&entry.name) {
+            log.add(
+                Code::RemovedJunk,
+                &entry.name,
+                None,
+                Some((entry.packed, 0)),
+            );
+            plan.changes.insert(i, Change::Remove);
+            names[i].clear();
+        } else if !entry.folder && !crate::comic::is_page(&entry.name) {
+            let content = read(zip, i)?;
+            if images::kind(&content).is_none() {
+                others.push_str(&String::from_utf8_lossy(&content).to_lowercase());
+            }
+        }
+    }
+    let order = crate::comic::page_order(&names);
+    let mut used = names.iter().map(|name| name.to_lowercase()).collect();
+    for (i, entry) in entries.iter().enumerate() {
+        if entry.folder || plan.changes.contains_key(&i) {
+            continue;
+        }
+        let data = read(zip, i)?;
+        if images::kind(&data).is_none() {
+            continue;
+        }
+        let file = entry.name.rsplit('/').next().unwrap_or(&entry.name);
+        let named = others.contains(&file.to_lowercase());
+        match images::smaller(&data, entry.packed, !named) {
+            images::Smaller::Same(content) => {
+                let sizes = (entry.packed, images::packed(&content));
+                log.add(Code::Compressed, &entry.name, None, Some(sizes));
+                let name = entry.name.clone();
+                plan.changes.insert(i, Change::Write { name, content });
+            }
+            images::Smaller::Png(content) => {
+                let name = png_name(&entry.name, &mut used);
+                // A page that was not shown may become one: those that were keep their
+                // numbers, for the readers who stopped there.
+                let old = std::mem::replace(&mut names[i], name.clone());
+                if crate::comic::page_order(&names).starts_with(&order) {
+                    let sizes = (entry.packed, images::packed(&content));
+                    log.add(Code::Converted, &entry.name, Some(&name), Some(sizes));
+                    plan.changes.insert(i, Change::Write { name, content });
+                } else {
+                    names[i] = old;
+                    log.add(Code::ImageOrder, &entry.name, None, None);
+                }
+            }
+            images::Smaller::No(code) => log.add(code, &entry.name, None, None),
+        }
+    }
+    Ok(plan)
+}

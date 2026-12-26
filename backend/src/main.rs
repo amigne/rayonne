@@ -12,6 +12,7 @@ mod batches;
 mod calibre;
 mod calibre_dir;
 mod calibre_marks;
+mod clean;
 mod comic;
 mod config;
 mod contents;

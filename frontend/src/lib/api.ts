@@ -463,7 +463,13 @@ export interface BookRecord {
   status: Status;
   can_write: boolean;
   can_download: boolean;
-  formats: { format: string; size: number; name: string }[];
+  formats: {
+    format: string;
+    size: number;
+    name: string;
+    /** Before the server made it smaller, if it did. */
+    original_size: number | null;
+  }[];
   identifiers: { type: string; val: string }[];
   custom_columns: CustomColumn[];
   custom: { label: string; value: string }[];

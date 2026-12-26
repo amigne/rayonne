@@ -186,6 +186,7 @@ async fn download(
         return Ok([(header::CONTENT_TYPE, "application/zip")].into_response());
     }
     let export = state.exports.start(&ticket)?;
+    let keep = crate::discarded::Keep::new();
     let library = match Library::read(&state.pool, export.library).await {
         Ok(library) => library,
         Err(e) => {
@@ -198,6 +199,7 @@ async fn download(
     let (blocks, received) = mpsc::channel::<io::Result<Bytes>>(4);
     let (store, handle) = (state.store.clone(), Handle::current());
     tokio::task::spawn_blocking(move || {
+        let _keep = keep;
         // If this panics, the export is not left running.
         let end = Ending(export);
         let out = Blocks {

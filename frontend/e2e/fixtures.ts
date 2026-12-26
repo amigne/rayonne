@@ -203,3 +203,19 @@ export const test = base.extend<Fixtures & Options>({
 });
 
 export { expect };
+
+/** Opens a record once the server has read the file, which it does in the background. */
+export async function openRead(person: Person, title: string, entry: string) {
+  const record = person.page.getByRole('dialog');
+  await expect(async () => {
+    if (await record.isVisible()) {
+      await record.getByRole('button', { name: person.t('close') }).click();
+      await expect(record).toBeHidden();
+    }
+    await person.open(title);
+    await expect(record.getByRole('button', { name: entry, exact: true })).toBeVisible({
+      timeout: 1000,
+    });
+  }).toPass();
+  return record;
+}

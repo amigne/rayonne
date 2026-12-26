@@ -32,7 +32,8 @@ WORKDIR /app
 # Debian removes old versions of its packages, so pinning them would break the build.
 # hadolint ignore=DL3008
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates poppler-utils \
+    && apt-get install -y --no-install-recommends ca-certificates libjpeg-turbo-progs \
+        poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=backend /app/backend/target/release/rayonne /usr/local/bin/rayonne
 COPY --from=frontend /app/frontend/dist ./frontend/dist

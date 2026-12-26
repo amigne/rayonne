@@ -1,5 +1,5 @@
-//! Background work: text of the books, then vectors, colours and lengths, and
-//! questions about many books.
+//! Background work: text of the books, then vectors, colours and lengths, smaller
+//! files, and questions about many books.
 //!
 //! It runs in the server, or in a process of its own (`rayonne worker`) if the
 //! server has `RAYONNE_WORKER=external`.
@@ -10,6 +10,7 @@ use std::time::Duration;
 use sqlx::{PgConnection, PgPool};
 
 use crate::batches::Batches;
+use crate::clean::job::Cleaner;
 use crate::indexer::Indexer;
 use crate::looks::Looks;
 use crate::settings::Settings;
@@ -43,7 +44,8 @@ pub async fn run(
     tracing::info!("background work started");
     tokio::join!(
         Indexer::new(pool.clone(), store.clone()).run(),
-        Looks::new(pool.clone(), store).run(),
+        Looks::new(pool.clone(), store.clone()).run(),
+        Cleaner::new(pool.clone(), store).run(),
         VectorIndexer::new(pool.clone(), settings.clone()).run(),
         Batches::new(pool, settings, pace).run()
     );

@@ -123,7 +123,8 @@ pub async fn put_file(
          VALUES ($1, $2, $3, $4, $5, $6) \
          ON CONFLICT (book_id, format) DO UPDATE SET original_name = EXCLUDED.original_name, \
          file_size = EXCLUDED.file_size, object_key = EXCLUDED.object_key, \
-         sha256 = EXCLUDED.sha256",
+         sha256 = EXCLUDED.sha256, clean_tries = 0, clean_result = NULL, clean_detail = NULL, \
+         clean_log = NULL, original_sha256 = NULL, original_size = NULL",
     )
     .bind(book_id)
     .bind(file.format)

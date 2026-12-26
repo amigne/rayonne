@@ -146,6 +146,10 @@ pub fn epub(bytes: &[u8]) -> Result<Vec<Passage>> {
         };
         found += 1;
         budget -= content.len() as u64;
+        // A picture can be a chapter of its own.
+        if crate::clean::images::kind(&content).is_some() {
+            continue;
+        }
         let (html, _, _) = encoding_rs::UTF_8.decode(&content);
         passages.extend(split(
             html_blocks(&html),

@@ -646,7 +646,9 @@ export const messages: Record<Locale, Dict> = {
     export_failed: 'Le téléchargement a été interrompu : l’archive est incomplète.',
     export_missing: 'Fichiers illisibles, absents de l’archive',
     export_unknown_languages: 'Langues que Calibre ne connaît pas, absentes de l’export',
+    kilobytes: 'ko',
     megabytes: 'Mo',
+    size_saved: '{size} économisés',
     rejected_too_many_exports: 'Trop d’exports en cours. Réessayez plus tard.',
     second_factor: 'Double authentification',
     second_factor_hint:
@@ -1587,7 +1589,9 @@ export const messages: Record<Locale, Dict> = {
     export_failed: 'The download was interrupted: the archive is incomplete.',
     export_missing: 'Unreadable files, not in the archive',
     export_unknown_languages: 'Languages that Calibre does not know, not in the export',
+    kilobytes: 'kB',
     megabytes: 'MB',
+    size_saved: '{size} saved',
     rejected_too_many_exports: 'Too many exports in progress. Try again later.',
     second_factor: 'Two-factor authentication',
     second_factor_hint:

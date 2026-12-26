@@ -85,18 +85,14 @@ impl Comic {
             let file = name.rsplit(['/', '\\']).next();
             file.is_some_and(|file| file.eq_ignore_ascii_case("ComicInfo.xml"))
         });
-        let mut images: Vec<(String, Page)> = names
+        let images: Vec<Page> = page_order(&names)
             .into_iter()
-            .enumerate()
-            .filter_map(|(entry, name): (usize, String)| {
-                let content_type = image_type(&name)?;
-                Some((
-                    name,
-                    Page {
-                        entry,
-                        content_type,
-                    },
-                ))
+            .filter_map(|entry| {
+                let content_type = image_type(&names[entry])?;
+                Some(Page {
+                    entry,
+                    content_type,
+                })
             })
             .collect();
         if images.is_empty() {
@@ -105,10 +101,9 @@ impl Comic {
                 "no image in this archive".to_string(),
             ));
         }
-        images.sort_by(|(a, _), (b, _)| natural_order(a, b));
         Ok(Self {
             archive: Mutex::new(archive),
-            pages: images.into_iter().map(|(_, page)| page).collect(),
+            pages: images,
             info,
             bytes,
         })
@@ -189,6 +184,18 @@ fn open_rar(data: Bytes) -> Result<(Archive, Vec<String>), AppError> {
         return Err(unsupported("unsupported solid RAR 4 archive"));
     }
     Ok((Archive::Rar(Box::new(rar)), names))
+}
+
+/// Whether a file of an archive is shown as a page.
+pub fn is_page(name: &str) -> bool {
+    image_type(name).is_some()
+}
+
+/// Positions of the pages among the files of an archive, in the order of reading.
+pub fn page_order(names: &[String]) -> Vec<usize> {
+    let mut pages: Vec<usize> = (0..names.len()).filter(|i| is_page(&names[*i])).collect();
+    pages.sort_by(|a, b| natural_order(&names[*a], &names[*b]));
+    pages
 }
 
 /// Content type of an image a browser can show, or `None` for anything else,

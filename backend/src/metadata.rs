@@ -76,7 +76,7 @@ pub async fn inspect(
         }
     };
     let mut meta = match format {
-        "EPUB" => blocking(move || epub(&data)).await?,
+        "EPUB" => blocking(move || of_epub(&data)).await?,
         "PDF" => pdf(&data).await,
         _ => blocking(move || comic(data)).await?,
     };
@@ -196,7 +196,8 @@ pub fn open_package(zip: &mut Zip) -> Result<(String, String)> {
     Ok((opf_dir, opf))
 }
 
-fn epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
+/// What an EPUB says about itself.
+pub fn of_epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
     let mut zip = open_zip(data)?;
     let (folder, package) = open_package(&mut zip).map_err(|_| damaged())?;
     let mut meta = ExtractedMeta::default();

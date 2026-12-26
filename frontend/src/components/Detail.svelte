@@ -233,6 +233,12 @@
     }
   }
 
+  const size = (bytes: number) => {
+    const [value, unit] = bytes < 1e5 ? [bytes / 1e3, 'kilobytes'] : [bytes / 1e6, 'megabytes'];
+    const digits = { maximumFractionDigits: unit === 'kilobytes' && value >= 1 ? 0 : 1 };
+    return `${value.toLocaleString($locale, digits)}\u00a0${$t(unit)}`;
+  };
+
   /** The formats the reader can open, in the order the server gives them. */
   const openable = $derived(
     (book?.formats ?? []).filter((f) => readable.has(f.format.toUpperCase())),
@@ -491,6 +497,16 @@
             {#each book.formats as f (f.format)}
               <li>
                 <span class="file">{f.format}</span>
+                {#if f.size}
+                  <span class="size">
+                    {size(f.size)}
+                    {#if f.original_size && f.original_size > f.size}
+                      <span class="saved">
+                        {$t('size_saved').replace('{size}', size(f.original_size - f.size))}
+                      </span>
+                    {/if}
+                  </span>
+                {/if}
                 {#if openable.includes(f) && f !== openable[0]}
                   <button class="link" onclick={() => onRead(bookId, f.format)}>
                     {$t('read')}<span class="sr"> {f.format}</span>
@@ -854,6 +870,13 @@
   .file {
     flex: 1;
     font-weight: var(--weight-medium);
+  }
+  .size {
+    color: var(--muted);
+    text-align: right;
+  }
+  .saved::before {
+    content: '· ';
   }
   .files .action--icon {
     width: 2.2rem;
