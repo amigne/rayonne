@@ -79,7 +79,7 @@ jobs:
         with:
           workspaces: backend
       - name: Install pdftotext
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends poppler-utils
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libjpeg-turbo-progs poppler-utils
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
@@ -158,7 +158,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Install pdftotext
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends poppler-utils
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libjpeg-turbo-progs poppler-utils
       - name: Install
         run: pnpm install --frozen-lockfile
       - name: Install the browsers

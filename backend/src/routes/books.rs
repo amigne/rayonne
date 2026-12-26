@@ -140,7 +140,8 @@ async fn upload_book(
     let existing: Option<(Uuid, String, bool)> = sqlx::query_as(
         "SELECT b.id, b.title, b.deleted_at IS NOT NULL AS trashed \
          FROM book_formats f JOIN books b ON b.id = f.book_id \
-         WHERE b.library_id = $1 AND f.sha256 = $2 ORDER BY trashed LIMIT 1",
+         WHERE b.library_id = $1 AND $2 IN (f.sha256, f.original_sha256) \
+         ORDER BY trashed LIMIT 1",
     )
     .bind(library_id)
     .bind(&sha)
@@ -218,7 +219,8 @@ async fn put_format(
     let sha = hex::encode(Sha256::digest(&data));
     let same: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT b.id, b.title FROM book_formats f JOIN books b ON b.id = f.book_id \
-         WHERE b.library_id = $1 AND f.sha256 = $2 ORDER BY b.deleted_at NULLS FIRST",
+         WHERE b.library_id = $1 AND $2 IN (f.sha256, f.original_sha256) \
+         ORDER BY b.deleted_at NULLS FIRST",
     )
     .bind(library_id)
     .bind(&sha)
@@ -572,8 +574,9 @@ async fn book_detail(
     let row = row.ok_or_else(|| AppError::rejected("book_not_found", "no such book"))?;
     let (role, can_download) = auth::library_access(&state.pool, &user, row.library_id).await?;
 
-    let formats: Vec<(String, i64, String)> = sqlx::query_as(
-        "SELECT format, file_size, original_name FROM book_formats WHERE book_id = $1 ORDER BY format",
+    let formats: Vec<(String, i64, String, Option<i64>)> = sqlx::query_as(
+        "SELECT format, file_size, original_name, original_size FROM book_formats \
+         WHERE book_id = $1 ORDER BY format",
     )
     .bind(book_id)
     .fetch_all(&state.pool)
@@ -649,7 +652,13 @@ async fn book_detail(
         // From 0 to 5, by halves.
         "calibre_rating": row.calibre_rating.map(|rating| f64::from(rating) / 2.0),
         "status": row.status,
-        "formats": formats.iter().map(|(f, s, n)| json!({"format": f, "size": s, "name": n})).collect::<Vec<_>>(),
+        "formats": formats.iter().map(|(format, size, name, original)| json!({
+            "format": format,
+            "size": size,
+            "name": name,
+            // Before the file was made smaller, if it was.
+            "original_size": original,
+        })).collect::<Vec<_>>(),
         "identifiers": identifiers.iter().map(|(t, v)| json!({"type": t, "val": v})).collect::<Vec<_>>(),
         "custom": customs.iter().map(|(l, v)| json!({"label": l, "value": v})).collect::<Vec<_>>(),
     })))

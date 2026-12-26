@@ -67,9 +67,16 @@ function png(width: number, height: number, colour: [number, number, number]): B
 
 /**
  * An EPUB with short chapters: "Chapter 1", "Chapter 2"… With `ending`, the last one is
- * longer, and its table of contents leads to a heading in it.
+ * longer, and its table of contents leads to a heading in it. It does not use the files
+ * of `unused`.
  */
-export function epub(title: string, author: string, chapters = 4, ending = ''): Sample {
+export function epub(
+  title: string,
+  author: string,
+  chapters = 4,
+  ending = '',
+  unused: [string, Buffer][] = [],
+): Sample {
   const numbers = Array.from({ length: chapters }, (_, i) => i + 1);
   const page = (body: string): string =>
     `<?xml version="1.0" encoding="utf-8"?>
@@ -112,6 +119,7 @@ ${numbers.map((n) => `<item id="c${n}" href="c${n}.xhtml" media-type="applicatio
           `<h1>Chapter ${n}</h1><p>Text of the chapter.</p>${ending && n === chapters ? more : ''}`,
         ),
       ]),
+      ...unused,
     ]),
   };
 }

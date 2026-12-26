@@ -29,6 +29,17 @@ you see:
 - **Restored from the trash**: it was in the trash, and is back in its place;
 - **Failed**: the reason is given.
 
+### Smaller files
+
+Soon after they are added, Rayonne makes EPUB and CBZ files smaller: it leaves out what is of no
+use, such as copies of the same image, and compresses images better, without any loss. The book
+stays the same, with your reading positions, highlights and notes. Books that were added before an
+update of Rayonne are made smaller too, little by little.
+
+Under **Formats**, the record of the book shows the size of the file and the space saved. A file
+that is protected, signed or damaged stays as it is, and so do PDF and CBR files. The original of a
+file that was made smaller is not kept.
+
 ### Giving another file to a book
 
 A book can have one file in each format. To add one, or to replace the one it has, open

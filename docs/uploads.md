@@ -35,6 +35,34 @@ A PDF that asks for a password, and an archive that is encrypted or uses a RAR
 feature Rayonne does not know, are accepted without metadata. Other programs can
 open them once downloaded.
 
+## Making files smaller
+
+After a file is added, in any way, the server looks for what it can leave out of it. So
+it does, once, for the files that were there before, the newest first, and for those in
+the trash. It works in the background on one file at a time, and goes on after a restart.
+
+In an EPUB:
+
+- files that the book neither lists nor refers to are left out, except those that the
+  standard gives a meaning;
+- identical images, fonts and style sheets become one file, and what refers to them is
+  changed. It is not done in books with scripts, which could look for them.
+
+In a CBZ, only what systems and programs leave behind is removed, such as `Thumbs.db` or
+`__MACOSX`. In both, PNG and JPEG images are compressed better, and BMP and TIFF images
+become PNG images. JPEG images need `jpegtran`, from the `libjpeg-turbo-progs` package,
+which the Docker image includes. Without it, they stay as they are.
+
+Nothing of this loses quality. Before it replaces the original, the new file is compared
+with it: same text, chapters, table of contents, metadata and order of the pages, same
+pixels in each image, and references that lead to the same places. If anything differs, or
+if the new file is not smaller, the original stays. So do files that are signed,
+protected, damaged or larger than 512 MiB, and PDF and CBR files. In doubt about a part of a file, it is kept.
+
+The original is removed from the storage about an hour later. The SHA-256 of both files are
+kept, so that either is recognised when it is added again. What was found is in
+`book_formats`: `clean_result` and `clean_log`.
+
 ## Metadata
 
 | Format | Read from |

@@ -1,6 +1,6 @@
 import { epub, pdf } from './books';
 import { drop } from './drag';
-import { expect, test, unique } from './fixtures';
+import { expect, openRead, test, unique } from './fixtures';
 
 test('giving a file to a book, then replacing it', async ({ person }) => {
   const { page } = person;
@@ -68,4 +68,23 @@ test('readers cannot give a file to a book', async ({ person, newPerson, newAcco
     reader.t('drop_refused').replace('{name}', shared),
   );
   await expect(record.locator('.files .file')).toHaveText(['EPUB']);
+});
+
+test('files are made smaller after they are added', async ({ person }) => {
+  await person.createLibrary(unique('Novels'));
+  const forgotten: [string, Buffer][] = [['forgotten.bin', Buffer.alloc(300_000, 7)]];
+  await person.addBooks(epub('Emma', 'Jane Austen', 4, '', forgotten));
+  const saved = person.t('size_saved').replace('{size}', '').trim();
+  await expect(async () => {
+    const record = await person.open('Emma');
+    const size = record.locator('.files .size');
+    const text = (await size.textContent()) ?? '';
+    await record.getByRole('button', { name: person.t('close') }).click();
+    await expect(record).toBeHidden();
+    expect(text).toContain(saved);
+  }).toPass({ timeout: 45_000 });
+
+  // It is still the same book.
+  const record = await openRead(person, 'Emma', 'Chapter 2');
+  await expect(record.locator('.files .size')).toContainText(person.t('kilobytes'));
 });

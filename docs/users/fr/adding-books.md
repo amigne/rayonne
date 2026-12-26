@@ -30,6 +30,17 @@ chaque fichier, vous voyez :
 - **Restauré depuis la corbeille** : il était dans la corbeille, et retrouve sa place ;
 - **Échec** : la raison est indiquée.
 
+### Des fichiers plus légers
+
+Peu après l'ajout, Rayonne allège les fichiers EPUB et CBZ : il en retire ce qui ne sert à rien,
+comme les copies d'une même image, et compresse mieux les images, sans aucune perte. Le livre
+reste le même, avec vos positions de lecture, surlignages et notes. Les livres ajoutés avant une mise
+à jour de Rayonne sont allégés eux aussi, peu à peu.
+
+Sous **Formats**, la fiche du livre indique la taille du fichier et la place gagnée. Un fichier
+protégé, signé ou abîmé reste tel quel, comme les PDF et les CBR. L'original d'un fichier allégé
+n'est pas conservé.
+
 ### Donner un autre fichier à un livre
 
 Un livre peut avoir un fichier par format. Pour en ajouter un, ou remplacer celui qu'il a,

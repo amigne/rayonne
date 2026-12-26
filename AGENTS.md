@@ -27,7 +27,8 @@ GitHub Actions workflow needs `GIT_DEFAULT_HASH: sha256`, or its checkout fails.
 
 Needed: [rustup](https://rustup.rs), which installs the version of Rust given by
 `rust-toolchain.toml`; Node 22 with Corepack, which provides the version of pnpm
-given by `frontend/package.json`; Docker; and the tools of `poppler-utils`.
+given by `frontend/package.json`; Docker; the tools of `poppler-utils`; and `jpegtran`, from
+`libjpeg-turbo-progs`.
 
 Start a database for development and tests:
 
