@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { api, type BookRecord } from '../lib/api';
-  import { types } from '../lib/browse.svelte';
-  import { explain, t, tFor } from '../lib/i18n';
+  import { api, type BookRecord, type Publication } from '../lib/api';
+  import { types, type DocumentType } from '../lib/browse.svelte';
+  import { explain, shownTitle, t, tFor } from '../lib/i18n';
+  import { frequencies, isPeriodical, type Frequency } from '../lib/issues';
   import {
     roles,
     setRole,
@@ -10,6 +11,7 @@
     type People,
     type Roles,
   } from '../lib/people';
+  import IssueDate from './IssueDate.svelte';
   import ListInput from './ListInput.svelte';
   import Modal from './Modal.svelte';
 
@@ -32,13 +34,20 @@
     }
     return {
       type: original.type,
-      title: original.title,
+      // That of an issue may be made from the rest.
+      title: isPeriodical(original.type) && original.issue.title_built ? '' : original.title,
       authors: [...original.authors],
       roles: Object.fromEntries(
         roles.map((role) => [role, [...(original.roles[role] ?? [])]]),
       ) as Roles,
       series: original.series ?? '',
       series_index: original.series_index as number | null,
+      issue: {
+        number: original.issue.number ?? '',
+        date: original.issue.date ?? '',
+        edition: original.issue.edition ?? '',
+        frequency: original.issue.frequency ?? ('' as Frequency | ''),
+      },
       publisher: original.publisher ?? '',
       pubdate: (original.pubdate ?? '').slice(0, 10),
       languages: [...original.languages],
@@ -60,6 +69,62 @@
   let roleLists: ListInput[] = $state([]);
 
   $effect(() => () => URL.revokeObjectURL(coverUrl));
+
+  const periodical = $derived(isPeriodical(form.type));
+  let publications = $state.raw<Publication[]>([]);
+  $effect(() => {
+    if (!periodical) return;
+    api.publications([original.library_id]).then(
+      (r) => (publications = r.publications),
+      () => {}, // Names can still be typed.
+    );
+  });
+  /** That of the issues that are already there. */
+  function knownFrequency(name: string): Frequency | '' {
+    const known = publications.find((p) => p.name === name.trim());
+    return (known ? known.frequency : name === before.series && before.issue.frequency) || '';
+  }
+  function setPublication(name: string): void {
+    form.series = name;
+    form.issue.frequency = knownFrequency(name) || form.issue.frequency;
+  }
+  /** The title that the issue has without one of its own. */
+  const builtTitle = $derived(
+    form.series.trim()
+      ? $shownTitle({
+          type: form.type,
+          title: '',
+          issue: {
+            publication: form.series.trim(),
+            frequency: form.issue.frequency || null,
+            number: form.issue.number.trim(),
+            date: form.issue.date,
+            edition: form.issue.edition.trim(),
+            title_built: true,
+          },
+        })
+      : '',
+  );
+
+  /** A book that becomes an issue already has some of what describes it. */
+  function setType(type: DocumentType): void {
+    const [was, is] = [periodical, isPeriodical(type)];
+    if (is && !was) {
+      if (form.pubdate !== before.pubdate) form.issue.date = form.pubdate;
+      if (original.issue.title_built && form.title === original.title) form.title = '';
+      if (form.series.trim()) {
+        if (!form.issue.number && !original.issue.title_built) {
+          form.issue.number = `${form.series_index ?? ''}`;
+        }
+      } else {
+        form.series = form.title;
+        form.title = '';
+      }
+    } else if (was && !is && !form.title.trim()) {
+      form.title = builtTitle;
+    }
+    form.type = type;
+  }
 
   function suggest(field: string) {
     return (text: string): Promise<string[]> =>
@@ -102,14 +167,25 @@
 
   /** Only the fields that changed, so that the others keep their exact value. */
   function changes(): Record<string, unknown> {
-    const { custom: nowCustom, ...now } = $state.snapshot(form);
-    const { custom: oldCustom, ...old } = before;
+    const { custom: nowCustom, issue: nowIssue, ...now } = $state.snapshot(form);
+    const { custom: oldCustom, issue: oldIssue, ...old } = before;
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(now) as (keyof typeof now)[]) {
       if (!same(now[key], old[key])) out[key] = now[key];
     }
     if (out.series_index === null) out.series_index = 1;
+    if (periodical) {
+      // What is not on screen is kept as it is.
+      for (const key of ['authors', 'roles', 'series_index', 'pubdate']) delete out[key];
+      const from = { ...oldIssue, frequency: knownFrequency(now.series) };
+      const issue = Object.entries(nowIssue).filter(
+        ([key, value]) => value !== from[key as keyof typeof from],
+      );
+      if (issue.length) out.issue = Object.fromEntries(issue);
+      // Emptied while the document was a book.
+      if (!now.title.trim() && !original.issue.title_built) out.title = '';
+    }
     const custom = Object.entries(nowCustom).filter(([k, v]) => !same(v, oldCustom[k]));
     if (custom.length) out.custom = Object.fromEntries(custom);
     return out;
@@ -149,13 +225,48 @@
   <form onsubmit={save}>
     <label>
       {$t('type')}
-      <select bind:value={form.type}>
+      <select bind:value={() => form.type, setType}>
         {#each types as type (type)}<option value={type}>{$t(`type_${type}`)}</option>{/each}
       </select>
     </label>
-    <label class="full">
-      {$t('book_title')}
-      <input bind:value={form.title} required />
+    {#if periodical}
+      <label>
+        {$tFor('series', form.type)}
+        <input
+          bind:value={() => form.series, setPublication}
+          list="edit-publications"
+          autocomplete="off"
+          required
+        />
+      </label>
+      <datalist id="edit-publications">
+        {#each publications as { name } (name)}<option value={name}></option>{/each}
+      </datalist>
+      <label>
+        {$t('frequency')}
+        <select bind:value={form.issue.frequency} aria-describedby="edit-frequency">
+          <option value="">{$t('frequency_none')}</option>
+          {#each frequencies as f (f)}<option value={f}>{$t(`frequency_${f}`)}</option>{/each}
+        </select>
+      </label>
+      <p class="hint full" id="edit-frequency">{$t('frequency_hint')}</p>
+      <label>
+        {$t('issue_number')}
+        <input bind:value={form.issue.number} autocomplete="off" />
+      </label>
+      <IssueDate bind:value={form.issue.date} frequency={form.issue.frequency || null} />
+      <label>
+        {$t('issue_edition')}
+        <input bind:value={form.issue.edition} autocomplete="off" />
+      </label>
+    {/if}
+    <label class={periodical ? '' : 'full'}>
+      {$t(periodical ? 'issue_title' : 'book_title')}
+      <input
+        bind:value={form.title}
+        required={!periodical}
+        placeholder={periodical ? builtTitle : undefined}
+      />
     </label>
 
     {#if form.type === 'comic'}
@@ -175,7 +286,7 @@
         bind:values={() => withoutRole(form), (names) => setPeople(setWithoutRole(form, names))}
         suggest={suggest('authors')}
       />
-    {:else}
+    {:else if !periodical}
       <div class="full">
         <ListInput
           bind:this={lists[0]}
@@ -186,19 +297,21 @@
       </div>
     {/if}
 
-    <label>
-      {$tFor('series', form.type)}
-      <input
-        bind:value={form.series}
-        list="edit-series"
-        oninput={() => suggestInto('series', form.series)}
-        autocomplete="off"
-      />
-    </label>
-    <label>
-      {$tFor('series_index', form.type)}
-      <input type="number" step="any" bind:value={form.series_index} />
-    </label>
+    {#if !periodical}
+      <label>
+        {$tFor('series', form.type)}
+        <input
+          bind:value={form.series}
+          list="edit-series"
+          oninput={() => suggestInto('series', form.series)}
+          autocomplete="off"
+        />
+      </label>
+      <label>
+        {$tFor('series_index', form.type)}
+        <input type="number" step="any" bind:value={form.series_index} />
+      </label>
+    {/if}
     <label>
       {$t('publisher')}
       <input
@@ -208,10 +321,12 @@
         autocomplete="off"
       />
     </label>
-    <label>
-      {$t('published')}
-      <input type="date" bind:value={form.pubdate} />
-    </label>
+    {#if !periodical}
+      <label>
+        {$t('published')}
+        <input type="date" bind:value={form.pubdate} />
+      </label>
+    {/if}
     <datalist id="edit-series">
       {#each options.series ?? [] as o (o)}<option value={o}></option>{/each}
     </datalist>
@@ -393,8 +508,13 @@
     height: 6rem;
     border-radius: var(--radius-sm);
   }
-  .error {
+  .error,
+  .hint {
     margin: 0;
+  }
+  .hint {
+    color: var(--muted);
+    font-size: var(--text-sm);
   }
   .actions {
     display: flex;

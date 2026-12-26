@@ -133,7 +133,7 @@ mod tests {
             .await
             .unwrap();
         // As before the migration.
-        sqlx::query("ALTER TABLE books DROP COLUMN kind")
+        sqlx::query("ALTER TABLE books DROP COLUMN kind CASCADE")
             .execute(&app.pool)
             .await
             .unwrap();

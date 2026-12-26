@@ -2,7 +2,7 @@
   import { tick } from 'svelte';
   import { api, type AbsentBook, type Suggestion } from '../lib/api';
   import { browse } from '../lib/browse.svelte';
-  import { explain, locale, t } from '../lib/i18n';
+  import { cardTitle, issueLine, explain, locale, t } from '../lib/i18n';
   import Cover from './Cover.svelte';
   import TypeBadge from './TypeBadge.svelte';
 
@@ -134,8 +134,9 @@
                 <Cover bookId={s.id} hasCover={s.has_cover} alt="" />
               </span>
               <span class="text">
-                <span class="title">{s.title}</span>
-                {#if s.authors.length}<span class="muted">{s.authors.join(', ')}</span>{/if}
+                <span class="title">{$cardTitle(s)}</span>
+                {const line = $derived($issueLine(s))}
+                {#if line}<span class="muted">{line}</span>{/if}
                 <TypeBadge type={s.type} />
                 {#if libraries}<span class="muted">{libraries.get(s.library_id)}</span>{/if}
                 {@render reason(s)}

@@ -5,6 +5,7 @@
 - [Editing a record](#editing-a-record)
 - [Choosing the type](#choosing-the-type)
 - [The people of a comic](#the-people-of-a-comic)
+- [Describing a newspaper or a magazine](#describing-a-newspaper-or-a-magazine)
 - [Completing a record](#completing-a-record)
 - [Completing several books](#completing-several-books)
 - [Making names consistent](#making-names-consistent)
@@ -91,6 +92,26 @@ this field and add them to the right one.
 
 Lists only name those who wrote or drew the comic, and those without a known role. The search and
 the author filter find everyone.
+
+## Describing a newspaper or a magazine
+
+An issue has no author and no volume. **Edit metadata** asks for this instead:
+
+- the **Name of the newspaper** or the **Name of the magazine**, the only one that is needed.
+  Those of the library are suggested;
+- the **Frequency**, to be given once: it applies to all the issues with the same name;
+- the **Issue number**, which can be a text, such as `12-13` or `Special 5`;
+- the date, under **Published**, in the form that suits the frequency: for instance a week and a
+  year for a weekly, a month and a year for a monthly. It is always shown as you gave it;
+- the **Edition**, such as `Lausanne` or `Evening`, to tell apart those of the same day;
+- the **Title of the issue (optional)**, useful for a special issue. Without it, Rayonne shows the
+  name, the date, the number and the edition.
+
+When a book becomes a newspaper or a magazine, its series, or else its title, is proposed as the
+name, and its volume as the number. Check them before you save. Its authors are no longer shown,
+but come back if you make it a book again.
+
+If you change the frequency, the dates that were already given stay.
 
 ## Completing a record
 

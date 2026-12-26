@@ -21,8 +21,8 @@ You need to be one of its administrators.
 
 The archive has the books, the covers and the metadata, but not the books in the trash,
 nor anyone's annotations and ratings. A column added to
-the library, _Document type_, tells books, comics, newspapers and magazines apart: keep it for
-Rayonne to find them again. If a file is missing, `missing-files.txt` in the
+the library, _Document type_, tells books, comics, newspapers and magazines apart, and others
+describe the issues of the latter: keep them for Rayonne to find them again. If a file is missing, `missing-files.txt` in the
 folder lists it.
 
 ## Your annotations and ratings

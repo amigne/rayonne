@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
+use crate::issues::{Frequency, PERIODICAL};
 use crate::kind::Kind;
 use crate::routes::AppState;
 
@@ -39,6 +40,9 @@ pub struct Filters {
     kind: Vec<Kind>,
     author: Vec<String>,
     series: Vec<String>,
+    /// Names of newspapers and magazines.
+    publication: Vec<String>,
+    frequency: Vec<Frequency>,
     tag: Vec<String>,
     language: Vec<String>,
     publisher: Vec<String>,
@@ -50,6 +54,10 @@ pub struct Filters {
     added_from: Option<String>,
     /// End of this period, not included.
     added_before: Option<String>,
+    /// First day of the period when they were published.
+    published_from: Option<String>,
+    /// End of this period, not included.
+    published_before: Option<String>,
 }
 
 /// The books that a request is about, among those that the user can access.
@@ -112,9 +120,19 @@ impl FromRequestParts<AppState> for Scope {
 /// Books are sorted without their leading article. The indexes of migration
 /// 0022 have the same expressions.
 const TITLE: &str = "left(COALESCE(NULLIF(b.title_sort, ''), b.title), 200)";
+/// Order of the issues of a day.
+const ISSUES: &str = "b.issue_number COLLATE natural_order, \
+     b.issue_edition COLLATE natural_order NULLS FIRST";
 const AUTHOR: &str = "left(NULLIF(b.author_sort, ''), 200)";
 
 impl Scope {
+    /// The same, whenever they were published.
+    pub fn of_any_date(mut self) -> Self {
+        self.filters.published_from = None;
+        self.filters.published_before = None;
+        self
+    }
+
     /// Adds the conditions on `books b`.
     pub fn push(&self, query: &mut QueryBuilder<Postgres>) {
         match self.libraries[..] {
@@ -136,6 +154,11 @@ impl Scope {
             (
                 &filters.series,
                 "EXISTS (SELECT 1 FROM series v WHERE v.id = b.series_id AND v.name",
+            ),
+            (
+                &filters.publication,
+                "b.kind IN ('newspaper', 'magazine') AND EXISTS (SELECT 1 FROM series v \
+                 WHERE v.id = b.series_id AND v.name",
             ),
             (
                 &filters.tag,
@@ -165,6 +188,15 @@ impl Scope {
             let names: Vec<&str> = filters.kind.iter().map(|k| k.name()).collect();
             query.push(" AND b.kind = ANY(").push_bind(names).push(")");
         }
+        if !filters.frequency.is_empty() {
+            let names: Vec<&str> = filters.frequency.iter().map(|f| f.name()).collect();
+            query.push(" AND ").push(PERIODICAL);
+            query.push(" AND EXISTS (SELECT 1 FROM series v WHERE v.id = b.series_id ");
+            query
+                .push("AND v.frequency = ANY(")
+                .push_bind(names)
+                .push("))");
+        }
         if !filters.status.is_empty() {
             let names: Vec<&str> = filters.status.iter().map(|s| s.name()).collect();
             query.push(" AND ");
@@ -181,6 +213,17 @@ impl Scope {
                 query.push(" AND b.added_at ").push(comparison);
                 query.push(" ").push_bind(moment.clone());
                 query.push("::timestamptz");
+            }
+        }
+        // Publication days are the same everywhere.
+        for (day, comparison) in [
+            (&filters.published_from, ">="),
+            (&filters.published_before, "<"),
+        ] {
+            if let Some(day) = day {
+                query.push(" AND b.pubdate ").push(comparison);
+                query.push(" (").push_bind(day.clone());
+                query.push("::date::timestamp AT TIME ZONE 'UTC')");
             }
         }
     }
@@ -284,7 +327,14 @@ impl Sort {
         match self {
             Sort::Title | Sort::Added => {}
             Sort::Series => {
-                query.push(", b.series_index, ").push(TITLE);
+                // Volumes, then issues: by date, then by number, then by edition.
+                query.push(", CASE WHEN ").push(PERIODICAL);
+                query.push(" THEN NULL ELSE b.series_index END, CASE WHEN ");
+                query.push(PERIODICAL).push(" THEN b.pubdate END, ");
+                query.push(ISSUES).push(", ").push(TITLE);
+            }
+            Sort::Published => {
+                query.push(", ").push(ISSUES).push(", ").push(TITLE);
             }
             _ => {
                 query.push(", ").push(TITLE);

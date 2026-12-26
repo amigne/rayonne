@@ -4,12 +4,15 @@ use axum::extract::{Path, State};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
+use sqlx::types::Json as Jsonb;
 use uuid::Uuid;
 
 use super::books::book_library;
 use super::AppState;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
+use crate::issues::{ISSUE, PERIODICAL};
+use crate::kind::Kind;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -38,21 +41,31 @@ async fn list_trash(
     Path(library_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_write(&state.pool, &user, library_id).await?;
-    let books: Vec<(Uuid, String, Vec<String>, String)> = sqlx::query_as(
-        "SELECT b.id, b.title, \
+    type Trashed = (
+        Uuid,
+        Kind,
+        String,
+        Option<Jsonb<Value>>,
+        Vec<String>,
+        String,
+    );
+    let books: Vec<Trashed> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT b.id, b.kind, b.title, CASE WHEN {PERIODICAL} THEN {ISSUE} END, \
          ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
-               WHERE ba.book_id = b.id AND ba.main ORDER BY ba.position), \
+               WHERE ba.book_id = b.id AND ba.main \
+         AND b.kind NOT IN ('newspaper', 'magazine') ORDER BY ba.position), \
          to_char(b.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
          FROM books b WHERE b.library_id = $1 AND b.deleted_at IS NOT NULL \
-         ORDER BY b.deleted_at DESC, b.title",
-    )
+         ORDER BY b.deleted_at DESC, b.title"
+    )))
     .bind(library_id)
     .fetch_all(&state.pool)
     .await?;
     let books: Vec<Value> = books
         .into_iter()
-        .map(|(id, title, authors, deleted_at)| {
-            json!({ "id": id, "title": title, "authors": authors, "deleted_at": deleted_at })
+        .map(|(id, kind, title, issue, authors, deleted_at)| {
+            json!({ "id": id, "type": kind, "title": title, "issue": issue, "authors": authors,
+                "deleted_at": deleted_at })
         })
         .collect();
     Ok(Json(json!({ "books": books })))

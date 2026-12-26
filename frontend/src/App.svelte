@@ -110,6 +110,10 @@
       onClose={() => (drawerBook = null)}
       onChanged={() => void browseView?.refresh()}
       onOpen={(id) => (drawerBook = id)}
+      onPublication={(name) => {
+        drawerBook = null;
+        browseView?.showPublication(name);
+      }}
     />
   {/if}
 {:else}

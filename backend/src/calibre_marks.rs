@@ -14,11 +14,19 @@ const MARK: &str = "rayonne";
 /// Marks a column that has the type of the documents.
 pub const TYPE: &str = "type";
 
+/// Marks of the columns about issues of newspapers and magazines.
+pub const FREQUENCY: &str = "frequency";
+pub const NUMBER: &str = "issue_number";
+pub const DATE: &str = "issue_date";
+pub const EDITION: &str = "issue_edition";
+
 /// The mark of a column, if it is one that Rayonne made and still knows. Those of
 /// the roles have their names.
 pub fn mark(display: &str) -> Option<&'static str> {
     let display: Value = serde_json::from_str(display).ok()?;
-    let mut known = std::iter::once(TYPE).chain(Role::ALL.map(Role::name));
+    let mut known = [TYPE, FREQUENCY, NUMBER, DATE, EDITION]
+        .into_iter()
+        .chain(Role::ALL.map(Role::name));
     known.find(|known| display[MARK] == *known)
 }
 

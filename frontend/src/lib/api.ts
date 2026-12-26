@@ -11,6 +11,7 @@ import type {
   View,
   ViewSettings,
 } from './browse.svelte';
+import type { Frequency, Issue } from './issues';
 import type { Roles } from './people';
 import type { SearchResult } from './search';
 
@@ -261,6 +262,7 @@ interface Reasoned {
 export interface Suggestion extends Reasoned {
   id: string;
   type: DocumentType;
+  issue: Issue | null;
   library_id: string;
   has_cover: boolean;
 }
@@ -430,6 +432,8 @@ export interface BookRecord {
   author_sort: string | null;
   authors: string[];
   roles: Roles;
+  /** Of no use for books and comics. */
+  issue: Issue;
   series: string | null;
   series_index: number;
   publisher: string | null;
@@ -452,8 +456,16 @@ export interface BookRecord {
   sources: Source[];
 }
 
+export interface Publication {
+  name: string;
+  frequency: Frequency | null;
+  issues: number;
+}
+
 export interface TrashedBook {
   id: string;
+  type: DocumentType;
+  issue: Issue | null;
   title: string;
   authors: string[];
   deleted_at: string;
@@ -462,6 +474,7 @@ export interface TrashedBook {
 export interface SimilarBook {
   id: string;
   type: DocumentType;
+  issue: Issue | null;
   title: string;
   authors: string[];
   has_cover: boolean;
@@ -813,6 +826,17 @@ export const api = {
       ['q', q],
     ]);
     return request(`/suggestions?${query}`);
+  },
+  /** Newspapers and magazines of some libraries. */
+  publications(libraries: string[]): Promise<{ publications: Publication[] }> {
+    return request(`/publications?${among(libraries, [])}`);
+  },
+  /** Months when the documents of the filters were published. */
+  periods(
+    libraries: string[],
+    query: [string, string][],
+  ): Promise<{ months: { month: string; books: number }[] }> {
+    return request(`/periods?${among(libraries, query)}`);
   },
   /** Number of pages of a comic (CBZ or CBR). */
   comicPages(id: string, format: string): Promise<{ pages: number }> {

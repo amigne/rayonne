@@ -1,4 +1,5 @@
 import { ApiError } from './api';
+import { dateFirst, dateKind, dateParts, isPeriodical, type Issue } from './issues';
 import type { DocumentType } from './browse.svelte';
 import { writable, derived } from 'svelte/store';
 
@@ -349,9 +350,34 @@ export const messages: Record<Locale, Dict> = {
     series__newspaper: 'Titre du journal',
     series__magazine: 'Titre du magazine',
     series_index__comic: 'Tome',
-    series_index__newspaper: 'Numéro',
-    series_index__magazine: 'Numéro',
     published: 'Date de publication',
+    frequency: 'Périodicité',
+    frequency_none: 'Non précisée',
+    frequency_daily: 'Quotidien',
+    frequency_weekly: 'Hebdomadaire',
+    frequency_monthly: 'Mensuel',
+    frequency_other: 'Autre',
+    frequency_hint: 'La périodicité s’applique à tous les numéros.',
+    issue_number: 'Numéro',
+    issue_edition: 'Édition',
+    issue_title: 'Titre du numéro (facultatif)',
+    issue_no: 'n°\u00a0{number}',
+    issue_week: 'semaine {week}, {year}',
+    date_kind: 'Forme de la date',
+    date_day: 'Jour',
+    date_week: 'Semaine et année',
+    date_month: 'Mois et année',
+    date_year: 'Année',
+    week: 'Semaine',
+    month: 'Mois',
+    year: 'Année',
+    years: 'Années',
+    months: 'Mois',
+    publication: 'Journal ou magazine',
+    publications: 'Journaux et magazines',
+    published_from: 'Parus depuis le',
+    published_to: 'Parus jusqu’au',
+    show_issues: 'Voir tous les numéros',
     add_value: 'Ajouter…',
     remove: 'Retirer',
     identifier_type: "Type d'identifiant",
@@ -559,6 +585,10 @@ export const messages: Record<Locale, Dict> = {
     audit_value_roles: 'rôles',
     audit_value_series: 'série',
     audit_value_series_index: 'numéro dans la série',
+    audit_value_issue_number: 'numéro',
+    audit_value_issue_date: 'date de parution',
+    audit_value_issue_edition: 'édition',
+    audit_value_frequency: 'périodicité',
     audit_value_publisher: 'éditeur',
     audit_value_pubdate: 'date de publication',
     audit_value_languages: 'langues',
@@ -888,6 +918,11 @@ export const messages: Record<Locale, Dict> = {
     rejected_server_paths_off: 'L’import depuis un dossier du serveur est désactivé.',
     rejected_share_invalid: 'La part ne peut pas dépasser 100 %.',
     rejected_title_needed: 'Donnez un titre.',
+    rejected_publication_needed: 'Donnez le nom du journal ou du magazine.',
+    rejected_frequency_unknown: 'Périodicité inconnue.',
+    rejected_issue_date_invalid: 'Cette date n’existe pas.',
+    rejected_issue_date_unsuitable:
+      'Cette date ne convient pas à la périodicité\u00a0: donnez-la plus précisément.',
     rejected_token_not_found: 'Ce jeton n’existe plus.',
     rejected_too_large: 'Cette demande est trop volumineuse.',
     rejected_too_many_chosen: 'Trop de documents choisis.',
@@ -1234,9 +1269,34 @@ export const messages: Record<Locale, Dict> = {
     series__newspaper: 'Name of the newspaper',
     series__magazine: 'Name of the magazine',
     series_index__comic: 'Volume',
-    series_index__newspaper: 'Issue number',
-    series_index__magazine: 'Issue number',
     published: 'Published',
+    frequency: 'Frequency',
+    frequency_none: 'Not set',
+    frequency_daily: 'Daily',
+    frequency_weekly: 'Weekly',
+    frequency_monthly: 'Monthly',
+    frequency_other: 'Other',
+    frequency_hint: 'The frequency applies to all the issues.',
+    issue_number: 'Issue number',
+    issue_edition: 'Edition',
+    issue_title: 'Title of the issue (optional)',
+    issue_no: 'no.\u00a0{number}',
+    issue_week: 'week {week}, {year}',
+    date_kind: 'Kind of date',
+    date_day: 'Day',
+    date_week: 'Week and year',
+    date_month: 'Month and year',
+    date_year: 'Year',
+    week: 'Week',
+    month: 'Month',
+    year: 'Year',
+    years: 'Years',
+    months: 'Months',
+    publication: 'Newspaper or magazine',
+    publications: 'Newspapers and magazines',
+    published_from: 'Published from',
+    published_to: 'Published until',
+    show_issues: 'Show all the issues',
     add_value: 'Add…',
     remove: 'Remove',
     identifier_type: 'Identifier type',
@@ -1442,6 +1502,10 @@ export const messages: Record<Locale, Dict> = {
     audit_value_roles: 'roles',
     audit_value_series: 'series',
     audit_value_series_index: 'number in the series',
+    audit_value_issue_number: 'issue number',
+    audit_value_issue_date: 'publication date',
+    audit_value_issue_edition: 'edition',
+    audit_value_frequency: 'frequency',
     audit_value_publisher: 'publisher',
     audit_value_pubdate: 'publication date',
     audit_value_languages: 'languages',
@@ -1764,6 +1828,11 @@ export const messages: Record<Locale, Dict> = {
     rejected_server_paths_off: 'Importing from a folder of the server is turned off.',
     rejected_share_invalid: 'The share cannot be more than 100%.',
     rejected_title_needed: 'Give a title.',
+    rejected_publication_needed: 'Give the name of the newspaper or magazine.',
+    rejected_frequency_unknown: 'Unknown frequency.',
+    rejected_issue_date_invalid: 'This date does not exist.',
+    rejected_issue_date_unsuitable:
+      'This date does not suit the frequency: give a more precise one.',
     rejected_token_not_found: 'This token no longer exists.',
     rejected_too_large: 'This request is too large.',
     rejected_too_many_chosen: 'Too many documents chosen.',
@@ -1849,21 +1918,97 @@ export const inSeries = derived(
   ([$tFor, $fill, $locale]) =>
     (book: InSeries): string => {
       if (!book.series) return '';
+      if (isPeriodical(book.type)) return book.series;
       const format = new Intl.NumberFormat($locale, { maximumFractionDigits: 1 });
       const number = format.format(book.series_index);
       return $fill($tFor('in_series', book.type), { series: book.series, number });
     },
 );
 
-/** What goes under a title: the authors, after the volume of a comic. */
+/** When an issue came out, with only what is known: "March 2026", "week 11, 2026". */
+export const issueDate = derived(
+  [t, fill, locale],
+  ([$t, $fill, $locale]) =>
+    (date: string, short = false): string => {
+      const kind = dateKind(date);
+      const { week, year } = dateParts(date);
+      if (kind === 'year') return `${year}`;
+      if (kind === 'week') return $fill($t('issue_week'), { week: `${week}`, year: `${year}` });
+      const style: Intl.DateTimeFormatOptions =
+        kind === 'day'
+          ? { dateStyle: short ? 'medium' : 'long' }
+          : { month: short ? 'short' : 'long', year: 'numeric' };
+      const day = new Date(kind === 'day' ? date : `${date}-01`);
+      return new Intl.DateTimeFormat($locale, { ...style, timeZone: 'UTC' }).format(day);
+    },
+);
+
+interface Described {
+  type: DocumentType;
+  issue?: Issue | null;
+}
+interface Titled extends Described {
+  title: string;
+}
+
+/** Name, date and number of an issue: what matters most comes first. */
+const issueParts = derived(
+  [t, fill, issueDate],
+  ([$t, $fill, $issueDate]) =>
+    (type: DocumentType, issue: Issue): string[] => {
+      const number = issue.number && $fill($t('issue_no'), { number: issue.number });
+      const date = issue.date && $issueDate(issue.date);
+      const both = dateFirst(type, issue.frequency) ? [date, number] : [number, date];
+      return [issue.publication, ...both].filter((part) => !!part) as string[];
+    },
+);
+
+/** The issue, if its title is made from the rest. */
+const builtIssue = ({ type, issue }: Described): Issue | null =>
+  issue?.title_built && isPeriodical(type) ? issue : null;
+
+/** The title of a document. Issues that have none are called by their name, date,
+ * number and edition. */
+export const shownTitle = derived(issueParts, ($issueParts) => (book: Titled): string => {
+  const issue = builtIssue(book);
+  if (!issue) return book.title;
+  return [...$issueParts(book.type, issue), issue.edition].filter(Boolean).join(', ');
+});
+
+/** The same where `byline` comes below, which gives the edition. */
+export const cardTitle = derived(issueParts, ($issueParts) => (book: Titled): string => {
+  const issue = builtIssue(book);
+  return issue ? $issueParts(book.type, issue).join(', ') : book.title;
+});
+
+/** What goes under a title: the authors, after the volume of a comic, or what tells
+ * an issue from the others. */
 export const byline = derived(
-  inSeries,
-  ($inSeries) =>
-    (book: InSeries & { authors: string[] }): string => {
+  [inSeries, issueParts],
+  ([$inSeries, $issueParts]) =>
+    (book: InSeries & Described & { authors: string[] }): string => {
+      if (isPeriodical(book.type)) return lineOf($issueParts, book);
       const authors = book.authors.join(', ');
       if (book.type !== 'comic') return authors;
       return [$inSeries(book), authors].filter(Boolean).join(' · ');
     },
+);
+
+function lineOf(
+  parts: (type: DocumentType, issue: Issue) => string[],
+  { type, issue }: Described,
+): string {
+  if (!issue) return '';
+  const others = issue.title_built ? [] : parts(type, issue);
+  return [...others, issue.edition].filter(Boolean).join(', ');
+}
+
+/** The same where the series is not known. */
+export const issueLine = derived(
+  issueParts,
+  ($issueParts) =>
+    (book: Described & { authors?: string[] }): string =>
+      isPeriodical(book.type) ? lineOf($issueParts, book) : (book.authors ?? []).join(', '),
 );
 
 /** "1 document", or "50,000 comics" if they are all of this type. */

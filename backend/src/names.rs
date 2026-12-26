@@ -7,6 +7,7 @@ use sqlx::{PgConnection, PgExecutor, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::import::upsert_named;
+use crate::issues::{self, Among};
 use crate::routes::edit::author_sort;
 use crate::sources::plain;
 
@@ -279,6 +280,17 @@ pub async fn merge(
         .bind(new)
         .execute(&mut **tx)
         .await?;
+    if field == Field::Series {
+        sqlx::query(
+            "UPDATE series SET frequency = COALESCE(frequency, \
+             (SELECT frequency FROM series WHERE id = ANY($1) AND frequency IS NOT NULL \
+              ORDER BY name LIMIT 1)) WHERE id = $2",
+        )
+        .bind(&old)
+        .bind(new)
+        .execute(&mut **tx)
+        .await?;
+    }
     if field == Field::Authors {
         sqlx::query(
             "INSERT INTO book_roles (book_id, author_id, role, position) \
@@ -300,6 +312,9 @@ pub async fn merge(
     .await?;
     if field == Field::Authors {
         sort_by_authors(tx, &books).await?;
+    }
+    if field == Field::Series {
+        issues::rebuild_titles(tx, Among::Series(new)).await?;
     }
     update_views(tx, field, library, into, names).await?;
     Ok(books.len() as u64)
@@ -346,26 +361,28 @@ async fn update_views(
     into: &str,
     names: &[String],
 ) -> sqlx::Result<()> {
-    let filter = match field {
-        Field::Authors => "author",
-        Field::Series => "series",
-        Field::Publishers => "publisher",
-        Field::Tags => "tag",
+    let filters: &[&str] = match field {
+        Field::Authors => &["author"],
+        Field::Series => &["series", "publication"],
+        Field::Publishers => &["publisher"],
+        Field::Tags => &["tag"],
     };
-    sqlx::query(
-        "UPDATE views SET settings = jsonb_set(settings, ARRAY['filters', $1], \
+    for filter in filters {
+        sqlx::query(
+            "UPDATE views SET settings = jsonb_set(settings, ARRAY['filters', $1], \
            (settings #> ARRAY['filters', $1]) || to_jsonb($2::text)) \
          WHERE user_id IN (SELECT user_id FROM library_members WHERE library_id = $3) \
          AND jsonb_typeof(settings #> ARRAY['filters', $1]) = 'array' \
          AND (settings #> ARRAY['filters', $1]) ?| $4 \
          AND NOT (settings #> ARRAY['filters', $1]) ? $2",
-    )
-    .bind(filter)
-    .bind(into)
-    .bind(library)
-    .bind(names)
-    .execute(&mut **tx)
-    .await?;
+        )
+        .bind(filter)
+        .bind(into)
+        .bind(library)
+        .bind(names)
+        .execute(&mut **tx)
+        .await?;
+    }
     Ok(())
 }
 

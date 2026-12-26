@@ -8,6 +8,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use super::AppState;
+use crate::issues::Frequency;
 use crate::kind::Kind;
 use crate::roles::Role;
 use crate::web;
@@ -88,6 +89,24 @@ fn kind() -> Value {
     json!({ "type": "string", "enum": Kind::ALL })
 }
 
+fn frequencies() -> Value {
+    json!(Frequency::ALL.map(Frequency::name))
+}
+
+/// What tells an issue of a newspaper or a magazine from the others.
+fn issue() -> Value {
+    json!({
+        "type": "object", "additionalProperties": false,
+        "description": "For newspapers and magazines, whose name is `series`. With an empty title, theirs is made from all this",
+        "properties": {
+            "number": { "type": "string" },
+            "date": { "type": "string", "description": "YYYY-MM-DD, YYYY-Www, YYYY-MM or YYYY, as the frequency allows" },
+            "edition": { "type": "string" },
+            "frequency": { "type": "string", "enum": ["", "daily", "weekly", "monthly", "other"], "description": "Applies to all the issues of the publication" }
+        }
+    })
+}
+
 fn roles() -> Value {
     let names = json!({ "type": "array", "items": { "type": "string" } });
     let roles = Role::ALL.map(|role| (role.name().to_string(), names.clone()));
@@ -115,11 +134,22 @@ fn batch() -> Value {
 fn filtered(mut parameters: Value) -> Value {
     let list = |values: Value| json!({ "type": "array", "items": values });
     let text = || list(json!({ "type": "string" }));
+    let day = || json!({ "type": "string", "format": "date" });
     let moment = || json!({ "type": "string", "format": "date-time" });
     for (name, schema, description) in [
         ("type", list(kind()), "Documents of one of these types"),
         ("author", text(), "Books by one of these authors"),
         ("series", text(), "Books of one of these series"),
+        (
+            "publication",
+            text(),
+            "Issues of one of these newspapers or magazines",
+        ),
+        (
+            "frequency",
+            list(json!({ "type": "string", "enum": frequencies() })),
+            "Issues of newspapers and magazines that come out this often",
+        ),
         ("tag", text(), "Books with one of these tags"),
         ("language", text(), "Books in one of these languages"),
         ("publisher", text(), "Books of one of these publishers"),
@@ -136,6 +166,8 @@ fn filtered(mut parameters: Value) -> Value {
         ),
         ("added_from", moment(), "Books added from this moment on"),
         ("added_before", moment(), "Books added before this moment"),
+        ("published_from", day(), "Published from this day on. A week, a month or a year counts from its first day"),
+        ("published_before", day(), "Published before this day"),
     ] {
         parameters.as_array_mut().unwrap().push(json!({
             "name": name, "in": "query", "schema": schema, "description": description
@@ -383,7 +415,7 @@ pub fn spec() -> Value {
                         { "name": "limit", "in": "query", "schema": { "type": "integer", "maximum": 200 } },
                         { "name": "offset", "in": "query", "schema": { "type": "integer" } }
                     ])),
-                    "responses": { "200": obj("{ total, limit, offset, books: [{id,library_id,type,title,series,series_index,has_cover,authors,formats,status,rating}] }"), "403": obj("No access") }
+                    "responses": { "200": obj("{ total, limit, offset, books: [{id,library_id,type,title,issue,series,series_index,has_cover,authors,formats,status,rating}] }"), "403": obj("No access") }
                 },
                 "post": {
                     "summary": "Upload a file as a new book (write access)",
@@ -421,7 +453,7 @@ pub fn spec() -> Value {
             "/books/{id}": {
                 "get": { "summary": "Details of a book", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("All its metadata. authors has the main people; roles has the names by role: writer, artist, inker, colorist, letterer, cover_artist, translator"), "403": obj("No access") } },
+                    "responses": { "200": obj("All its metadata. authors has the main people; roles has the names by role: writer, artist, inker, colorist, letterer, cover_artist, translator. issue tells an issue of a newspaper or a magazine: {publication,frequency,number,date,edition,title_built}"), "403": obj("No access") } },
                 "delete": { "summary": "Permanently delete a trashed book and its files (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Deleted"), "400": obj("Not in the trash"), "403": obj("Library admin required") } },
@@ -435,6 +467,7 @@ pub fn spec() -> Value {
                             "authors": { "type": "array", "items": { "type": "string" } },
                             "roles": { "type": "object", "description": "Names by role, in order. Replaces all roles. Writers and artists are added to the authors; other people without a role stay", "properties": roles(), "additionalProperties": false },
                             "series": { "type": "string" },
+                            "issue": issue(),
                             "series_index": { "type": "number" },
                             "publisher": { "type": "string" },
                             "pubdate": { "type": "string", "format": "date" },
@@ -550,11 +583,31 @@ pub fn spec() -> Value {
                     ])),
                     "responses": { "200": obj("Same as /libraries/{id}/search") } }
             },
+            "/publications": {
+                "get": { "summary": "Newspapers and magazines of several libraries, or of all the user's, among the documents of the filters", "security": secured(),
+                    "parameters": filtered(json!([libraries()])),
+                    "responses": { "200": obj("{ publications: [{name,frequency,issues}] }") } }
+            },
+            "/libraries/{id}/publications": {
+                "get": { "summary": "Newspapers and magazines of a library, among the documents of the filters", "security": secured(),
+                    "parameters": filtered(json!([{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }])),
+                    "responses": { "200": obj("{ publications: [{name,frequency,issues}] }"), "403": obj("No access") } }
+            },
+            "/periods": {
+                "get": { "summary": "Months when the documents of the filters were published, whatever their period. Several libraries, or all the user's", "security": secured(),
+                    "parameters": filtered(json!([libraries()])),
+                    "responses": { "200": obj("{ months: [{month: 'YYYY-MM', books}] }") } }
+            },
+            "/libraries/{id}/periods": {
+                "get": { "summary": "Months when the documents of the filters were published, whatever their period", "security": secured(),
+                    "parameters": filtered(json!([{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }])),
+                    "responses": { "200": obj("{ months: [{month: 'YYYY-MM', books}] }"), "403": obj("No access") } }
+            },
             "/suggestions": {
                 "get": { "summary": "Values already used in several libraries, or in all the user's", "security": secured(),
                     "parameters": [
                         libraries(),
-                        { "name": "field", "in": "query", "required": true, "schema": { "type": "string", "enum": ["authors", "series", "tags", "publishers", "languages", "formats", "types"] } },
+                        { "name": "field", "in": "query", "required": true, "schema": { "type": "string", "enum": ["authors", "series", "tags", "publishers", "languages", "formats", "types", "publications"] } },
                         { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } }
                     ],
                     "responses": { "200": obj("{ values }") } }
@@ -598,7 +651,7 @@ pub fn spec() -> Value {
                 "get": { "summary": "Values already used in a library", "security": secured(),
                     "parameters": [
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
-                        { "name": "field", "in": "query", "required": true, "schema": { "type": "string", "enum": ["authors", "series", "tags", "publishers", "languages", "formats", "types"] } },
+                        { "name": "field", "in": "query", "required": true, "schema": { "type": "string", "enum": ["authors", "series", "tags", "publishers", "languages", "formats", "types", "publications"] } },
                         { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } }
                     ],
                     "responses": { "200": obj("{ values }") } }

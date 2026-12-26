@@ -5,7 +5,19 @@
   import { draggedFormat, dropped, hasFiles } from '../lib/drop';
   import type { Status } from '../lib/browse.svelte';
   import { holdPage, keepFocus } from '../lib/focus';
-  import { explain, fill, inSeries, languageName, locale, t } from '../lib/i18n';
+  import {
+    byline,
+    explain,
+    fill,
+    inSeries,
+    issueDate,
+    languageName,
+    locale,
+    shownTitle,
+    t,
+    tFor,
+  } from '../lib/i18n';
+  import { isPeriodical } from '../lib/issues';
   import { notices } from '../lib/notices.svelte';
   import { roles, withoutRole } from '../lib/people';
   import { paragraphs } from '../lib/text';
@@ -24,6 +36,7 @@
     onClose,
     onChanged,
     onOpen,
+    onPublication,
   }: {
     bookId: string;
     onRead: (id: string, format: string) => void;
@@ -31,9 +44,13 @@
     /** The book is no longer as the list behind shows it. */
     onChanged: () => void;
     onOpen: (id: string) => void;
+    /** Shows the issues of a newspaper or a magazine. */
+    onPublication: (name: string) => void;
   } = $props();
 
   let book = $state<BookRecord | null>(null);
+  const issue = $derived(book && isPeriodical(book.type) ? book.issue : null);
+  const title = $derived(book ? $shownTitle(book) : '');
   let error = $state('');
   let editing = $state(false);
   let completing = $state(false);
@@ -51,7 +68,7 @@
     if (!book.can_write) return $fill($t('drop_refused'), { name: book.library });
     const has = book.formats.some((f) => f.format === overFormat);
     const key = !overFormat ? 'format_drop' : has ? 'format_drop_replace' : 'format_drop_add';
-    return $fill($t(key), { format: overFormat ?? '', name: book.title });
+    return $fill($t(key), { format: overFormat ?? '', name: title });
   });
 
   /** Tags shown at first, when there are many. */
@@ -253,7 +270,7 @@
     if (!panel?.contains(e.relatedTarget as Node | null)) over = false;
   }}
   ondrop={onDrop}
-  aria-label={book?.title ?? $t('loading')}
+  aria-label={title || $t('loading')}
   transition:fly={{ x: 480, duration: 300, opacity: 1 }}
 >
   <div class="drawer__top">
@@ -274,12 +291,16 @@
     {:else}
       <div class="hero">
         <div class="hero__cover">
-          <Cover bookId={book.id} hasCover={book.has_cover} alt={book.title} />
+          <Cover bookId={book.id} hasCover={book.has_cover} alt={title} />
         </div>
         <div class="hero__meta">
-          <h2>{book.title}</h2>
-          {#if (book.authors ?? []).length}<p class="authors">{book.authors.join(', ')}</p>{/if}
-          {#if book.series}
+          <h2>{title}</h2>
+          {#if issue}
+            {#if !issue.title_built}<p class="series">{$byline(book)}</p>{/if}
+          {:else if (book.authors ?? []).length}<p class="authors">
+              {book.authors.join(', ')}
+            </p>{/if}
+          {#if book.series && !issue}
             <p class="series">{$inSeries(book)}</p>
           {/if}
           {#if book.calibre_rating}
@@ -316,6 +337,47 @@
           <dt>{$t('type')}</dt>
           <dd>{$t(`type_${book.type}`)}</dd>
         </div>
+        {#if issue}
+          {#if issue.publication}
+            {const { publication } = $derived(issue)}
+            <div>
+              <dt>{$tFor('series', book.type)}</dt>
+              <dd>
+                <button
+                  class="link"
+                  title={$t('show_issues')}
+                  onclick={() => onPublication(publication!)}
+                >
+                  {publication}
+                </button>
+              </dd>
+            </div>
+          {/if}
+          {#if issue.frequency}
+            <div>
+              <dt>{$t('frequency')}</dt>
+              <dd>{$t(`frequency_${issue.frequency}`)}</dd>
+            </div>
+          {/if}
+          {#if issue.number}
+            <div>
+              <dt>{$t('issue_number')}</dt>
+              <dd>{issue.number}</dd>
+            </div>
+          {/if}
+          {#if issue.date}
+            <div>
+              <dt>{$t('published')}</dt>
+              <dd>{$issueDate(issue.date)}</dd>
+            </div>
+          {/if}
+          {#if issue.edition}
+            <div>
+              <dt>{$t('issue_edition')}</dt>
+              <dd>{issue.edition}</dd>
+            </div>
+          {/if}
+        {/if}
         {#each credits(book) as { role, names } (role)}
           <div>
             <dt>{$t(`role_${role}`)}</dt>
@@ -344,7 +406,7 @@
             <dd>{book.publisher}</dd>
           </div>
         {/if}
-        {#if book.pubdate}
+        {#if book.pubdate && !issue}
           <div>
             <dt>{$t('published')}</dt>
             <dd>{day.format(new Date(book.pubdate))}</dd>

@@ -1,6 +1,7 @@
 /** What the library shows. It lives here to be found again after reading a book. */
 
 import type { Suggestions } from './api';
+import type { Frequency } from './issues';
 import { covers } from './covers';
 import { INERTIA } from './glide';
 
@@ -10,8 +11,6 @@ export type Status = 'unread' | 'reading' | 'read';
 /** What a document is. */
 export const types = ['book', 'comic', 'newspaper', 'magazine'] as const;
 export type DocumentType = (typeof types)[number];
-/** Those that come out regularly, which are also looked for together. */
-export const periodicals: DocumentType[] = ['newspaper', 'magazine'];
 
 export const sorts = [
   'title',
@@ -52,6 +51,9 @@ export interface Filters {
   type: DocumentType[];
   author: string[];
   series: string[];
+  /** Names of newspapers and magazines, and how often they come out. */
+  publication: string[];
+  frequency: Frequency[];
   tag: string[];
   publisher: string[];
   language: string[];
@@ -62,6 +64,9 @@ export interface Filters {
   /** First and last days, as YYYY-MM-DD, or ''. */
   from: string;
   to: string;
+  /** The same, for when it was published. */
+  published_from: string;
+  published_to: string;
 }
 
 export function noFilters(): Filters {
@@ -69,6 +74,8 @@ export function noFilters(): Filters {
     type: [],
     author: [],
     series: [],
+    publication: [],
+    frequency: [],
     tag: [],
     publisher: [],
     language: [],
@@ -77,6 +84,8 @@ export function noFilters(): Filters {
     rating: '',
     from: '',
     to: '',
+    published_from: '',
+    published_to: '',
   };
 }
 
@@ -225,14 +234,29 @@ function midnight(day: string, later = 0): string {
   return new Date(year, month - 1, date + later).toISOString();
 }
 
+/** The issues of a publication, in their order. */
+export function choosePublications(names: string[]): void {
+  if (names.length && !browse.filters.publication.length && browse.sort === 'title') {
+    sortBy('series');
+  }
+  browse.filters.publication = names;
+}
+
+/** The day after, everywhere. */
+function nextDay(day: string): string {
+  return new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10);
+}
+
 export function filterParams(filters: Filters): [string, string][] {
-  const { rating, from, to, ...lists } = filters;
+  const { rating, from, to, published_from, published_to, ...lists } = filters;
   const params = Object.entries(lists).flatMap(([name, values]) =>
     values.map((value): [string, string] => [name, value]),
   );
   if (rating) params.push(['rating', rating]);
   if (from) params.push(['added_from', midnight(from)]);
   if (to) params.push(['added_before', midnight(to, 1)]);
+  if (published_from) params.push(['published_from', published_from]);
+  if (published_to) params.push(['published_before', nextDay(published_to)]);
   return params;
 }
 

@@ -8,6 +8,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sqlx::types::Json as Jsonb;
 use sqlx::QueryBuilder;
 use uuid::Uuid;
 
@@ -18,6 +19,7 @@ use crate::embed::{self, Embedder};
 use crate::error::AppError;
 use crate::excerpt;
 use crate::filters::Scope;
+use crate::issues::{ISSUE, PERIODICAL};
 use crate::kind::Kind;
 use crate::text::visible_chars;
 use crate::vectors;
@@ -149,17 +151,26 @@ async fn index_library(
     Ok(Json(json!({ "ok": true })))
 }
 
-type Similar = (Uuid, Kind, String, Vec<String>, bool, f64);
+type Similar = (
+    Uuid,
+    Kind,
+    String,
+    Vec<String>,
+    bool,
+    Option<Jsonb<Value>>,
+    f64,
+);
 
 fn to_results(rows: Vec<Similar>) -> Vec<Value> {
     rows.into_iter()
-        .map(|(id, kind, title, authors, has_cover, dist)| {
+        .map(|(id, kind, title, authors, has_cover, issue, dist)| {
             json!({
                 "id": id,
                 "type": kind,
                 "title": title,
                 "authors": authors,
                 "has_cover": has_cover,
+                "issue": issue,
                 "score": 1.0 - dist,
             })
         })
@@ -464,12 +475,22 @@ async fn present(
     words: &Ranking,
     meaning: &Ranking,
 ) -> Result<Vec<Value>, AppError> {
-    let details: Vec<(Uuid, Uuid, Kind, String, Vec<String>, bool)> = sqlx::query_as(
+    type Details = (
+        Uuid,
+        Uuid,
+        Kind,
+        String,
+        Vec<String>,
+        bool,
+        Option<Jsonb<Value>>,
+    );
+    let details: Vec<Details> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT b.id, b.library_id, b.kind, b.title, \
          ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
-               WHERE ba.book_id = b.id AND ba.main ORDER BY ba.position), b.has_cover \
-         FROM books b WHERE b.id = ANY($1) ORDER BY array_position($1, b.id)",
-    )
+               WHERE ba.book_id = b.id AND ba.main \
+         AND b.kind NOT IN ('newspaper', 'magazine') ORDER BY ba.position), b.has_cover, CASE WHEN {PERIODICAL} THEN {ISSUE} END \
+         FROM books b WHERE b.id = ANY($1) ORDER BY array_position($1, b.id)"
+    )))
     .bind(books)
     .fetch_all(&state.pool)
     .await?;
@@ -502,7 +523,7 @@ async fn present(
     let results = details.into_iter().zip(passages);
     Ok(results
         .map(
-            |((id, library_id, kind, title, authors, has_cover), passages)| {
+            |((id, library_id, kind, title, authors, has_cover, issue), passages)| {
                 let passages: Vec<Value> = passages
                     .into_iter()
                     .map(|hit| show(hit, &found[hit.language.as_str()]))
@@ -514,6 +535,7 @@ async fn present(
                     "title": title,
                     "authors": authors,
                     "has_cover": has_cover,
+                    "issue": issue,
                     "passages": passages,
                 })
             },
@@ -555,17 +577,18 @@ async fn similar(
     auth::library_access(&state.pool, &user, library_id).await?;
     let limit = lq.limit.unwrap_or(10).clamp(1, 50);
 
-    let rows = sqlx::query_as::<_, Similar>(
+    let rows = sqlx::query_as::<_, Similar>(sqlx::AssertSqlSafe(format!(
         "SELECT b.id, b.kind, b.title, \
-         (SELECT COALESCE(array_agg(a.name ORDER BY ba.position), '{}') \
-          FROM book_authors ba JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main), \
-         b.has_cover, (e.embedding <=> ref.embedding)::float8 AS dist \
+         (SELECT COALESCE(array_agg(a.name ORDER BY ba.position), '{{}}') \
+          FROM book_authors ba JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main \
+         AND b.kind NOT IN ('newspaper', 'magazine')), \
+         b.has_cover, CASE WHEN {PERIODICAL} THEN {ISSUE} END, (e.embedding <=> ref.embedding)::float8 AS dist \
          FROM book_embeddings ref \
          JOIN book_embeddings e ON e.book_id <> ref.book_id \
          JOIN books b ON b.id = e.book_id \
          WHERE ref.book_id = $1 AND b.library_id = $2 AND b.deleted_at IS NULL \
-         ORDER BY e.embedding <=> ref.embedding LIMIT $3",
-    )
+         ORDER BY e.embedding <=> ref.embedding LIMIT $3"
+    )))
     .bind(book_id)
     .bind(library_id)
     .bind(limit)

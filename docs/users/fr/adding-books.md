@@ -5,6 +5,7 @@
 - [Modifier une fiche](#modifier-une-fiche)
 - [Choisir le type](#choisir-le-type)
 - [Les auteurs d'une bande dessinée](#les-auteurs-dune-bande-dessinée)
+- [Décrire un journal ou un magazine](#décrire-un-journal-ou-un-magazine)
 - [Compléter une fiche](#compléter-une-fiche)
 - [Compléter plusieurs livres](#compléter-plusieurs-livres)
 - [Harmoniser les noms](#harmoniser-les-noms)
@@ -96,6 +97,27 @@ retirez-les de ce champ et ajoutez-les au bon.
 
 Les listes ne nomment que ceux qui ont écrit ou dessiné la bande dessinée, et ceux dont le rôle
 n'est pas précisé. La recherche et le filtre par auteur trouvent tout le monde.
+
+## Décrire un journal ou un magazine
+
+Un numéro n'a ni auteur ni tome. **Modifier les métadonnées** demande à la place :
+
+- le **Titre du journal** ou le **Titre du magazine**, seul obligatoire. Ceux de la bibliothèque
+  sont proposés ;
+- la **Périodicité**, à indiquer une fois : elle vaut pour tous les numéros du même titre ;
+- le **Numéro**, qui peut contenir du texte, comme `12-13` ou `Hors-série 5` ;
+- la **Date de publication**, sous la forme qui convient à la périodicité : par exemple une semaine
+  et une année pour un hebdomadaire, un mois et une année pour un mensuel. Elle est toujours
+  affichée telle que vous l'avez donnée ;
+- l'**Édition**, comme `Lausanne` ou `Soir`, pour distinguer celles d'un même jour ;
+- le **Titre du numéro (facultatif)**, utile pour un numéro spécial. Sans lui, Rayonne affiche le
+  nom, la date, le numéro et l'édition.
+
+Quand un livre devient un journal ou un magazine, sa série, ou sinon son titre, est proposée comme
+nom, et son tome comme numéro. Vérifiez-les avant d'enregistrer. Ses auteurs ne sont plus affichés,
+mais reviennent si vous le remettez en livre.
+
+Si vous changez la périodicité, les dates déjà données restent.
 
 ## Compléter une fiche
 

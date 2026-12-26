@@ -16,6 +16,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::calibre_marks;
+use crate::issues::{Frequency, PERIODICAL};
 use crate::kind::Kind;
 use crate::roles::Role;
 use crate::routes::edit::{author_sort, title_sort};
@@ -155,6 +156,44 @@ fn role_column(role: Role, others: &[Column]) -> Column {
     }
 }
 
+/// Mark, name and SQL of what issues of newspapers and magazines have.
+const ISSUE_COLUMNS: [(&str, &str, &str); 4] = [
+    (calibre_marks::FREQUENCY, "Frequency", "s.frequency"),
+    (calibre_marks::NUMBER, "Issue number", "b.issue_number"),
+    (
+        calibre_marks::DATE,
+        "Issue date",
+        "issue_date(b.pubdate, b.date_precision)",
+    ),
+    (calibre_marks::EDITION, "Edition", "b.issue_edition"),
+];
+
+fn issue_column(mark: &str, name: &str, others: &[Column]) -> Column {
+    let names = Frequency::ALL.map(Frequency::name);
+    let (datatype, display) = match mark {
+        calibre_marks::FREQUENCY => (
+            "enumeration",
+            serde_json::json!({ "enum_values": names, "enum_colors": [] }),
+        ),
+        _ => ("text", serde_json::json!({})),
+    };
+    let label = format!("rayonne_{mark}");
+    Column {
+        id: Uuid::new_v4(),
+        label: calibre_marks::free_label(&label, others.iter().map(|c| c.label.as_str())),
+        name: name.to_string(),
+        datatype: datatype.to_string(),
+        is_multiple: false,
+        display: calibre_marks::settings(
+            mark,
+            "Read by Rayonne when it imports this library",
+            display,
+        ),
+        normalized: true,
+        editable: true,
+    }
+}
+
 fn per_book<T>(rows: impl IntoIterator<Item = (Uuid, T)>) -> PerBook<T> {
     let mut map = PerBook::new();
     for (book, value) in rows {
@@ -189,10 +228,15 @@ impl Library {
             )
         };
         let books: Vec<Book> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT id, kind, calibre_id, calibre_uuid, title, title_sort, author_sort, series_index, \
+            "SELECT id, kind, calibre_id, calibre_uuid, title, title_sort, \
+             CASE WHEN {PERIODICAL} THEN '' ELSE author_sort END AS author_sort, \
+             CASE WHEN {PERIODICAL} THEN COALESCE( \
+               substring(issue_number FROM '^[0-9]{{1,9}}$')::float8, series_index) \
+             ELSE series_index END AS series_index, \
              calibre_rating AS rating, {} AS pubdate, {} AS added_at, {} AS last_modified, isbn, \
              comments, cover_object_key AS cover \
-             FROM books WHERE library_id = $1 AND deleted_at IS NULL ORDER BY added_at, title, id",
+             FROM books b WHERE library_id = $1 AND deleted_at IS NULL \
+             ORDER BY added_at, title, id",
             date("pubdate"),
             date("added_at"),
             date("last_modified"),
@@ -205,7 +249,9 @@ impl Library {
         for query in [
             "SELECT l.book_id, jsonb_build_object('name', n.name, 'sort', n.sort, 'link', n.link) \
              FROM book_authors l JOIN authors n ON n.id = l.author_id \
-             WHERE n.library_id = $1 AND l.main ORDER BY l.book_id, l.position",
+             JOIN books b ON b.id = l.book_id \
+             WHERE n.library_id = $1 AND l.main AND b.kind NOT IN ('newspaper', 'magazine') \
+             ORDER BY l.book_id, l.position",
             "SELECT b.id, jsonb_build_object('name', n.name, 'sort', n.sort, 'link', n.link) \
              FROM books b JOIN series n ON n.id = b.series_id WHERE b.library_id = $1",
             "SELECT b.id, jsonb_build_object('name', n.name, 'sort', n.sort, 'link', n.link) \
@@ -269,6 +315,28 @@ impl Library {
             });
         }
         columns.push(column);
+        for (mark, name, value) in ISSUE_COLUMNS {
+            let values: Vec<(Uuid, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT * FROM (SELECT b.id, {value} AS value FROM books b \
+                 LEFT JOIN series s ON s.id = b.series_id \
+                 WHERE b.library_id = $1 AND {PERIODICAL}) v WHERE value IS NOT NULL"
+            )))
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
+            if values.is_empty() {
+                continue;
+            }
+            let column = issue_column(mark, name, &columns);
+            for (book, value) in values {
+                custom.entry(book).or_default().push(CustomValue {
+                    column: column.id,
+                    value,
+                    extra: None,
+                });
+            }
+            columns.push(column);
+        }
         let people: Vec<(Uuid, Role, String)> = sqlx::query_as(
             "SELECT r.book_id, r.role, a.name FROM book_roles r \
              JOIN authors a ON a.id = r.author_id WHERE a.library_id = $1 \
