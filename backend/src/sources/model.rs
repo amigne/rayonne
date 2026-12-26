@@ -37,6 +37,7 @@ pub async fn ask(model: &Model, lookup: &Lookup<'_>) -> Result<Found, AppError> 
         published: text("published"),
         language: text("language"),
         isbn: text("isbn"),
+        ..Facts::default()
     };
     Ok(Found {
         facts,

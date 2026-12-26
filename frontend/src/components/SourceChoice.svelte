@@ -11,6 +11,18 @@
     return (kept === 'book' && bookLanguage) || LANGUAGES.includes(kept) ? kept : locale;
   }
 
+  /** The sources to ask first about a book in these languages: a national library
+   *  knows best the books of its own. */
+  export function firstAsked(
+    sources: { id: string; language: string | null }[],
+    languages: string[],
+  ): string[] {
+    const own = sources.filter(
+      ({ language }) => !language || !languages.length || languages.includes(language),
+    );
+    return (own.length ? own : sources).map((source) => source.id);
+  }
+
   /** The code of what was chosen, which is remembered. */
   export function answerLanguage(chosen: string, bookLanguage?: string): string {
     localStorage.setItem(KEY, chosen);

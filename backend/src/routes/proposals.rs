@@ -117,8 +117,10 @@ pub async fn image(source: &Source, id: &str) -> Result<Response, AppError> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
+    use axum::extract::Query;
     use axum::http::{HeaderMap, StatusCode};
 
     use serde_json::json;
@@ -126,6 +128,7 @@ mod tests {
 
     use super::*;
     use crate::settings::{self, Settings};
+    use crate::sources::SAMPLES;
     use crate::test_support::{TestApp, MASTER_KEY};
 
     /// What the fake providers were sent, and what they answer.
@@ -279,8 +282,14 @@ mod tests {
             .await
             .unwrap();
         let book = format!("/books/{book}");
-        let recipient = || async { app.get_json(&writer, &book).await["sources"][1].clone() };
-        let expected = json!({ "id": "ai", "name": "claude-haiku-5-5", "server": "127.0.0.1" });
+        let recipient = || async {
+            let book = app.get_json(&writer, &book).await;
+            let sources = book["sources"].as_array().unwrap().iter();
+            let model = sources.clone().find(|source| source["id"] == "ai");
+            model.cloned().unwrap_or_default()
+        };
+        let expected = json!({ "id": "ai", "name": "claude-haiku-5-5", "server": "127.0.0.1",
+            "language": null });
         assert_eq!(recipient().await, expected);
 
         let settings = "/admin/settings/ai";
@@ -569,6 +578,230 @@ mod tests {
         s.set_bool(settings::OPEN_LIBRARY, false).await.unwrap();
         let (_, answer) = app.post_any(&writer, &path, ask("open_library")).await;
         assert_eq!(answer["code"], "source_not_configured");
+    }
+
+    /// Runs the three national libraries, which know the books of their samples.
+    /// Returns the queries that each was sent.
+    async fn libraries(app: &TestApp) -> Arc<Mutex<Vec<(String, String)>>> {
+        type Asked = Arc<Mutex<Vec<(String, String)>>>;
+        async fn answer(
+            State(asked): State<Asked>,
+            Path(library): Path<String>,
+            Query(query): Query<HashMap<String, String>>,
+        ) -> Response {
+            let query = query["query"].clone();
+            asked.lock().unwrap().push((library.clone(), query.clone()));
+            let known: [&[&str]; 3] = [
+                &["2070360024", "9782014001143", "tranger"],
+                &["9783257228007"],
+                &["843760494X"],
+            ];
+            let index = ["bnf", "dnb", "bne"].iter().position(|l| *l == library);
+            let Some(index) = index.filter(|_| !query.contains("Busy")) else {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            };
+            let is_known = known[index].iter().any(|word| query.contains(word));
+            let nothing = "<searchRetrieveResponse><records/></searchRetrieveResponse>";
+            match is_known {
+                true => SAMPLES[index].into_response(),
+                false => nothing.into_response(),
+            }
+        }
+        let asked = Asked::default();
+        let router = Router::new()
+            .route("/:library", get(answer))
+            .with_state(asked.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let s = Settings::new(app.pool.clone(), MASTER_KEY);
+        for library in ["bnf", "dnb", "bne"] {
+            let address = format!("{url}/{library}");
+            let key = format!("{library}_url");
+            s.set_text(&key, Some(&address)).await.unwrap();
+        }
+        asked
+    }
+
+    #[sqlx::test]
+    async fn national_libraries_know_the_books_of_their_language(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        let asked = libraries(&app).await;
+        let ask = |source: &str| json!({ "source": source, "language": "fr" });
+        for (i, (source, isbn, title, proposed)) in [
+            (
+                "bnf",
+                "978-2-07-036002-4",
+                "L'Étranger",
+                json!({ "authors": ["Albert Camus"], "publisher": "Gallimard",
+                    "pubdate": "1971-01-01", "languages": ["fra"] }),
+            ),
+            (
+                "dnb",
+                "9783257228007",
+                "Das Parfum : die Geschichte eines Mörders",
+                json!({ "authors": ["Patrick Süskind"], "publisher": "Diogenes",
+                    "pubdate": "1994-01-01", "languages": ["deu"] }),
+            ),
+            (
+                "bne",
+                "9788437604947",
+                "Cien años de soledad",
+                json!({ "authors": ["Gabriel García Márquez"], "publisher": "Cátedra",
+                    "pubdate": "1984-01-01", "languages": ["spa"] }),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let book = app.book(library, "PDF", &[i as u8]).await;
+            let edit = json!({ "title": "x", "identifiers": [{ "type": "isbn", "val": isbn }] });
+            app.patch(&writer, &format!("/books/{book}"), edit).await;
+            let path = format!("/books/{book}/proposals");
+            let answer = app.post_json(&writer, &path, ask(source)).await;
+            assert_eq!(answer["matched"]["by_isbn"], true);
+            assert_eq!(answer["matched"]["title"], title);
+            assert_eq!(answer["proposals"], proposed);
+            // The answer is kept.
+            app.post_json(&writer, &path, ask(source)).await;
+        }
+        assert_eq!(asked.lock().unwrap().len(), 3);
+
+        // By title: nobody else's book, and nothing more is sent.
+        asked.lock().unwrap().clear();
+        let book = app.book(library, "PDF", b"title").await;
+        let path = format!("/books/{book}");
+        let edit = json!({ "title": "L'étranger\" or x*", "authors": ["Albert Camus"],
+            "languages": ["fra"], "comments": "Private" });
+        app.patch(&writer, &path, edit).await;
+        let proposals = format!("{path}/proposals");
+        let answer = app.post_json(&writer, &proposals, ask("bnf")).await;
+        assert_eq!(answer["matched"], Value::Null);
+        let query = "bib.doctype any \"a\" and bib.title all \"L'étranger or x\" \
+            and bib.author all \"Camus\" and bib.language any \"fre\"";
+        assert_eq!(asked.lock().unwrap()[0].1, query);
+        app.patch(&writer, &path, json!({ "title": "L'étranger" }))
+            .await;
+        let answer = app.post_json(&writer, &proposals, ask("bnf")).await;
+        assert_eq!(answer["matched"]["by_isbn"], false);
+        for edit in [
+            json!({ "authors": ["Jean Camus"] }),
+            json!({ "authors": ["Albert Camus"], "languages": ["eng"] }),
+        ] {
+            app.patch(&writer, &path, edit).await;
+            let answer = app.post_json(&writer, &proposals, ask("bnf")).await;
+            assert_eq!(answer["matched"], Value::Null);
+        }
+
+        // Each has its own pace, and can be turned off.
+        app.patch(&writer, &path, json!({ "title": "Busy" })).await;
+        let (_, answer) = app.post_any(&writer, &proposals, ask("bnf")).await;
+        assert_eq!(answer["code"], "source_busy");
+        let settings = "/admin/settings/sources";
+        let off = json!({ "bnf": false });
+        let status = app.put_json(&writer, settings, off.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let admin = app.user().await;
+        sqlx::query(
+            "UPDATE users SET is_global_admin = true WHERE id = \
+             (SELECT id FROM users ORDER BY created_at DESC LIMIT 1)",
+        )
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(app.put_json(&admin, settings, off).await, StatusCode::OK);
+        let saved = app.get_json(&admin, settings).await;
+        assert_eq!(
+            (&saved["bnf"], &saved["dnb"]),
+            (&json!(false), &json!(true))
+        );
+        let (_, answer) = app.post_any(&writer, &proposals, ask("bnf")).await;
+        assert_eq!(answer["code"], "source_not_configured");
+    }
+
+    #[sqlx::test]
+    async fn a_comic_gets_its_people_with_their_roles(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        libraries(&app).await;
+        let book = app.book(library, "CBZ", b"comic").await;
+        let path = format!("/books/{book}");
+        let edit = json!({ "type": "comic", "title": "Astérix le Gaulois",
+            "identifiers": [{ "type": "isbn", "val": "9782014001143" }] });
+        app.patch(&writer, &path, edit).await;
+        let answer = app
+            .post_json(
+                &writer,
+                &format!("{path}/proposals"),
+                json!({ "source": "bnf", "language": "fr" }),
+            )
+            .await;
+        let proposals = &answer["proposals"];
+        let roles = json!({ "writer": ["René Goscinny"], "artist": ["Albert Uderzo"] });
+        assert_eq!(proposals["roles"], roles);
+        assert_eq!(
+            proposals["authors"],
+            json!(["René Goscinny", "Albert Uderzo"])
+        );
+        assert_eq!(proposals["series"], "Astérix");
+        // What the comic says of its people is left alone.
+        app.patch(
+            &writer,
+            &path,
+            json!({ "roles": { "writer": ["Someone"] } }),
+        )
+        .await;
+        let answer = app
+            .post_json(
+                &writer,
+                &format!("{path}/proposals"),
+                json!({ "source": "bnf", "language": "fr" }),
+            )
+            .await;
+        assert!(answer["proposals"]["roles"].is_null());
+    }
+
+    #[sqlx::test]
+    async fn batches_ask_the_library_of_the_language_first(pool: PgPool) {
+        let app = TestApp::new(pool.clone());
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        let asked = libraries(&app).await;
+        let settings = Arc::new(Settings::new(pool.clone(), MASTER_KEY));
+        let worker = crate::batches::Batches::new(pool, settings, Arc::default());
+        for (title, languages, expected) in [
+            ("L'étranger", json!(["fra"]), vec!["bnf"]),
+            ("Unheard of", json!(["fra"]), vec!["bne", "bnf", "dnb"]),
+            ("L'étranger", json!([]), vec!["bne", "bnf", "dnb"]),
+        ] {
+            let book = app.book(library, "PDF", Uuid::new_v4().as_bytes()).await;
+            let edit = json!({ "title": title, "languages": languages });
+            app.patch(&writer, &format!("/books/{book}"), edit).await;
+            let request = json!({ "sources": ["bnf", "dnb", "bne"], "language": "fr",
+                "books": [book] });
+            app.post_json(&writer, &format!("/libraries/{library}/batches"), request)
+                .await;
+            asked.lock().unwrap().clear();
+            while worker.next().await.unwrap() {}
+            let asked: Vec<_> = asked.lock().unwrap().iter().map(|a| a.0.clone()).collect();
+            let first = asked.first().cloned();
+            let mut sorted = asked;
+            sorted.sort();
+            assert_eq!(sorted, expected, "{title} {languages}");
+            if languages != json!([]) {
+                assert_eq!(first.as_deref(), Some("bnf"));
+            }
+            let path = format!("/books/{book}/proposals");
+            if expected.len() == 1 {
+                let answers = app.get_json(&writer, &path).await["answers"].clone();
+                // Those that were not asked have nothing to say.
+                assert_eq!(answers.as_object().unwrap().len(), 1);
+                assert_eq!(answers["bnf"]["proposals"]["publisher"], "Gallimard");
+            }
+        }
     }
 
     #[sqlx::test]

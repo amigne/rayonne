@@ -243,6 +243,8 @@ let positionSaved: Promise<unknown> = Promise.resolve();
 /** Metadata proposed for a book: only the fields that have a proposal. */
 export interface Proposals {
   authors?: string[];
+  /** Who did what in a comic. */
+  roles?: Roles;
   comments?: string;
   /** Those to add. */
   tags?: string[];
@@ -435,6 +437,10 @@ export interface AiSettings {
 
 export interface SourceSettings {
   open_library: boolean;
+  /** National libraries of France, Germany and Spain. */
+  bnf: boolean;
+  dnb: boolean;
+  bne: boolean;
   google_books: boolean;
   google_books_key_set: boolean;
 }
@@ -484,6 +490,8 @@ export interface Source {
   name: string;
   /** Who receives the questions. */
   server: string;
+  /** That of the books that it knows best, if it has one. */
+  language: string | null;
 }
 
 /** All that is known of a book. */

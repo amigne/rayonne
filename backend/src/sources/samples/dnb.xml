@@ -1,0 +1,314 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/"><numberOfRecords>5</numberOfRecords><records>
+<record><recordData><record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+    <leader>00000nam a2200000 c 4500</leader>
+    <controlfield tag="001">940993260</controlfield>
+    <controlfield tag="003">DE-101</controlfield>
+    <controlfield tag="005">20171202195439.0</controlfield>
+    <controlfield tag="007">tu</controlfield>
+    <controlfield tag="008">940426s1994    xx ||||| |||| 00||||ger  </controlfield>
+    <datafield tag="020" ind1=" " ind2=" ">
+      <subfield code="a">9783257228007</subfield>
+      <subfield code="c">kart. : DM 16.80, sfr 17.80, S 131.00</subfield>
+      <subfield code="9">978-3-257-22800-7</subfield>
+    </datafield>
+    <datafield tag="020" ind1=" " ind2=" ">
+      <subfield code="a">3257228007</subfield>
+      <subfield code="c">kart. : DM 16.80, sfr 17.80, S 131.00</subfield>
+      <subfield code="9">3-257-22800-7</subfield>
+    </datafield>
+    <datafield tag="041" ind1=" " ind2=" ">
+      <subfield code="a">ger</subfield>
+    </datafield>
+    <datafield tag="100" ind1="1" ind2=" ">
+      <subfield code="0">(DE-588)118885006</subfield>
+      <subfield code="0">https://d-nb.info/gnd/118885006</subfield>
+      <subfield code="0">(DE-101)118885006</subfield>
+      <subfield code="a">Süskind, Patrick</subfield>
+      <subfield code="d">1949-</subfield>
+      <subfield code="e">Verfasser</subfield>
+      <subfield code="4">aut</subfield>
+      <subfield code="2">gnd</subfield>
+    </datafield>
+    <datafield tag="245" ind1="1" ind2="0">
+      <subfield code="a">&#152;Das&#156; Parfum</subfield>
+      <subfield code="b">die Geschichte eines Mörders</subfield>
+      <subfield code="c">Patrick Süskind</subfield>
+    </datafield>
+    <datafield tag="264" ind1=" " ind2="1">
+      <subfield code="a">Zürich</subfield>
+      <subfield code="b">Diogenes</subfield>
+      <subfield code="c">1994</subfield>
+    </datafield>
+    <datafield tag="490" ind1="1" ind2=" ">
+      <subfield code="a">Diogenes-Taschenbuch</subfield>
+      <subfield code="v">22800</subfield>
+    </datafield>
+    <datafield tag="830" ind1=" " ind2="0">
+      <subfield code="a">Diogenes-Taschenbuch</subfield>
+      <subfield code="v">22800</subfield>
+      <subfield code="w">(DE-101)011593172</subfield>
+      <subfield code="w">(DE-600)260755-4</subfield>
+      <subfield code="9">522800</subfield>
+      <subfield code="7">as</subfield>
+    </datafield>
+  </record></recordData></record>
+<record><recordData><record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+    <leader>00000nam a2200000 c 4500</leader>
+    <controlfield tag="001">1384581863</controlfield>
+    <controlfield tag="003">DE-101</controlfield>
+    <controlfield tag="005">20260309225841.0</controlfield>
+    <controlfield tag="007">tu</controlfield>
+    <controlfield tag="008">251217s2025    gw ||||| |||| 00||||ger  </controlfield>
+    <datafield tag="020" ind1=" " ind2=" ">
+      <subfield code="a">9783129303214</subfield>
+      <subfield code="c">: EUR 9.90 (DE), EUR 10.20 (AT)</subfield>
+      <subfield code="9">978-3-12-930321-4</subfield>
+    </datafield>
+    <datafield tag="020" ind1=" " ind2=" ">
+      <subfield code="a">3129303219</subfield>
+      <subfield code="9">3-12-930321-9</subfield>
+    </datafield>
+    <datafield tag="041" ind1=" " ind2=" ">
+      <subfield code="a">ger</subfield>
+    </datafield>
+    <datafield tag="100" ind1="1" ind2=" ">
+      <subfield code="8">1\p</subfield>
+      <subfield code="0">(DE-588)118885006</subfield>
+      <subfield code="0">https://d-nb.info/gnd/118885006</subfield>
+      <subfield code="0">(DE-101)118885006</subfield>
+      <subfield code="a">Süskind, Patrick</subfield>
+      <subfield code="d">1949-</subfield>
+      <subfield code="e">Verfasser</subfield>
+      <subfield code="4">aut</subfield>
+      <subfield code="2">gnd</subfield>
+    </datafield>
+    <datafield tag="245" ind1="1" ind2="0">
+      <subfield code="a">&#152;Das&#156; Parfum von Patrick Süskind - Textanalyse und Interpretation</subfield>
+      <subfield code="b">mit Zusammenfassung, Inhaltsangabe, Charakterisierung, Szenenanalyse, Prüfungsaufgaben uvm.</subfield>
+      <subfield code="c">Patrick Süskind</subfield>
+    </datafield>
+    <datafield tag="250" ind1=" " ind2=" ">
+      <subfield code="a">2. unveränderter Nachdruck</subfield>
+    </datafield>
+    <datafield tag="264" ind1=" " ind2="1">
+      <subfield code="a">Stuttgart</subfield>
+      <subfield code="b">Klett Lerntraining bei PONS Langenscheidt GmbH</subfield>
+      <subfield code="c">2025</subfield>
+    </datafield>
+    <datafield tag="490" ind1="1" ind2=" ">
+      <subfield code="a">Königs Erläuterungen</subfield>
+      <subfield code="v">386</subfield>
+    </datafield>
+    <datafield tag="700" ind1="1" ind2=" ">
+      <subfield code="8">2\p</subfield>
+      <subfield code="0">(DE-588)12314535X</subfield>
+      <subfield code="0">https://d-nb.info/gnd/12314535X</subfield>
+      <subfield code="0">(DE-101)12314535X</subfield>
+      <subfield code="0">(isni)0000000114519813</subfield>
+      <subfield code="a">Matzkowski, Bernd</subfield>
+      <subfield code="d">1952-</subfield>
+      <subfield code="e">Mitwirkender</subfield>
+      <subfield code="4">ctb</subfield>
+      <subfield code="2">gnd</subfield>
+    </datafield>
+    <datafield tag="830" ind1=" " ind2="0">
+      <subfield code="a">Königs Erläuterungen</subfield>
+      <subfield code="v">386</subfield>
+    </datafield>
+  </record></recordData></record>
+<record><recordData><record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+    <leader>00000pam a2200000 c 4500</leader>
+    <controlfield tag="001">1170902855</controlfield>
+    <controlfield tag="003">DE-101</controlfield>
+    <controlfield tag="005">20250120171227.0</controlfield>
+    <controlfield tag="007">tu</controlfield>
+    <controlfield tag="008">181108s2019    gw ||||| |||| 00||||ger  </controlfield>
+    <datafield tag="020" ind1=" " ind2=" ">
+      <subfield code="a">9783770440481</subfield>
+      <subfield code="c">Halbgewebe : EUR 60.00 (DE), EUR 61.70 (AT), CHF 81.00 (freier Preis)</subfield>
+      <subfield code="9">978-3-7704-4048-1</subfield>
+    </datafield>
+    <datafield tag="020" ind1=" " ind2=" ">
+      <subfield code="a">377044048X</subfield>
+      <subfield code="9">3-7704-4048-X</subfield>
+    </datafield>
+    <datafield tag="041" ind1=" " ind2=" ">
+      <subfield code="a">ger</subfield>
+      <subfield code="h">fre</subfield>
+    </datafield>
+    <datafield tag="090" ind1=" " ind2=" ">
+      <subfield code="a">b</subfield>
+    </datafield>
+    <datafield tag="100" ind1="1" ind2=" ">
+      <subfield code="0">(DE-588)118718215</subfield>
+      <subfield code="0">https://d-nb.info/gnd/118718215</subfield>
+      <subfield code="0">(DE-101)118718215</subfield>
+      <subfield code="a">Goscinny, René</subfield>
+      <subfield code="d">1926-1977</subfield>
+      <subfield code="e">Verfasser</subfield>
+      <subfield code="4">aut</subfield>
+      <subfield code="2">gnd</subfield>
+    </datafield>
+    <datafield tag="245" ind1="1" ind2="0">
+      <subfield code="a">Asterix der Gallier</subfield>
+      <subfield code="c">Text von René Goscinny, Zeichnungen von Albert Uderzo ; Übersetzung aus dem Französischen: Gudrun Penndorf M.A. ; Übersetzung der Zusatzseiten aus dem Französischen: Klaus Jöken</subfield>
+    </datafield>
+    <datafield tag="250" ind1=" " ind2=" ">
+      <subfield code="a">Luxusedition</subfield>
+    </datafield>
+    <datafield tag="264" ind1=" " ind2="1">
+      <subfield code="a">Berlin</subfield>
+      <subfield code="b">Egmont</subfield>
+      <subfield code="c">[2019]</subfield>
+    </datafield>
+    <datafield tag="490" ind1="1" ind2=" ">
+      <subfield code="a">Goscinny und Uderzo präsentieren ein neues Abenteuer von Asterix</subfield>
+      <subfield code="v">[1]</subfield>
+    </datafield>
+    <datafield tag="490" ind1="0" ind2=" ">
+      <subfield code="a">Comic collection Egmont</subfield>
+    </datafield>
+    <datafield tag="700" ind1="1" ind2=" ">
+      <subfield code="0">(DE-588)118810480</subfield>
+      <subfield code="0">https://d-nb.info/gnd/118810480</subfield>
+      <subfield code="0">(DE-101)118810480</subfield>
+      <subfield code="a">Uderzo, Albert</subfield>
+      <subfield code="d">1927-2020</subfield>
+      <subfield code="e">Künstler</subfield>
+      <subfield code="4">art</subfield>
+      <subfield code="2">gnd</subfield>
+    </datafield>
+    <datafield tag="700" ind1="1" ind2=" ">
+      <subfield code="0">(DE-588)137941978</subfield>
+      <subfield code="0">https://d-nb.info/gnd/137941978</subfield>
+      <subfield code="0">(DE-101)137941978</subfield>
+      <subfield code="a">Penndorf, Gudrun</subfield>
+      <subfield code="d">1938-</subfield>
+      <subfield code="e">Übersetzer</subfield>
+      <subfield code="4">trl</subfield>
+      <subfield code="2">gnd</subfield>
+    </datafield>
+    <datafield tag="700" ind1="1" ind2=" ">
+      <subfield code="8">1\p</subfield>
+      <subfield code="0">(DE-588)1041240791</subfield>
+      <subfield code="0">https://d-nb.info/gnd/1041240791</subfield>
+      <subfield code="0">(DE-101)1041240791</subfield>
+      <subfield code="a">Jöken, Klaus</subfield>
+      <subfield code="d">1958-</subfield>
+      <subfield code="e">Übersetzer</subfield>
+      <subfield code="4">trl</subfield>
+      <subfield code="2">gnd</subfield>
+    </datafield>
+    <datafield tag="800" ind1="1" ind2=" ">
+      <subfield code="a">Goscinny, René</subfield>
+      <subfield code="d">1926-1977</subfield>
+      <subfield code="4">aut</subfield>
+      <subfield code="t">Goscinny und Uderzo präsentieren ein neues Abenteuer von Asterix</subfield>
+      <subfield code="v">[1]</subfield>
+      <subfield code="w">(DE-101)1079106138</subfield>
+      <subfield code="w">(DE-600)2840546-8</subfield>
+      <subfield code="9">11</subfield>
+      <subfield code="7">as</subfield>
+    </datafield>
+  </record></recordData></record>
+<record><recordData><record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+    <leader>00000nim a2200000 cc4500</leader>
+    <controlfield tag="001">1193527201</controlfield>
+    <controlfield tag="003">DE-101</controlfield>
+    <controlfield tag="005">20220919113540.0</controlfield>
+    <controlfield tag="007">s|||||||||||||</controlfield>
+    <controlfield tag="007">cr||||||||||||</controlfield>
+    <controlfield tag="008">190827r20191984gw |||||o|||||||||||ger  </controlfield>
+    <datafield tag="041" ind1=" " ind2=" ">
+      <subfield code="a">ger</subfield>
+    </datafield>
+    <datafield tag="245" ind1="0" ind2="0">
+      <subfield code="a">Asterix</subfield>
+      <subfield code="n">1.</subfield>
+      <subfield code="p">Asterix der Gallier</subfield>
+      <subfield code="c">in der Hörspielbearb. von Peter Bondy. Nach Goscinny und Uderzo</subfield>
+    </datafield>
+    <datafield tag="264" ind1="3" ind2="1">
+      <subfield code="a">Leipzig</subfield>
+      <subfield code="a">Frankfurt am Main</subfield>
+      <subfield code="b">Deutsche Nationalbibliothek</subfield>
+      <subfield code="c">2019</subfield>
+    </datafield>
+    <datafield tag="700" ind1="1" ind2=" ">
+      <subfield code="0">(DE-588)137941978</subfield>
+      <subfield code="0">https://d-nb.info/gnd/137941978</subfield>
+      <subfield code="0">(DE-101)137941978</subfield>
+      <subfield code="a">Penndorf, Gudrun</subfield>
+      <subfield code="d">1938-</subfield>
+      <subfield code="e">Übersetzer</subfield>
+      <subfield code="4">trl</subfield>
+      <subfield code="2">gnd</subfield>
+    </datafield>
+  </record></recordData></record>
+<record><recordData><record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+    <leader>00000nam a2200000 c 4500</leader>
+    <controlfield tag="001">1380205824</controlfield>
+    <controlfield tag="003">DE-101</controlfield>
+    <controlfield tag="005">20260318214207.0</controlfield>
+    <controlfield tag="007">tu</controlfield>
+    <controlfield tag="008">251029s2026    gw ||||| |||| 00||||ger  </controlfield>
+    <datafield tag="020" ind1=" " ind2=" ">
+      <subfield code="a">9783551322814</subfield>
+      <subfield code="c">: EUR 12.00 (DE), EUR 12.40 (AT), CHF 17.90 (freier Preis)</subfield>
+      <subfield code="9">978-3-551-32281-4</subfield>
+    </datafield>
+    <datafield tag="020" ind1=" " ind2=" ">
+      <subfield code="a">3551322813</subfield>
+      <subfield code="9">3-551-32281-3</subfield>
+    </datafield>
+    <datafield tag="041" ind1=" " ind2=" ">
+      <subfield code="a">ger</subfield>
+      <subfield code="h">eng</subfield>
+    </datafield>
+    <datafield tag="100" ind1="1" ind2=" ">
+      <subfield code="8">1\p</subfield>
+      <subfield code="0">(DE-588)122340469</subfield>
+      <subfield code="0">https://d-nb.info/gnd/122340469</subfield>
+      <subfield code="0">(DE-101)122340469</subfield>
+      <subfield code="0">(isni)000000012148628X</subfield>
+      <subfield code="a">Rowling, J. K.</subfield>
+      <subfield code="d">1965-</subfield>
+      <subfield code="e">Verfasser</subfield>
+      <subfield code="4">aut</subfield>
+      <subfield code="2">gnd</subfield>
+    </datafield>
+    <datafield tag="245" ind1="1" ind2="0">
+      <subfield code="a">Harry Potter und der Stein der Weisen (Harry Potter 1)</subfield>
+      <subfield code="c">J.K. Rowling</subfield>
+    </datafield>
+    <datafield tag="250" ind1=" " ind2=" ">
+      <subfield code="a">1. Auflage</subfield>
+    </datafield>
+    <datafield tag="264" ind1=" " ind2="1">
+      <subfield code="a">Hamburg</subfield>
+      <subfield code="b">Carlsen</subfield>
+      <subfield code="c">2026</subfield>
+    </datafield>
+    <datafield tag="490" ind1="1" ind2=" ">
+      <subfield code="a">Harry Potter</subfield>
+      <subfield code="v">1</subfield>
+    </datafield>
+    <datafield tag="700" ind1="1" ind2=" ">
+      <subfield code="8">2\p</subfield>
+      <subfield code="0">(DE-588)137362463</subfield>
+      <subfield code="0">https://d-nb.info/gnd/137362463</subfield>
+      <subfield code="0">(DE-101)137362463</subfield>
+      <subfield code="0">(isni)0000000109198525</subfield>
+      <subfield code="a">Fritz, Klaus</subfield>
+      <subfield code="d">1958-</subfield>
+      <subfield code="e">Übersetzer</subfield>
+      <subfield code="4">trl</subfield>
+      <subfield code="2">gnd</subfield>
+    </datafield>
+    <datafield tag="830" ind1=" " ind2="0">
+      <subfield code="a">Harry Potter</subfield>
+      <subfield code="v">1</subfield>
+    </datafield>
+  </record></recordData></record>
+</records></searchRetrieveResponse>

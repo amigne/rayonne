@@ -166,13 +166,24 @@ impl Batches {
         let left = sources
             .iter()
             .filter(|source| !gathered.answers.contains_key(source.id()));
-        let answers = join_all(left.map(|source| async {
-            let answer = source.find(&lookup).await;
-            (source.id(), answer)
-        }))
-        .await;
-
+        // Libraries of other languages are only asked when nobody knows the book.
+        let (first, others): (Vec<_>, Vec<_>) = left.partition(|s| s.is_first_for(&record));
         let (mut usage, mut problem) = (Vec::new(), None);
+        let mut answers = find_all(first, &lookup).await;
+        let failed = |answer: &Result<_, _>| matches!(answer, Err(AppError::Rejected(..)));
+        let known = gathered.answers.values().any(|a| a["matched"].is_object())
+            || answers.iter().any(|(_, answer)| {
+                let found = answer.as_ref().ok().and_then(Option::as_ref);
+                found.is_some_and(|found: &Found| found.matched.is_some())
+            });
+        if known {
+            for source in others {
+                let skipped = json!({ "skipped": true });
+                gathered.answers.insert(source.id().to_string(), skipped);
+            }
+        } else if !answers.iter().any(|(_, answer)| failed(answer)) {
+            answers.extend(find_all(others, &lookup).await);
+        }
         for (source, answer) in answers {
             let answer = match answer {
                 Ok(found) => {
@@ -301,6 +312,14 @@ impl Batches {
     }
 }
 
+async fn find_all(
+    sources: Vec<&Source>,
+    lookup: &Lookup<'_>,
+) -> Vec<(&'static str, Result<Option<Found>, AppError>)> {
+    let asked = sources.into_iter();
+    join_all(asked.map(|source| async move { (source.id(), source.find(lookup).await) })).await
+}
+
 /// What the sources found, compared with the book and the library as they are
 /// now: other books may have been reviewed, and names merged, in the meantime.
 pub async fn review(
@@ -312,6 +331,9 @@ pub async fn review(
 ) -> Result<Map<String, Value>, AppError> {
     let mut out = Map::new();
     for (source, answer) in answers {
+        if answer["skipped"] == true {
+            continue;
+        }
         let answer = if answer["error"].is_string() {
             answer.clone()
         } else {

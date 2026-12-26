@@ -37,7 +37,9 @@ What 0.0.0, the first release, will contain.
   advance, then goes back to its place the same way.
 - Search in the records and inside the books, by words and by meaning, with
   embeddings computed locally.
-- Metadata from public sources or from an AI, always validated by a person.
+- Metadata from Open Library, the national libraries of France, Germany and Spain, Google
+  Books or an AI, always validated by a person. Libraries also tell who did what in a
+  comic.
 - Ratings by criterion, reviews, and explained recommendations.
 - Accounts by invitation or open registration, that administrators can edit,
   deactivate and delete. They have no rights on the libraries that nobody shared with

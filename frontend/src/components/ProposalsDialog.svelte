@@ -4,7 +4,11 @@
   import { languageName } from '../lib/languages';
   import Modal from './Modal.svelte';
   import ProposalReview, { type State } from './ProposalReview.svelte';
-  import SourceChoice, { answerLanguage, preferredLanguage } from './SourceChoice.svelte';
+  import SourceChoice, {
+    answerLanguage,
+    firstAsked,
+    preferredLanguage,
+  } from './SourceChoice.svelte';
 
   let { book, onClose, onSaved }: { book: BookRecord; onClose: () => void; onSaved: () => void } =
     $props();
@@ -17,7 +21,7 @@
   );
 
   let language = $state(preferredLanguage(bookLanguage, $locale));
-  let asked = $state<string[]>(original.sources.map((s) => s.id));
+  let asked = $state<string[]>(firstAsked(original.sources, original.languages));
   let states = $state<Record<string, State>>({});
   // Answers to a former question are of no use.
   let round = $state(0);

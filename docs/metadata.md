@@ -6,14 +6,15 @@ found: the current value and those of each source are shown side by side, with a
 link to where they come from. What is chosen can be corrected, and only that is
 saved, as an ordinary edit that appears as such in the audit log.
 
-| Field | Open Library | Google Books | AI |
-| --- | --- | --- | --- |
-| Cover | yes | no | no |
-| Authors, if there are none | yes | yes | yes |
-| Description | yes | no | written for the occasion |
-| Tags to add | yes | yes | yes |
-| Series and number | yes | no | yes |
-| Publisher, date, language, ISBN | yes | yes | yes |
+| Field | Open Library | National libraries | Google Books | AI |
+| --- | --- | --- | --- | --- |
+| Cover | yes | no | no | no |
+| Authors, if there are none | yes | yes | yes | yes |
+| Roles of the people of a comic, if it has none | no | yes | no | no |
+| Description | yes | when there is one | no | written for the occasion |
+| Tags to add | yes | no | yes | yes |
+| Series and number | yes | when it is sure | no | yes |
+| Publisher, date, language, ISBN | yes | yes | yes | yes |
 
 A value that several sources agree on is shown once, with all of them. One that
 only the AI gives is marked as such. Models make mistakes, above all about dates,
@@ -25,6 +26,11 @@ filled in. The dialog names the book that was found.
 
 Each source is asked separately: one that is out of order does not block the
 others.
+
+A national library knows best the books in the language of its country. When the
+language of a book is known, only the library of this language is chosen at first in
+the dialog, and the others can be added. A batch asks the others only when no source
+knows the book.
 
 ## Many books at once
 
@@ -49,8 +55,9 @@ books that lack something, such as a description.
 Google Books is not part of this, because its answers may not be kept until the
 review.
 
-Open Library gets one request per second, and up to three requests for a book, so
-1,000 books take up to an hour. With `RAYONNE_WORKER=external`, the worker and the
+Each source gets one request per second. Open Library gets up to three requests for a
+book, so 1,000 books take up to an hour. The BnF often needs ten seconds to answer:
+count at least two hours for as many books in French. With `RAYONNE_WORKER=external`, the worker and the
 server each keep to this pace on their own, and need the same variables.
 
 ### Cost of the AI
@@ -96,7 +103,7 @@ which one, but not which book had which.
 
 ## Newspapers and magazines
 
-Open Library and Google Books are catalogues of books: they are not asked about issues of
+The public sources are catalogues of books: they are not asked about issues of
 newspapers and magazines, for which they would give a book with the same title. The AI is,
 and gets the type of the document. It is not asked for the authors nor for an ISBN of an
 issue.
@@ -126,6 +133,32 @@ RAYONNE_GOOGLE_BOOKS_KEY=
 asks, Rayonne says its name, sends one request per second at most for the whole
 server, stops for a while when told to, and keeps the answers: 30 days, or 2 days
 for a book that was not found. The kept answers do not tell who asked.
+
+**The national libraries** of France (BnF), Germany (DNB) and Spain (BNE) are on by
+default, and need no account either. They describe what is published in their country
+with care. They are asked through the SRU protocol, for records in UNIMARC (BnF) or
+MARC 21, the formats that best separate the title, the people with their roles, the
+publisher and the series.
+
+- The [metadata of the BnF](https://www.bnf.fr/fr/conditions-de-reutilisations-des-donnees-de-la-bnf)
+  are under the French Open Licence, which asks to name the source: Rayonne shows its
+  name, with a link to the record. Those of the
+  [DNB](https://www.dnb.de/businessmodel.html) and of the
+  [BNE](https://www.bne.es/en/catalogs/linked-data-at-the-bne) are under CC0.
+- None of them tells how many requests it accepts (December 2026). Each gets one per
+  second at most, is left alone for a while when it says so, and its answers are kept
+  as those of Open Library.
+- The BnF describes its books in a new format since June 2026, but converts them: its
+  catalogue still gives UNIMARC, and no change is announced for it.
+- A book is looked for by its ISBN, with 13 and with 10 digits, since older books are
+  often known only by the second. Otherwise, it needs the same title, an author with
+  the same last name and the same initial, and the same language. This leaves out the
+  studies about a book. Without an author, nothing is proposed if several authors
+  used this title.
+- Only printed texts are looked at: neither films, nor recordings, nor reviews.
+- A collection of a publisher, such as "Folio", is not a series. In doubt, no series is
+  proposed for a book. Comics get the first one that the record has.
+- Their ISBNs are always given with 13 digits.
 
 **Google Books** needs an API key, created in the Google Cloud console. Its terms
 [forbid permanent copies](https://developers.google.com/terms) of its content and

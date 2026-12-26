@@ -122,7 +122,7 @@ fn batch() -> Value {
     json!({
         "type": "object", "required": ["sources", "language"],
         "properties": {
-            "sources": { "type": "array", "items": { "type": "string", "enum": ["open_library", "ai"] } },
+            "sources": { "type": "array", "items": { "type": "string", "enum": ["open_library", "bnf", "dnb", "bne", "ai"] } },
             "language": { "type": "string", "description": "Of the summary and tags that the AI writes, as an ISO 639 code" },
             "lacking": { "type": "string", "enum": ["authors", "comments", "cover", "isbn", "languages", "pubdate", "publisher", "tags"], "description": "Only books without it" },
             "books": { "type": "array", "items": { "type": "string", "format": "uuid" }, "description": "Only these books" }
@@ -525,7 +525,7 @@ pub fn spec() -> Value {
             "/libraries/{id}/batches": {
                 "get": { "summary": "The latest batches, and their progress (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ ready, sources: [{id, name, server}], batches: [{id, started_by, created_at, sources, model, books, waiting, ready, failed, nothing, stopped, problem, tokens, dollars}] }"), "403": obj("Write access required") } },
+                    "responses": { "200": obj("{ ready, sources: [{id, name, server, language}], batches: [{id, started_by, created_at, sources, model, books, waiting, ready, failed, nothing, stopped, problem, tokens, dollars}] }"), "403": obj("Write access required") } },
                 "post": { "summary": "Ask sources about many books in the background, without changing them (write access)", "security": secured(),
                     "parameters": filtered(json!([ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ])),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": batch() } } },
@@ -894,16 +894,19 @@ pub fn spec() -> Value {
             },
             "/admin/settings/sources": {
                 "get": { "summary": "Public sources of metadata (global admin)", "security": secured(),
-                    "responses": { "200": obj("{ open_library, google_books, google_books_key_set }"), "403": obj("Global admin only") } },
+                    "responses": { "200": obj("{ open_library, bnf, dnb, bne, google_books, google_books_key_set }"), "403": obj("Global admin only") } },
                 "put": { "summary": "Choose the public sources of metadata (global admin)", "security": secured(),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
                         "properties": {
                             "open_library": { "type": "boolean" },
+                            "bnf": { "type": "boolean", "description": "National library of France" },
+                            "dnb": { "type": "boolean", "description": "National library of Germany" },
+                            "bne": { "type": "boolean", "description": "National library of Spain" },
                             "google_books_key": { "type": "string", "description": "Empty to delete it, absent to leave it" }
                         }
                     }}}},
-                    "responses": { "200": obj("{ open_library, google_books, google_books_key_set }"), "403": obj("Global admin only, and not with an API token") } }
+                    "responses": { "200": obj("{ open_library, bnf, dnb, bne, google_books, google_books_key_set }"), "403": obj("Global admin only, and not with an API token") } }
             },
             "/admin/settings/ai": {
                 "get": { "summary": "Settings of the AI, without the keys (global administrators)", "security": secured(),
@@ -1116,11 +1119,11 @@ pub fn spec() -> Value {
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object", "required": ["source", "language"],
                         "properties": {
-                            "source": { "type": "string", "enum": ["open_library", "google_books", "ai"], "description": "One of the `sources` of the book" },
+                            "source": { "type": "string", "enum": ["open_library", "bnf", "dnb", "bne", "google_books", "ai"], "description": "One of the `sources` of the book" },
                             "language": { "type": "string", "description": "Of the summary and tags that the AI writes, as an ISO 639 code" }
                         }
                     }}}},
-                    "responses": { "200": obj("{ matched: {by_isbn,title,authors,url} or null, cover, proposals: {authors,comments,tags,series,series_index,publisher,pubdate,languages,isbn} }, with only the fields that have a proposal"), "400": obj("Code source_not_configured, source_key, source_busy, source_failed, ai_key, ai_busy, ai_refused or ai_failed"), "403": obj("Write access required") } }
+                    "responses": { "200": obj("{ matched: {by_isbn,title,authors,url} or null, cover, proposals: {authors,roles,comments,tags,series,series_index,publisher,pubdate,languages,isbn} }, with only the fields that have a proposal"), "400": obj("Code source_not_configured, source_key, source_busy, source_failed, ai_key, ai_busy, ai_refused or ai_failed"), "403": obj("Write access required") } }
             },
             "/books/{id}/proposals/covers/{source}/{cover}": {
                 "get": { "summary": "A cover that a source proposed, as JPEG (write access)", "security": secured(),
