@@ -165,7 +165,12 @@ test('a book comes off its shelf with its cover', async ({ person }) => {
   const spine = (title: string) => page.locator('.spine').filter({ hasText: title });
   const taken = page.locator('.taken');
   const image = taken.locator('.front img');
+  // The next page would otherwise ask for the display before it is saved.
+  const saved = page.waitForResponse(
+    (r) => r.url().endsWith('/me/display') && r.request().method() === 'PUT',
+  );
   await person.button('view_shelves').click();
+  await saved;
   await expect(page.locator('.spine')).toHaveCount(4);
 
   if (test.info().project.name === 'mobile') {
