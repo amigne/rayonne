@@ -65,14 +65,24 @@ function png(width: number, height: number, colour: [number, number, number]): B
   ]);
 }
 
-/** An EPUB with short chapters: "Chapter 1", "Chapter 2"… */
-export function epub(title: string, author: string, chapters = 4): Sample {
+/**
+ * An EPUB with short chapters: "Chapter 1", "Chapter 2"… With `ending`, the last one is
+ * longer, and its table of contents leads to a heading in it.
+ */
+export function epub(title: string, author: string, chapters = 4, ending = ''): Sample {
   const numbers = Array.from({ length: chapters }, (_, i) => i + 1);
   const page = (body: string): string =>
     `<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
 <head><title>${title}</title></head><body>${body}</body></html>`;
-  const links = numbers.map((n) => `<li><a href="c${n}.xhtml">Chapter ${n}</a></li>`).join('');
+  const last = `<ol><li><a href="c${chapters}.xhtml#ending">${ending}</a></li></ol>`;
+  const links = numbers
+    .map((n) => {
+      const inner = ending && n === chapters ? last : '';
+      return `<li><a href="c${n}.xhtml">Chapter ${n}</a>${inner}</li>`;
+    })
+    .join('');
+  const more = `${'<p>Text of the chapter.</p>'.repeat(200)}<h2 id="ending">${ending}</h2>`;
   const content = `<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -98,7 +108,9 @@ ${numbers.map((n) => `<item id="c${n}" href="c${n}.xhtml" media-type="applicatio
       ['nav.xhtml', page(`<nav epub:type="toc"><ol>${links}</ol></nav>`)],
       ...numbers.map((n): [string, string] => [
         `c${n}.xhtml`,
-        page(`<h1>Chapter ${n}</h1><p>Text of the chapter.</p>`),
+        page(
+          `<h1>Chapter ${n}</h1><p>Text of the chapter.</p>${ending && n === chapters ? more : ''}`,
+        ),
       ]),
     ]),
   };

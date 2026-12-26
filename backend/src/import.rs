@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
+use crate::articles;
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
 use crate::error::AppError;
 use crate::issues;
@@ -442,6 +443,7 @@ async fn import_book(
         // Calibre needs authors: those that it has are not real.
         let (name, issue) = (book.series.as_deref(), &book.issue);
         issues::import(&mut tx, book_id, kind, name, &book.title, issue).await?;
+        articles::store(&mut tx, book_id, &book.articles).await?;
     } else {
         let mut seen = HashSet::new();
         let authors = book.authors.iter().filter(|name| seen.insert(*name));

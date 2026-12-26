@@ -131,6 +131,7 @@ async fn index_library(
     // Locks the files first, like the background work.
     sqlx::query(
         "UPDATE book_formats f SET vectors_key = NULL, vectors_error = NULL, text_error = NULL, \
+         contents_key = CASE WHEN $2 THEN NULL ELSE f.contents_key END, \
          text_key = CASE WHEN $2 OR f.text_error IS NOT NULL THEN NULL ELSE f.text_key END \
          FROM books b WHERE b.id = f.book_id AND b.library_id = $1 \
          AND ($2 OR f.text_error IS NOT NULL OR f.vectors_error IS NOT NULL)",
@@ -520,6 +521,7 @@ async fn present(
         found.insert(language, matching.into_iter().collect());
     }
 
+    let mut articles = matching_articles(state, books, query).await?;
     let results = details.into_iter().zip(passages);
     Ok(results
         .map(
@@ -536,11 +538,53 @@ async fn present(
                     "authors": authors,
                     "has_cover": has_cover,
                     "issue": issue,
+                    "articles": articles.remove(&id).unwrap_or_default(),
                     "passages": passages,
                 })
             },
         )
         .collect())
+}
+
+/// Articles of each issue that explain why it was found, in their order.
+async fn matching_articles(
+    state: &AppState,
+    books: &[Uuid],
+    query: &str,
+) -> Result<HashMap<Uuid, Vec<Value>>, AppError> {
+    let mut tx = state.pool.begin().await?;
+    words::set_limits(&mut tx).await?;
+    let found: Vec<(Uuid, Jsonb<Value>)> = sqlx::query_as(
+        "SELECT b.id, jsonb_build_object('title', a.title, 'authors', a.authors, \
+           'section', a.section, 'page', a.page, 'format', ( \
+             SELECT f.format FROM book_formats f WHERE f.book_id = b.id \
+             AND f.object_key IS NOT NULL AND f.format IN ('PDF', 'CBZ', 'CBR') \
+             ORDER BY f.format = 'PDF' DESC, f.format DESC LIMIT 1)) \
+         FROM books b JOIN book_search s ON s.book_id = b.id CROSS JOIN LATERAL ( \
+           SELECT a.*, concat_ws(' ', a.title, array_to_string(a.authors, ' ')) AS text \
+           FROM articles a WHERE a.book_id = b.id \
+         ) a \
+         WHERE b.id = ANY($1) AND b.kind IN ('newspaper', 'magazine') AND ( \
+           search_fold(lower(a.text)) LIKE search_fold(lower($3)) \
+           OR search_fold(lower($2)) <% search_fold(lower(a.text)) \
+           OR search_vector(s.language, a.text) @@ search_query_main(s.language, $2)) \
+         ORDER BY b.id, a.position",
+    )
+    .bind(books)
+    .bind(query)
+    .bind(words::containing(query))
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(words::error)?;
+    tx.commit().await?;
+    let mut articles: HashMap<Uuid, Vec<Value>> = HashMap::new();
+    for (book, article) in found {
+        let articles = articles.entry(book).or_default();
+        if articles.len() < EXCERPTS {
+            articles.push(article.0);
+        }
+    }
+    Ok(articles)
 }
 
 /// An excerpt of a passage, with its own location.

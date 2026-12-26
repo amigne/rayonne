@@ -6,6 +6,7 @@
 - [Choisir le type](#choisir-le-type)
 - [Les auteurs d'une bande dessinée](#les-auteurs-dune-bande-dessinée)
 - [Décrire un journal ou un magazine](#décrire-un-journal-ou-un-magazine)
+- [Lister les articles d'un numéro](#lister-les-articles-dun-numéro)
 - [Compléter une fiche](#compléter-une-fiche)
 - [Compléter plusieurs livres](#compléter-plusieurs-livres)
 - [Harmoniser les noms](#harmoniser-les-noms)
@@ -118,6 +119,20 @@ nom, et son tome comme numéro. Vérifiez-les avant d'enregistrer. Ses auteurs n
 mais reviennent si vous le remettez en livre.
 
 Si vous changez la périodicité, les dates déjà données restent.
+
+## Lister les articles d'un numéro
+
+Sur la fiche d'un journal ou d'un magazine, choisissez **Ajouter des articles**, ou **Modifier les
+articles** s'il y en a déjà. Donnez pour chacun :
+
+- son **Titre**, seul obligatoire ;
+- ses **Auteurs**, qui ne deviennent pas ceux du numéro ;
+- sa **Rubrique**, comme `Sport` ;
+- sa **Première page dans le fichier**, qui peut différer du numéro imprimé sur la page. Choisir
+  l'article ouvre alors la lecture à cet endroit.
+
+**Monter** et **Descendre** changent leur ordre. Tous ceux qui voient le numéro voient ses articles,
+et les trouvent par titre ou par auteur avec la recherche.
 
 ## Compléter une fiche
 

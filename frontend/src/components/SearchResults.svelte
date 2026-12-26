@@ -1,6 +1,6 @@
 <script lang="ts">
   import { cardTitle, issueLine, t } from '../lib/i18n';
-  import type { Passage, SearchResult } from '../lib/search';
+  import type { Destination, SearchResult } from '../lib/search';
   import Cover from './Cover.svelte';
   import TypeBadge from './TypeBadge.svelte';
 
@@ -14,7 +14,7 @@
     /** Names of the libraries, if they matter. */
     origins: Map<string, string> | null;
     onOpen: (bookId: string) => void;
-    onRead: (bookId: string, passage: Passage) => void;
+    onRead: (bookId: string, format: string, at: Destination) => void;
   } = $props();
 </script>
 
@@ -31,11 +31,27 @@
           <TypeBadge type={book.type} />
           {#if origins}<span class="origin">{origins.get(book.library_id)}</span>{/if}
         </span>
+        {#each book.articles as article, i (i)}
+          {const { page, format } = $derived(article)}
+          <button
+            class="passage"
+            title={page && format ? $t('open_article') : undefined}
+            onclick={() =>
+              page && format ? onRead(book.id, format, { location: { page } }) : onOpen(book.id)}
+          >
+            <span class="muted">{$t('article')}{$t('colon')}</span>
+            {article.title}
+            {#if article.authors.length}
+              <span class="muted">· {article.authors.join(', ')}</span>
+            {/if}
+            {#if page}<span class="muted">· {$t('page')} {page}</span>{/if}
+          </button>
+        {/each}
         {#each book.passages as passage, i (i)}
           <button
             class="passage"
             title={$t('open_passage')}
-            onclick={() => onRead(book.id, passage)}
+            onclick={() => onRead(book.id, passage.format, passage)}
           >
             {#if passage.location.page}
               <span class="muted">{$t('page')} {passage.location.page} · </span>

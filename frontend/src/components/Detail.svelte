@@ -20,9 +20,11 @@
   import { isPeriodical } from '../lib/issues';
   import { notices } from '../lib/notices.svelte';
   import { roles, withoutRole } from '../lib/people';
+  import type { Destination } from '../lib/search';
   import { paragraphs } from '../lib/text';
   import AddFormats from './AddFormats.svelte';
   import ChipSelect from './ChipSelect.svelte';
+  import Contents from './Contents.svelte';
   import Cover from './Cover.svelte';
   import EditBookDialog from './EditBookDialog.svelte';
   import Appreciation from './Appreciation.svelte';
@@ -39,7 +41,7 @@
     onPublication,
   }: {
     bookId: string;
-    onRead: (id: string, format: string) => void;
+    onRead: (id: string, format: string, at?: Destination) => void;
     onClose: () => void;
     /** The book is no longer as the list behind shows it. */
     onChanged: () => void;
@@ -54,6 +56,8 @@
   let error = $state('');
   let editing = $state(false);
   let completing = $state(false);
+  /** The articles are being edited. */
+  let listing = $state(false);
   let trashing = $state(false);
   let panel = $state<HTMLElement>();
   let addFormats = $state<AddFormats>();
@@ -111,7 +115,7 @@
 
   function onKeydown(e: KeyboardEvent): void {
     // The dialog above the drawer comes first, and handles its own keys.
-    if (editing || completing || asking) return;
+    if (editing || completing || listing || asking) return;
     if (e.key === 'Escape') onClose();
     else keepFocus(e, panel);
   }
@@ -145,7 +149,7 @@
 
   function onDragOver(e: DragEvent): void {
     // Over a dialog of the drawer, files go nowhere.
-    over = hasFiles(e) && !editing && !completing && !adding;
+    over = hasFiles(e) && !editing && !completing && !listing && !adding;
     if (!over) return;
     overFormat = draggedFormat(e);
     // Also when it is refused, so that dropping tells why.
@@ -463,6 +467,17 @@
           {/if}
         </section>
       {/if}
+
+      <!-- Again when another file replaces the one that it comes from. -->
+      {#key book}
+        <Contents
+          {book}
+          readable={openable.map((f) => f.format)}
+          bind:editing={listing}
+          onRead={(format, at) => onRead(bookId, format, at)}
+          {onChanged}
+        />
+      {/key}
 
       {#if (book.formats ?? []).length || book.can_write}
         <section>

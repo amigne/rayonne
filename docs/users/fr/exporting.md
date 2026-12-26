@@ -22,7 +22,7 @@ Il faut en être administrateur.
 L'archive contient les livres, les couvertures et les métadonnées, mais pas les livres de
 la corbeille, ni les annotations et les notes de chacun. Une colonne ajoutée à la
 bibliothèque, _Document type_, distingue livres, bandes dessinées, journaux et magazines, et
-d'autres décrivent les numéros de ces derniers : gardez-les pour que Rayonne les retrouve. Si un fichier manque, le
+d'autres décrivent les numéros de ces derniers et leurs articles : gardez-les pour que Rayonne les retrouve. Si un fichier manque, le
 dossier contient sa liste dans `missing-files.txt`.
 
 ## Vos annotations et vos notes

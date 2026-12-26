@@ -22,7 +22,7 @@
   import { dropped, hasFiles, type Dropped } from '../lib/drop';
   import { countBooks, explain, fill, locale, t } from '../lib/i18n';
   import { notices } from '../lib/notices.svelte';
-  import type { Passage, SearchResult } from '../lib/search';
+  import type { Destination, SearchResult } from '../lib/search';
   import { Upload } from '../lib/upload.svelte';
   import ThemeToggle from './ThemeToggle.svelte';
   import AccountMenu from './AccountMenu.svelte';
@@ -62,7 +62,7 @@
     onPreferences,
   }: {
     onOpen: (bookId: string) => void;
-    onRead: (bookId: string, passage: Passage) => void;
+    onRead: (bookId: string, format: string, at: Destination) => void;
     user: User;
     onAdmin: () => void;
     onLogout: () => void;

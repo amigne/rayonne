@@ -5,7 +5,7 @@
   import { isAdminAddress } from './lib/admin';
   import { dragEnded, dragStarted, ignoreDrop } from './lib/drop';
   import { notices } from './lib/notices.svelte';
-  import type { Passage } from './lib/search';
+  import type { Destination } from './lib/search';
   import { unsaved } from './lib/unsaved.svelte';
   import Notices from './components/Notices.svelte';
   import UnsavedDialog from './components/UnsavedDialog.svelte';
@@ -38,8 +38,8 @@
 
   type View =
     | { name: 'browse' }
-    // With `passage`, comes from the search and goes back to it.
-    | { name: 'reader'; bookId: string; format: string; passage?: Passage }
+    // Goes back to the search if it `found` the place, or else to the record.
+    | { name: 'reader'; bookId: string; format: string; passage?: Destination; found?: boolean }
     | { name: 'admin' };
 
   /** The administration page is found again when it is loaded again. */
@@ -96,16 +96,16 @@
     onLogout={logout}
     onPreferences={() => (prefsOpen = true)}
     onOpen={(id) => (drawerBook = id)}
-    onRead={(id, passage) =>
-      (view = { name: 'reader', bookId: id, format: passage.format, passage })}
+    onRead={(id, format, passage) =>
+      (view = { name: 'reader', bookId: id, format, passage, found: true })}
   />
   {#if drawerBook}
     <!-- The book opens in a drawer, over the list. -->
     <Detail
       bookId={drawerBook}
-      onRead={(id, format) => {
+      onRead={(id, format, passage) => {
         drawerBook = null;
-        view = { name: 'reader', bookId: id, format };
+        view = { name: 'reader', bookId: id, format, passage };
       }}
       onClose={() => (drawerBook = null)}
       onChanged={() => void browseView?.refresh()}
@@ -149,10 +149,10 @@
           passage={view.passage}
           onBack={() => {
             if (view.name !== 'reader') return;
-            const { bookId, passage } = view;
+            const { bookId, found } = view;
             view = { name: 'browse' };
             // Back from a search goes to the grid; otherwise the drawer reopens.
-            drawerBook = passage ? null : bookId;
+            drawerBook = found ? null : bookId;
           }}
         />
       {:else if view.name === 'admin'}

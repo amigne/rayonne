@@ -583,6 +583,28 @@ pub fn spec() -> Value {
                     ])),
                     "responses": { "200": obj("Same as /libraries/{id}/search") } }
             },
+            "/books/{id}/contents": {
+                "get": { "summary": "Chapters of the files of a book, and articles of an issue of a newspaper or a magazine", "security": secured(),
+                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+                    "responses": { "200": obj("{ chapters: [{format, entries: [{title,level,location}]}], articles: [{title,authors,section,page}] }. location is {page} in a PDF, {spine,href,anchor} in an EPUB, or null"), "403": obj("No access") } }
+            },
+            "/books/{id}/articles": {
+                "put": { "summary": "Replace the articles of an issue, in their order", "security": secured(),
+                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["articles"],
+                        "properties": { "articles": { "type": "array", "maxItems": 1000, "items": {
+                            "type": "object", "required": ["title"], "additionalProperties": false,
+                            "properties": {
+                                "title": { "type": "string" },
+                                "authors": { "type": "array", "items": { "type": "string" } },
+                                "section": { "type": ["string", "null"] },
+                                "page": { "type": ["integer", "null"], "minimum": 1, "description": "First page, in the file" }
+                            }
+                        } } }
+                    } } } },
+                    "responses": { "200": obj("{ ok }"), "400": obj("Not an issue, or an article without a title"), "403": obj("Read only") } }
+            },
             "/publications": {
                 "get": { "summary": "Newspapers and magazines of several libraries, or of all the user's, among the documents of the filters", "security": secured(),
                     "parameters": filtered(json!([libraries()])),
@@ -987,7 +1009,7 @@ pub fn spec() -> Value {
                         { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } },
                         { "name": "limit", "in": "query", "schema": { "type": "integer" } }
                     ])),
-                    "responses": { "200": obj("{ results: [{id,library_id,type,title,authors,has_cover,passages: [{format,location,length,text: [{text,found}],cut_start,cut_end}]}], meaning: 'on' | 'off' | 'failed' }") } }
+                    "responses": { "200": obj("{ results: [{id,library_id,type,title,issue,articles: [{title,authors,section,page,format}],authors,has_cover,passages: [{format,location,length,text: [{text,found}],cut_start,cut_end}]}], meaning: 'on' | 'off' | 'failed' }") } }
             },
             "/admin/settings/absent": {
                 "get": { "summary": "Recommendations of books that no library has: most of them, as a percentage, and where to find them (global admin)", "security": secured(),

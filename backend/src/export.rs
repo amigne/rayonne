@@ -15,6 +15,7 @@ use sqlx::types::Json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::articles::{self, Article};
 use crate::calibre_marks;
 use crate::issues::{Frequency, PERIODICAL};
 use crate::kind::Kind;
@@ -175,6 +176,10 @@ fn issue_column(mark: &str, name: &str, others: &[Column]) -> Column {
             "enumeration",
             serde_json::json!({ "enum_values": names, "enum_colors": [] }),
         ),
+        calibre_marks::ARTICLES => (
+            "comments",
+            serde_json::json!({ "interpret_as": "long-text", "heading_position": "above" }),
+        ),
         _ => ("text", serde_json::json!({})),
     };
     let label = format!("rayonne_{mark}");
@@ -189,7 +194,7 @@ fn issue_column(mark: &str, name: &str, others: &[Column]) -> Column {
             "Read by Rayonne when it imports this library",
             display,
         ),
-        normalized: true,
+        normalized: datatype != "comments",
         editable: true,
     }
 }
@@ -332,6 +337,27 @@ impl Library {
                 custom.entry(book).or_default().push(CustomValue {
                     column: column.id,
                     value,
+                    extra: None,
+                });
+            }
+            columns.push(column);
+        }
+        let articles: Vec<(Uuid, Json<Vec<Article>>)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT b.id, jsonb_agg(jsonb_build_object('title', a.title, \
+                 'authors', a.authors, 'section', a.section, 'page', a.page) ORDER BY a.position) \
+                 FROM articles a JOIN books b ON b.id = a.book_id \
+                 WHERE b.library_id = $1 AND {PERIODICAL} GROUP BY b.id"
+            )))
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
+        if !articles.is_empty() {
+            let column = issue_column(calibre_marks::ARTICLES, "Articles", &columns);
+            for (book, articles) in articles {
+                custom.entry(book).or_default().push(CustomValue {
+                    column: column.id,
+                    value: articles::to_calibre(&articles),
                     extra: None,
                 });
             }

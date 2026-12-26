@@ -6,6 +6,7 @@
 - [Choosing the type](#choosing-the-type)
 - [The people of a comic](#the-people-of-a-comic)
 - [Describing a newspaper or a magazine](#describing-a-newspaper-or-a-magazine)
+- [Listing the articles of an issue](#listing-the-articles-of-an-issue)
 - [Completing a record](#completing-a-record)
 - [Completing several books](#completing-several-books)
 - [Making names consistent](#making-names-consistent)
@@ -112,6 +113,20 @@ name, and its volume as the number. Check them before you save. Its authors are 
 but come back if you make it a book again.
 
 If you change the frequency, the dates that were already given stay.
+
+## Listing the articles of an issue
+
+On the page of a newspaper or a magazine, choose **Add articles**, or **Edit articles** if there
+are some. For each one, give:
+
+- its **Title**, the only thing that is needed;
+- its **Authors**, who do not become authors of the issue;
+- its **Section**, such as `Sport`;
+- its **First page in the file**, which can differ from the number printed on the page. Choosing
+  the article then opens the reader there.
+
+**Move up** and **Move down** change their order. Everyone who sees the issue sees its articles, and
+finds them by title or by author with the search.
 
 ## Completing a record
 

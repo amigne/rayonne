@@ -13,7 +13,7 @@ import type {
 } from './browse.svelte';
 import type { Frequency, Issue } from './issues';
 import type { Roles } from './people';
-import type { SearchResult } from './search';
+import type { Destination, SearchResult } from './search';
 
 const TOKEN_KEY = 'rayonne_token';
 
@@ -481,6 +481,27 @@ export interface SimilarBook {
 }
 
 /** A place in a book: that of an EPUB, or a page and maybe an area of it. */
+/** An article of a newspaper or a magazine. */
+export interface Article {
+  title: string;
+  authors: string[];
+  section: string | null;
+  /** First page, in the file, from 1. */
+  page: number | null;
+}
+
+export interface Chapter {
+  title: string;
+  /** From 0. */
+  level: number;
+  location: Destination['location'] | null;
+}
+
+export interface BookContents {
+  chapters: { format: string; entries: Chapter[] }[];
+  articles: Article[];
+}
+
 export interface Place {
   cfi?: string;
   page?: number;
@@ -881,6 +902,15 @@ export const api = {
   },
   deleteAnnotation(id: string): Promise<unknown> {
     return request(`/annotations/${id}`, { method: 'DELETE' });
+  },
+  contents(id: string): Promise<BookContents> {
+    return request(`/books/${id}/contents`);
+  },
+  saveArticles(id: string, articles: Article[]): Promise<void> {
+    return request(`/books/${id}/articles`, {
+      method: 'PUT',
+      body: JSON.stringify({ articles }),
+    });
   },
   myAppreciations(id: string): Promise<{ appreciations: MyRating[] }> {
     return request(`/books/${id}/appreciation`);

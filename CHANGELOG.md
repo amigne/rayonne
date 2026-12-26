@@ -22,6 +22,9 @@ What 0.0.0, the first release, will contain.
   instead of authors. A date can be a day, a week, a month or a year. Issues are shown
   together in their order, by year and by month, and all this survives an export to
   Calibre.
+- Contents of documents: chapters of EPUB and PDF files, and articles of newspapers and
+  magazines, that editors list with their authors, section and page. Both open the reader
+  at the right place, and the search finds articles.
 - Import from and export to Calibre, from the browser, from Nextcloud without giving
   its password, over WebDAV or from a folder of the server. Libraries of Calibre 9 are
   read too.

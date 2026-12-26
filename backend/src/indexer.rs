@@ -1,7 +1,7 @@
-//! Keeps the text of the books in the database, in the background.
+//! Keeps the text and the chapters of the books in the database, in the background.
 //!
 //! A file waits for its text as long as `book_formats.text_key` is not its
-//! `object_key`. New and replaced files are therefore found without being
+//! `object_key`, and for its chapters as long as `contents_key` is not. New and replaced files are therefore found without being
 //! announced, and nothing is lost when the server stops.
 
 use std::sync::Arc;
@@ -11,6 +11,7 @@ use anyhow::Result;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::contents;
 use crate::storage::EncryptedStore;
 use crate::text::{self, Passage, PdfError};
 
@@ -63,8 +64,82 @@ impl Indexer {
         }
     }
 
-    /// Extracts the text of one waiting file. Returns false if there is none.
+    /// Reads one waiting file. Returns false if there is none.
     pub async fn next(&mut self) -> Result<bool> {
+        // Much faster to read than the text, and shown at once.
+        Ok(self.next_contents().await? || self.next_text().await?)
+    }
+
+    /// The content of a file, unless it cannot be read from storage for now.
+    async fn load(&mut self, book: Uuid, object_key: &str) -> Result<Option<Vec<u8>>> {
+        let (store, key) = (self.store.clone(), object_key.to_string());
+        match tokio::task::spawn_blocking(move || store.load(&key)).await? {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) => {
+                tracing::warn!(%book, error = %format!("{e:#}"), "file unavailable");
+                self.unavailable.push(object_key.to_string());
+                Ok(None)
+            }
+        }
+    }
+
+    fn no_poppler(&mut self) {
+        tracing::warn!("poppler-utils is not installed: PDFs cannot be read by the server");
+        self.formats.retain(|f| f != "PDF");
+    }
+
+    async fn next_contents(&mut self) -> Result<bool> {
+        let job: Option<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT f.book_id, f.format, f.object_key \
+             FROM book_formats f JOIN books b ON b.id = f.book_id \
+             WHERE f.object_key IS NOT NULL AND f.contents_key IS DISTINCT FROM f.object_key \
+             AND f.format = ANY($1) AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
+             LIMIT 1",
+        )
+        .bind(&self.formats)
+        .bind(&self.unavailable)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((book, format, key)) = job else {
+            return Ok(false);
+        };
+        let Some(bytes) = self.load(book, &key).await? else {
+            return Ok(true);
+        };
+        let chapters = if format == "PDF" {
+            match contents::pdf(&bytes).await {
+                Ok(chapters) => Ok(chapters),
+                Err(PdfError::File(e)) => Err(e),
+                Err(PdfError::NoTool) => {
+                    self.no_poppler();
+                    return Ok(true);
+                }
+            }
+        } else {
+            tokio::task::spawn_blocking(move || contents::epub(&bytes))
+                .await
+                .unwrap_or_else(|e| Err(e.into()))
+        };
+        let chapters = chapters.unwrap_or_else(|e| {
+            tracing::warn!(%book, format, error = %format!("{e:#}"), "no chapters");
+            Vec::new()
+        });
+        let chapters = Some(sqlx::types::Json(chapters)).filter(|c| !c.is_empty());
+        // Unless the file was replaced or deleted in the meantime.
+        sqlx::query(
+            "UPDATE book_formats SET contents = $4, contents_key = object_key \
+             WHERE book_id = $1 AND format = $2 AND object_key = $3",
+        )
+        .bind(book)
+        .bind(format)
+        .bind(key)
+        .bind(chapters)
+        .execute(&self.pool)
+        .await?;
+        Ok(true)
+    }
+
+    async fn next_text(&mut self) -> Result<bool> {
         let job: Option<Job> = sqlx::query_as(
             "SELECT f.book_id, f.format, f.object_key, \
              (SELECT search_language(l.code) FROM book_languages bl \
@@ -83,24 +158,15 @@ impl Indexer {
             return Ok(false);
         };
 
-        let (store, key) = (self.store.clone(), job.object_key.clone());
-        let bytes = match tokio::task::spawn_blocking(move || store.load(&key)).await? {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                tracing::warn!(book = %job.book_id, error = %format!("{e:#}"), "file unavailable");
-                self.unavailable.push(job.object_key);
-                return Ok(true);
-            }
+        let Some(bytes) = self.load(job.book_id, &job.object_key).await? else {
+            return Ok(true);
         };
         let passages = if job.format == "PDF" {
             match text::pdf(bytes).await {
                 Ok(passages) => Ok(passages),
                 Err(PdfError::File(e)) => Err(e),
                 Err(PdfError::NoTool) => {
-                    tracing::warn!(
-                        "pdftotext (poppler-utils) is not installed: PDFs cannot be searched"
-                    );
-                    self.formats.retain(|f| f != "PDF");
+                    self.no_poppler();
                     return Ok(true);
                 }
             }

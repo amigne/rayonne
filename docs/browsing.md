@@ -92,6 +92,26 @@ An OPDS catalogue gives all this as categories, with the schemes `urn:rayonne:pu
 `urn:rayonne:frequency`, `urn:rayonne:issue-number`, `urn:rayonne:issue-date` and
 `urn:rayonne:issue-edition`.
 
+## Contents
+
+`GET /books/{id}/contents` gives what is inside a document:
+
+- `chapters`, for each EPUB or PDF that has a table of contents: `title`, `level` from 0, and
+  `location`, which is `{page}` in a PDF, `{spine, href, anchor}` in an EPUB, or null if the file
+  does not tell. The location is that of [search results](search.md#how-it-works), with the
+  `anchor` of an element instead of an offset.
+- `articles`, for a newspaper or a magazine: `title`, `authors`, `section` and first `page` in the
+  file. `PUT /books/{id}/articles` replaces them all, in the order given.
+
+The server reads the chapters in the background, as it does for [the text](search.md#how-it-works):
+`book_formats.contents_key` equals `object_key` once a file is done. It keeps at most 2,000 chapters
+of 8 levels, with titles of 300 characters. A damaged table is left out and reported in the log;
+the book can still be read. For an EPUB with two tables, the older one (NCX) is used when the newer
+one gives nothing. The outline of a PDF is read by `pdftohtml`, from `poppler-utils`.
+
+Authors of articles are only there: they are not among the authors of the library. If an issue
+becomes a book, its articles are kept but no longer given.
+
 ## Sorting
 
 `sort` is `title`, `author`, `series`, `publisher`, `published`, `added`, `rating` or `status`,

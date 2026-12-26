@@ -19,12 +19,13 @@ pub const FREQUENCY: &str = "frequency";
 pub const NUMBER: &str = "issue_number";
 pub const DATE: &str = "issue_date";
 pub const EDITION: &str = "issue_edition";
+pub const ARTICLES: &str = "articles";
 
 /// The mark of a column, if it is one that Rayonne made and still knows. Those of
 /// the roles have their names.
 pub fn mark(display: &str) -> Option<&'static str> {
     let display: Value = serde_json::from_str(display).ok()?;
-    let mut known = [TYPE, FREQUENCY, NUMBER, DATE, EDITION]
+    let mut known = [TYPE, FREQUENCY, NUMBER, DATE, EDITION, ARTICLES]
         .into_iter()
         .chain(Role::ALL.map(Role::name));
     known.find(|known| display[MARK] == *known)

@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import { api, authBlob, type Annotation, type Place, type ReaderSettings } from '../lib/api';
   import { explain, t } from '../lib/i18n';
-  import { passageRange, type Passage } from '../lib/search';
+  import { passageRange, type Destination } from '../lib/search';
   import { openPartially, type PartialFile } from '../lib/remote';
   import { theme } from '../lib/theme';
   import ePub, { type Book, type Contents, type Location, type Rendition } from 'epubjs';
@@ -19,7 +19,7 @@
     bookId: string;
     format: string;
     /** Opens the book here, instead of where the reader was. */
-    passage?: Passage;
+    passage?: Destination;
     onBack: () => void;
   } = $props();
 
@@ -34,6 +34,7 @@
   let lastPage = $state(0);
   let startPage = $state(0);
   let comic = $state<ComicPages>();
+  let openedPage: number | null = null;
   let settings = $state<ReaderSettings>({ double_page: false, rtl: false });
   // PDFs. The pages are counted from 1 here.
   let pdfFile = $state.raw<PartialFile | null>(null);
@@ -177,12 +178,15 @@
   }
 
   /** Address of a passage, for epub.js. */
-  async function findPassage(p: Passage): Promise<string | null> {
+  async function findPassage(p: Destination): Promise<string | null> {
     const open = epubBook;
     if (!open) return null;
     await open.ready;
     const section = open.spine.get(p.location.spine ?? 0);
     if (!section) return null;
+    if (p.length === undefined) {
+      return section.href + (p.location.anchor ? `#${p.location.anchor}` : '');
+    }
     const html = await section.load(open.load.bind(open));
     const body = html.querySelector('body');
     const range = body && passageRange(body, p.location.offset ?? 0, p.length);
@@ -205,6 +209,7 @@
   function resume(): void {
     looking = false;
     if (kind === 'pdf') showPdf(before);
+    else if (kind === 'comic') void comic?.show(before?.page ?? 0);
     else void rendition?.display(before?.cfi);
     before = null;
   }
@@ -349,7 +354,12 @@
         } else if ('read' in content) {
           openPdf(content, saved);
         } else {
-          startPage = Math.min(saved?.page ?? 0, content.pages - 1);
+          const wanted = passage?.location.page;
+          if (wanted) {
+            looking = true;
+            before = saved;
+          }
+          startPage = Math.min(wanted ? wanted - 1 : (saved?.page ?? 0), content.pages - 1);
           pageCount = content.pages;
         }
       } catch (e) {
@@ -436,6 +446,9 @@
         {@render label('›', $t('next'))}
       </button>
       <button onclick={bookmarkPage}>{@render label('★', $t('bookmark_page'), true)}</button>
+      {#if before}
+        <button onclick={resume}>{@render label('↩', $t('resume_reading'))}</button>
+      {/if}
     {:else if kind === 'pdf' && pageCount}
       <button onclick={() => turnPage(false)} disabled={page <= 1}>
         {@render label('‹', $t('prev'))}
@@ -504,7 +517,7 @@
               file={pdfFile}
               start={pdfStart}
               found={passage?.text
-                .map((piece) => piece.text)
+                ?.map((piece) => piece.text)
                 .join('')
                 .replace(/\s/g, '')}
               double={settings.double_page}
@@ -532,6 +545,9 @@
             double={settings.double_page}
             rtl={settings.rtl}
             onTurn={(from, to) => {
+              // Also when the page itself is touched to turn it.
+              if (openedPage === null) openedPage = from;
+              else if (from !== openedPage) looking = false;
               page = from;
               lastPage = to;
               savePos({ page }, page !== startPage && lastPage >= pageCount - 1);
