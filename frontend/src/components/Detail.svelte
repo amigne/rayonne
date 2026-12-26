@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { fly, fade } from 'svelte/transition';
   import { api, authBlob, saveBlob, type BookRecord } from '../lib/api';
   import { coverVersions } from '../lib/books.svelte';
@@ -96,8 +97,12 @@
   $effect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const release = holdPage();
+    const drawer = untrack(() => panel);
     return () => {
       release();
+      // It takes a moment to slide away: what was opened in the meantime keeps the focus.
+      const now = document.activeElement;
+      if (now && now !== document.body && !drawer?.contains(now)) return;
       // Back from the reader, the list is a new one: its book takes the focus.
       const known = previous?.isConnected && previous !== document.body;
       const from = known
