@@ -13,6 +13,9 @@ encrypted and never shown again.
 Under **Metadata sources**:
 
 - **Open Library** is on at first, without an account or a key;
+- **Bibliothèque nationale de France**, **Deutsche Nationalbibliothek** and
+  **Biblioteca Nacional de España** too: they know best the books in French, in German and
+  in Spanish;
 - **Google Books** needs an API key, created in the Google Cloud console.
 
 They receive the ISBN of a book, or its title, author and language.

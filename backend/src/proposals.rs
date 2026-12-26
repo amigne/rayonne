@@ -6,8 +6,10 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::error::AppError;
+use crate::kind::Kind;
 use crate::languages;
 use crate::names::{self, Field, Spellings};
+use crate::roles::{self, Roles};
 use crate::sources::{self, valid_isbn, Found, Record};
 
 const MAX_SUMMARY_CHARS: usize = 5000;
@@ -24,6 +26,9 @@ const MAX_DESCRIPTION_CHARS: usize = 20_000;
 pub struct Proposals {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub authors: Vec<String>,
+    /// Who did what in a comic that does not tell it.
+    #[serde(skip_serializing_if = "Roles::is_empty")]
+    pub roles: Roles,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comments: Option<String>,
     /// Only new ones.
@@ -45,22 +50,24 @@ pub struct Proposals {
 
 /// What is known of a book.
 pub async fn record(pool: &PgPool, book_id: Uuid) -> Result<Record, AppError> {
-    let mut record: Record = sqlx::query_as(
-        "SELECT b.kind, b.title, b.isbn, b.comments AS description, \
+    let query = format!(
+        "SELECT b.kind, {} AS roles, b.title, b.isbn, b.comments AS description, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
-           JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main), '{}') AS authors, \
+           JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main), '{{}}') AS authors, \
          (SELECT name FROM series s WHERE s.id = b.series_id) AS series, \
          (SELECT name FROM publishers p WHERE p.id = b.publisher_id) AS publisher, \
          to_char(b.pubdate AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS published, \
          COALESCE((SELECT array_agg(l.code ORDER BY bl.position) FROM book_languages bl \
-           JOIN languages l ON l.id = bl.language_id WHERE bl.book_id = b.id), '{}') AS languages, \
+           JOIN languages l ON l.id = bl.language_id WHERE bl.book_id = b.id), '{{}}') AS languages, \
          COALESCE((SELECT array_agg(t.name ORDER BY t.name) FROM book_tags bt \
-           JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = b.id), '{}') AS tags \
+           JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = b.id), '{{}}') AS tags \
          FROM books b WHERE b.id = $1",
-    )
-    .bind(book_id)
-    .fetch_one(pool)
-    .await?;
+        roles::OF_BOOK
+    );
+    let mut record: Record = sqlx::query_as(sqlx::AssertSqlSafe(query))
+        .bind(book_id)
+        .fetch_one(pool)
+        .await?;
     record.description = record
         .description
         .map(|text| text.chars().take(MAX_DESCRIPTION_CHARS).collect());
@@ -150,6 +157,17 @@ pub async fn check(
                 if !proposals.authors.contains(&author) {
                     proposals.authors.push(author);
                 }
+            }
+        }
+    }
+    if record.kind == Kind::Comic && record.roles.is_empty() && !facts.roles.is_empty() {
+        let known = Spellings::load(pool, Field::Authors, library_id).await?;
+        for (role, names) in facts.roles {
+            let names = names.into_iter().take(MAX_AUTHORS).map(Some);
+            let names = names.filter_map(|name| text(name, MAX_NAME_CHARS));
+            let names: Vec<String> = names.map(|name| known.alike(&name)).collect();
+            if !names.is_empty() {
+                proposals.roles.insert(role, names);
             }
         }
     }

@@ -30,6 +30,10 @@ pub const AI_LIMITS: &str = "ai_limits";
 
 /// Whether Open Library can be asked: "true" (default) or "false".
 pub const OPEN_LIBRARY: &str = "open_library";
+/// The national libraries of France, Germany and Spain.
+pub const BNF: &str = "bnf";
+pub const DNB: &str = "dnb";
+pub const BNE: &str = "bne";
 pub const OPEN_LIBRARY_URL: &str = "open_library_url";
 pub const GOOGLE_BOOKS_KEY: &str = "google_books_key";
 pub const GOOGLE_BOOKS_URL: &str = "google_books_url";

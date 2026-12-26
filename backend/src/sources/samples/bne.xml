@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/"><numberOfRecords>3</numberOfRecords><records>
+<record><recordData>
+        <record xmlns="http://www.loc.gov/MARC21/slim">
+          <leader>01597cam a2200373   4500</leader>
+          <controlfield tag="001">991011948849708606</controlfield>
+          <controlfield tag="003">SpMaBN</controlfield>
+          <controlfield tag="005">20260409085539.0</controlfield>
+          <controlfield tag="008">850530s1984    sp a                spa^^</controlfield>
+          <datafield ind1=" " ind2=" " tag="020">
+            <subfield code="a">84-376-0494-X</subfield>
+          </datafield>
+          <datafield ind1="1" ind2=" " tag="100">
+            <subfield code="a">García Márquez, Gabriel</subfield>
+            <subfield code="d">1927-2014</subfield>
+          </datafield>
+          <datafield ind1="1" ind2="0" tag="245">
+            <subfield code="a">Cien años de soledad</subfield>
+            <subfield code="c">Gabriel García Márquez ; edición de Jacques Joset</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="260">
+            <subfield code="a">Madrid</subfield>
+            <subfield code="b">Cátedra</subfield>
+            <subfield code="c">1984</subfield>
+          </datafield>
+          <datafield ind1="0" ind2=" " tag="490">
+            <subfield code="a">Letras hispánicas ;</subfield>
+            <subfield code="v">215</subfield>
+          </datafield>
+          <datafield ind1="1" ind2=" " tag="700">
+            <subfield code="a">Joset, Jacques</subfield>
+            <subfield code="d">1943-</subfield>
+          </datafield>
+        </record>
+      </recordData></record>
+<record><recordData>
+        <record xmlns="http://www.loc.gov/MARC21/slim">
+          <leader>01534nam a2200397 c 4500</leader>
+          <controlfield tag="001">991041678279708606</controlfield>
+          <controlfield tag="003">SpMaBN</controlfield>
+          <controlfield tag="005">20251210074339.0</controlfield>
+          <controlfield tag="008">130716s2013    sp a   | |||| 000 1 spa^^</controlfield>
+          <datafield ind1=" " ind2=" " tag="020">
+            <subfield code="a">978-84-471-2080-2</subfield>
+            <subfield code="q">obra completa</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="020">
+            <subfield code="a">978-84-471-2445-9</subfield>
+          </datafield>
+          <datafield ind1="1" ind2=" " tag="100">
+            <subfield code="a">Ibáñez, F.</subfield>
+            <subfield code="d">1936-2023</subfield>
+          </datafield>
+          <datafield ind1="1" ind2="0" tag="245">
+            <subfield code="a">¡A golpe y porrazo! ;</subfield>
+            <subfield code="b">Bromitas ; Un asunto sospechoso</subfield>
+            <subfield code="c">[Francisco Ibáñez]</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="250">
+            <subfield code="a">Ed. coleccionista, selección Ibáñez, cuarenta años</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="260">
+            <subfield code="a">Barcelona</subfield>
+            <subfield code="b">Salvat</subfield>
+            <subfield code="c">D.L. 2013</subfield>
+          </datafield>
+          <datafield ind1="0" ind2=" " tag="490">
+            <subfield code="a">Mortadelo y Filemón</subfield>
+            <subfield code="v">71</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="594">
+            <subfield code="a">Título tomado de la cubierta</subfield>
+          </datafield>
+          <datafield ind1="0" ind2="2" tag="740">
+            <subfield code="a">Bromitas</subfield>
+          </datafield>
+          <datafield ind1="0" ind2="2" tag="740">
+            <subfield code="a">Un asunto sospechoso</subfield>
+          </datafield>
+        </record>
+      </recordData></record>
+<record><recordData>
+        <record xmlns="http://www.loc.gov/MARC21/slim">
+          <leader>01608cam a2200397   4500</leader>
+          <controlfield tag="001">991007420079708606</controlfield>
+          <controlfield tag="003">SpMaBN</controlfield>
+          <controlfield tag="005">20251210160242.0</controlfield>
+          <controlfield tag="008">080630s2007    sp     | |||| 000 f cat^^</controlfield>
+          <datafield ind1=" " ind2=" " tag="020">
+            <subfield code="a">978-84-96694-64-4</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="020">
+            <subfield code="a">84-96694-64-X</subfield>
+          </datafield>
+          <datafield ind1="1" ind2=" " tag="041">
+            <subfield code="a">cat</subfield>
+            <subfield code="h">spa</subfield>
+          </datafield>
+          <datafield ind1="1" ind2=" " tag="100">
+            <subfield code="a">García Márquez, Gabriel</subfield>
+            <subfield code="d">1927-2014</subfield>
+          </datafield>
+          <datafield ind1="1" ind2="0" tag="245">
+            <subfield code="a">Cent anys de solitud</subfield>
+            <subfield code="h">[Texto impreso]</subfield>
+            <subfield code="c">Gabriel García Márquez ; traducció d'Avel·lí Artís-Gener</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="250">
+            <subfield code="a">1ª ed.</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="260">
+            <subfield code="a">Barcelona</subfield>
+            <subfield code="b">Belacqva</subfield>
+            <subfield code="c">2007</subfield>
+          </datafield>
+          <datafield ind1="1" ind2=" " tag="490">
+            <subfield code="a">Paraules</subfield>
+            <subfield code="v">4</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="594">
+            <subfield code="a">Traducción de: Cien años de soledad</subfield>
+          </datafield>
+          <datafield ind1=" " ind2="0" tag="830">
+            <subfield code="a">Paraules (Editorial Belacqva)</subfield>
+            <subfield code="v">4</subfield>
+          </datafield>
+        </record>
+      </recordData></record>
+</records></searchRetrieveResponse>

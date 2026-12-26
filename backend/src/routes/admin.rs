@@ -191,6 +191,9 @@ async fn get_sources(
     let sources = Source::all(s).await?;
     Ok(Json(json!({
         "open_library": s.get_bool(settings::OPEN_LIBRARY, true).await?,
+        "bnf": s.get_bool(settings::BNF, true).await?,
+        "dnb": s.get_bool(settings::DNB, true).await?,
+        "bne": s.get_bool(settings::BNE, true).await?,
         "google_books_key_set": s.is_secret_set(settings::GOOGLE_BOOKS_KEY).await?,
         // The key may also come from the environment.
         "google_books": sources.iter().any(|source| source.id() == "google_books"),
@@ -201,6 +204,12 @@ async fn get_sources(
 struct Sources {
     #[serde(default)]
     open_library: Option<bool>,
+    #[serde(default)]
+    bnf: Option<bool>,
+    #[serde(default)]
+    dnb: Option<bool>,
+    #[serde(default)]
+    bne: Option<bool>,
     /// Empty to stop using Google Books.
     #[serde(default)]
     google_books_key: Option<String>,
@@ -213,12 +222,22 @@ async fn set_sources(
 ) -> Result<Json<Value>, AppError> {
     audit::fields(&[
         ("open_library", req.open_library.is_some()),
+        ("bnf", req.bnf.is_some()),
+        ("dnb", req.dnb.is_some()),
+        ("bne", req.bne.is_some()),
         ("google_books_key", req.google_books_key.is_some()),
     ]);
     auth::ensure_global_admin(&user)?;
     let s = &state.settings;
-    if let Some(on) = req.open_library {
-        s.set_bool(settings::OPEN_LIBRARY, on).await?;
+    for (setting, on) in [
+        (settings::OPEN_LIBRARY, req.open_library),
+        (settings::BNF, req.bnf),
+        (settings::DNB, req.dnb),
+        (settings::BNE, req.bne),
+    ] {
+        if let Some(on) = on {
+            s.set_bool(setting, on).await?;
+        }
     }
     if let Some(key) = req.google_books_key.as_deref() {
         s.set_secret(settings::GOOGLE_BOOKS_KEY, opt(key)).await?;

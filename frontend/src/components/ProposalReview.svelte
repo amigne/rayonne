@@ -12,12 +12,21 @@
   import { api, authBlob, type BookRecord, type Proposals } from '../lib/api';
   import { explain, t, tFor } from '../lib/i18n';
   import { languageName } from '../lib/languages';
+  import { roles, type Roles } from '../lib/people';
   import Cover from './Cover.svelte';
   import LanguagesInput from './LanguagesInput.svelte';
   import ListInput from './ListInput.svelte';
 
   type Field =
-    'cover' | 'authors' | 'comments' | 'series' | 'publisher' | 'pubdate' | 'languages' | 'isbn';
+    | 'cover'
+    | 'authors'
+    | 'roles'
+    | 'comments'
+    | 'series'
+    | 'publisher'
+    | 'pubdate'
+    | 'languages'
+    | 'isbn';
   /** A value, and all the sources that gave it. */
   type Candidate = { key: string; text: string; origins: AskedSource[] };
   type Image = { blob: Blob; url: string; size: string };
@@ -47,6 +56,7 @@
   const FIELDS: Field[] = [
     'cover',
     'authors',
+    'roles',
     'comments',
     'series',
     'publisher',
@@ -60,6 +70,7 @@
   let taken = $state<Partial<Record<Field, string>>>({});
   let form = $state({
     authors: [] as string[],
+    roles: {} as Roles,
     comments: '',
     tags: [] as string[],
     series: '',
@@ -90,11 +101,18 @@
     return letters.toLowerCase() || text;
   }
 
+  /** Who did what, on one line. */
+  function credits(people: Roles): string {
+    const known = roles.filter((role) => people[role]?.length);
+    return known.map((role) => `${people[role]!.join(', ')} (${$t(`role_${role}`)})`).join(' – ');
+  }
+
   /** Puts the answers together: the same value from two sources is shown once. */
   function merge(): Record<Field | 'tags', Candidate[]> {
     const out: Record<Field | 'tags', Candidate[]> = {
       cover: [],
       authors: [],
+      roles: [],
       comments: [],
       tags: [],
       series: [],
@@ -115,6 +133,7 @@
       const p: Proposals = answer.proposals;
       if (images[source.id]) add('cover', source.name, source.id);
       add('authors', p.authors?.join(', '));
+      add('roles', p.roles && credits(p.roles));
       add('comments', p.comments);
       p.tags?.forEach((tag) => add('tags', tag));
       add(
@@ -163,6 +182,8 @@
       form.series_index = p.series_index ?? 1;
     } else if (field === 'authors') {
       form.authors = p.authors ?? [];
+    } else if (field === 'roles') {
+      form.roles = p.roles ?? {};
     } else if (field === 'languages') {
       form.languages = p.languages ?? [];
     } else {
@@ -194,6 +215,7 @@
     const out: Record<string, unknown> = {};
     if (now.tags.length) out.tags = [...new Set([...original.tags, ...now.tags])];
     if (taken.authors) out.authors = now.authors;
+    if (taken.roles) out.roles = now.roles;
     if (taken.comments) out.comments = now.comments;
     if (taken.series) {
       out.series = now.series;
@@ -234,6 +256,7 @@
   const labels: Record<Field, string> = $derived({
     cover: $t('src_cover'),
     authors: $t('authors'),
+    roles: $t('src_roles'),
     comments: $t('comments'),
     series: $tFor('series', original.type),
     publisher: $t('publisher'),
@@ -244,6 +267,7 @@
   const current: Record<Field, string> = $derived({
     cover: '',
     authors: original.authors.join(', '),
+    roles: '',
     comments: original.comments ?? '',
     series: original.series ? `${original.series} #${original.series_index}` : '',
     publisher: original.publisher ?? '',
@@ -363,6 +387,7 @@
       />
     {/snippet}
     {@render field('authors', authors)}
+    {@render field('roles')}
 
     {#snippet comments()}
       <textarea rows="6" bind:value={form.comments} aria-label={labels.comments}></textarea>

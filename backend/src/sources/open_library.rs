@@ -3,7 +3,7 @@
 //! It asks applications to identify themselves, to send one request per second
 //! at most, and to keep the answers. See <https://openlibrary.org/developers/api>.
 
-use reqwest::{StatusCode, Url};
+use reqwest::Url;
 use serde_json::Value;
 
 use super::*;
@@ -97,7 +97,7 @@ pub async fn answered(
     let Ok(address) = address(url, question) else {
         return Ok(None);
     };
-    let answer = kept(pool, address.as_str()).await?;
+    let answer = request(address.as_str()).kept(pool).await?;
     let answer = answer.and_then(|answer| parse(answer.as_bytes()).ok());
     Ok(answer.map(|answer| {
         let works = answer["docs"].as_array().into_iter().flatten();
@@ -150,54 +150,22 @@ async fn search(url: &str, lookup: &Lookup<'_>, query: &[(&str, &str)]) -> Resul
     get(lookup.pool, lookup.pace, address.as_str()).await
 }
 
-async fn kept(pool: &PgPool, url: &str) -> sqlx::Result<Option<String>> {
-    sqlx::query_scalar("SELECT answer FROM source_answers WHERE url = $1 AND expires_at > now()")
-        .bind(url)
-        .fetch_optional(pool)
-        .await
+fn request(url: &str) -> Request<'_> {
+    Request {
+        source: "open_library",
+        address: url,
+        timeout: Duration::from_secs(20),
+    }
 }
 
 /// Gets an answer, from those that were kept if possible.
 async fn get(pool: &PgPool, pace: &Pace, url: &str) -> Result<Value, Failure> {
-    if let Some(kept) = kept(pool, url).await? {
-        return parse(kept.as_bytes());
-    }
-
-    pace.turn().await?;
-    let response = CLIENT.get(url).send().await?;
-    let status = response.status();
-    if !status.is_success() {
-        let reason = status.to_string();
-        // It blocks those who ask too much.
-        if status == StatusCode::TOO_MANY_REQUESTS || status == StatusCode::FORBIDDEN {
-            pace.pause(response.headers()).await;
-            return Err(Failure::Busy(reason));
-        }
-        return Err(match is_busy(status) {
-            true => Failure::Busy(reason),
-            false => Failure::Other(reason),
-        });
-    }
-    let answer = read(response, MAX_ANSWER_BYTES).await?;
-    let value = parse(&answer)?;
-
-    // A book that is not there may be added soon.
-    let days = if value["numFound"] == 0 { 2 } else { 30 };
-    sqlx::query("DELETE FROM source_answers WHERE expires_at <= now()")
-        .execute(pool)
-        .await?;
-    sqlx::query(
-        "INSERT INTO source_answers (url, answer, expires_at) \
-         VALUES ($1, $2, now() + make_interval(days => $3)) \
-         ON CONFLICT (url) DO UPDATE \
-         SET answer = EXCLUDED.answer, expires_at = EXCLUDED.expires_at",
-    )
-    .bind(url)
-    .bind(value.to_string())
-    .bind(days)
-    .execute(pool)
-    .await?;
-    Ok(value)
+    let read = |answer: &str| {
+        let value = parse(answer.as_bytes())?;
+        let is_empty = value["numFound"] == 0;
+        Ok((value, is_empty))
+    };
+    request(url).get(pool, pace, read).await
 }
 
 async fn found(
@@ -235,7 +203,6 @@ async fn found(
         cover: cover.map(|id| format!("open_library/{id}")),
         usage: Usage::default(),
         facts: Facts {
-            authors: Vec::new(),
             summary,
             tags: tags(texts(&work["subject"])),
             series: first(&work["series_name"]),
@@ -244,6 +211,7 @@ async fn found(
             published: first(&edition["publish_date"]),
             language: first(&edition["language"]),
             isbn: best_isbn(texts(&edition["isbn"])),
+            ..Facts::default()
         },
     })
 }

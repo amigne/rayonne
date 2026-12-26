@@ -6,7 +6,12 @@
 mod google_books;
 mod model;
 mod open_library;
+mod sru;
 
+#[cfg(test)]
+pub use sru::tests::SAMPLES;
+
+use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -23,8 +28,10 @@ use uuid::Uuid;
 use crate::ai::{Model, Usage};
 use crate::error::AppError;
 use crate::kind::Kind;
+use crate::languages;
 use crate::metadata::is_date;
 use crate::proposals::Extent;
+use crate::roles::Roles;
 use crate::settings::{self, Settings};
 
 /// Tells sources which application asks, as Open Library wants.
@@ -40,7 +47,7 @@ const MAX_COVER_BYTES: usize = 10 << 20;
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
-        .connect_timeout(Duration::from_secs(5))
+        .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::limited(5))
         .pool_max_idle_per_host(0)
@@ -50,8 +57,17 @@ static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
 
 /// A source that the administrator lets people use.
 pub enum Source {
-    OpenLibrary { url: String },
-    GoogleBooks { url: String, key: String },
+    OpenLibrary {
+        url: String,
+    },
+    GoogleBooks {
+        url: String,
+        key: String,
+    },
+    Library {
+        library: &'static sru::Library,
+        url: String,
+    },
     Ai(Model),
 }
 
@@ -69,6 +85,9 @@ pub struct Record {
     pub tags: Vec<String>,
     pub isbn: Option<String>,
     pub description: Option<String>,
+    /// Of the people of a comic.
+    #[serde(skip)]
+    pub roles: sqlx::types::Json<Roles>,
 }
 
 /// What a source says of a book, before any check.
@@ -77,6 +96,8 @@ pub struct Record {
 pub struct Facts {
     /// Given by a model. Bibliographic sources have them in [`Matched`].
     pub authors: Vec<String>,
+    /// Of the people of a comic.
+    pub roles: Roles,
     pub summary: Option<String>,
     pub tags: Vec<String>,
     pub series: Option<String>,
@@ -210,6 +231,15 @@ impl Source {
                 .unwrap_or_else(|| open_library::URL.to_string());
             all.push(Self::OpenLibrary { url });
         }
+        for library in &sru::LIBRARIES {
+            if s.get_bool(library.id, true).await? {
+                let url = s
+                    .text_or_env(library.url_setting, library.url_variable)
+                    .await?;
+                let url = url.unwrap_or_else(|| library.url.to_string());
+                all.push(Self::Library { library, url });
+            }
+        }
         let key = s
             .secret_or_env(settings::GOOGLE_BOOKS_KEY, "RAYONNE_GOOGLE_BOOKS_KEY")
             .await?;
@@ -228,6 +258,7 @@ impl Source {
         match self {
             Self::OpenLibrary { .. } => "open_library",
             Self::GoogleBooks { .. } => "google_books",
+            Self::Library { library, .. } => library.id,
             Self::Ai(_) => "ai",
         }
     }
@@ -241,19 +272,39 @@ impl Source {
         match self {
             Self::OpenLibrary { .. } => "Open Library",
             Self::GoogleBooks { .. } => "Google Books",
+            Self::Library { library, .. } => library.name,
             Self::Ai(model) => &model.name,
         }
     }
 
     /// As the interface shows it.
     pub fn describe(&self) -> Value {
-        json!({ "id": self.id(), "name": self.name(), "server": self.server() })
+        json!({ "id": self.id(), "name": self.name(), "server": self.server(),
+            "language": self.language() })
+    }
+
+    /// That of the books that it knows best, if it has one.
+    fn language(&self) -> Option<&'static str> {
+        match self {
+            Self::Library { library, .. } => Some(library.language),
+            _ => None,
+        }
+    }
+
+    /// Whether to ask it before those that know other languages better.
+    pub fn is_first_for(&self, record: &Record) -> bool {
+        let known = record.languages.iter().filter_map(|l| languages::code(l));
+        let known: Vec<_> = known.collect();
+        let own = self.language();
+        known.is_empty() || own.is_none_or(|own| known.contains(&own))
     }
 
     /// Who receives the questions: the name of a server.
     pub fn server(&self) -> String {
         match self {
-            Self::OpenLibrary { url } | Self::GoogleBooks { url, .. } => {
+            Self::OpenLibrary { url }
+            | Self::GoogleBooks { url, .. }
+            | Self::Library { url, .. } => {
                 let parsed = reqwest::Url::parse(url).ok();
                 let host = parsed.as_ref().and_then(|url| url.host_str());
                 host.unwrap_or(url).to_string()
@@ -275,6 +326,7 @@ impl Source {
         let found = match self {
             Self::OpenLibrary { url } => open_library::find(url, lookup).await,
             Self::GoogleBooks { url, key } => google_books::find(url, key, lookup).await,
+            Self::Library { library, url } => sru::find(library, url, lookup).await,
             Self::Ai(model) => return Ok(Some(model::ask(model, lookup).await?)),
         };
         found.map_err(|failure| self.rejected(failure))
@@ -309,22 +361,18 @@ impl From<sqlx::Error> for Failure {
     }
 }
 
-/// Spaces the requests to a source out, for the whole server.
-pub struct Pace(Mutex<Instant>);
-
-impl Default for Pace {
-    fn default() -> Self {
-        Self(Mutex::new(Instant::now()))
-    }
-}
+/// Spaces the requests to each source out, for the whole server.
+#[derive(Default)]
+pub struct Pace(Mutex<HashMap<&'static str, Instant>>);
 
 impl Pace {
     const INTERVAL: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 1000 });
     const PATIENCE: Duration = Duration::from_secs(15);
 
-    async fn turn(&self) -> Result<(), Failure> {
+    async fn turn(&self, source: &'static str) -> Result<(), Failure> {
         let turn = {
-            let mut next = self.0.lock().await;
+            let mut all = self.0.lock().await;
+            let next = all.entry(source).or_insert_with(Instant::now);
             let turn = (*next).max(Instant::now());
             if turn - Instant::now() > Self::PATIENCE {
                 return Err(Failure::Busy("too many requests are waiting".to_string()));
@@ -337,10 +385,81 @@ impl Pace {
     }
 
     /// Leaves a source alone after it said that it gets too many requests.
-    async fn pause(&self, headers: &HeaderMap) {
+    async fn pause(&self, source: &'static str, headers: &HeaderMap) {
         let asked = headers.get(RETRY_AFTER).and_then(|v| v.to_str().ok());
         let seconds = asked.and_then(|v| v.parse().ok()).unwrap_or(60);
-        *self.0.lock().await = Instant::now() + Duration::from_secs(seconds.clamp(20, 3600));
+        let until = Instant::now() + Duration::from_secs(seconds.clamp(20, 3600));
+        self.0.lock().await.insert(source, until);
+    }
+}
+
+/// A question to a source that lets its answers be kept.
+struct Request<'a> {
+    source: &'static str,
+    address: &'a str,
+    timeout: Duration,
+}
+
+impl Request<'_> {
+    /// The answer that was kept, as it came.
+    async fn kept(&self, pool: &PgPool) -> sqlx::Result<Option<String>> {
+        sqlx::query_scalar(
+            "SELECT answer FROM source_answers WHERE url = $1 AND expires_at > now()",
+        )
+        .bind(self.address)
+        .fetch_optional(pool)
+        .await
+    }
+
+    /// Gets an answer, from those that were kept if possible. `parse` reads it, and
+    /// tells whether nothing was found.
+    async fn get<T>(
+        &self,
+        pool: &PgPool,
+        pace: &Pace,
+        parse: impl Fn(&str) -> Result<(T, bool), Failure>,
+    ) -> Result<T, Failure> {
+        if let Some(kept) = self.kept(pool).await? {
+            return parse(&kept).map(|(value, _)| value);
+        }
+
+        pace.turn(self.source).await?;
+        let request = CLIENT.get(self.address).timeout(self.timeout);
+        let response = request.send().await?;
+        let status = response.status();
+        if !status.is_success() {
+            let reason = status.to_string();
+            // They block those who ask too much.
+            if status == StatusCode::TOO_MANY_REQUESTS || status == StatusCode::FORBIDDEN {
+                pace.pause(self.source, response.headers()).await;
+                return Err(Failure::Busy(reason));
+            }
+            return Err(match is_busy(status) {
+                true => Failure::Busy(reason),
+                false => Failure::Other(reason),
+            });
+        }
+        let answer = read(response, MAX_ANSWER_BYTES).await?;
+        let answer = String::from_utf8(answer).map_err(|e| Failure::Other(e.to_string()))?;
+        let (value, is_empty) = parse(&answer)?;
+
+        // A book that is not there may be added soon.
+        let days = if is_empty { 2 } else { 30 };
+        sqlx::query("DELETE FROM source_answers WHERE expires_at <= now()")
+            .execute(pool)
+            .await?;
+        sqlx::query(
+            "INSERT INTO source_answers (url, answer, expires_at) \
+             VALUES ($1, $2, now() + make_interval(days => $3)) \
+             ON CONFLICT (url) DO UPDATE \
+             SET answer = EXCLUDED.answer, expires_at = EXCLUDED.expires_at",
+        )
+        .bind(self.address)
+        .bind(answer)
+        .bind(days)
+        .execute(pool)
+        .await?;
+        Ok(value)
     }
 }
 
@@ -463,6 +582,29 @@ pub fn valid_isbn(isbn: &str) -> Option<String> {
     valid.then_some(isbn)
 }
 
+/// A valid ISBN in its form of 13 digits, so that both forms of one can be compared.
+pub fn isbn13(isbn: &str) -> Option<String> {
+    let isbn = valid_isbn(isbn)?;
+    if isbn.len() == 13 {
+        return Some(isbn);
+    }
+    let start = format!("978{}", &isbn[..9]);
+    (0..10)
+        .map(|digit| format!("{start}{digit}"))
+        .find(|isbn| valid_isbn(isbn).is_some())
+}
+
+/// Its form of 10 digits. Those that start with 979 have none.
+fn isbn10(isbn13: &str) -> Option<String> {
+    let start = isbn13.strip_prefix("978")?.get(..9)?;
+    (0..=10)
+        .map(|digit| match digit {
+            10 => format!("{start}X"),
+            _ => format!("{start}{digit}"),
+        })
+        .find(|isbn| valid_isbn(isbn).is_some())
+}
+
 /// Of the ISBNs of an edition, that of 13 digits if there is one.
 fn best_isbn<'a>(isbns: impl Iterator<Item = &'a str>) -> Option<String> {
     isbns.filter_map(valid_isbn).max_by_key(String::len)
@@ -501,6 +643,19 @@ mod tests {
         assert!(same_title("L'Été", "L’ETE (roman)"));
         assert!(!same_title("Dune", "Dune Messiah"));
         assert!(!same_title("", ""));
+    }
+
+    #[test]
+    fn both_forms_of_an_isbn_are_the_same() {
+        for (short, long) in [
+            ("2070360024", "9782070360024"),
+            ("0-8044-2957-X", "9780804429573"),
+        ] {
+            assert_eq!(isbn13(short).as_deref(), Some(long));
+            assert_eq!(isbn10(long), valid_isbn(short));
+        }
+        assert_eq!(isbn10("9791032305690"), None);
+        assert_eq!(isbn13("2070360025"), None);
     }
 
     #[test]

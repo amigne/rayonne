@@ -13,6 +13,9 @@ sont chiffrées et ne sont plus jamais affichées.
 Sous **Sources de métadonnées** :
 
 - **Open Library** est activée au départ, sans compte ni clé ;
+- **Bibliothèque nationale de France**, **Deutsche Nationalbibliothek** et
+  **Biblioteca Nacional de España** aussi : elles connaissent le mieux les livres en
+  français, en allemand et en espagnol ;
 - **Google Books** demande une clé d'API, à créer dans la console Google Cloud.
 
 Elles reçoivent l'ISBN d'un livre, ou son titre, son auteur et sa langue.

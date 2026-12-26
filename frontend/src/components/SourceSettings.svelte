@@ -5,16 +5,23 @@
   import SecretField from './SecretField.svelte';
 
   let settings = $state<SourceSettings | null>(null);
-  let openLibrary = $state(true);
+  const FREE = [
+    ['open_library', 'Open Library'],
+    ['bnf', 'Bibliothèque nationale de France'],
+    ['dnb', 'Deutsche Nationalbibliothek'],
+    ['bne', 'Biblioteca Nacional de España'],
+  ] as const;
+  type Free = (typeof FREE)[number][0];
+  let on = $state<Free[]>([]);
   let key = $state('');
   let busy = $state(false);
   let saved = $state(false);
   let error = $state('');
-  const draft = follow(() => [openLibrary, key]);
+  const draft = follow(() => [[...on].sort(), key]);
 
   function show(s: SourceSettings): void {
     settings = s;
-    openLibrary = s.open_library;
+    on = FREE.map(([id]) => id).filter((id) => s[id]);
     key = '';
     draft.saved();
   }
@@ -41,7 +48,10 @@
 
   function save(e: Event): void {
     e.preventDefault();
-    void change({ open_library: openLibrary, ...(key && { google_books_key: key }) });
+    void change({
+      ...Object.fromEntries(FREE.map(([id]) => [id, on.includes(id)])),
+      ...(key && { google_books_key: key }),
+    });
   }
 </script>
 
@@ -50,9 +60,12 @@
 {#if settings}
   <form onsubmit={save}>
     <p class="muted">{$t('src_settings_hint')}</p>
-    <label class="check">
-      <input type="checkbox" bind:checked={openLibrary} /> Open Library
-    </label>
+    {#each FREE as [id, name] (id)}
+      <label class="check">
+        <input type="checkbox" bind:group={on} value={id} />
+        {name}
+      </label>
+    {/each}
     <SecretField
       label={$t('src_google_key')}
       saved={settings.google_books_key_set}
