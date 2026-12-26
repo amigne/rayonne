@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
 use crate::error::AppError;
+use crate::kind::Kind;
 use crate::metadata::ExtractedMeta;
 use crate::names::{Field, Spellings};
 use crate::routes::edit::{author_sort, title_sort};
@@ -34,7 +35,8 @@ pub async fn create_book_from_upload(
     let cover = cover.transpose()?;
     let added = async {
         let mut tx = pool.begin().await?;
-        let book_id = insert_upload(&mut tx, library_id, meta, cover.as_deref()).await?;
+        let kind = Kind::of_formats([format]);
+        let book_id = insert_upload(&mut tx, library_id, meta, kind, cover.as_deref()).await?;
         sqlx::query(
             "INSERT INTO book_formats \
              (book_id, format, original_name, file_size, object_key, sha256) \
@@ -135,6 +137,7 @@ async fn insert_upload(
     db: &mut PgConnection,
     library_id: Uuid,
     meta: &ExtractedMeta,
+    kind: Kind,
     cover: Option<&str>,
 ) -> Result<Uuid> {
     let mut linked = [None, None];
@@ -158,9 +161,9 @@ async fn insert_upload(
     let authors: Vec<String> = author_names.iter().map(|a| author_sort(a)).collect();
     let book_id: Uuid = sqlx::query_scalar(
         "INSERT INTO books (library_id, title, title_sort, author_sort, publisher_id, series_id, series_index, pubdate, \
-         comments, cover_object_key, has_cover, added_at, last_modified) \
+         comments, cover_object_key, has_cover, added_at, last_modified, kind) \
          VALUES ($1, $2, $9, NULLIF($10, ''), $3, $4, COALESCE($5, 1), \
-         $6::timestamp AT TIME ZONE 'UTC', $7, $8, $8 IS NOT NULL, now(), now()) RETURNING id",
+         $6::timestamp AT TIME ZONE 'UTC', $7, $8, $8 IS NOT NULL, now(), now(), $11) RETURNING id",
     )
     .bind(library_id)
     .bind(&meta.title)
@@ -172,6 +175,7 @@ async fn insert_upload(
     .bind(cover)
     .bind(title_sort(&meta.title))
     .bind(authors.join(" & "))
+    .bind(kind)
     .fetch_one(&mut *db)
     .await?;
 
@@ -402,14 +406,15 @@ async fn import_book(
         Some(p) => Some(upsert_named(pool, "publishers", library_id, p).await?),
         None => None,
     };
+    let formats = book.formats.iter().map(|f| f.format.as_str());
     let calibre_uuid = (!book.uuid.is_empty()).then_some(book.uuid.as_str());
 
     let book_id: Uuid = sqlx::query_scalar(
         "INSERT INTO books (library_id, calibre_id, calibre_uuid, title, title_sort, author_sort, \
          series_id, series_index, publisher_id, pubdate, added_at, last_modified, isbn, comments, \
-         calibre_rating, has_cover) \
+         calibre_rating, has_cover, kind) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, \
-         COALESCE($11::timestamptz, now()), COALESCE($12::timestamptz, now()), $13, $14, $15, false) \
+         COALESCE($11::timestamptz, now()), COALESCE($12::timestamptz, now()), $13, $14, $15, false, $16) \
          RETURNING id",
     )
     .bind(library_id)
@@ -427,6 +432,7 @@ async fn import_book(
     .bind(book.isbn.as_deref())
     .bind(book.comments.as_deref())
     .bind(book.rating.map(|rating| rating as i16))
+    .bind(book.kind.unwrap_or_else(|| Kind::of_formats(formats)))
     .fetch_one(pool)
     .await?;
 

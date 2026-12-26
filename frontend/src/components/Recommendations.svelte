@@ -4,6 +4,7 @@
   import { browse } from '../lib/browse.svelte';
   import { explain, locale, t } from '../lib/i18n';
   import Cover from './Cover.svelte';
+  import TypeBadge from './TypeBadge.svelte';
 
   // Books that the user may like, each with the reason: those of all libraries,
   // then some that they lack.
@@ -135,6 +136,7 @@
               <span class="text">
                 <span class="title">{s.title}</span>
                 {#if s.authors.length}<span class="muted">{s.authors.join(', ')}</span>{/if}
+                <TypeBadge type={s.type} />
                 {#if libraries}<span class="muted">{libraries.get(s.library_id)}</span>{/if}
                 {@render reason(s)}
               </span>

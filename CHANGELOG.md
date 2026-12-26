@@ -13,6 +13,9 @@ What 0.0.0, the first release, will contain.
 - Libraries: create them, share them with roles, and add, edit, move to the trash
   and delete books. Files can be dropped on a library or among its
   books, or on a book to add a format or replace its file.
+- Types of documents: books, comics, newspapers and magazines, chosen when a file is
+  added, that people can correct for one document or for several, filter by, and find
+  again after an export to Calibre.
 - Import from and export to Calibre, from the browser, from Nextcloud without giving
   its password, over WebDAV or from a folder of the server. Libraries of Calibre 9 are
   read too.

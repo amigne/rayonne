@@ -17,6 +17,7 @@
   import type { Box } from '../lib/taken';
   import Cover from './Cover.svelte';
   import TakenBook from './TakenBook.svelte';
+  import TypeBadge from './TypeBadge.svelte';
 
   // Shows a list of any length. Only the books on screen, and a few around, are in
   // the page: their sizes are known, so that the others only take up space.
@@ -73,6 +74,7 @@
   const TITLE = 11;
   /** Least width of each column, in rem, and its share of what is left. */
   const widths: Record<Column, [number, number]> = {
+    type: [8, 0.6],
     author: [9, 2],
     series: [8, 1.5],
     tags: [8, 1.5],
@@ -318,6 +320,8 @@
 
   function cell(book: Book, column: Exclude<Column, 'status'>): string {
     switch (column) {
+      case 'type':
+        return $t(`type_${book.type}`);
       case 'author':
         return book.authors.join(', ');
       case 'series':
@@ -444,7 +448,14 @@
             if (e.currentTarget.matches(':focus-visible')) take(book, e.currentTarget);
           }}
           onblur={(e) => putBack(e.relatedTarget)}
-          title={[book.title, by, origins?.get(book.library_id)].filter(Boolean).join(' — ')}
+          title={[
+            book.title,
+            by,
+            book.type !== 'book' && $t(`type_${book.type}`),
+            origins?.get(book.library_id),
+          ]
+            .filter(Boolean)
+            .join(' — ')}
         >
           <span class="card__title">{book.title}</span>
           {#if by}<span class="by">{by}</span>{/if}
@@ -529,7 +540,10 @@
                 <span class="card__authors">{book.authors.join(', ')}</span>
                 {#if origins}<span class="origin">{origins.get(book.library_id)}</span>{/if}
               </div>
-              {@render status(book)}
+              <span class="badges">
+                <TypeBadge type={book.type} />
+                {@render status(book)}
+              </span>
             </button>
           {:else}
             <div class="card" aria-hidden="true"></div>
@@ -585,10 +599,8 @@
     font-size: var(--text-xs);
     white-space: nowrap;
   }
-  .card .status {
-    position: absolute;
-    top: var(--space-3);
-    right: var(--space-3);
+  .badges .status {
+    margin-left: auto;
   }
 
   .list {

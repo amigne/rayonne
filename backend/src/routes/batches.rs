@@ -36,7 +36,7 @@ pub fn routes() -> Router<AppState> {
 
 const MAX_BOOKS: i64 = 10_000;
 /// Books whose identifiers can be given one by one.
-const MAX_CHOSEN: usize = 5000;
+pub const MAX_CHOSEN: usize = 5000;
 /// Batches are shown for this long after their last book was reviewed, and help
 /// to estimate the next ones.
 const KEPT_DAYS: i32 = 90;

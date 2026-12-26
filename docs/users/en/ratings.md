@@ -23,7 +23,7 @@ list, and says why: same series, same author, common tags or a close subject.
 The cross on a suggestion refuses it for good, along with the rest of its series.
 **Undo** is offered right after.
 
-**Similar books**, at the bottom of the page of a book, shows books that are close to it,
+**Similar documents**, at the bottom of the page of a book, shows books that are close to it,
 whether you rated it or not.
 
 ## Books that your libraries lack

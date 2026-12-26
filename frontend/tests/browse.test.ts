@@ -24,12 +24,15 @@ describe('filters', () => {
 
   it('repeat a criterion for each of its values', () => {
     const filters = { ...noFilters(), author: ['Ada', 'Bob'], rating: '4' };
+    filters.type = ['newspaper', 'magazine'];
     expect(filterParams(filters)).toEqual([
+      ['type', 'newspaper'],
+      ['type', 'magazine'],
       ['author', 'Ada'],
       ['author', 'Bob'],
       ['rating', '4'],
     ]);
-    expect(countFilters(filters)).toBe(2);
+    expect(countFilters(filters)).toBe(3);
   });
 
   it('include the whole last day, where the user is', () => {

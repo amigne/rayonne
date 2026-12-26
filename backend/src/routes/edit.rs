@@ -8,9 +8,10 @@ use axum::routing::{get, patch, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, QueryBuilder};
 use uuid::Uuid;
 
+use super::batches::MAX_CHOSEN;
 use super::books::book_library;
 use super::AppState;
 use crate::audit;
@@ -18,6 +19,7 @@ use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 use crate::filters::Scope;
 use crate::import::{upsert_language, upsert_named};
+use crate::kind::Kind;
 use crate::metadata::is_date;
 
 const MAX_COVER_BYTES: usize = 10 * 1024 * 1024;
@@ -26,6 +28,7 @@ pub fn routes() -> Router<AppState> {
     // Merged with the GET handlers declared on the same paths in `books`.
     Router::new()
         .route("/books/:id", patch(edit_book))
+        .route("/libraries/:id/books/type", put(change_types))
         .route("/libraries/:id/suggestions", get(suggestions))
         .route("/suggestions", get(suggestions))
         .merge(
@@ -40,6 +43,9 @@ pub fn routes() -> Router<AppState> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BookEdit {
+    /// The values that do not suit the new type are kept.
+    #[serde(rename = "type")]
+    kind: Option<Kind>,
     title: Option<String>,
     authors: Option<Vec<String>>,
     series: Option<String>,
@@ -60,6 +66,7 @@ impl BookEdit {
     /// with `#`.
     fn fields(&self) -> Vec<String> {
         let fields = [
+            ("type", self.kind.is_some()),
             ("title", self.title.is_some()),
             ("authors", self.authors.is_some()),
             ("series", self.series.is_some()),
@@ -120,12 +127,56 @@ async fn edit_book(
     Ok(Json(json!({ "id": book_id })))
 }
 
+/// Which books of the library get a type, among those of the filters in the address.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TypeChange {
+    #[serde(rename = "type")]
+    kind: Kind,
+    /// Only these ones.
+    books: Option<Vec<Uuid>>,
+}
+
+async fn change_types(
+    State(state): State<AppState>,
+    user: AuthUser,
+    scope: Scope,
+    Json(change): Json<TypeChange>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_library_write(&state.pool, &user, scope.libraries[0]).await?;
+    if change.books.as_ref().is_some_and(|b| b.len() > MAX_CHOSEN) {
+        return Err(AppError::rejected("too_many_chosen", "too many books"));
+    }
+    let mut query = QueryBuilder::new("UPDATE books b SET last_modified = now(), kind = ");
+    query.push_bind(change.kind).push(" WHERE b.kind <> ");
+    query.push_bind(change.kind).push(" AND ");
+    scope.push(&mut query);
+    if let Some(books) = change.books {
+        query.push(" AND b.id = ANY(").push_bind(books).push(")");
+    }
+    let changed = query.build().execute(&state.pool).await?.rows_affected();
+    if changed == 0 {
+        audit::skip();
+    }
+    audit::detail("type", change.kind.name());
+    audit::detail("books", changed);
+    Ok(Json(json!({ "changed": changed })))
+}
+
 async fn apply(
     db: &mut PgConnection,
     library_id: Uuid,
     book_id: Uuid,
     edit: &BookEdit,
 ) -> Result<(), AppError> {
+    if let Some(kind) = edit.kind {
+        sqlx::query("UPDATE books SET kind = $2 WHERE id = $1")
+            .bind(book_id)
+            .bind(kind)
+            .execute(&mut *db)
+            .await?;
+    }
+
     if let Some(title) = &edit.title {
         let title = title.trim();
         if title.is_empty() {
@@ -471,6 +522,10 @@ async fn suggestions(
             "(SELECT id, library_id, code AS name FROM languages)",
             "SELECT 1 FROM book_languages l JOIN books b ON b.id = l.book_id \
              WHERE l.language_id = v.id AND b.deleted_at IS NULL",
+        ),
+        "types" => (
+            "(SELECT DISTINCT library_id, kind AS name FROM books WHERE deleted_at IS NULL)",
+            "SELECT 1",
         ),
         "formats" => (
             "(SELECT DISTINCT b.library_id, f.format AS name FROM book_formats f \

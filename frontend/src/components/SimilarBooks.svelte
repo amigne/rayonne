@@ -2,6 +2,7 @@
   import { api, type SimilarBook } from '../lib/api';
   import { t } from '../lib/i18n';
   import Cover from './Cover.svelte';
+  import TypeBadge from './TypeBadge.svelte';
 
   let { bookId, onOpen }: { bookId: string; onOpen: (id: string) => void } = $props();
 
@@ -26,6 +27,7 @@
             <span class="card__title">{b.title}</span>
             <span class="card__authors">{(b.authors ?? []).join(', ')}</span>
           </div>
+          <span class="badges"><TypeBadge type={b.type} /></span>
         </button>
       {/each}
     </div>

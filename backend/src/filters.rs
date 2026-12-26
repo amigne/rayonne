@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
+use crate::kind::Kind;
 use crate::routes::AppState;
 
 /// What a user has done with a book.
@@ -34,6 +35,8 @@ impl Status {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Filters {
+    #[serde(rename = "type")]
+    kind: Vec<Kind>,
     author: Vec<String>,
     series: Vec<String>,
     tag: Vec<String>,
@@ -157,6 +160,10 @@ impl Scope {
                 query.push(" AND ").push(condition).push(" = ANY(");
                 query.push_bind(values.clone()).push("))");
             }
+        }
+        if !filters.kind.is_empty() {
+            let names: Vec<&str> = filters.kind.iter().map(|k| k.name()).collect();
+            query.push(" AND b.kind = ANY(").push_bind(names).push(")");
         }
         if !filters.status.is_empty() {
             let names: Vec<&str> = filters.status.iter().map(|s| s.name()).collect();

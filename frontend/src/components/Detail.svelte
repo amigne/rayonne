@@ -303,6 +303,10 @@
 
       <dl class="facts">
         <div>
+          <dt>{$t('type')}</dt>
+          <dd>{$t(`type_${book.type}`)}</dd>
+        </div>
+        <div>
           <dt>{$t('reading_status')}</dt>
           <dd>
             <ChipSelect>
@@ -419,7 +423,7 @@
         formats={(book.formats ?? []).map((f) => f.format)}
         {onChanged}
       />
-      <PersonalExport bookId={book.id} name={book.title} />
+      <PersonalExport {book} />
 
       <SimilarBooks bookId={book.id} {onOpen} />
     {/if}

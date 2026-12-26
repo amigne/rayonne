@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::AppState;
 use crate::auth::{self, ReaderUser};
 use crate::error::AppError;
+use crate::kind::Kind;
 
 const NAV: &str = "application/atom+xml;profile=opds-catalog;kind=navigation";
 const ACQ: &str = "application/atom+xml;profile=opds-catalog;kind=acquisition";
@@ -105,6 +106,7 @@ async fn root(
 #[derive(sqlx::FromRow)]
 struct FeedBook {
     id: Uuid,
+    kind: Kind,
     title: String,
     comments: Option<String>,
     has_cover: bool,
@@ -126,7 +128,7 @@ async fn library_feed(
         .ok_or_else(|| AppError::rejected("library_not_found", "no such library"))?;
 
     let books: Vec<FeedBook> = sqlx::query_as(
-        "SELECT b.id, b.title, b.comments, b.has_cover, \
+        "SELECT b.id, b.kind, b.title, b.comments, b.has_cover, \
          to_char(b.last_modified AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS updated, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
            JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id), '{}') AS authors \
@@ -167,6 +169,10 @@ async fn library_feed(
         x.push_str(&format!(
             "<updated>{}</updated>\n",
             b.updated.as_deref().unwrap_or(&now)
+        ));
+        x.push_str(&format!(
+            "<category scheme=\"urn:rayonne:type\" term=\"{}\"/>\n",
+            b.kind.name()
         ));
         for a in &b.authors {
             x.push_str(&format!("<author><name>{}</name></author>\n", esc(a)));

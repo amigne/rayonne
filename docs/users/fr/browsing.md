@@ -27,10 +27,13 @@ Votre choix est retrouvé sur tous vos appareils.
 
 Choisissez l'ordre avec le bouton de tri. Le bouton voisin l'inverse.
 
-**Filtres** ajoute des critères : auteur, série, étiquette, éditeur, langue, format,
+**Filtres** ajoute des critères : type, auteur, série, étiquette, éditeur, langue, format,
 statut de lecture, note ou date d'ajout. Un livre doit remplir tous les critères, mais
 une seule des valeurs de chacun : *auteur* Hugo ou Dumas, **et** *format* EPUB.
 **Effacer les filtres** les retire tous.
+
+Sous **Type**, **Journaux et magazines** choisit les deux à la fois. Ce filtre apparaît quand les
+bibliothèques affichées ont des documents de plusieurs types.
 
 ## Enregistrer une vue
 

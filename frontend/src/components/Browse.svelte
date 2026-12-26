@@ -12,6 +12,7 @@
     sortBy,
     sorts,
     type Catalogue,
+    type DocumentType,
     type Library,
     type ViewMode,
   } from '../lib/browse.svelte';
@@ -47,6 +48,7 @@
   import Recommendations from './Recommendations.svelte';
   import ReviewDialog from './ReviewDialog.svelte';
   import TrashDialog from './TrashDialog.svelte';
+  import TypeDialog from './TypeDialog.svelte';
 
   let {
     onOpen,
@@ -87,11 +89,14 @@
   let showIndex = $state(false);
   let showAudit = $state(false);
   let showBatch = $state(false);
+  let showType = $state(false);
   let showReview = $state(false);
   let showNames = $state(false);
   let showMembers = $state(false);
   let bookFilters = $state<BookFilters>();
   let recommendations = $state<Recommendations>();
+  /** Types of the documents of the libraries on screen. */
+  let present = $state.raw<DocumentType[]>([]);
 
   /** The sidebar is narrowed to a rail, or slid over on a small screen. */
   let rail = $state(false);
@@ -383,6 +388,10 @@
     return () => clearTimeout(timer);
   });
 
+  /** The books that a change of many of them is about, if not all those of the filters. */
+  const chosen = $derived(
+    shownQuery ? results.map((r) => r.id) : selected?.size ? [...selected] : null,
+  );
   const canSelect = $derived(canWrite && !shownQuery && browse.mode !== 'carousel');
   /** What the user may do with the library as a whole. */
   const manageItems = $derived<MenuItem[]>([
@@ -399,6 +408,7 @@
             label: $t('batch') + (toReview ? ` (${toReview})` : ''),
             run: () => (showBatch = true),
           },
+          ...(books?.total ? [{ label: $t('change_type'), run: () => (showType = true) }] : []),
           { label: $t('names'), run: () => (showNames = true) },
         ]
       : []),
@@ -413,13 +423,19 @@
     ...(canWrite ? [{ label: $t('trash'), run: () => (showTrash = true) }] : []),
   ]);
 
-  /** "1 book", "50,000 books". */
+  /** What the documents on screen are, if they are all the same. */
+  const onlyType = $derived.by(() => {
+    const possible = browse.filters.type.length ? browse.filters.type : present;
+    return possible.length === 1 ? possible[0] : undefined;
+  });
+
+  /** "1 document", "50,000 books". */
   const counted = $derived.by(() => {
     const number = shownQuery ? results.length : (books?.total ?? 0);
     if (shownQuery && number === BEST) {
       return `${new Intl.NumberFormat($locale).format(number)} ${$t('best_results')}`;
     }
-    return $countBooks(number);
+    return $countBooks(number, onlyType);
   });
 </script>
 
@@ -645,7 +661,7 @@
               </button>
             </span>
           {/if}
-          <BookFilters bind:this={bookFilters} libraries={browse.libraries} />
+          <BookFilters bind:this={bookFilters} bind:present libraries={browse.libraries} />
           <div class="display">
             <ViewPicker onShow={() => (q = browse.query = '')} />
             {#if !q.trim()}<DisplayOptions />{/if}
@@ -668,6 +684,9 @@
           <span role="status">{$t('selected')} {$countBooks(selected.size)}</span>
           <button disabled={!selected.size} onclick={() => (showBatch = true)}>
             ✨ {$t('batch')}
+          </button>
+          <button disabled={!selected.size} onclick={() => (showType = true)}>
+            {$t('change_type')}
           </button>
           <button onclick={() => (selected = null)}>{$t('cancel')}</button>
         </p>
@@ -766,7 +785,7 @@
   <BatchDialog
     libraryId={library}
     filters={request.filters}
-    chosen={shownQuery ? results.map((r) => r.id) : selected?.size ? [...selected] : null}
+    {chosen}
     onReview={() => {
       showBatch = false;
       showReview = true;
@@ -775,6 +794,21 @@
       showBatch = false;
       void countReviews(library);
     }}
+  />
+{/if}
+
+{#if showType && library}
+  <TypeDialog
+    libraryId={library}
+    filters={request.filters}
+    {chosen}
+    total={books?.total ?? 0}
+    onChanged={() => {
+      showType = false;
+      selected = null;
+      void refresh();
+    }}
+    onClose={() => (showType = false)}
   />
 {/if}
 

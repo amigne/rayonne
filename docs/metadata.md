@@ -94,12 +94,19 @@ trash. Other names can be replaced by hand, which is also how to rename one.
 A merge cannot be undone. The audit log tells which names were replaced, and by
 which one, but not which book had which.
 
+## Newspapers and magazines
+
+Open Library and Google Books are catalogues of books: they are not asked about issues of
+newspapers and magazines, for which they would give a book with the same title. The AI is,
+and gets the type of the document. It is not asked for the authors nor for an ISBN of an
+issue.
+
 ## What is sent
 
 - To public sources: the ISBN, or the title, the first author and the language.
   Recommendations also ask Open Library about authors and tags, see
   [recommendations.md](recommendations.md#what-is-sent).
-- To the AI: the title, authors, series, publisher, date, languages, tags, ISBN
+- To the AI: the type, title, authors, series, publisher, date, languages, tags, ISBN
   and description.
 
 The text of the book, its file, who asks, and what people read or write about it

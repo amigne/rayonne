@@ -1,3 +1,5 @@
+import type { DocumentType } from './browse.svelte';
+
 /** A passage found by the search, and where it is. */
 export interface Passage {
   format: string;
@@ -13,6 +15,7 @@ export interface Passage {
 export interface SearchResult {
   id: string;
   library_id: string;
+  type: DocumentType;
   title: string;
   authors: string[];
   has_cover: boolean;

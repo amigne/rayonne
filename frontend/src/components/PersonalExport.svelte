@@ -1,9 +1,10 @@
 <script lang="ts">
   import { authBlob, saveBlob } from '../lib/api';
-  import { explain, locale, t } from '../lib/i18n';
+  import type { DocumentType } from '../lib/browse.svelte';
+  import { explain, locale, t, tFor } from '../lib/i18n';
 
-  // Exports what the user wrote, about one book or all of them.
-  let { bookId, name }: { bookId?: string; name?: string } = $props();
+  // Exports what the user wrote, about one document or all of them.
+  let { book }: { book?: { id: string; title: string; type: DocumentType } } = $props();
 
   let busy = $state(false);
   let error = $state('');
@@ -15,10 +16,10 @@
     try {
       // eslint-disable-next-line svelte/prefer-svelte-reactivity -- only used for one request
       const query = new URLSearchParams({ format, lang: $locale });
-      if (bookId) query.set('book', bookId);
+      if (book) query.set('book', book.id);
       const blob = await authBlob(`/me/export?${query}`);
       // Characters that some systems refuse in file names.
-      const title = name?.replace(/[\\/:*?"<>|\s]+/g, ' ').trim();
+      const title = book?.title.replace(/[\\/:*?"<>|\s]+/g, ' ').trim();
       const file = [$t('export_file'), title].filter(Boolean).join(' - ');
       saveBlob(blob, `${file}.${format === 'json' ? 'json' : 'md'}`);
     } catch (e) {
@@ -30,12 +31,14 @@
 </script>
 
 <div class="export" role="group" aria-labelledby={id}>
-  <span class="field__label" {id}>{bookId ? $t('export_mine_book') : $t('export_mine')}</span>
+  <span class="field__label" {id}>
+    {book ? $tFor('export_mine_book', book.type) : $t('export_mine')}
+  </span>
   <div class="buttons">
     <button disabled={busy} onclick={() => save('markdown')}>Markdown</button>
     <button disabled={busy} onclick={() => save('json')}>JSON</button>
   </div>
-  {#if !bookId}<span class="muted hint">{$t('export_mine_hint')}</span>{/if}
+  {#if !book}<span class="muted hint">{$t('export_mine_hint')}</span>{/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 </div>
 

@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use crate::ai::{Model, Usage};
 use crate::error::AppError;
+use crate::kind::Kind;
 use crate::metadata::is_date;
 use crate::proposals::Extent;
 use crate::settings::{self, Settings};
@@ -57,6 +58,8 @@ pub enum Source {
 /// What is known of a book. Its text is not part of it: it is never sent.
 #[derive(Serialize, sqlx::FromRow)]
 pub struct Record {
+    #[serde(rename = "type")]
+    pub kind: Kind,
     pub title: String,
     pub authors: Vec<String>,
     pub series: Option<String>,
@@ -259,7 +262,16 @@ impl Source {
         }
     }
 
+    /// Whether it can be asked about such a document. Catalogues of books have no
+    /// issues of newspapers and magazines, and would give a book with the same title.
+    pub fn knows(&self, kind: Kind) -> bool {
+        matches!(self, Self::Ai(_)) || !kind.is_periodical()
+    }
+
     pub async fn find(&self, lookup: &Lookup<'_>) -> Result<Option<Found>, AppError> {
+        if !self.knows(lookup.record.kind) {
+            return Ok(None);
+        }
         let found = match self {
             Self::OpenLibrary { url } => open_library::find(url, lookup).await,
             Self::GoogleBooks { url, key } => google_books::find(url, key, lookup).await,

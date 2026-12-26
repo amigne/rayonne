@@ -83,6 +83,23 @@ books. A test imports, exports and compares, twice.
 Folder and file names are cleaned and shortened if needed. Calibre renames them
 itself when a book is edited.
 
+## What Calibre has no field for
+
+An exported library has one more custom column, _Document type_, for the
+[type](browsing.md#types-of-documents) of each document: `book`, `comic`, `newspaper` or
+`magazine`. An import reads it back. You can change its values in Calibre.
+
+- Its label is `rayonne_type`, or `rayonne_type_2` and so on if the library already has a
+  column with this label. Rayonne neither uses nor changes that other column.
+- Rayonne recognises its own column by `"rayonne": "type"` in the settings of the column
+  (`display` in the table `custom_columns`), and does not show it among custom columns.
+  Calibre removes this mark if you edit the column itself, its name for instance: it then
+  becomes a column like the others.
+- Without this column, or without one of these values, a document whose files are all CBZ or
+  CBR is a comic, and any other is a book.
+
+## What is lost
+
 What Rayonne does not import cannot be exported:
 
 - Calibre's preferences, saved searches, virtual libraries and user categories;

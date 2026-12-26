@@ -282,6 +282,42 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn news_is_only_for_those_who_like_it(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let reader = app.member(library, "read", false).await;
+        let mut books = Vec::new();
+        for (title, kind) in [
+            ("Novel", "book"),
+            ("Tale", "book"),
+            ("Strip", "comic"),
+            ("Daily", "newspaper"),
+            ("Weekly", "magazine"),
+            ("Monthly", "magazine"),
+        ] {
+            let details = json!({ "title": title, "type": kind, "tags": ["Sea"] });
+            books.push(book(&app, library, details).await);
+        }
+        for n in 0..20 {
+            // So that the tag says something.
+            book(&app, library, json!({ "title": format!("Other {n}") })).await;
+        }
+        rate(&app, &reader, books[0], 5).await;
+        let titles = |found: Vec<(String, String, String)>| {
+            let mut titles: Vec<String> = found.into_iter().map(|f| f.0).collect();
+            titles.sort();
+            titles
+        };
+        assert_eq!(titles(found(&app, &reader).await), ["Strip", "Tale"]);
+        rate(&app, &reader, books[4], 5).await;
+        let now = titles(found(&app, &reader).await);
+        assert_eq!(now, ["Monthly", "Strip", "Tale"]);
+        let answer = app.get_json(&reader, "/recommendations").await;
+        let results = answer["results"].as_array().unwrap();
+        assert!(results.iter().any(|r| r["type"] == "magazine"));
+    }
+
+    #[sqlx::test]
     async fn names_are_enough_and_all_libraries_count(pool: PgPool) {
         let app = TestApp::new(pool);
         let (one, two) = (app.library().await, app.library().await);

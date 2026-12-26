@@ -22,6 +22,8 @@ interests and authors.
 
 ## What is left out
 
+- Newspapers for those who liked no newspaper, and magazines for those who liked no
+  magazine: having a subject in common is not enough.
 - Books being read, read, rated or refused, and other copies of them: same title and
   same first author.
 - All volumes of a series but one: the volume after the last one that the user

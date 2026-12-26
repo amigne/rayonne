@@ -3,6 +3,7 @@
 - [Ajouter des fichiers](#ajouter-des-fichiers)
 - [Importer une bibliothèque Calibre](#importer-une-bibliothèque-calibre)
 - [Modifier une fiche](#modifier-une-fiche)
+- [Choisir le type](#choisir-le-type)
 - [Compléter une fiche](#compléter-une-fiche)
 - [Compléter plusieurs livres](#compléter-plusieurs-livres)
 - [Harmoniser les noms](#harmoniser-les-noms)
@@ -67,6 +68,20 @@ serveur lui-même.
 couverture. Pendant la saisie, les auteurs, séries et étiquettes déjà utilisés dans la
 bibliothèque sont proposés.
 
+## Choisir le type
+
+Chaque document est un **Livre**, une **Bande dessinée**, un **Journal** ou un **Magazine**. Les
+mangas sont des bandes dessinées. Un fichier CBZ ou CBR est ajouté comme bande dessinée, et tout
+autre fichier comme livre : Rayonne ne peut pas reconnaître un journal ou un magazine dans un PDF
+ou un EPUB.
+
+- Pour un document, choisissez son **Type** dans **Modifier les métadonnées**.
+- Pour plusieurs, filtrez-les ou désignez-les avec **Choisir des documents**, puis choisissez
+  **Changer le type** dans **Gérer**.
+
+Votre choix reste quand vous ajoutez ou remplacez un fichier, et rien d'autre ne se perd dans la
+fiche : vous pouvez revenir en arrière.
+
 ## Compléter une fiche
 
 **Compléter la fiche** cherche ce qui manque auprès de sources publiques et, si
@@ -81,10 +96,13 @@ Une valeur marquée « IA seule, à vérifier » ne vient d'aucune source publiq
 peut se tromper, surtout sur les dates, les éditeurs et les ISBN. Le texte de vos livres
 n'est jamais envoyé.
 
+Les sources publiques ne connaissent que les livres et les bandes dessinées : pour les journaux
+et les magazines, seule l'IA est proposée.
+
 ## Compléter plusieurs livres
 
 **Compléter**, dans **Gérer**, fait la même recherche pour tous les livres affichés, ou pour
-ceux que vous avez désignés avec **Choisir des livres**.
+ceux que vous avez désignés avec **Choisir des documents**.
 
 1. Vérifiez le nombre de livres et le coût estimé de l'IA, puis choisissez
    **Lancer**. Vous pouvez fermer la page : le travail continue.

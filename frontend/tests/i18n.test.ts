@@ -12,7 +12,9 @@ import {
   messages,
   setLocale,
   t,
+  tFor,
 } from '../src/lib/i18n';
+import { types } from '../src/lib/browse.svelte';
 
 afterEach(() => setLocale('fr'));
 
@@ -110,13 +112,29 @@ describe('explain', () => {
   });
 });
 
-it('counts books in both languages', () => {
-  expect(get(countBooks)(0)).toBe('0 livre');
-  expect(get(countBooks)(2)).toBe('2 livres');
+it('counts documents in both languages, by their type if they have the same', () => {
+  expect(get(countBooks)(0)).toBe('0 document');
+  expect(get(countBooks)(2)).toBe('2 documents');
+  expect(get(countBooks)(2, 'comic')).toBe('2 bandes dessinées');
   setLocale('en');
-  expect(get(countBooks)(0)).toBe('0 books');
-  expect(get(countBooks)(1)).toBe('1 book');
-  expect(get(countBooks)(50000)).toBe('50,000 books');
+  expect(get(countBooks)(0)).toBe('0 documents');
+  expect(get(countBooks)(1, 'newspaper')).toBe('1 newspaper');
+  expect(get(countBooks)(50000, 'book')).toBe('50,000 books');
+});
+
+it('uses the words of a type where it has some', () => {
+  expect(get(tFor)('series_index', 'comic')).toBe('Tome');
+  expect(get(tFor)('series_index', 'book')).toBe('Numéro dans la série');
+  // Each word of a type also has one for the others.
+  for (const texts of Object.values(messages)) {
+    const own = Object.keys(texts).filter((key) => key.includes('__'));
+    expect(own.filter((key) => !(key.split('__')[0] in texts))).toEqual([]);
+    for (const type of types) {
+      for (const key of [`type_${type}`, `types_${type}`, `audit_value_${type}`]) {
+        expect(texts[key], key).toBeTruthy();
+      }
+    }
+  }
 });
 
 it('names languages, and leaves unknown codes alone', () => {
