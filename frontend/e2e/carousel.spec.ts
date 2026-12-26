@@ -128,3 +128,66 @@ test('the carousel does not go on for those who asked for less motion', async ({
   await page.waitForTimeout(400);
   expect(await covers.evaluate((e) => e.scrollLeft)).toBe(near);
 });
+
+test('the carousel does not go back when the browser reports scrolling late', async ({
+  person,
+}) => {
+  const { page } = person;
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await person.createLibrary(unique('Carousel'));
+  await person.addBooks(...['A', 'B', 'C', 'D', 'E'].map((name) => epub(name, 'A', 1)));
+  await person.button('view_carousel').click();
+  const covers = page.getByRole('listbox', { name: person.t('view_carousel') });
+  const title = page.locator('.caption .title');
+  await expect(title).toHaveText('A');
+
+  // Half a second late, as WebKit can be on a busy machine.
+  await page.evaluate(() => {
+    const late = (e: Event) => {
+      if (!e.isTrusted) return;
+      e.stopImmediatePropagation();
+      const { target } = e;
+      setTimeout(() => target?.dispatchEvent(new Event('scroll')), 500);
+    };
+    window.addEventListener('scroll', late, { capture: true });
+  });
+  const left = () => covers.evaluate((e) => e.scrollLeft);
+  await covers.press('End');
+  const end = await left();
+  expect(end).toBeGreaterThan(0);
+  await page.waitForTimeout(1200);
+  expect(await left()).toBe(end);
+  await expect(title).toHaveText('E');
+  await person.button('prev').click();
+  await expect(title).toHaveText('D');
+  await page.waitForTimeout(700);
+  await expect(title).toHaveText('D');
+});
+
+test('the carousel goes where it is scrolled, even on its way to a cover', async ({ person }) => {
+  const { page } = person;
+  await person.createLibrary(unique('Carousel'));
+  await person.addBooks(...['A', 'B', 'C', 'D', 'E'].map((name) => epub(name, 'A', 1)));
+  await person.button('view_carousel').click();
+  const covers = page.getByRole('listbox', { name: person.t('view_carousel') });
+  const title = page.locator('.caption .title');
+  await expect(title).toHaveText('A');
+  await covers.press('End');
+  await expect(title).toHaveText('E');
+  await covers.press('Home');
+  // As soon as it is almost there.
+  await covers.evaluate(
+    (e) =>
+      new Promise<void>((done) => {
+        const watch = () => {
+          if (e.scrollLeft > 20) return;
+          e.removeEventListener('scroll', watch);
+          e.scrollTo({ left: e.scrollWidth, behavior: 'instant' });
+          done();
+        };
+        e.addEventListener('scroll', watch);
+      }),
+  );
+  await page.waitForTimeout(600);
+  await expect(title).toHaveText('E');
+});

@@ -49,6 +49,14 @@
 
   /** Where the covers are going, until they get there. */
   let target: number | null = null;
+  /** What was left to go, in pixels. It only grows if something else scrolls them. */
+  let distance = Infinity;
+  function approach(): void {
+    if (!root || target === null) return;
+    const now = Math.abs(root.scrollLeft - target * step);
+    if (now > distance + 1) target = null;
+    distance = now;
+  }
   let settled: ReturnType<typeof setTimeout> | undefined;
   let touched = false;
   /** Called at each move. After the last one, brings a cover to the middle: CSS
@@ -56,14 +64,25 @@
   function moving(): void {
     clearTimeout(settled);
     settled = setTimeout(() => {
-      if (touched || start || frame) return;
-      target = null;
-      pulled = false;
-      if (root && Math.abs(root.scrollLeft - current * step) > 1) go(current);
+      if (touched || start || frame || !root || !width) return;
+      approach();
+      // Browsers may be late to tell that it scrolled: `current` would be out of date,
+      // and a movement that seems over may not be.
+      const index = inside(target ?? Math.round(root.scrollLeft / step));
+      if (Math.abs(root.scrollLeft - index * step) > 1) go(index);
+      else {
+        target = null;
+        pulled = false;
+      }
     }, 150);
+  }
+  function onWheel(): void {
+    stop();
+    target = null;
   }
   function onTouch(e: TouchEvent): void {
     stop();
+    target = null;
     touched = e.touches.length > 0;
     moving();
   }
@@ -97,6 +116,7 @@
   function go(index: number): void {
     stop();
     target = inside(index);
+    distance = Infinity;
     // Going through thousands of covers takes too long.
     const far = Math.abs(target - current) > 20;
     const behavior = far || prefersReducedMotion.current ? 'instant' : 'smooth';
@@ -109,6 +129,7 @@
   function look(): void {
     if (!root || !placed) return;
     left = root.scrollLeft;
+    approach();
     moving();
     remember();
   }
@@ -217,7 +238,7 @@
     ontouchstart={onTouch}
     ontouchend={onTouch}
     ontouchcancel={onTouch}
-    onwheel={stop}
+    onwheel={onWheel}
     ondragstart={(e) => e.preventDefault()}
     onclick={onClick}
   >
