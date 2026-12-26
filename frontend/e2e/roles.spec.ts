@@ -39,6 +39,8 @@ test('the people of a comic have their roles', async ({ person }) => {
   await expect(credit('none')).toContainText('Eve Black');
   await expect(record.locator('.authors')).toHaveText('Ada Lovelace, Bob Kane, Eve Black');
   await record.getByRole('button', { name: person.t('close') }).click();
+  // It gives the focus back once it is gone, which would close the filter.
+  await expect(record).toBeHidden();
 
   // The filter finds everyone.
   await person.menu('add_filter', 'column_author');
