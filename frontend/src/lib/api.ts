@@ -163,6 +163,56 @@ export interface AuditEntry {
   details: Record<string, unknown>;
 }
 
+/** The last cleaning of the files of a library that someone started. */
+export interface CleaningRun {
+  started_by: string | null;
+  started_at: string;
+  ended_at: string | null;
+  stopped: boolean;
+  files: number;
+  waiting: number;
+  cleaned: number;
+  unchanged: number;
+  kept: number;
+  failed: number;
+  given_up: number;
+  saved: number;
+}
+
+export interface CleaningState {
+  /** Files that were added, and wait without being asked for. */
+  new: number;
+  run: CleaningRun | null;
+}
+
+/** What was decided for a file, the last time that it was looked at. */
+export interface CleanedFile {
+  /** In the order in which files were looked at. */
+  number: number;
+  book_id: string;
+  type: DocumentType;
+  title: string;
+  issue: Issue | null;
+  format: string;
+  at: string;
+  result: string;
+  detail: { difference: string; file: string } | null;
+  decisions: CleaningDecision[];
+  /** Decisions that were not sent. */
+  hidden: number;
+  /** Decisions that were not kept. */
+  left_out: number;
+}
+
+export interface CleaningDecision {
+  code: string;
+  file: string;
+  to?: string;
+  /** Sizes in the archive. */
+  before?: number;
+  after?: number;
+}
+
 export interface IndexState {
   /** Null if the search by meaning is not set up. */
   model: string | null;
@@ -462,6 +512,8 @@ export interface BookRecord {
   calibre_rating: number | null;
   status: Status;
   can_write: boolean;
+  /** Has the role of administrator in its library. */
+  can_manage: boolean;
   can_download: boolean;
   formats: {
     format: string;
@@ -1003,6 +1055,27 @@ export const api = {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(filter)) if (value) query.set(key, String(value));
     return request(`${libraryId ? `/libraries/${libraryId}` : '/admin'}/audit?${query}`);
+  },
+  cleaning(libraryId: string): Promise<CleaningState> {
+    return request(`/libraries/${libraryId}/cleaning`);
+  },
+  /** Cleans the files of some books, or of the whole library. */
+  startCleaning(libraryId: string, books?: string[]): Promise<{ files: number }> {
+    return request(`/libraries/${libraryId}/cleaning`, {
+      method: 'POST',
+      body: JSON.stringify({ books }),
+    });
+  },
+  stopCleaning(libraryId: string): Promise<unknown> {
+    return request(`/libraries/${libraryId}/cleaning/stop`, { method: 'POST' });
+  },
+  cleaningLog(
+    libraryId: string,
+    filter: { kind?: string; book?: string; before?: number; after?: number; whole?: boolean },
+  ): Promise<{ files: CleanedFile[]; more: boolean }> {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filter)) if (value) query.set(key, String(value));
+    return request(`/libraries/${libraryId}/cleaning/log?${query}`);
   },
   indexState(libraryId: string): Promise<IndexState> {
     return request(`/libraries/${libraryId}/index`);

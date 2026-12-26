@@ -47,7 +47,8 @@ What 0.0.0, the first release, will contain.
   shown again: asterisks tell that one is saved.
 - EPUB and CBZ files take less space, without losing anything: useless files and copies
   are left out, and images are compressed better. Those that are already there are
-  cleaned in the background after the update.
+  cleaned in the background after the update. Owners of a library can clean its files
+  again, and read what was decided for each one.
 - Encrypted storage of files, on the local disk or in an S3-compatible bucket, with
   an offline recovery key.
 - Interface in French and English, in the language of the browser or the one that was

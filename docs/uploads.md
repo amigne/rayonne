@@ -60,8 +60,28 @@ if the new file is not smaller, the original stays. So do files that are signed,
 protected, damaged or larger than 512 MiB, and PDF and CBR files. In doubt about a part of a file, it is kept.
 
 The original is removed from the storage about an hour later. The SHA-256 of both files are
-kept, so that either is recognised when it is added again. What was found is in
-`book_formats`: `clean_result` and `clean_log`.
+kept, so that either is recognised when it is added again.
+
+### Doing it again, and the log
+
+The administrators of a library, and nobody else, can clean its files again, all of them
+or those of chosen books:
+
+- `POST /api/libraries/{id}/cleaning` starts it, `…/cleaning/stop` stops it, and
+  `GET …/cleaning` gives its progress. A library has one at a time. Books added in the
+  last day go first; then libraries take turns, together with the files that wait by
+  themselves.
+- `GET …/cleaning/log` gives what was decided the last time that each file was looked at,
+  asked for or not. A decision has a `code`, such as `removed_unused` or
+  `image_not_smaller`, which the interface translates, the name of a file in the archive,
+  and sizes. A file that was left alone has a `result` that says why: `format`,
+  `protected`, `signed`, `damaged`, `too_large`, `refused` with what the last check found,
+  `unavailable` when storage failed, or `interrupted` when it stopped the server three
+  times.
+
+The log is in the database, and is deleted with the book. It keeps 2,000 decisions for each
+file, and says how many are missing beyond that. The logs of the server do not have these
+names.
 
 ## Metadata
 

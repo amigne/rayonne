@@ -41,6 +41,17 @@ Sous **Formats**, la fiche du livre indique la taille du fichier et la place gag
 protégé, signé ou abîmé reste tel quel, comme les PDF et les CBR. L'original d'un fichier allégé
 n'est pas conservé.
 
+Les administrateurs d'une bibliothèque peuvent recommencer, par exemple après une mise à jour, et
+voir ce qui a été décidé :
+
+1. Choisissez **Nettoyer les fichiers**, dans **Gérer** pour toute la bibliothèque, après **Choisir
+   des documents** pour quelques-uns, ou sur la fiche d'un livre pour lui seul.
+2. Lancez le nettoyage. Vous pouvez fermer la fenêtre : il continue. **Arrêter le nettoyage** laisse
+   tels quels les fichiers qui n'ont pas encore été examinés.
+3. Le **Journal du nettoyage** dit, pour chaque fichier, ce qui a été retiré, réuni ou allégé, et
+   pourquoi le reste ne l'a pas été. **Gardé ou refusé** ne montre que ce dernier cas.
+   **Télécharger le journal** l'enregistre comme texte.
+
 ### Donner un autre fichier à un livre
 
 Un livre peut avoir un fichier par format. Pour en ajouter un, ou remplacer celui qu'il a,

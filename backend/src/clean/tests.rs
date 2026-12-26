@@ -508,7 +508,7 @@ async fn the_check_refuses_another_book() {
     let mut gone = same.clone();
     gone.insert("OEBPS/w.jpg".to_string(), None);
     let problem = verify::check("EPUB", &old, &without, &gone).unwrap_err();
-    assert!(format!("{problem:#}").contains("is needed"), "{problem:#}");
+    assert_eq!(problem, (Difference::Reference, "OEBPS/w.jpg".to_string()));
 }
 
 #[tokio::test]

@@ -628,6 +628,7 @@ async fn book_detail(
         "id": row.id,
         "sources": sources,
         "can_write": role != "read",
+        "can_manage": role == "admin",
         "custom_columns": columns,
         "library_id": row.library_id,
         "library": row.library,

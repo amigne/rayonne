@@ -24,6 +24,7 @@ use zip::{CompressionMethod, ZipArchive};
 use crate::archive::open_zip;
 use crate::error::AppError;
 use log::{Code, Log};
+use verify::Difference;
 
 /// Largest file: it is held in memory, with up to two copies of the new one.
 pub const MAX_FILE: u64 = 512 << 20;
@@ -39,8 +40,8 @@ pub enum Reason {
     Signed,
     Damaged,
     TooLarge,
-    /// The new file was not the same book. Says what differs.
-    Refused(String),
+    /// The new file was not the same book. Says what differs, and where.
+    Refused(Difference, String),
 }
 
 impl Reason {
@@ -52,7 +53,7 @@ impl Reason {
             Self::Signed => "signed",
             Self::Damaged => "damaged",
             Self::TooLarge => "too_large",
-            Self::Refused(_) => "refused",
+            Self::Refused(..) => "refused",
         }
     }
 }
@@ -139,8 +140,9 @@ fn work(format: &str, data: &[u8], log: &mut Log) -> Result<Option<Vec<u8>>, Rea
         .collect();
     let names = entries.iter().map(|e| e.name.clone()).zip(kept).collect();
     drop(plan);
-    verify::check(format, data, &file, &names)
-        .map_err(|e| Reason::Refused(format!("{e:#}").chars().take(300).collect()))?;
+    verify::check(format, data, &file, &names).map_err(|(difference, file)| {
+        Reason::Refused(difference, file.chars().take(300).collect())
+    })?;
     Ok(Some(file))
 }
 

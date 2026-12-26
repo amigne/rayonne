@@ -1,15 +1,17 @@
 //! Cleans the files of all books in the background, one at a time.
 //!
 //! A file waits as long as `book_formats.clean_key` is not its `object_key`: new and
-//! replaced files are found that way, and nothing is lost when the server stops.
+//! replaced files are found that way, and nothing is lost when the server stops. Those that
+//! people ask for are in `cleaning_files`, whether they were looked at before or not.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::types::Json;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::log::Log;
@@ -21,6 +23,8 @@ const POLL: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_secs(600);
 /// A file that stops the program is left alone after that.
 const MAX_TRIES: i16 = 3;
+/// Result of a file that storage could not give.
+const UNAVAILABLE: &str = "unavailable";
 /// Originals that wait to be removed. More could fill the disk.
 const MAX_WAITING: i64 = 5 << 30;
 
@@ -29,6 +33,8 @@ pub struct Cleaner {
     store: Arc<EncryptedStore>,
     /// Objects that storage could not give, or replace.
     unavailable: Vec<String>,
+    /// Whether what people asked for comes next, or the files that wait by themselves.
+    asked_next: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -37,6 +43,8 @@ struct Job {
     format: String,
     object_key: String,
     clean_tries: i16,
+    /// Someone asked for it, and can stop it.
+    asked: bool,
 }
 
 impl Cleaner {
@@ -45,6 +53,7 @@ impl Cleaner {
             pool,
             store,
             unavailable: Vec::new(),
+            asked_next: false,
         }
     }
 
@@ -74,20 +83,14 @@ impl Cleaner {
         if waiting > MAX_WAITING {
             return Ok(false);
         }
-        // Those in the trash too: they can come back.
-        let job: Option<Job> = sqlx::query_as(
-            "SELECT f.book_id, f.format, f.object_key, f.clean_tries \
-             FROM book_formats f JOIN books b ON b.id = f.book_id \
-             WHERE f.object_key IS NOT NULL AND f.clean_key IS DISTINCT FROM f.object_key \
-             AND f.format IN ('EPUB', 'CBZ') AND f.object_key <> ALL($1) \
-             ORDER BY b.added_at DESC, f.book_id LIMIT 1",
-        )
-        .bind(&self.unavailable)
-        .fetch_optional(&self.pool)
-        .await?;
-        let Some(job) = job else {
+        let Some(job) = self.job().await? else {
             return Ok(false);
         };
+        if !matches!(job.format.as_str(), "EPUB" | "CBZ") {
+            let reason = Reason::Format.code();
+            self.record(&job, reason, None, &Log::default()).await?;
+            return Ok(true);
+        }
         if job.clean_tries >= MAX_TRIES {
             tracing::warn!(book = %job.book_id, format = job.format, "file left as it is");
             self.record(&job, "interrupted", None, &Log::default())
@@ -112,7 +115,10 @@ impl Cleaner {
             Outcome::Unchanged => self.record(&job, "unchanged", None, &log).await?,
             Outcome::Left(reason) => {
                 let detail = match &reason {
-                    Reason::Refused(detail) => Some(detail.replace('\0', "")),
+                    Reason::Refused(difference, file) => {
+                        let file = file.replace('\0', "");
+                        Some(json!({ "difference": difference, "file": file }))
+                    }
                     _ => None,
                 };
                 self.record(&job, reason.code(), detail, &log).await?;
@@ -139,7 +145,7 @@ impl Cleaner {
     async fn later(&mut self, job: &Job, error: anyhow::Error) -> Result<bool> {
         tracing::warn!(book = %job.book_id, error = %format!("{error:#}"), "file unavailable");
         self.unavailable.push(job.object_key.clone());
-        self.tries(job, job.clean_tries).await?;
+        self.record(job, UNAVAILABLE, None, &Log::default()).await?;
         Ok(true)
     }
 
@@ -147,12 +153,29 @@ impl Cleaner {
         &self,
         job: &Job,
         result: &str,
-        detail: Option<String>,
+        detail: Option<Value>,
         log: &Log,
     ) -> Result<()> {
+        if self.was_stopped(job).await? {
+            return Ok(());
+        }
+        let mut tx = self.pool.begin().await?;
+        let before: Option<String> = sqlx::query_scalar(
+            "SELECT clean_result FROM book_formats WHERE book_id = $1 AND format = $2",
+        )
+        .bind(job.book_id)
+        .bind(&job.format)
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten();
+        // A file that storage could not give is tried again: this is not said each time.
+        let news = job.asked || result != UNAVAILABLE || before.as_deref() != Some(UNAVAILABLE);
         sqlx::query(
-            "UPDATE book_formats SET clean_key = object_key, clean_tries = 0, \
-             clean_result = $4, clean_detail = $5, clean_log = $6 \
+            "UPDATE book_formats SET \
+             clean_key = CASE WHEN $4 = 'unavailable' THEN clean_key ELSE object_key END, \
+             clean_tries = 0, clean_result = $4, clean_detail = $5, clean_log = $6, \
+             cleaned_at = CASE WHEN $7 THEN now() ELSE cleaned_at END, \
+             clean_number = CASE WHEN $7 THEN nextval('clean_numbers') ELSE clean_number END \
              WHERE book_id = $1 AND format = $2 AND object_key = $3",
         )
         .bind(job.book_id)
@@ -161,9 +184,93 @@ impl Cleaner {
         .bind(result)
         .bind(detail)
         .bind(Json(log))
+        .bind(news)
+        .execute(&mut *tx)
+        .await?;
+        done(&mut tx, job, result, 0).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Whether the person who asked for it gave up in the meantime.
+    async fn was_stopped(&self, job: &Job) -> Result<bool> {
+        if !job.asked {
+            return Ok(false);
+        }
+        let waits: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM cleaning_files \
+             WHERE book_id = $1 AND format = $2 AND result IS NULL)",
+        )
+        .bind(job.book_id)
+        .bind(&job.format)
+        .fetch_one(&self.pool)
+        .await?;
+        if !waits {
+            self.tries(job, 0).await?;
+        }
+        Ok(!waits)
+    }
+
+    /// The next file. New books go first. Then what people asked for and the files that
+    /// wait by themselves take turns, and so do libraries.
+    async fn job(&mut self) -> Result<Option<Job>> {
+        sqlx::query(
+            "UPDATE cleanings c SET ended_at = now() WHERE ended_at IS NULL AND NOT EXISTS \
+             (SELECT FROM cleaning_files q WHERE q.library_id = c.library_id AND q.result IS NULL)",
+        )
         .execute(&self.pool)
         .await?;
-        Ok(())
+        if let Some(job) = self.waiting(true).await? {
+            return Ok(Some(job));
+        }
+        self.asked_next = !self.asked_next;
+        if self.asked_next {
+            match self.asked().await? {
+                Some(job) => Ok(Some(job)),
+                None => self.waiting(false).await,
+            }
+        } else {
+            match self.waiting(false).await? {
+                Some(job) => Ok(Some(job)),
+                None => self.asked().await,
+            }
+        }
+    }
+
+    /// A file that was never looked at. Those in the trash too: they can come back.
+    async fn waiting(&self, new: bool) -> Result<Option<Job>> {
+        let job = sqlx::query_as(
+            "SELECT f.book_id, f.format, f.object_key, f.clean_tries, false AS asked \
+             FROM book_formats f JOIN books b ON b.id = f.book_id \
+             WHERE f.object_key IS NOT NULL AND f.clean_key IS DISTINCT FROM f.object_key \
+             AND f.format IN ('EPUB', 'CBZ') AND f.object_key <> ALL($1) \
+             AND (NOT $2 OR b.added_at > now() - interval '1 day') \
+             ORDER BY b.added_at DESC, f.book_id LIMIT 1",
+        )
+        .bind(&self.unavailable)
+        .bind(new)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(job)
+    }
+
+    async fn asked(&self) -> Result<Option<Job>> {
+        let job = sqlx::query_as(
+            "WITH turn AS ( \
+               UPDATE cleanings SET worked_at = clock_timestamp() WHERE library_id = ( \
+                 SELECT library_id FROM cleanings WHERE ended_at IS NULL \
+                 ORDER BY worked_at NULLS FIRST, started_at LIMIT 1) \
+               RETURNING library_id) \
+             SELECT f.book_id, f.format, f.object_key, f.clean_tries, true AS asked \
+             FROM turn JOIN cleaning_files q ON q.library_id = turn.library_id \
+             JOIN book_formats f ON f.book_id = q.book_id AND f.format = q.format \
+             JOIN books b ON b.id = f.book_id \
+             WHERE q.result IS NULL AND f.object_key IS NOT NULL \
+             ORDER BY b.added_at DESC, f.book_id, f.format LIMIT 1",
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(job)
     }
 
     /// Puts the new file in the place of the original.
@@ -209,6 +316,9 @@ impl Cleaner {
         (key, sha, size): (&str, &str, i64),
         log: &Log,
     ) -> Result<bool> {
+        if self.was_stopped(job).await? {
+            return Ok(false);
+        }
         let mut tx = self.pool.begin().await?;
         // The text, the chapters and the number of pages are the same: this was checked.
         let changed = sqlx::query(
@@ -216,7 +326,7 @@ impl Cleaner {
              original_sha256 = COALESCE(original_sha256, $7), \
              original_size = COALESCE(original_size, $8), \
              clean_key = $4, clean_tries = 0, clean_result = 'cleaned', clean_detail = NULL, \
-             clean_log = $9, \
+             clean_log = $9, cleaned_at = now(), clean_number = nextval('clean_numbers'), \
              text_key = CASE WHEN text_key = $3 THEN $4 ELSE text_key END, \
              contents_key = CASE WHEN contents_key = $3 THEN $4 ELSE contents_key END, \
              vectors_key = CASE WHEN vectors_key = $3 THEN $4 ELSE vectors_key END, \
@@ -247,16 +357,31 @@ impl Cleaner {
         .bind(old.len() as i64)
         .execute(&mut *tx)
         .await?;
+        done(&mut tx, job, "cleaned", old.len() as i64 - size).await?;
         tx.commit().await?;
         Ok(true)
     }
+}
+
+/// Tells the cleaning that waits for this file, whoever it was looked at for.
+async fn done(tx: &mut PgConnection, job: &Job, result: &str, saved: i64) -> Result<()> {
+    sqlx::query(
+        "UPDATE cleaning_files SET result = $3, saved = $4 \
+         WHERE book_id = $1 AND format = $2 AND result IS NULL",
+    )
+    .bind(job.book_id)
+    .bind(&job.format)
+    .bind(result)
+    .bind(saved)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use axum::http::StatusCode;
     use image::ImageFormat;
-    use serde_json::{json, Value};
 
     use super::*;
     use crate::discarded::{self, Keep};
@@ -463,6 +588,7 @@ mod tests {
             format: "CBZ".to_string(),
             object_key: "the former one".to_string(),
             clean_tries: 0,
+            asked: false,
         };
         let before = column(&app, book, "object_key").await;
         let new = b"new".to_vec();
