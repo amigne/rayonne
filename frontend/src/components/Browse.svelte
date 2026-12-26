@@ -35,6 +35,7 @@
   import SearchResults from './SearchResults.svelte';
   import CatalogueDialog from './CatalogueDialog.svelte';
   import NewLibraryDialog from './NewLibraryDialog.svelte';
+  import CleaningDialog from './CleaningDialog.svelte';
   import ExportCalibreDialog from './ExportCalibreDialog.svelte';
   import ImportCalibreDialog from './ImportCalibreDialog.svelte';
   import AddBookDialog from './AddBookDialog.svelte';
@@ -90,6 +91,7 @@
   let showAddBook = $state(false);
   let showTrash = $state(false);
   let showIndex = $state(false);
+  let showCleaning = $state(false);
   let showAudit = $state(false);
   let showBatch = $state(false);
   let showType = $state(false);
@@ -430,6 +432,7 @@
           { label: $t('share_access'), run: () => (showMembers = true) },
           { label: $t('export'), run: () => (showExport = true) },
           { label: $t('index'), run: () => (showIndex = true) },
+          { label: $t('cleaning'), run: () => (showCleaning = true) },
           { label: $t('audit'), run: () => (showAudit = true) },
         ]
       : []),
@@ -705,6 +708,11 @@
           <button disabled={!selected.size} onclick={() => (showType = true)}>
             {$t('change_type')}
           </button>
+          {#if currentRole === 'admin'}
+            <button disabled={!selected.size} onclick={() => (showCleaning = true)}>
+              {$t('cleaning')}
+            </button>
+          {/if}
           <button onclick={() => (selected = null)}>{$t('cancel')}</button>
         </p>
       {/if}
@@ -842,6 +850,14 @@
 
 {#if showNames && library}
   <NamesDialog libraryId={library} onChanged={loadBooks} onClose={() => (showNames = false)} />
+{/if}
+
+{#if showCleaning && library}
+  <CleaningDialog
+    libraryId={library}
+    books={selected?.size ? [...selected] : undefined}
+    onClose={() => (showCleaning = false)}
+  />
 {/if}
 
 {#if showIndex && library}

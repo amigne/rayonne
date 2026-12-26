@@ -998,6 +998,33 @@ pub fn spec() -> Value {
                     "parameters": [ { "name": "ticket", "in": "path", "required": true, "schema": { "type": "string" } } ],
                     "responses": { "200": { "description": "ZIP archive", "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } } }, "400": obj("Unknown, expired or used link") } }
             },
+            "/libraries/{id}/cleaning": {
+                "get": { "summary": "The last cleaning of files that was started, and its progress (library admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ new, run: {started_by, started_at, ended_at, stopped, files, waiting, cleaned, unchanged, kept, failed, given_up, saved} or null }. `new` files wait without being asked for"), "403": obj("Library admin required") } },
+                "post": { "summary": "Clean the files of the library, or only those of { books: [id] }, again if they were already (library admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": {
+                        "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } }
+                    } } } } },
+                    "responses": { "200": obj("{ files }"), "400": obj("Code cleaning_running, cleaning_empty or too_many_chosen"), "403": obj("Library admin required") } }
+            },
+            "/libraries/{id}/cleaning/stop": {
+                "post": { "summary": "Stop the cleaning. What was done stays (library admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ files }: number of files given up"), "403": obj("Library admin required") } }
+            },
+            "/libraries/{id}/cleaning/log": {
+                "get": { "summary": "What was decided for each file the last time that it was looked at, 20 files at a time, the last ones first (library admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "kind", "in": "query", "schema": { "type": "string", "enum": ["kept", "removed", "merged", "images"] } },
+                        { "name": "book", "in": "query", "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "before", "in": "query", "description": "A `number` of the log", "schema": { "type": "integer" } },
+                        { "name": "after", "in": "query", "description": "The same, to follow the log: the oldest files come first", "schema": { "type": "integer" } },
+                        { "name": "whole", "in": "query", "description": "All the decisions about each file, instead of the first 100", "schema": { "type": "boolean" } }
+                    ],
+                    "responses": { "200": obj("{ files: [{number, book_id, type, title, issue, format, at, result, detail: {difference, file}, decisions: [{code, file, to, before, after}], hidden, left_out}], more }. See docs/uploads.md"), "403": obj("Library admin required") } }
+            },
             "/libraries/{id}/index": {
                 "get": { "summary": "Progress and failures of the search index (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],

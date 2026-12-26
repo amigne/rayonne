@@ -54,6 +54,8 @@ pub const CODES: &[&str] = &[
     "captcha_needed",
     "captcha_refused",
     "catalogue_not_found",
+    "cleaning_empty",
+    "cleaning_running",
     "column_not_found",
     "column_single",
     "column_value",

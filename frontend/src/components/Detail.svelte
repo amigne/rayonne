@@ -9,6 +9,7 @@
   import {
     byline,
     explain,
+    fileSize,
     fill,
     inSeries,
     issueDate,
@@ -24,6 +25,7 @@
   import type { Destination } from '../lib/search';
   import { paragraphs } from '../lib/text';
   import AddFormats from './AddFormats.svelte';
+  import CleaningDialog from './CleaningDialog.svelte';
   import ChipSelect from './ChipSelect.svelte';
   import Contents from './Contents.svelte';
   import Cover from './Cover.svelte';
@@ -60,6 +62,7 @@
   /** The articles are being edited. */
   let listing = $state(false);
   let trashing = $state(false);
+  let cleaning = $state(false);
   let panel = $state<HTMLElement>();
   let addFormats = $state<AddFormats>();
   /** Files are being given to the book. */
@@ -232,12 +235,6 @@
       error = $explain(e);
     }
   }
-
-  const size = (bytes: number) => {
-    const [value, unit] = bytes < 1e5 ? [bytes / 1e3, 'kilobytes'] : [bytes / 1e6, 'megabytes'];
-    const digits = { maximumFractionDigits: unit === 'kilobytes' && value >= 1 ? 0 : 1 };
-    return `${value.toLocaleString($locale, digits)}\u00a0${$t(unit)}`;
-  };
 
   /** The formats the reader can open, in the order the server gives them. */
   const openable = $derived(
@@ -499,10 +496,10 @@
                 <span class="file">{f.format}</span>
                 {#if f.size}
                   <span class="size">
-                    {size(f.size)}
+                    {$fileSize(f.size)}
                     {#if f.original_size && f.original_size > f.size}
                       <span class="saved">
-                        {$t('size_saved').replace('{size}', size(f.original_size - f.size))}
+                        {$t('size_saved').replace('{size}', $fileSize(f.original_size - f.size))}
                       </span>
                     {/if}
                   </span>
@@ -529,6 +526,9 @@
               onChanged={onFilesChanged}
             />
           {/if}
+          {#if book.can_manage && book.formats.length}
+            <button class="link" onclick={() => (cleaning = true)}>{$t('cleaning')}…</button>
+          {/if}
         </section>
       {/if}
 
@@ -546,6 +546,17 @@
 
 {#if book && editing}
   <EditBookDialog {book} onClose={() => (editing = false)} {onSaved} />
+{/if}
+{#if book && cleaning}
+  <CleaningDialog
+    libraryId={book.library_id}
+    books={[bookId]}
+    only={{ id: bookId, title }}
+    onClose={() => {
+      cleaning = false;
+      void onFilesChanged();
+    }}
+  />
 {/if}
 {#if book && completing}
   <ProposalsDialog {book} onClose={() => (completing = false)} {onSaved} />

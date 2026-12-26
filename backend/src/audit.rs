@@ -50,6 +50,8 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("POST", "/libraries") => "library.create",
         ("POST", "/libraries/:id/import") => "library.import",
         ("POST", "/libraries/:id/export") => "library.export",
+        ("POST", "/libraries/:id/cleaning") => "library.clean",
+        ("POST", "/libraries/:id/cleaning/stop") => "library.clean_stop",
         ("POST", "/libraries/:id/members") => "member.set",
         ("DELETE", "/libraries/:id/members/:user_id") => "member.remove",
         ("POST", "/libraries/:id/names/merge") => "library.merge",

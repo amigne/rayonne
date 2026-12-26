@@ -88,3 +88,39 @@ test('files are made smaller after they are added', async ({ person }) => {
   const record = await openRead(person, 'Emma', 'Chapter 2');
   await expect(record.locator('.files .size')).toContainText(person.t('kilobytes'));
 });
+
+test('an owner cleans files again and reads what was decided', async ({ person }) => {
+  const { page } = person;
+  await person.createLibrary(unique('Novels'));
+  const forgotten: [string, Buffer][] = [['forgotten.bin', Buffer.alloc(300_000, 7)]];
+  await person.addBooks(epub('Emma', 'Jane Austen', 4, '', forgotten), pdf('Persuasion'));
+  await person.menu('manage', 'cleaning');
+  const dialog = person.dialog(person.t('cleaning'));
+
+  // The log grows by itself.
+  const files = dialog.locator('.log > li');
+  await expect(files).toHaveCount(1, { timeout: 45_000 });
+  await expect(files).toContainText('forgotten.bin');
+  await expect(files).toContainText(person.t('clean_removed_unused'));
+  await dialog.getByRole('button', { name: person.t('cleaning_all') }).click();
+  await expect(dialog.getByText(person.t('cleaning_done'))).toBeVisible({ timeout: 45_000 });
+  await expect(files).toHaveCount(2);
+  await expect(files.filter({ hasText: 'Emma' })).toContainText(person.t('clean_result_unchanged'));
+
+  await dialog
+    .getByLabel(person.t('cleaning_kind'))
+    .selectOption({ label: person.t('cleaning_kind_kept') });
+  await expect(files).toHaveCount(1);
+  await expect(files).toContainText(person.t('clean_result_format'));
+  const saved = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: person.t('cleaning_download') }).click();
+  expect((await saved).suggestedFilename()).toBe(`${person.t('cleaning_log_file')}.txt`);
+  await dialog.getByRole('button', { name: person.t('close') }).click();
+
+  // From a record, with the log of this book only.
+  const record = await person.open('Emma');
+  await record.getByRole('button', { name: person.t('cleaning') }).click();
+  await expect(files).toHaveCount(1);
+  await expect(files).toContainText('Emma');
+  await expect(dialog.getByRole('button', { name: person.t('cleaning_book') })).toBeVisible();
+});

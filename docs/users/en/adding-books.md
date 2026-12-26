@@ -40,6 +40,17 @@ Under **Formats**, the record of the book shows the size of the file and the spa
 that is protected, signed or damaged stays as it is, and so do PDF and CBR files. The original of a
 file that was made smaller is not kept.
 
+Administrators of a library can do it again, for example after an update, and see what was
+decided:
+
+1. Choose **Clean the files**, in **Manage** for the whole library, after **Choose documents** for
+   some of them, or on the record of a book for this one only.
+2. Start the cleaning. You can close the window: it goes on. **Stop the cleaning** leaves as they
+   are the files that were not looked at yet.
+3. The **Cleaning log** says, for each file, what was removed, merged or made smaller, and why the
+   rest was not. **Kept or refused** only shows the latter. **Download the log** saves it as
+   text.
+
 ### Giving another file to a book
 
 A book can have one file in each format. To add one, or to replace the one it has, open
