@@ -1,6 +1,15 @@
 <script lang="ts">
   import { api } from '../lib/api';
-  import { browse, countFilters, noFilters, type Filters, type Status } from '../lib/browse.svelte';
+  import {
+    browse,
+    countFilters,
+    noFilters,
+    periodicals,
+    types,
+    type DocumentType,
+    type Filters,
+    type Status,
+  } from '../lib/browse.svelte';
   import { languageName, locale, t } from '../lib/i18n';
   import ListInput from './ListInput.svelte';
   import Menu from './Menu.svelte';
@@ -8,7 +17,14 @@
 
   // One chip by criterion: the usual ones, those that are set, and the one that
   // the user is adding.
-  let { libraries }: { libraries: string[] } = $props();
+  let {
+    libraries,
+    present = $bindable(),
+  }: {
+    libraries: string[];
+    /** Types of the documents of these libraries. */
+    present: DocumentType[];
+  } = $props();
 
   const id = $props.id();
   const statuses: Status[] = ['unread', 'reading', 'read'];
@@ -20,11 +36,12 @@
     publisher: 'publishers',
   } as const;
   type Name = keyof typeof names;
-  type Criterion = Name | 'language' | 'rating' | 'status' | 'format' | 'added';
+  type Criterion = Name | 'type' | 'language' | 'rating' | 'status' | 'format' | 'added';
 
-  const usual: Criterion[] = ['tag', 'language', 'rating', 'status'];
+  const usual: Criterion[] = ['type', 'tag', 'language', 'rating', 'status'];
   const others: Criterion[] = ['author', 'series', 'publisher', 'format', 'added'];
   const labels: Record<Criterion, string> = {
+    type: 'type',
     tag: 'tags',
     language: 'column_language',
     rating: 'rating',
@@ -53,6 +70,10 @@
     switch (criterion) {
       case 'language':
         return some([...new Set(filters.language.map((code) => languageName(code, $locale)))]);
+      case 'type':
+        return allPeriodicals && filters.type.length === periodicals.length
+          ? $t('types_periodical')
+          : some(filters.type.map((type) => $t(`types_${type}`)));
       case 'format':
         return some(filters.format);
       case 'status':
@@ -77,7 +98,12 @@
   }
 
   const shown = $derived([
-    ...usual.filter((c) => c !== 'language' || languages.length || summary(c)),
+    ...usual.filter(
+      (c) =>
+        summary(c) ||
+        // Nothing to choose from.
+        (c === 'type' ? present.length > 1 : c !== 'language' || languages.length),
+    ),
     ...others.filter((c) => c === opened || summary(c)),
   ]);
   const addable = $derived(
@@ -91,6 +117,14 @@
   // The few values there are, to choose from.
   let languages = $state<string[]>([]);
   let formats = $state<string[]>([]);
+  const offeredTypes = $derived(
+    types.filter((type) => present.includes(type) || browse.filters.type.includes(type)),
+  );
+  const allPeriodicals = $derived(periodicals.every((type) => browse.filters.type.includes(type)));
+  function choosePeriodicals(): void {
+    const others = browse.filters.type.filter((type) => !periodicals.includes(type));
+    browse.filters.type = allPeriodicals ? others : [...others, ...periodicals];
+  }
   /** Codes by name of language: books may have "fr" or "fra". */
   const languageCodes = $derived(
     Map.groupBy(languages, (code) => languageName(code, $locale)) as Map<string, string[]>,
@@ -103,12 +137,13 @@
   /** Also called when books changed: they may bring new values. */
   export function refresh(): void {
     const asked = libraries;
-    for (const field of ['languages', 'formats']) {
+    for (const field of ['languages', 'formats', 'types']) {
       api.suggestions(asked, field, '').then(
         ({ values }) => {
           if (asked !== libraries) return;
           if (field === 'languages') languages = values;
-          else formats = values;
+          else if (field === 'formats') formats = values;
+          else present = types.filter((type) => values.includes(type));
         },
         () => {},
       );
@@ -158,6 +193,21 @@
             (await api.suggestions(libraries, names[criterion], text)).values}
           known
         />
+      {:else if criterion === 'type'}
+        {@render choices(
+          offeredTypes,
+          (type) => $t(`types_${type}`),
+          browse.filters.type,
+          (values) => (browse.filters.type = values),
+        )}
+        {#if periodicals.every((type) => offeredTypes.includes(type))}
+          <div class="choices both">
+            <label>
+              <input type="checkbox" checked={allPeriodicals} onchange={choosePeriodicals} />
+              {$t('types_periodical')}
+            </label>
+          </div>
+        {/if}
       {:else if criterion === 'status'}
         {@render choices(
           statuses,
@@ -255,6 +305,11 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
+  }
+  .both {
+    margin-top: var(--space-2);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--line);
   }
   .dates {
     display: flex;

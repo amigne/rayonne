@@ -634,6 +634,16 @@ select.chip {
     transform 0.22s var(--ease),
     box-shadow 0.22s var(--ease);
 }
+/* Over the cover. */
+.card .badges {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  right: var(--space-3);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
 .card:hover .cover {
   transform: translateY(-6px);
   box-shadow: var(--shadow-lg);

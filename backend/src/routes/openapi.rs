@@ -8,6 +8,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use super::AppState;
+use crate::kind::Kind;
 use crate::web;
 
 pub fn routes() -> Router<AppState> {
@@ -81,6 +82,11 @@ fn with_errors(mut spec: Value) -> Value {
     spec
 }
 
+/// Type of a document.
+fn kind() -> Value {
+    json!({ "type": "string", "enum": Kind::ALL })
+}
+
 fn obj(description: &str) -> Value {
     json!({ "description": description })
 }
@@ -104,6 +110,7 @@ fn filtered(mut parameters: Value) -> Value {
     let text = || list(json!({ "type": "string" }));
     let moment = || json!({ "type": "string", "format": "date-time" });
     for (name, schema, description) in [
+        ("type", list(kind()), "Documents of one of these types"),
         ("author", text(), "Books by one of these authors"),
         ("series", text(), "Books of one of these series"),
         ("tag", text(), "Books with one of these tags"),
@@ -158,7 +165,7 @@ fn display() -> Value {
             "mode": { "type": "string", "enum": ["list", "grid", "shelves", "carousel"] },
             "sort": { "type": "string", "enum": ["title", "author", "series", "publisher", "published", "added", "pages", "rating", "status"] },
             "order": { "type": "string", "enum": ["asc", "desc"] },
-            "columns": { "type": "array", "description": "Of the list, next to the title", "items": { "type": "string", "enum": ["author", "series", "tags", "publisher", "published", "language", "format", "pages", "rating", "status", "added", "library"] } },
+            "columns": { "type": "array", "description": "Of the list, next to the title", "items": { "type": "string", "enum": ["type", "author", "series", "tags", "publisher", "published", "language", "format", "pages", "rating", "status", "added", "library"] } },
             "cover_size": { "type": "integer", "minimum": 80, "maximum": 300, "description": "Width of the covers in the grid, in pixels" },
             "inertia": { "type": "integer", "minimum": 0, "maximum": 100, "default": 50, "description": "How long the carousel goes on when it is thrown with the mouse, 0 for not at all" }
         }
@@ -180,7 +187,7 @@ fn view() -> Value {
                     "order": { "type": "string", "enum": ["asc", "desc"] },
                     "filters": {
                         "type": "object",
-                        "description": "Lists: author, series, tag, publisher, language, format, status. Texts: rating, and the days from and to"
+                        "description": "Lists: type, author, series, tag, publisher, language, format, status. Texts: rating, and the days from and to"
                     }
                 }
             }
@@ -369,7 +376,7 @@ pub fn spec() -> Value {
                         { "name": "limit", "in": "query", "schema": { "type": "integer", "maximum": 200 } },
                         { "name": "offset", "in": "query", "schema": { "type": "integer" } }
                     ])),
-                    "responses": { "200": obj("{ total, limit, offset, books: [{id,library_id,title,series,series_index,has_cover,authors,formats,status,rating}] }"), "403": obj("No access") }
+                    "responses": { "200": obj("{ total, limit, offset, books: [{id,library_id,type,title,series,series_index,has_cover,authors,formats,status,rating}] }"), "403": obj("No access") }
                 },
                 "post": {
                     "summary": "Upload a file as a new book (write access)",
@@ -390,6 +397,20 @@ pub fn spec() -> Value {
                     }
                 }
             },
+            "/libraries/{id}/books/type": {
+                "put": { "summary": "Change the type of several documents, among those of the filters (write access)", "security": secured(),
+                    "parameters": filtered(json!([
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+                    ])),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["type"],
+                        "properties": {
+                            "type": kind(),
+                            "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" }, "description": "Only these ones" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("{ changed }: how many had another type"), "400": obj("Code too_many_chosen"), "403": obj("Write access required") } }
+            },
             "/books/{id}": {
                 "get": { "summary": "Details of a book", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
@@ -402,6 +423,7 @@ pub fn spec() -> Value {
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
                         "properties": {
+                            "type": kind(),
                             "title": { "type": "string" },
                             "authors": { "type": "array", "items": { "type": "string" } },
                             "series": { "type": "string" },
@@ -524,7 +546,7 @@ pub fn spec() -> Value {
                 "get": { "summary": "Values already used in several libraries, or in all the user's", "security": secured(),
                     "parameters": [
                         libraries(),
-                        { "name": "field", "in": "query", "required": true, "schema": { "type": "string", "enum": ["authors", "series", "tags", "publishers", "languages", "formats"] } },
+                        { "name": "field", "in": "query", "required": true, "schema": { "type": "string", "enum": ["authors", "series", "tags", "publishers", "languages", "formats", "types"] } },
                         { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } }
                     ],
                     "responses": { "200": obj("{ values }") } }
@@ -568,7 +590,7 @@ pub fn spec() -> Value {
                 "get": { "summary": "Values already used in a library", "security": secured(),
                     "parameters": [
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
-                        { "name": "field", "in": "query", "required": true, "schema": { "type": "string", "enum": ["authors", "series", "tags", "publishers", "languages", "formats"] } },
+                        { "name": "field", "in": "query", "required": true, "schema": { "type": "string", "enum": ["authors", "series", "tags", "publishers", "languages", "formats", "types"] } },
                         { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } }
                     ],
                     "responses": { "200": obj("{ values }") } }
@@ -904,7 +926,7 @@ pub fn spec() -> Value {
                         { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } },
                         { "name": "limit", "in": "query", "schema": { "type": "integer" } }
                     ])),
-                    "responses": { "200": obj("{ results: [{id,library_id,title,authors,has_cover,passages: [{format,location,length,text: [{text,found}],cut_start,cut_end}]}], meaning: 'on' | 'off' | 'failed' }") } }
+                    "responses": { "200": obj("{ results: [{id,library_id,type,title,authors,has_cover,passages: [{format,location,length,text: [{text,found}],cut_start,cut_end}]}], meaning: 'on' | 'off' | 'failed' }") } }
             },
             "/admin/settings/absent": {
                 "get": { "summary": "Recommendations of books that no library has: most of them, as a percentage, and where to find them (global admin)", "security": secured(),
@@ -953,7 +975,7 @@ pub fn spec() -> Value {
                         { "name": "library", "in": "query", "description": "Repeat for several libraries. All of the user's if missing", "schema": { "type": "string", "format": "uuid" } },
                         { "name": "limit", "in": "query", "schema": { "type": "integer" } }
                     ],
-                    "responses": { "200": obj("{ results: [{id,library_id,title,authors,has_cover, reason: {kind: 'series' | 'author', name} | {kind: 'tags', names} | {kind: 'similar'}, because: {id,title,rating}}], absent: [{source,source_id,title,authors,series,cover,isbn,url,offers: [{name,url}],reason,because}], incomplete, rated, liked }") } }
+                    "responses": { "200": obj("{ results: [{id,library_id,type,title,authors,has_cover, reason: {kind: 'series' | 'author', name} | {kind: 'tags', names} | {kind: 'similar'}, because: {id,title,rating}}], absent: [{source,source_id,title,authors,series,cover,isbn,url,offers: [{name,url}],reason,because}], incomplete, rated, liked }") } }
             },
             "/books/{id}/dismissal": {
                 "put": { "summary": "Never recommend this book again to the user", "security": secured(),

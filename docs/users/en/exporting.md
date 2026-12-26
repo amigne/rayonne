@@ -20,7 +20,9 @@ You need to be one of its administrators.
    unpacked folder.
 
 The archive has the books, the covers and the metadata, but not the books in the trash,
-nor anyone's annotations and ratings. If a file is missing, `missing-files.txt` in the
+nor anyone's annotations and ratings. A column added to
+the library, _Document type_, tells books, comics, newspapers and magazines apart: keep it for
+Rayonne to find them again. If a file is missing, `missing-files.txt` in the
 folder lists it.
 
 ## Your annotations and ratings

@@ -3,6 +3,7 @@
 - [Adding files](#adding-files)
 - [Importing a Calibre library](#importing-a-calibre-library)
 - [Editing a record](#editing-a-record)
+- [Choosing the type](#choosing-the-type)
 - [Completing a record](#completing-a-record)
 - [Completing several books](#completing-several-books)
 - [Making names consistent](#making-names-consistent)
@@ -64,6 +65,19 @@ server itself.
 **Edit metadata**, on the page of a book, changes everything in its record, cover
 included. As you type, the authors, series and tags in use in the library are suggested.
 
+## Choosing the type
+
+Each document is a **Book**, a **Comic**, a **Newspaper** or a **Magazine**. Manga are comics.
+A CBZ or CBR file is added as a comic, and any other one as a book: Rayonne cannot recognise a
+newspaper or a magazine in a PDF or an EPUB.
+
+- For one document, choose its **Type** in **Edit metadata**.
+- For several, filter them or pick them with **Choose documents**, then choose
+  **Change the type** in **Manage**.
+
+Your choice stays when you add or replace a file, and nothing else in the record is lost: you
+can change it back.
+
 ## Completing a record
 
 **Complete the record** looks for what is missing in public sources and, if the administrator
@@ -76,10 +90,13 @@ has set one up, with an AI.
 A value marked as coming from the AI alone is in no public source: an AI can be wrong,
 above all about dates, publishers and ISBNs. The text of your books is never sent.
 
+Public sources only know books and comics: for newspapers and magazines, only the AI is
+offered.
+
 ## Completing several books
 
 **Complete**, in **Manage**, does the same search for all the books shown, or for those that
-you picked with **Choose books**.
+you picked with **Choose documents**.
 
 1. Check the number of books and the estimated cost of the AI, then choose
    **Start**. You can close the page: the work goes on.

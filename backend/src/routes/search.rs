@@ -18,6 +18,7 @@ use crate::embed::{self, Embedder};
 use crate::error::AppError;
 use crate::excerpt;
 use crate::filters::Scope;
+use crate::kind::Kind;
 use crate::text::visible_chars;
 use crate::vectors;
 use crate::words::{self, Words};
@@ -148,11 +149,14 @@ async fn index_library(
     Ok(Json(json!({ "ok": true })))
 }
 
-fn to_results(rows: Vec<(Uuid, String, Vec<String>, bool, f64)>) -> Vec<Value> {
+type Similar = (Uuid, Kind, String, Vec<String>, bool, f64);
+
+fn to_results(rows: Vec<Similar>) -> Vec<Value> {
     rows.into_iter()
-        .map(|(id, title, authors, has_cover, dist)| {
+        .map(|(id, kind, title, authors, has_cover, dist)| {
             json!({
                 "id": id,
+                "type": kind,
                 "title": title,
                 "authors": authors,
                 "has_cover": has_cover,
@@ -460,8 +464,8 @@ async fn present(
     words: &Ranking,
     meaning: &Ranking,
 ) -> Result<Vec<Value>, AppError> {
-    let details: Vec<(Uuid, Uuid, String, Vec<String>, bool)> = sqlx::query_as(
-        "SELECT b.id, b.library_id, b.title, \
+    let details: Vec<(Uuid, Uuid, Kind, String, Vec<String>, bool)> = sqlx::query_as(
+        "SELECT b.id, b.library_id, b.kind, b.title, \
          ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
                WHERE ba.book_id = b.id ORDER BY ba.position), b.has_cover \
          FROM books b WHERE b.id = ANY($1) ORDER BY array_position($1, b.id)",
@@ -497,20 +501,23 @@ async fn present(
 
     let results = details.into_iter().zip(passages);
     Ok(results
-        .map(|((id, library_id, title, authors, has_cover), passages)| {
-            let passages: Vec<Value> = passages
-                .into_iter()
-                .map(|hit| show(hit, &found[hit.language.as_str()]))
-                .collect();
-            json!({
-                "id": id,
-                "library_id": library_id,
-                "title": title,
-                "authors": authors,
-                "has_cover": has_cover,
-                "passages": passages,
-            })
-        })
+        .map(
+            |((id, library_id, kind, title, authors, has_cover), passages)| {
+                let passages: Vec<Value> = passages
+                    .into_iter()
+                    .map(|hit| show(hit, &found[hit.language.as_str()]))
+                    .collect();
+                json!({
+                    "id": id,
+                    "library_id": library_id,
+                    "type": kind,
+                    "title": title,
+                    "authors": authors,
+                    "has_cover": has_cover,
+                    "passages": passages,
+                })
+            },
+        )
         .collect())
 }
 
@@ -548,8 +555,8 @@ async fn similar(
     auth::library_access(&state.pool, &user, library_id).await?;
     let limit = lq.limit.unwrap_or(10).clamp(1, 50);
 
-    let rows = sqlx::query_as::<_, (Uuid, String, Vec<String>, bool, f64)>(
-        "SELECT b.id, b.title, \
+    let rows = sqlx::query_as::<_, Similar>(
+        "SELECT b.id, b.kind, b.title, \
          (SELECT COALESCE(array_agg(a.name ORDER BY ba.position), '{}') \
           FROM book_authors ba JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id), \
          b.has_cover, (e.embedding <=> ref.embedding)::float8 AS dist \

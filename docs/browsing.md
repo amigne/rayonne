@@ -1,5 +1,19 @@
 # Browsing a library
 
+## Types of documents
+
+Each document has a `type`: `book`, `comic` (manga included), `newspaper` or `magazine`. The
+API and the database call all of them books.
+
+- A new document whose file is a CBZ or a CBR is a comic, and any other one a book.
+  Nothing in a PDF or an EPUB reliably tells a newspaper or a magazine.
+- After that, only people who can write to the library change it, with
+  `PATCH /books/{id}`, or `PUT /libraries/{id}/books/type` for several. Files that are
+  added or replaced never do. Nothing else in the record changes.
+- An OPDS catalogue gives it as a category of each entry, whose scheme is
+  `urn:rayonne:type`.
+- [Calibre](calibre.md#what-calibre-has-no-field-for) gets it in a custom column.
+
 ## Filters
 
 A book is shown if it meets every criterion that is set. Within a criterion, any
@@ -7,6 +21,7 @@ of the values is enough: *author* Hugo or Dumas, **and** *format* EPUB.
 
 | Parameter | Meaning |
 | --- | --- |
+| `type` | `book`, `comic`, `newspaper` or `magazine` |
 | `author`, `series`, `tag`, `publisher` | Exact names, as given by `/libraries/{id}/suggestions` |
 | `language`, `format` | Codes in use in the library, such as `fra` and `EPUB` |
 | `status` | The user's own reading status: `unread`, `reading` or `read` |

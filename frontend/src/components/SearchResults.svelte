@@ -2,6 +2,7 @@
   import { t } from '../lib/i18n';
   import type { Passage, SearchResult } from '../lib/search';
   import Cover from './Cover.svelte';
+  import TypeBadge from './TypeBadge.svelte';
 
   let {
     results,
@@ -27,6 +28,7 @@
         <button class="title" onclick={() => onOpen(book.id)}>{book.title}</button>
         <span class="muted">
           {book.authors.join(', ')}
+          <TypeBadge type={book.type} />
           {#if origins}<span class="origin">{origins.get(book.library_id)}</span>{/if}
         </span>
         {#each book.passages as passage, i (i)}

@@ -2,7 +2,15 @@
 // covers and files as blobs.
 
 import type { Book } from './books.svelte';
-import type { Catalogue, Display, Library, Status, View, ViewSettings } from './browse.svelte';
+import type {
+  Catalogue,
+  Display,
+  DocumentType,
+  Library,
+  Status,
+  View,
+  ViewSettings,
+} from './browse.svelte';
 import type { SearchResult } from './search';
 
 const TOKEN_KEY = 'rayonne_token';
@@ -251,6 +259,7 @@ interface Reasoned {
 
 export interface Suggestion extends Reasoned {
   id: string;
+  type: DocumentType;
   library_id: string;
   has_cover: boolean;
 }
@@ -414,6 +423,7 @@ export interface BookRecord {
   id: string;
   library_id: string;
   library: string;
+  type: DocumentType;
   title: string;
   title_sort: string | null;
   author_sort: string | null;
@@ -449,6 +459,7 @@ export interface TrashedBook {
 
 export interface SimilarBook {
   id: string;
+  type: DocumentType;
   title: string;
   authors: string[];
   has_cover: boolean;
@@ -761,6 +772,18 @@ export const api = {
   /** Changes the given fields only; an empty value clears a field. */
   editBook(id: string, fields: Record<string, unknown>): Promise<unknown> {
     return request(`/books/${id}`, { method: 'PATCH', body: JSON.stringify(fields) });
+  },
+  /** Without a choice, changes all those of the filters. */
+  changeTypes(
+    library: string,
+    filters: [string, string][],
+    type: DocumentType,
+    chosen: string[] | null,
+  ): Promise<{ changed: number }> {
+    return request(`/libraries/${library}/books/type?${new URLSearchParams(filters)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ type, ...(chosen && { books: chosen }) }),
+    });
   },
   replaceCover(id: string, jpeg: Blob): Promise<unknown> {
     return request(`/books/${id}/cover`, {

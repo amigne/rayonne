@@ -12,7 +12,9 @@ use anyhow::{anyhow, ensure, Result};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
+use crate::calibre_marks;
 use crate::error::AppError;
+use crate::kind::Kind;
 
 #[derive(Debug, Clone)]
 pub struct CalibreFormat {
@@ -44,6 +46,8 @@ pub struct CalibreCustomValue {
 #[derive(Debug, Clone)]
 pub struct CalibreBook {
     pub id: i64,
+    /// If Rayonne exported it.
+    pub kind: Option<Kind>,
     pub uuid: String,
     pub title: String,
     pub sort: Option<String>,
@@ -164,6 +168,18 @@ fn collect_strings(conn: &Connection, sql: &str, book_id: i64) -> Result<Vec<Str
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// Takes out the columns that Rayonne added to what it exported, and gives their
+/// values back to the books.
+fn take_marked(columns: &mut Vec<CalibreCustomColumn>, books: &mut [CalibreBook]) {
+    let marked = columns.extract_if(.., |c| calibre_marks::mark(&c.display).is_some());
+    let labels: HashSet<String> = marked.map(|column| column.label).collect();
+    for book in books.iter_mut().filter(|_| !labels.is_empty()) {
+        for custom in book.custom.extract_if(.., |v| labels.contains(&v.label)) {
+            book.kind = Kind::from_name(&custom.value).or(book.kind);
+        }
+    }
+}
+
 impl CalibreLibrary {
     /// Same as [`open`](Self::open), for a folder that someone chose and that has a
     /// `metadata.db`. The log tells why it cannot be read, but not where it is.
@@ -183,8 +199,9 @@ impl CalibreLibrary {
         let conn = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| anyhow!("opening metadata.db: {:?}", e.sqlite_error_code()))?;
 
-        let custom_columns = Self::read_custom_columns(&conn)?;
-        let books = Self::read_books(&conn, &custom_columns)?;
+        let mut custom_columns = Self::read_custom_columns(&conn)?;
+        let mut books = Self::read_books(&conn, &custom_columns)?;
+        take_marked(&mut custom_columns, &mut books);
         let names = Self::read_names(&conn)?;
         books.iter().try_for_each(check_locations)?;
 
@@ -382,6 +399,7 @@ impl CalibreLibrary {
 
             books.push(CalibreBook {
                 id,
+                kind: None,
                 uuid: uuid.unwrap_or_default(),
                 title,
                 sort,

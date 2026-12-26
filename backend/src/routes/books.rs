@@ -22,6 +22,7 @@ use crate::auth::{self, AuthUser, ReaderUser};
 use crate::comic::blocking;
 use crate::error::AppError;
 use crate::filters::{self, Order, Scope, Sort, Status};
+use crate::kind::Kind;
 use crate::sealed::Plain;
 use crate::sources::Source;
 use crate::words::{self, Words};
@@ -393,6 +394,8 @@ struct ListQuery {
 struct BookSummary {
     id: Uuid,
     library_id: Uuid,
+    #[serde(rename = "type")]
+    kind: Kind,
     title: String,
     series: Option<String>,
     series_index: f64,
@@ -469,7 +472,7 @@ async fn list_books(
     tx.commit().await?;
 
     let mut query = QueryBuilder::new(
-        "SELECT b.id, b.library_id, b.title, b.series_index, b.has_cover, \
+        "SELECT b.id, b.library_id, b.kind, b.title, b.series_index, b.has_cover, \
          (SELECT name FROM series s WHERE s.id = b.series_id) AS series, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
            JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id), '{}') AS authors, \
@@ -503,6 +506,7 @@ struct BookDetailRow {
     id: Uuid,
     library_id: Uuid,
     library: String,
+    kind: Kind,
     title: String,
     title_sort: Option<String>,
     author_sort: Option<String>,
@@ -528,7 +532,7 @@ async fn book_detail(
     let row: Option<BookDetailRow> = sqlx::query_as(
         "SELECT b.id, b.library_id, \
          (SELECT name FROM libraries l WHERE l.id = b.library_id) AS library, \
-         b.title, b.title_sort, b.author_sort, b.series_index, \
+         b.kind, b.title, b.title_sort, b.author_sort, b.series_index, \
          b.pubdate::text AS pubdate, b.isbn, b.comments, b.has_cover, \
          NULLIF(b.calibre_rating, 0) AS calibre_rating, \
          COALESCE((SELECT r.status FROM reading_status r \
@@ -597,7 +601,8 @@ async fn book_detail(
         "read" => Vec::new(),
         _ => Source::all(&state.settings).await?,
     };
-    let sources: Vec<Value> = sources.iter().map(Source::describe).collect();
+    let sources = sources.iter().filter(|source| source.knows(row.kind));
+    let sources: Vec<Value> = sources.map(Source::describe).collect();
 
     Ok(Json(json!({
         "id": row.id,
@@ -606,6 +611,7 @@ async fn book_detail(
         "custom_columns": columns,
         "library_id": row.library_id,
         "library": row.library,
+        "type": row.kind,
         "title": row.title,
         "title_sort": row.title_sort,
         "author_sort": row.author_sort,

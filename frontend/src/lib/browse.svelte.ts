@@ -7,6 +7,12 @@ import { INERTIA } from './glide';
 export type ViewMode = 'list' | 'grid' | 'shelves' | 'carousel';
 export type Status = 'unread' | 'reading' | 'read';
 
+/** What a document is. */
+export const types = ['book', 'comic', 'newspaper', 'magazine'] as const;
+export type DocumentType = (typeof types)[number];
+/** Those that come out regularly, which are also looked for together. */
+export const periodicals: DocumentType[] = ['newspaper', 'magazine'];
+
 export const sorts = [
   'title',
   'author',
@@ -22,6 +28,7 @@ export type Sort = (typeof sorts)[number];
 
 /** Columns of the list, next to the title. */
 export const columns = [
+  'type',
   'author',
   'series',
   'tags',
@@ -42,6 +49,7 @@ export const COVER_SIZES = { min: 80, max: 300 };
 
 /** Books must meet every criterion that is set, with any of its values. */
 export interface Filters {
+  type: DocumentType[];
   author: string[];
   series: string[];
   tag: string[];
@@ -58,6 +66,7 @@ export interface Filters {
 
 export function noFilters(): Filters {
   return {
+    type: [],
     author: [],
     series: [],
     tag: [],

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type BookRecord } from '../lib/api';
-  import { explain, t } from '../lib/i18n';
+  import { types } from '../lib/browse.svelte';
+  import { explain, t, tFor } from '../lib/i18n';
   import ListInput from './ListInput.svelte';
   import Modal from './Modal.svelte';
 
@@ -22,6 +23,7 @@
         .map((v) => (c.datatype === 'datetime' ? v.value.slice(0, 10) : v.value));
     }
     return {
+      type: original.type,
       title: original.title,
       authors: [...original.authors],
       series: original.series ?? '',
@@ -128,6 +130,12 @@
 
 <Modal title={$t('edit_metadata')} {onClose} wide>
   <form onsubmit={save}>
+    <label>
+      {$t('type')}
+      <select bind:value={form.type}>
+        {#each types as type (type)}<option value={type}>{$t(`type_${type}`)}</option>{/each}
+      </select>
+    </label>
     <label class="full">
       {$t('book_title')}
       <input bind:value={form.title} required />
@@ -143,7 +151,7 @@
     </div>
 
     <label>
-      {$t('series')}
+      {$tFor('series', form.type)}
       <input
         bind:value={form.series}
         list="edit-series"
@@ -152,7 +160,7 @@
       />
     </label>
     <label>
-      {$t('series_index')}
+      {$tFor('series_index', form.type)}
       <input type="number" step="any" bind:value={form.series_index} />
     </label>
     <label>

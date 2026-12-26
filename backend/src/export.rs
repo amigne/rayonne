@@ -15,6 +15,8 @@ use sqlx::types::Json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::calibre_marks;
+use crate::kind::Kind;
 use crate::routes::edit::{author_sort, title_sort};
 use crate::storage::EncryptedStore;
 use crate::zip_stream::{Added, ZipStream};
@@ -68,6 +70,7 @@ struct CustomValue {
 #[derive(sqlx::FromRow)]
 struct Book {
     id: Uuid,
+    kind: Kind,
     calibre_id: Option<i64>,
     calibre_uuid: Option<String>,
     title: String,
@@ -113,6 +116,25 @@ pub struct Library {
     formats: PerBook<Format>,
 }
 
+/// The column that tells the types of the documents, next to those of the library.
+fn type_column(others: &[Column]) -> Column {
+    let names = Kind::ALL.map(Kind::name);
+    Column {
+        id: Uuid::new_v4(),
+        label: calibre_marks::free_label("rayonne_type", others.iter().map(|c| c.label.as_str())),
+        name: "Document type".to_string(),
+        datatype: "enumeration".to_string(),
+        is_multiple: false,
+        display: calibre_marks::settings(
+            calibre_marks::TYPE,
+            "Read by Rayonne when it imports this library",
+            serde_json::json!({ "enum_values": names, "enum_colors": [] }),
+        ),
+        normalized: true,
+        editable: true,
+    }
+}
+
 fn per_book<T>(rows: impl IntoIterator<Item = (Uuid, T)>) -> PerBook<T> {
     let mut map = PerBook::new();
     for (book, value) in rows {
@@ -132,7 +154,7 @@ impl Library {
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
-        let columns = sqlx::query_as(
+        let mut columns: Vec<Column> = sqlx::query_as(
             "SELECT id, label, name, datatype, is_multiple, display::text AS display, \
              normalized, editable FROM custom_columns WHERE library_id = $1 ORDER BY label",
         )
@@ -146,8 +168,8 @@ impl Library {
                  '.000000', '') || '+00:00'"
             )
         };
-        let books = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT id, calibre_id, calibre_uuid, title, title_sort, author_sort, series_index, \
+        let books: Vec<Book> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT id, kind, calibre_id, calibre_uuid, title, title_sort, author_sort, series_index, \
              calibre_rating AS rating, {} AS pubdate, {} AS added_at, {} AS last_modified, isbn, \
              comments, cover_object_key AS cover \
              FROM books WHERE library_id = $1 AND deleted_at IS NULL ORDER BY added_at, title, id",
@@ -210,6 +232,24 @@ impl Library {
         .fetch_all(&mut *tx)
         .await?;
 
+        let mut custom = per_book(custom.into_iter().map(|(book, column, value, extra)| {
+            let value = CustomValue {
+                column,
+                value,
+                extra,
+            };
+            (book, value)
+        }));
+        let column = type_column(&columns);
+        for book in &books {
+            custom.entry(book.id).or_default().push(CustomValue {
+                column: column.id,
+                value: book.kind.name().to_string(),
+                extra: None,
+            });
+        }
+        columns.push(column);
+
         Ok(Self {
             id,
             name,
@@ -221,14 +261,7 @@ impl Library {
             tags,
             languages: per_book(languages),
             identifiers: per_book(identifiers.into_iter().map(|(b, t, v)| (b, (t, v)))),
-            custom: per_book(custom.into_iter().map(|(book, column, value, extra)| {
-                let value = CustomValue {
-                    column,
-                    value,
-                    extra,
-                };
-                (book, value)
-            })),
+            custom,
             formats: per_book(formats.into_iter().map(|(book, format, name, object_key)| {
                 let format = Format {
                     format,
@@ -924,6 +957,10 @@ tous pour un.</p>');
             assert_eq!(books.unwrap(), 2);
             let exported = facts(&folder(n + 1));
             let lost: Vec<_> = original.iter().filter(|f| !exported.contains(f)).collect();
+            // The types of the two books, and the column that has them.
+            let (own, exported): (Vec<_>, Vec<_>) =
+                exported.into_iter().partition(|f| f.contains("rayonne"));
+            assert_eq!(own.len(), 3, "{own:#?}");
             let added: Vec<_> = exported.iter().filter(|f| !original.contains(f)).collect();
             assert!(
                 lost.is_empty() && added.is_empty(),

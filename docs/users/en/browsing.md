@@ -26,10 +26,13 @@ Your choice is found again on all your devices.
 
 Choose the order with the sort button. The one next to it reverses it.
 
-**Filters** adds criteria: author, series, tag, publisher, language, format, reading
+**Filters** adds criteria: type, author, series, tag, publisher, language, format, reading
 status, rating or date added. A book must meet every criterion, but only one of the
 values of each: *author* Hugo or Dumas, **and** *format* EPUB. **Clear the filters** removes
 them all.
+
+Under **Type**, **Newspapers and magazines** chooses both at once. This filter appears when the
+libraries on screen have documents of several types.
 
 ## Saving a view
 

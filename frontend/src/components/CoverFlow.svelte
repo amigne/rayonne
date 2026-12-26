@@ -6,6 +6,7 @@
   import { glide, position, speedAt, Tracker, type Glide } from '../lib/glide';
   import { locale, t } from '../lib/i18n';
   import Cover from './Cover.svelte';
+  import TypeBadge from './TypeBadge.svelte';
 
   // Covers standing side by side, the current one facing the user. It scrolls
   // like anything else, so touch and wheels work, but shows no scroll bar; the
@@ -260,6 +261,7 @@
       {#if book}
         <button class="title card__title" onclick={() => onOpen(book.id)}>{book.title}</button>
         <span class="muted">{book.authors.join(', ')}</span>
+        <TypeBadge type={book.type} />
         {#if origins}<span class="origin">{origins.get(book.library_id)}</span>{/if}
       {/if}
       <span class="muted small">

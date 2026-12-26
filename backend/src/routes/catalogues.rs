@@ -14,6 +14,7 @@ use super::AppState;
 use crate::auth::AuthUser;
 use crate::error::AppError;
 use crate::filters::{Order, Sort, Status};
+use crate::kind::Kind;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -184,6 +185,7 @@ enum Mode {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct ViewFilters {
+    r#type: Vec<Kind>,
     author: Vec<String>,
     series: Vec<String>,
     tag: Vec<String>,
@@ -211,6 +213,7 @@ struct ViewSettings {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Column {
+    Type,
     Author,
     Series,
     Tags,
@@ -264,7 +267,7 @@ async fn put_display(
 ) -> Result<Json<Value>, AppError> {
     if !(80..=300).contains(&display.cover_size)
         || display.inertia > 100
-        || display.columns.len() > 12
+        || display.columns.len() > 13
     {
         return Err(AppError::rejected(
             "display_invalid",
@@ -538,6 +541,7 @@ mod tests {
         let (user, other) = (app.user().await, app.user().await);
         let settings = |sort: &str| {
             json!({ "mode": "list", "sort": sort, "order": "desc", "filters": {
+                "type": ["comic"],
                 "author": ["Ada, B"], "series": [], "tag": [], "publisher": [], "language": [],
                 "format": ["EPUB"], "status": ["unread"], "rating": "4",
                 "from": "2026-01-31", "to": "" } })

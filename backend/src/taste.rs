@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::absent::{Absent, Outside};
 use crate::embed;
+use crate::kind::Kind;
 use crate::names::Field;
 use crate::sources::{self, Question, Topic};
 
@@ -56,6 +57,7 @@ const VECTOR: &str =
 /// A book that the user rated.
 #[derive(sqlx::FromRow)]
 struct Rated {
+    kind: Kind,
     id: Uuid,
     title: String,
     /// Average of the criteria about the book, the overall rating counting twice.
@@ -93,6 +95,8 @@ pub struct About {
 pub struct Candidate {
     pub id: Uuid,
     library_id: Uuid,
+    #[serde(rename = "type")]
+    kind: Kind,
     has_cover: bool,
     #[serde(flatten)]
     #[sqlx(flatten)]
@@ -157,7 +161,7 @@ impl Profile {
         // Those of libraries that the user has lost count no more: the reasons
         // would name books that they cannot open.
         let mut rated: Vec<Rated> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT b.id, b.title, a.rating, {AUTHORS} AS authors, {SERIES} AS series, \
+            "SELECT b.id, b.kind, b.title, a.rating, {AUTHORS} AS authors, {SERIES} AS series, \
              {TAGS} AS tags, {VECTOR} AS vector, \
              (SELECT v.code FROM book_languages l JOIN languages v ON v.id = l.language_id \
               WHERE l.book_id = b.id ORDER BY l.position LIMIT 1) AS language \
@@ -283,6 +287,13 @@ pub async fn suggest(
     let known = known(pool, user).await?;
     let mut candidates = candidates(pool, user, libraries, &profile).await?;
     candidates.retain(|c| !known.has(&c.about.title, &c.about.authors, c.about.volume()));
+    // Common subjects are not enough to send readers of books to the news.
+    let kinds: HashSet<Kind> = profile
+        .liked
+        .iter()
+        .map(|&i| profile.rated[i].kind)
+        .collect();
+    candidates.retain(|c| !c.kind.is_periodical() || kinds.contains(&c.kind));
     let usual = usual_similarity(pool, libraries).await?;
     let mut works = Vec::new();
     let mut share = 0;
@@ -555,7 +566,7 @@ async fn candidates(
     let books: Vec<Uuid> = alone.map(|(book, _)| *book).chain(volumes).collect();
 
     let mut books: Vec<Candidate> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT b.id, b.library_id, b.title, b.has_cover, b.series_index, \
+        "SELECT b.id, b.library_id, b.kind, b.title, b.has_cover, b.series_index, \
          {AUTHORS} AS authors, {SERIES} AS series, {TAGS} AS tags, {VECTOR} AS vector \
          FROM books b WHERE b.id = ANY($1) ORDER BY b.added_at DESC, b.id"
     )))

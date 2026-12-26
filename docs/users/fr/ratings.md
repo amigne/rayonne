@@ -25,7 +25,7 @@ sujet proche.
 La croix d'une suggestion l'écarte pour de bon, avec le reste de sa série. **Annuler** est
 proposé juste après.
 
-**Livres similaires**, en bas d'une fiche, montre des livres proches de celui-ci, que vous l'ayez
+**Documents similaires**, en bas d'une fiche, montre des livres proches de celui-ci, que vous l'ayez
 noté ou non.
 
 ## Livres absents de vos bibliothèques

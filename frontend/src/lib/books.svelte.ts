@@ -1,10 +1,11 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { api } from './api';
-import type { Status } from './browse.svelte';
+import type { DocumentType, Status } from './browse.svelte';
 
 export interface Book {
   id: string;
   library_id: string;
+  type: DocumentType;
   title: string;
   authors: string[];
   series: string | null;

@@ -20,7 +20,9 @@ Il faut en être administrateur.
    bibliothèque*, et désignez le dossier décompressé.
 
 L'archive contient les livres, les couvertures et les métadonnées, mais pas les livres de
-la corbeille, ni les annotations et les notes de chacun. Si un fichier manque, le
+la corbeille, ni les annotations et les notes de chacun. Une colonne ajoutée à la
+bibliothèque, _Document type_, distingue livres, bandes dessinées, journaux et magazines :
+gardez-la pour que Rayonne les retrouve. Si un fichier manque, le
 dossier contient sa liste dans `missing-files.txt`.
 
 ## Vos annotations et vos notes
