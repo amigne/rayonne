@@ -511,7 +511,7 @@ mod tests {
         assert!(answer["matched"]["url"].is_null() && answer["cover"].is_null());
         assert_eq!(
             answer["proposals"],
-            json!({ "authors": ["J.K. Rowling"], "publisher": "Gallimard", "tags": ["Juvenile Fiction"] })
+            json!({ "authors": ["J. K. Rowling"], "publisher": "Gallimard", "tags": ["Juvenile Fiction"] })
         );
         let kept: Vec<String> = sqlx::query_scalar("SELECT url FROM source_answers")
             .fetch_all(&app.pool)
@@ -641,7 +641,7 @@ mod tests {
             (
                 "dnb",
                 "9783257228007",
-                "Das Parfum : die Geschichte eines Mörders",
+                "Das Parfum: Die Geschichte eines Mörders",
                 json!({ "authors": ["Patrick Süskind"], "publisher": "Diogenes",
                     "pubdate": "1994-01-01", "languages": ["deu"] }),
             ),

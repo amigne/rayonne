@@ -14,6 +14,7 @@ use crate::error::AppError;
 use crate::isbn;
 use crate::poppler::{self, PdfError};
 use crate::roles::{self, Role, Roles};
+use crate::style;
 use crate::text::resolve;
 use crate::xml;
 
@@ -87,6 +88,7 @@ pub async fn inspect(
     if meta.title.is_empty() {
         meta.title = title_from_filename(filename);
     }
+    style::of_file(&mut meta);
     Ok((format, meta))
 }
 
