@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Result};
 use axum::body::Bytes;
-use roxmltree::{Document, Node};
+use roxmltree::Node;
 
 use crate::archive::{damaged, open_zip};
 use crate::comic::{blocking, Comic};
@@ -14,6 +14,7 @@ use crate::error::AppError;
 use crate::poppler::{self, PdfError};
 use crate::roles::{self, Role, Roles};
 use crate::text::resolve;
+use crate::xml;
 
 const OPF_NS: &str = "http://www.idpf.org/2007/opf";
 const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
@@ -180,7 +181,7 @@ pub fn open_package(zip: &mut Zip) -> Result<(String, String)> {
     let container = zip_entry(zip, CONTAINER, MAX_ENTRY_BYTES)?;
     let container = String::from_utf8(container)?;
     let opf_path = {
-        let doc = Document::parse(&container)?;
+        let doc = xml::parse(&container)?;
         doc.descendants()
             .find(|n| n.has_tag_name("rootfile"))
             .and_then(|n| n.attribute("full-path"))
@@ -199,7 +200,7 @@ fn epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
     let mut zip = open_zip(data)?;
     let (folder, package) = open_package(&mut zip).map_err(|_| damaged())?;
     let mut meta = ExtractedMeta::default();
-    let Ok(package) = Document::parse(&package) else {
+    let Ok(package) = xml::parse(&package) else {
         return Ok(meta);
     };
 
@@ -281,7 +282,7 @@ fn comic(data: Bytes) -> Result<ExtractedMeta, AppError> {
 /// Reads `ComicInfo.xml`, written by ComicRack and most comic managers.
 fn comic_info(xml: &[u8]) -> ExtractedMeta {
     let (xml, _, _) = encoding_rs::UTF_8.decode(xml);
-    let Ok(document) = Document::parse(&xml) else {
+    let Ok(document) = xml::parse(&xml) else {
         return ExtractedMeta::default();
     };
     let field = |name: &str| {
@@ -375,7 +376,7 @@ async fn pdf(data: &[u8]) -> ExtractedMeta {
 /// which is more precise.
 fn pdf_info(info: &str, xmp: &str) -> (Option<String>, Vec<String>) {
     let line = |name| info.lines().find_map(|line| line.strip_prefix(name));
-    let xmp = Document::parse(xmp.trim()).ok();
+    let xmp = xml::parse(xmp.trim()).ok();
     let list = |name: &'static str| -> Vec<String> {
         let nodes = xmp.iter().flat_map(|xmp| xmp.descendants());
         let items = nodes

@@ -10,6 +10,7 @@ use crate::archive::open_zip;
 use crate::metadata::{open_package, zip_entry};
 use crate::poppler;
 pub use crate::poppler::PdfError;
+use crate::xml;
 
 /// Longest passage, in characters: about 350 words.
 const PASSAGE_CHARS: usize = 2000;
@@ -114,7 +115,7 @@ fn cut(text: &str) -> usize {
 pub fn epub(bytes: &[u8]) -> Result<Vec<Passage>> {
     let mut zip = open_zip(bytes).map_err(|_| anyhow!("not an EPUB"))?;
     let (folder, package) = open_package(&mut zip)?;
-    let package = roxmltree::Document::parse(&package).context("package document")?;
+    let package = xml::parse(&package).context("package document")?;
     let element = |name: &'static str| {
         package
             .descendants()

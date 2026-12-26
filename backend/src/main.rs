@@ -54,6 +54,7 @@ mod web;
 mod webdav;
 mod words;
 mod worker;
+mod xml;
 mod zip_stream;
 
 use anyhow::Context;
