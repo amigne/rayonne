@@ -436,30 +436,6 @@ pub fn date(text: &str) -> Option<String> {
     is_date(&date).then_some(date)
 }
 
-/// ISO 639-1, 639-3 and, where it is another, 639-2/B as libraries use it.
-const LANGUAGES: &str = "ar ara,bg bul,ca cat,cs ces cze,cy cym wel,da dan,de deu ger,\
-    el ell gre,en eng,eo epo,es spa,et est,eu eus baq,fa fas per,fi fin,fr fra fre,ga gle,\
-    gl glg,he heb,hi hin,hr hrv,hu hun,hy hye arm,id ind,is isl ice,it ita,ja jpn,ka kat geo,\
-    ko kor,la lat,lt lit,lv lav,mk mkd mac,nb nob,nl nld dut,nn nno,no nor,pl pol,pt por,\
-    ro ron rum,ru rus,sk slk slo,sl slv,sq sqi alb,sr srp,sv swe,ta tam,th tha,tr tur,uk ukr,\
-    ur urd,vi vie,yi yid,zh zho chi";
-
-fn language_codes(code: &str) -> Option<Vec<&'static str>> {
-    LANGUAGES
-        .split(',')
-        .map(|codes| codes.split(' ').collect::<Vec<_>>())
-        .find(|codes| codes.contains(&code))
-}
-
-/// The ISO 639-3 code of a language, from any of its codes.
-pub fn language(code: &str) -> Option<String> {
-    let code = code.trim().to_lowercase();
-    let code = code.split(['-', '_']).next()?;
-    let valid = matches!(code.len(), 2 | 3) && code.bytes().all(|b| b.is_ascii_lowercase());
-    let known = language_codes(code).map(|codes| codes[1]);
-    valid.then(|| known.unwrap_or(code).to_string())
-}
-
 /// An ISBN without its hyphens, if its check digit is right.
 pub fn valid_isbn(isbn: &str) -> Option<String> {
     let isbn: String = isbn
@@ -517,15 +493,6 @@ mod tests {
         ] {
             assert_eq!(date(text).unwrap_or_default(), expected, "{text}");
         }
-    }
-
-    #[test]
-    fn languages_have_one_code() {
-        for code in ["fr", "fre", "FRA", "fr-CH"] {
-            assert_eq!(language(code).unwrap(), "fra");
-        }
-        assert_eq!(language("grc").unwrap(), "grc");
-        assert!(language("français").is_none() && language("").is_none());
     }
 
     #[test]

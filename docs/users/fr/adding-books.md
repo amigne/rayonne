@@ -54,7 +54,8 @@ Il faut être administrateur de la bibliothèque.
      d'utilisateur, votre mot de passe et le dossier qui contient `metadata.db`. Le mot de
      passe n'est pas enregistré. Utilisez de préférence un mot de passe d'application, si
      votre serveur en propose.
-3. L'analyse indique ce que l'import ferait, sans rien écrire.
+3. L'analyse indique ce que l'import ferait, sans rien écrire. Elle cite les langues qui
+   n'existent pas, que l'import laisse de côté.
 4. **Confirmer l’import** le lance. Les livres déjà présents sont laissés de côté : un import
    peut être recommencé.
 
@@ -70,6 +71,11 @@ serveur lui-même.
 **Modifier les métadonnées**, sur la fiche d'un livre, change tout ce qu'elle contient, y compris la
 couverture. Pendant la saisie, les auteurs, séries et étiquettes déjà utilisés dans la
 bibliothèque sont proposés.
+
+Les **Langues** se choisissent par leur nom, ou par un code comme `fr`. Un document peut en avoir
+plusieurs : la première est celle de la recherche dans son texte. Seules les langues qui existent
+peuvent être ajoutées. Une ancienne langue marquée _inconnue_ reste jusqu'à ce que vous changiez les
+langues du document : retirez-la alors, ou remplacez-la.
 
 ## Choisir le type
 

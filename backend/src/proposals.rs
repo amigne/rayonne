@@ -6,6 +6,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::error::AppError;
+use crate::languages;
 use crate::names::{self, Field, Spellings};
 use crate::sources::{self, valid_isbn, Found, Record};
 
@@ -120,12 +121,13 @@ pub async fn check(
             }),
         languages: facts
             .language
-            .and_then(|code| sources::language(&code))
+            .and_then(|language| languages::code(&language))
             .filter(|code| {
                 let mut current = record.languages.iter();
-                let same = |c: &String| sources::language(c).as_ref() == Some(code);
+                let same = |c: &String| languages::code(c) == Some(*code);
                 record.languages.is_empty() || sure && !current.any(same)
             })
+            .map(str::to_string)
             .into_iter()
             .collect(),
         isbn: facts

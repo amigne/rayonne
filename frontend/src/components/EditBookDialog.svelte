@@ -12,6 +12,7 @@
     type Roles,
   } from '../lib/people';
   import IssueDate from './IssueDate.svelte';
+  import LanguagesInput from './LanguagesInput.svelte';
   import ListInput from './ListInput.svelte';
   import Modal from './Modal.svelte';
 
@@ -66,6 +67,7 @@
   let error = $state('');
   let options = $state<Record<string, string[]>>({});
   let lists: ListInput[] = $state([]);
+  let languages = $state<LanguagesInput>();
   let roleLists: ListInput[] = $state([]);
 
   $effect(() => () => URL.revokeObjectURL(coverUrl));
@@ -195,6 +197,7 @@
     e.preventDefault();
     if (busy) return;
     [...lists, ...roleLists].forEach((l) => l?.commit());
+    if (!languages!.commit()) return;
     busy = true;
     error = '';
     try {
@@ -340,7 +343,12 @@
       bind:values={form.tags}
       suggest={suggest('tags')}
     />
-    <ListInput bind:this={lists[2]} label={$t('languages')} bind:values={form.languages} />
+    <LanguagesInput
+      bind:this={languages}
+      library={original.library_id}
+      label={$t('languages')}
+      bind:values={form.languages}
+    />
 
     <fieldset class="full">
       <legend>{$t('identifiers')}</legend>

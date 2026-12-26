@@ -7,6 +7,7 @@ use reqwest::{StatusCode, Url};
 use serde_json::Value;
 
 use super::*;
+use crate::languages;
 
 pub const URL: &str = "https://openlibrary.org";
 const COVERS_URL: &str = "https://covers.openlibrary.org";
@@ -28,7 +29,7 @@ pub async fn find(url: &str, lookup: &Lookup<'_>) -> Result<Option<Found>, Failu
     let mut query = vec![("title", main_title(&record.title))];
     query.extend(author(record).map(|author| ("author", author)));
     let language = record.languages.first().and_then(|code| own_code(code));
-    query.extend(language.as_deref().map(|code| ("language", code)));
+    query.extend(language.map(|code| ("language", code)));
     let answer = search(url, lookup, &query).await?;
     let works = answer["docs"].as_array().into_iter().flatten();
     let work = works.into_iter().find(|work| {
@@ -42,11 +43,8 @@ pub async fn find(url: &str, lookup: &Lookup<'_>) -> Result<Option<Found>, Failu
     }
 }
 
-/// The code of a language as libraries write it.
-fn own_code(code: &str) -> Option<String> {
-    let code = language(code)?;
-    let codes = language_codes(&code);
-    Some(codes.map_or(code, |codes| codes[codes.len() - 1].to_string()))
+fn own_code(code: &str) -> Option<&'static str> {
+    languages::find(code).map(|language| language.bibliographic())
 }
 
 const WORK_FIELDS: &str = "key,title,author_name,subject,cover_i,ratings_average,ratings_count,\

@@ -25,7 +25,8 @@ of the values is enough: *author* Hugo or Dumas, **and** *format* EPUB.
 | `author`, `series`, `tag`, `publisher` | Exact names, as given by `/libraries/{id}/suggestions`. `author` finds all the people of a comic |
 | `publication` | Names of newspapers or magazines, as given by `/libraries/{id}/publications` |
 | `frequency` | `daily`, `weekly`, `monthly` or `other`: that of the publication |
-| `language`, `format` | Codes in use in the library, such as `fra` and `EPUB` |
+| `language` | Codes such as `fra`, or [other ways of writing them](calibre.md#languages) |
+| `format` | Codes in use in the library, such as `EPUB` |
 | `status` | The user's own reading status: `unread`, `reading` or `read` |
 | `rating` | Lowest rating, up to 5 |
 | `added_from`, `added_before` | Moments between which the book was added; the second is not included |

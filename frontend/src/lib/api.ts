@@ -34,6 +34,18 @@ export interface ExportState {
   missing_count: number;
   /** The first files that could not be read. */
   missing: string[];
+  /** Left out: Calibre does not know them. */
+  unknown_languages?: string[];
+}
+
+/** A language that documents can have. */
+export interface Language {
+  /** Three letters, as in Calibre. */
+  code: string;
+  en: string;
+  fr: string;
+  /** Its other codes and names. */
+  also?: string[];
 }
 
 export interface SecondFactorSetup {
@@ -388,6 +400,8 @@ export interface ImportReport {
   formats: number;
   custom_columns: number;
   duplicates: string[];
+  /** Left out by the import. */
+  unknown_languages?: string[];
 }
 
 export interface ImportOutcome {
@@ -396,6 +410,7 @@ export interface ImportOutcome {
   skipped_trashed: number;
   formats_stored: number;
   covers_stored: number;
+  unknown_languages?: string[];
 }
 
 export interface ImportAnswer {
@@ -847,6 +862,9 @@ export const api = {
       ['q', q],
     ]);
     return request(`/suggestions?${query}`);
+  },
+  languages(): Promise<{ languages: Language[] }> {
+    return request('/languages');
   },
   /** Newspapers and magazines of some libraries. */
   publications(libraries: string[]): Promise<{ publications: Publication[] }> {

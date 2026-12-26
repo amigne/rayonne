@@ -3,7 +3,7 @@
 //! Duplicates, whose Calibre uuid is already in the target library, are left out. Each
 //! file is encrypted, then stored under a neutral name.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use anyhow::Result;
 use sha2::{Digest, Sha256};
@@ -15,6 +15,7 @@ use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
 use crate::error::AppError;
 use crate::issues;
 use crate::kind::Kind;
+use crate::languages;
 use crate::metadata::ExtractedMeta;
 use crate::names::{Field, Spellings};
 use crate::roles::{self, Roles};
@@ -202,7 +203,8 @@ async fn insert_upload(
         .execute(&mut *db)
         .await?;
     }
-    if let Some(code) = &meta.language {
+    // What a file says is not always a language.
+    if let Some(code) = meta.language.as_deref().and_then(languages::code) {
         let id = upsert_language(&mut *db, library_id, code).await?;
         sqlx::query(
             "INSERT INTO book_languages (book_id, language_id, position) VALUES ($1, $2, 0)",
@@ -235,6 +237,8 @@ pub struct ImportOutcome {
     pub skipped_trashed: usize,
     pub formats_stored: usize,
     pub covers_stored: usize,
+    /// Left out, because Calibre does not know them either.
+    pub unknown_languages: BTreeSet<String>,
 }
 
 /// Calibre identifiers of the library's books, as an export gives them, and whether each is in the trash.
@@ -321,6 +325,8 @@ pub async fn import(
             continue;
         }
         import_book(pool, store, library_id, lib, book, &columns, &mut out).await?;
+        out.unknown_languages
+            .extend(book.unknown_languages.iter().cloned());
         out.imported += 1;
     }
     Ok(out)

@@ -11,6 +11,7 @@ use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 use crate::issues::{Frequency, PERIODICAL};
 use crate::kind::Kind;
+use crate::languages;
 use crate::routes::AppState;
 
 /// What a user has done with a book.
@@ -145,6 +146,11 @@ impl Scope {
         };
         query.push(" AND b.deleted_at IS NULL");
         let filters = &self.filters;
+        // Any way of writing a language is good, and those that are not known too.
+        let written = filters.language.iter();
+        let languages = written
+            .map(|text| languages::code(text).map_or_else(|| text.clone(), str::to_string))
+            .collect();
         for (values, condition) in [
             (
                 &filters.author,
@@ -166,7 +172,7 @@ impl Scope {
                  WHERE l.book_id = b.id AND v.name",
             ),
             (
-                &filters.language,
+                &languages,
                 "EXISTS (SELECT 1 FROM book_languages l JOIN languages v ON v.id = l.language_id \
                  WHERE l.book_id = b.id AND v.code",
             ),

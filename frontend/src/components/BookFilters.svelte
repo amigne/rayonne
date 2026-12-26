@@ -10,7 +10,8 @@
     type Filters,
     type Status,
   } from '../lib/browse.svelte';
-  import { languageName, locale, t } from '../lib/i18n';
+  import { locale, t } from '../lib/i18n';
+  import { languageName } from '../lib/languages';
   import { frequencies, periodicals } from '../lib/issues';
   import ListInput from './ListInput.svelte';
   import Menu from './Menu.svelte';
@@ -98,7 +99,7 @@
     if (isName(criterion)) return some(filters[criterion]);
     switch (criterion) {
       case 'language':
-        return some([...new Set(filters.language.map((code) => languageName(code, $locale)))]);
+        return some([...new Set(filters.language.map($languageName))]);
       case 'type':
         return allPeriodicals && filters.type.length === periodicals.length
           ? $t('types_periodical')
@@ -163,9 +164,12 @@
     const others = browse.filters.type.filter((type) => !periodicals.includes(type));
     browse.filters.type = allPeriodicals ? others : [...others, ...periodicals];
   }
-  /** Codes by name of language: books may have "fr" or "fra". */
+  /** Codes by name of language, in the order of the names. */
   const languageCodes = $derived(
-    Map.groupBy(languages, (code) => languageName(code, $locale)) as Map<string, string[]>,
+    Map.groupBy(
+      languages.toSorted((a, b) => $languageName(a).localeCompare($languageName(b), $locale)),
+      $languageName,
+    ) as Map<string, string[]>,
   );
   const chosenLanguages = $derived(
     [...languageCodes.keys()].filter((name) =>

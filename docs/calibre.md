@@ -73,6 +73,22 @@ With the API, `POST /api/libraries/{id}/export` returns a link that works once,
 for five minutes, without a session: treat it as a password. A reverse proxy must
 not limit the duration of a response, nor store it before sending it.
 
+## Languages
+
+Documents only have languages that Calibre knows, stored as it stores them: by the codes of three
+letters of ISO 639-3, such as `fra`. `backend/src/languages.tsv` lists them, without `und`, `mul`,
+`mis` and `zxx`, which name no language.
+
+- Other ways of writing them are converted: `fr`, `fre`, `fr-CA`, and names in English or in
+  French, whatever their capitals and accents. Regional variants are not kept.
+- When a file is added or a library imported, other values are left out. The report of an import
+  and its result list them.
+- The API refuses them, with the code `book_language_unknown`.
+- Languages stored by an earlier version are converted when the server starts, and those that
+  become the same are merged. Those that are not recognised stay: the edit dialog shows them as
+  unknown, until someone changes the languages of the document. An export leaves them out, and
+  its dialog lists them.
+
 ## What is kept
 
 A library imported from Calibre comes back the same: titles, authors, series,

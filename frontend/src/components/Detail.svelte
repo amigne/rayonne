@@ -11,12 +11,12 @@
     fill,
     inSeries,
     issueDate,
-    languageName,
     locale,
     shownTitle,
     t,
     tFor,
   } from '../lib/i18n';
+  import { languageName } from '../lib/languages';
   import { isPeriodical } from '../lib/issues';
   import { notices } from '../lib/notices.svelte';
   import { roles, withoutRole } from '../lib/people';
@@ -419,7 +419,7 @@
         {#if (book.languages ?? []).length}
           <div>
             <dt>{$t('languages')}</dt>
-            <dd>{book.languages.map((c: string) => languageName(c, $locale)).join(', ')}</dd>
+            <dd>{book.languages.map($languageName).join(', ')}</dd>
           </div>
         {/if}
         {#each customFields(book) as f (f.label)}

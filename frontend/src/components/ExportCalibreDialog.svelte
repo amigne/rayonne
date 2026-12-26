@@ -75,6 +75,9 @@
   {#if progress?.state === 'failed'}
     <p class="error" role="alert">{$t('export_failed')}</p>
   {/if}
+  {#if progress?.unknown_languages?.length}
+    <p>{$t('export_unknown_languages')}{$t('colon')} {progress.unknown_languages.join(', ')}</p>
+  {/if}
   {#if progress?.missing_count}
     <details>
       <summary class="error">{$t('export_missing')} ({progress.missing_count})</summary>

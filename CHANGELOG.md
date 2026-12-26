@@ -30,6 +30,8 @@ What 0.0.0, the first release, will contain.
   read too.
 - Reading EPUB, PDF, CBZ and CBR in the browser, resuming where the reader stopped,
   with annotations.
+- Languages of documents, one or several, chosen by their name among those that Calibre
+  knows. Those that a file or a library writes in another way are converted.
 - Browsing as a list, a grid, a carousel or shelves, with filters, saved views and
   combined catalogues. On shelves, a book comes off with its cover, loaded in
   advance, then goes back to its place the same way.

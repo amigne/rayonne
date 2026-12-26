@@ -52,7 +52,8 @@ You need to be an administrator of the library.
    - **WebDAV**, for other file servers: give the address, your username, your password
      and the folder that holds `metadata.db`. The password is not stored. Prefer an app
      password, if your server offers them.
-3. The analysis tells what the import would do, without writing anything.
+3. The analysis tells what the import would do, without writing anything. It lists the
+   languages that do not exist, which the import leaves out.
 4. **Confirm import** starts it. Books that are already there are left out: an import can
    be done again.
 
@@ -67,6 +68,11 @@ server itself.
 
 **Edit metadata**, on the page of a book, changes everything in its record, cover
 included. As you type, the authors, series and tags in use in the library are suggested.
+
+**Languages** are chosen by their name, or by a code such as `fr`. A document can have several:
+the first one is that of the search in its text. Only languages that exist can be added. An
+older one marked as _unknown_ stays until you change the languages of the document: remove it then,
+or replace it.
 
 ## Choosing the type
 

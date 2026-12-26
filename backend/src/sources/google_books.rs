@@ -8,6 +8,7 @@ use reqwest::StatusCode;
 use serde_json::Value;
 
 use super::*;
+use crate::languages;
 
 pub const URL: &str = "https://www.googleapis.com";
 
@@ -27,8 +28,11 @@ pub async fn find(url: &str, key: &str, lookup: &Lookup<'_>) -> Result<Option<Fo
     if let Some(author) = author(record) {
         query += &format!(" inauthor:{}", quoted(author));
     }
-    let language = record.languages.first().and_then(|code| language(code));
-    let short = language.and_then(|code| Some(language_codes(&code)?[0]));
+    let language = record
+        .languages
+        .first()
+        .and_then(|code| languages::find(code));
+    let short = language.and_then(|language| language.short());
     let answer = search(url, key, &query, short).await?;
     let found = volumes(&answer).find(|volume| {
         let title = volume["title"].as_str().unwrap_or_default();
