@@ -26,6 +26,7 @@ mod export;
 mod filters;
 mod import;
 mod indexer;
+mod isbn;
 mod issues;
 mod kind;
 mod languages;
