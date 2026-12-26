@@ -17,7 +17,7 @@ test('giving types to documents, then finding them by type', async ({ person }) 
   const record = await person.open('Weekly');
   await record.getByRole('button', { name: person.t('edit_metadata') }).click();
   const form = person.dialog(person.t('edit_metadata'));
-  await form.getByLabel(person.t('type'), { exact: true }).selectOption('magazine');
+  await form.locator('select').first().selectOption('magazine');
   await expect(form.getByLabel(person.t('series__magazine'), { exact: true })).toBeVisible();
   await form.getByRole('button', { name: person.t('save'), exact: true }).click();
   await expect(form).toBeHidden();
