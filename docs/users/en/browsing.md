@@ -67,5 +67,8 @@ at the text of EPUB and PDF books.
 The last form depends on how the server is set up, and on the time it takes to index new
 books.
 
-Choose an excerpt to open the book at that place. Your own place in the book is kept:
+For a newspaper or a magazine, it also looks at the titles and authors of its articles, and
+shows those that match.
+
+Choose an excerpt or an article to open the book at that place. Your own place in the book is kept:
 **Back to where I was** takes you back to it.

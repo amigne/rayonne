@@ -162,7 +162,7 @@ fn description(text: &str) -> Option<String> {
 
 const CONTAINER: &str = "META-INF/container.xml";
 
-type Zip<'a> = zip::ZipArchive<Cursor<&'a [u8]>>;
+pub type Zip<'a> = zip::ZipArchive<Cursor<&'a [u8]>>;
 
 /// Largest entry read for metadata.
 const MAX_ENTRY_BYTES: u64 = 64 << 20;

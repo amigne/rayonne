@@ -1,12 +1,22 @@
+import type { Article } from './api';
 import type { DocumentType } from './browse.svelte';
 import type { Issue } from './issues';
 
+/** A place where the reader can open a document. */
+export interface Destination {
+  /**
+   * `page` of a PDF or a comic from 1, or chapter of an EPUB with a place in its text or
+   * the name of one.
+   */
+  location: { page?: number; spine?: number; href?: string; offset?: number; anchor?: string };
+  /** Number of characters of a passage, without spaces. */
+  length?: number;
+  text?: { text: string; found: boolean }[];
+}
+
 /** A passage found by the search, and where it is. */
-export interface Passage {
+export interface Passage extends Destination {
   format: string;
-  /** `page` of a PDF from 1, or chapter of an EPUB and place in its text. */
-  location: { page?: number; spine?: number; href?: string; offset?: number };
-  /** Number of characters, without spaces. */
   length: number;
   text: { text: string; found: boolean }[];
   cut_start: boolean;
@@ -21,6 +31,8 @@ export interface SearchResult {
   issue: Issue | null;
   authors: string[];
   has_cover: boolean;
+  /** Those that match, in a newspaper or a magazine. `format` has their pages. */
+  articles: (Article & { format: string | null })[];
   passages: Passage[];
 }
 

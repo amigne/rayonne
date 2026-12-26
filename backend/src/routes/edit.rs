@@ -444,7 +444,7 @@ fn fits(datatype: &str, display: &Value, value: &str) -> bool {
 }
 
 /// Trims values, and drops blank and repeated ones.
-fn clean_list(values: &[String]) -> Vec<String> {
+pub fn clean_list(values: &[String]) -> Vec<String> {
     let mut seen = HashSet::new();
     values
         .iter()

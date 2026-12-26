@@ -20,6 +20,12 @@ export interface Issue {
   title_built: boolean;
 }
 
+/** Articles section by section, as each one first comes. Those without one are first. */
+export function bySection<T extends { section: string | null }>(articles: T[]): T[] {
+  const sections = [null, ...new Set(articles.map((a) => a.section).filter((s) => s !== null))];
+  return sections.flatMap((section) => articles.filter((a) => a.section === section));
+}
+
 export const isPeriodical = (type: DocumentType): boolean => periodicals.includes(type);
 
 /** What a date tells. */

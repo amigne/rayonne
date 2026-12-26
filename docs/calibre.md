@@ -124,6 +124,20 @@ a day. An import leaves out a value that is not one of these.
 An import keeps the frequency that the publication already has in Rayonne, if any. A title made by
 Rayonne goes on following the rest of the record, unless you changed it in Calibre.
 
+The articles of an issue are in the column _Articles_, a long text. It is a list in JSON with one
+article per line, in their order:
+
+```json
+[
+{"authors":["Zoé Dupont"],"page":3,"section":"Politics","title":"Budget vote"},
+{"title":"Cup final"}
+]
+```
+
+Only `title` is needed. You can edit it in Calibre as long as it stays valid JSON; otherwise an
+import leaves the articles of this issue out. Chapters are not exported: Rayonne reads them again
+from the files.
+
 ## What is lost
 
 What Rayonne does not import cannot be exported:

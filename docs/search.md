@@ -10,7 +10,7 @@ The search box looks for the words of the query and for its meaning at the same 
 
 Rayonne looks for:
 
-1. Part of a **title, author or series**, even misspelt. For a newspaper or a magazine: its name, number, edition and date, written `2026-03-12`, `12.03.2026`, `12 mars 2026` or `12 March 2026`.
+1. Part of a **title, author or series**, even misspelt. For a newspaper or a magazine: its name, number, edition and date, written `2026-03-12`, `12.03.2026`, `12 mars 2026` or `12 March 2026`, and the titles and authors of its articles. Those that match are shown with the result, up to three.
 2. Words of the whole **description**, tags included.
 3. Words **inside the book**, for EPUB and PDF files. They must all be in the same passage, except small ones such as "the".
 

@@ -47,6 +47,15 @@ const NAME_SIMILARITY: &str = "0.5";
 /// of words found on every page.
 const SEARCH_TIMEOUT: &str = "15s";
 
+/// A LIKE pattern for the texts that contain this one.
+pub fn containing(text: &str) -> String {
+    let text = text
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!("%{text}%")
+}
+
 /// What to look for in [`MATCHES`].
 #[derive(Clone)]
 pub struct Words {
@@ -57,16 +66,12 @@ pub struct Words {
 
 impl Words {
     pub async fn new(pool: &PgPool, text: &str) -> Result<Self, sqlx::Error> {
-        let pattern = text
-            .replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_");
         let languages = sqlx::query_scalar("SELECT search_languages()")
             .fetch_all(pool)
             .await?;
         Ok(Self {
             text: text.to_string(),
-            pattern: format!("%{pattern}%"),
+            pattern: containing(text),
             languages,
         })
     }

@@ -12,6 +12,7 @@ use anyhow::{anyhow, ensure, Result};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
+use crate::articles::{self, Article};
 use crate::calibre_marks;
 use crate::error::AppError;
 use crate::issues::IssueEdit;
@@ -59,6 +60,7 @@ pub struct CalibreBook {
     pub roles: Roles,
     /// The same, for a newspaper or a magazine.
     pub issue: IssueEdit,
+    pub articles: Vec<Article>,
     pub series: Option<String>,
     pub series_index: f64,
     /// In half stars.
@@ -197,6 +199,7 @@ fn take_marked(columns: &mut Vec<CalibreCustomColumn>, books: &mut [CalibreBook]
                 calibre_marks::NUMBER => book.issue.number = Some(value),
                 calibre_marks::DATE => book.issue.date = Some(value),
                 calibre_marks::EDITION => book.issue.edition = Some(value),
+                calibre_marks::ARTICLES => book.articles = articles::from_calibre(&value),
                 _ => book.kind = Kind::from_name(&value).or(book.kind),
             }
         }
@@ -430,6 +433,7 @@ impl CalibreLibrary {
                 authors,
                 roles: Roles::new(),
                 issue: IssueEdit::default(),
+                articles: Vec::new(),
                 series,
                 series_index: series_index.unwrap_or(1.0),
                 rating,

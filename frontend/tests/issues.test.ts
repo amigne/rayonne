@@ -1,7 +1,7 @@
 import { get } from 'svelte/store';
 import { afterEach, expect, it } from 'vitest';
 import { byline, cardTitle, inSeries, issueDate, locale, shownTitle } from '../src/lib/i18n';
-import { dateParts, period, writeDate, type Issue } from '../src/lib/issues';
+import { dateParts, period, writeDate, type Issue, bySection } from '../src/lib/issues';
 
 afterEach(() => locale.set('fr'));
 
@@ -72,4 +72,16 @@ it('knows the days of a year and of a month', () => {
   expect(period(2024)).toEqual({ from: '2024-01-01', to: '2024-12-31' });
   expect(period(2024, 2)).toEqual({ from: '2024-02-01', to: '2024-02-29' });
   expect(period(2025, 12)).toEqual({ from: '2025-12-01', to: '2025-12-31' });
+});
+
+it('groups articles by section, in their order', () => {
+  const article = (title: string, section: string | null) => ({ title, section });
+  const all = [
+    article('Vote', 'Politics'),
+    article('Cup', 'Sport'),
+    article('Letter', null),
+    article('Budget', 'Politics'),
+  ];
+  expect(bySection(all).map((a) => a.title)).toEqual(['Letter', 'Vote', 'Budget', 'Cup']);
+  expect(bySection([])).toEqual([]);
 });

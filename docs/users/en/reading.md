@@ -9,6 +9,10 @@
 **Read**, on the page of a book, opens it in the browser. EPUB, PDF and CBZ or CBR comics
 are supported. Other formats can be downloaded, if you have the right to.
 
+Under **Contents**, the page of the book lists its chapters, when an EPUB or a PDF has a
+table of contents. Choose one to open the book there. **Back to where I was** then takes you back
+to your own place. After you add a file, the list takes a moment to appear.
+
 Rayonne remembers your place, and finds it again on another device.
 
 - Turn the pages with the buttons or the arrow keys.

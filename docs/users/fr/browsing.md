@@ -68,5 +68,8 @@ orthographiés, les descriptions, et le texte des livres EPUB et PDF.
 La dernière forme dépend de la configuration du serveur, et du temps que lui prend
 l'indexation des nouveaux livres.
 
-Choisissez un extrait pour ouvrir le livre à cet endroit. Votre place dans le livre est
+Pour un journal ou un magazine, il regarde aussi les titres et les auteurs de ses articles, et
+montre ceux qui correspondent.
+
+Choisissez un extrait ou un article pour ouvrir le livre à cet endroit. Votre place dans le livre est
 gardée : **Reprendre ma lecture** vous y ramène.
