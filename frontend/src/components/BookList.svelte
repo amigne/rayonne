@@ -16,6 +16,7 @@
   import { languageName } from '../lib/languages';
   import { spine, SPINE, THINNEST } from '../lib/looks';
   import type { Box } from '../lib/taken';
+  import CheckBadge from './CheckBadge.svelte';
   import Cover from './Cover.svelte';
   import TakenBook from './TakenBook.svelte';
   import TypeBadge from './TypeBadge.svelte';
@@ -26,6 +27,7 @@
     books,
     origins,
     selected = null,
+    checking,
     onOpen,
   }: {
     books: BookPages;
@@ -33,6 +35,8 @@
     origins: Map<string, string> | null;
     /** The books chosen so far, while the user chooses some. */
     selected?: ReadonlySet<string> | null;
+    /** Shows which books are to check. */
+    checking: boolean;
     onOpen: (bookId: string) => void;
   } = $props();
 
@@ -406,6 +410,7 @@
           >
             {$shownTitle(book)}
           </button>
+          {#if checking && book.to_check}<CheckBadge />{/if}
         </div>
         {#each shownColumns as column (column)}
           <div role="cell" class="cell-{column}">
@@ -454,6 +459,7 @@
             $cardTitle(book),
             by,
             book.type !== 'book' && $t(`type_${book.type}`),
+            checking && book.to_check && $t('to_check'),
             origins?.get(book.library_id),
           ]
             .filter(Boolean)
@@ -544,6 +550,7 @@
               </div>
               <span class="badges">
                 <TypeBadge type={book.type} />
+                {#if checking && book.to_check}<CheckBadge />{/if}
                 {@render status(book)}
               </span>
             </button>

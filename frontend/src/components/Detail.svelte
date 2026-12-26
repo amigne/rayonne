@@ -26,11 +26,13 @@
   import { paragraphs } from '../lib/text';
   import AddFormats from './AddFormats.svelte';
   import CleaningDialog from './CleaningDialog.svelte';
+  import CheckBook from './CheckBook.svelte';
   import ChipSelect from './ChipSelect.svelte';
   import Contents from './Contents.svelte';
   import Cover from './Cover.svelte';
   import EditBookDialog from './EditBookDialog.svelte';
   import Appreciation from './Appreciation.svelte';
+  import Origins from './Origins.svelte';
   import PersonalExport from './PersonalExport.svelte';
   import ProposalsDialog from './ProposalsDialog.svelte';
   import SimilarBooks from './SimilarBooks.svelte';
@@ -344,6 +346,14 @@
         {/if}
       </div>
 
+      {#if book.can_write}
+        {#if book.completion.state === 'waiting'}
+          <p class="muted waiting">{$t('completion_book_waiting')}</p>
+        {:else if book.completion.doubts.length}
+          {#key book}<CheckBook {book} onDone={onFilesChanged} {onOpen} />{/key}
+        {/if}
+      {/if}
+
       <dl class="facts">
         <div>
           <dt>{$t('type')}</dt>
@@ -475,6 +485,8 @@
           {/if}
         </section>
       {/if}
+
+      <Origins {book} onUndone={onFilesChanged} />
 
       <!-- Again when another file replaces the one that it comes from. -->
       {#key book}
@@ -754,6 +766,11 @@
     background: var(--accent-strong);
     border-color: var(--accent-strong);
     color: var(--accent-ink);
+  }
+
+  .waiting {
+    margin: var(--space-4) 0 0;
+    font-size: var(--text-sm);
   }
 
   .facts {

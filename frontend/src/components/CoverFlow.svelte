@@ -5,6 +5,7 @@
   import { browse, place } from '../lib/browse.svelte';
   import { glide, position, speedAt, Tracker, type Glide } from '../lib/glide';
   import { byline, cardTitle, locale, shownTitle, t } from '../lib/i18n';
+  import CheckBadge from './CheckBadge.svelte';
   import Cover from './Cover.svelte';
   import TypeBadge from './TypeBadge.svelte';
 
@@ -14,11 +15,14 @@
   let {
     books,
     origins,
+    checking,
     onOpen,
   }: {
     books: BookPages;
     /** Names of the libraries, if they matter. */
     origins: Map<string, string> | null;
+    /** Shows which books are to check. */
+    checking: boolean;
     onOpen: (bookId: string) => void;
   } = $props();
 
@@ -292,6 +296,7 @@
         </button>
         <span class="muted">{$byline(book)}</span>
         <TypeBadge type={book.type} />
+        {#if checking && book.to_check}<CheckBadge />{/if}
         {#if origins}<span class="origin">{origins.get(book.library_id)}</span>{/if}
       {/if}
       <span class="muted small">

@@ -1,0 +1,256 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import { api, type BookRecord } from '../lib/api';
+  import { browse, filterParams } from '../lib/browse.svelte';
+  import {
+    currentValue,
+    editFor,
+    FIELD_LABELS,
+    sameValue,
+    sourceNames,
+    valueText,
+    type CheckedField,
+    type Doubt,
+    type FieldValue,
+  } from '../lib/completion';
+  import { explain, t } from '../lib/i18n';
+  import LanguagesInput from './LanguagesInput.svelte';
+  import ListInput from './ListInput.svelte';
+
+  // The values of a book that are not sure: each one is chosen among those that were
+  // found, or written, then all are confirmed at once.
+  let {
+    book,
+    onDone,
+    onOpen,
+  }: {
+    book: BookRecord;
+    /** The book has changed. */
+    onDone: () => void;
+    /** Goes to another book to check. */
+    onOpen: (id: string) => void;
+  } = $props();
+
+  const id = $props.id();
+  /** Fields that can be written here. The others are edited with the whole record. */
+  const WRITTEN: CheckedField[] = [
+    'title',
+    'authors',
+    'series',
+    'publisher',
+    'pubdate',
+    'languages',
+    'isbn',
+  ];
+
+  interface Answer {
+    doubt: Doubt;
+    /** Values to choose from, that of the book first. */
+    options: { value: FieldValue; sources: string[] }[];
+    /** Its place in `options`, or -1 for what is written. */
+    chosen: number;
+    text: string;
+    names: string[];
+    index: number | null;
+  }
+
+  function answer(doubt: Doubt): Answer {
+    const now = currentValue(book, doubt.field);
+    const isNow = ({ value }: { value: FieldValue }) => sameValue(value, now);
+    const known = doubt.choices.find(isNow);
+    const others = doubt.choices.filter((choice) => !isNow(choice));
+    const options = [{ value: now, sources: known?.sources ?? [] }, ...others];
+    return { doubt, options, chosen: 0, text: '', names: [], index: null };
+  }
+  // The panel is made again for each version of the book.
+  let answers = $state(untrack(() => book.completion.doubts.map(answer)));
+  let busy = $state(false);
+  let error = $state('');
+  let inputs: (ListInput | LanguagesInput | undefined)[] = $state([]);
+
+  function written({ doubt, text, names, index }: Answer): FieldValue {
+    if (doubt.field === 'authors' || doubt.field === 'languages') return names;
+    if (doubt.field === 'series') return text.trim() ? { name: text.trim(), index } : null;
+    return text.trim() || null;
+  }
+
+  /** The next book to check, among those on screen behind. */
+  async function another(): Promise<string | undefined> {
+    const libraries = browse.libraries.length ? browse.libraries : [book.library_id];
+    const { books } = await api.books(libraries, [
+      ...filterParams({ ...$state.snapshot(browse.filters), to_check: true }),
+      ['sort', browse.sort],
+      ['order', browse.descending ? 'desc' : 'asc'],
+      ['limit', '2'],
+    ]);
+    return books.find((other) => other.id !== book.id)?.id;
+  }
+
+  async function confirm(next: boolean): Promise<void> {
+    if (busy) return;
+    // The text being typed counts too.
+    const wrong = answers.some((a, i) => a.chosen < 0 && inputs[i] && !inputs[i].commit());
+    if (wrong) return;
+    busy = true;
+    error = '';
+    try {
+      const values = answers.map((a): [CheckedField, FieldValue] => [
+        a.doubt.field,
+        a.chosen < 0 ? written(a) : a.options[a.chosen].value,
+      ]);
+      const following = next ? await another() : undefined;
+      await api.confirmBook(book.id, editFor(book, new Map(values)));
+      onDone();
+      if (following) onOpen(following);
+    } catch (e) {
+      error = $explain(e);
+    }
+    busy = false;
+  }
+
+  const suggest = (field: string) => (text: string) =>
+    api.suggestions([book.library_id], field, text).then((r) => r.values);
+</script>
+
+<form
+  class="check"
+  aria-labelledby="{id}-title"
+  onsubmit={(e) => {
+    e.preventDefault();
+    void confirm(false);
+  }}
+>
+  <h3 id="{id}-title">{$t('to_check')}</h3>
+  {#each answers as answer, i (answer.doubt.field)}
+    {const { field, reason } = $derived(answer.doubt)}
+    <fieldset>
+      <legend>{$t(FIELD_LABELS[field])}</legend>
+      <p class="muted">{$t(`check_reason_${reason}`)}</p>
+      {#if field !== 'record'}
+        {#each answer.options as { value, sources }, n (n)}
+          <label>
+            <input type="radio" name="{id}-{field}" value={n} bind:group={answer.chosen} />
+            <span>
+              {$valueText(field, value)}
+              {#if sources.length}<small class="muted">{$sourceNames(sources)}</small>{/if}
+              {#if n === 0 && answer.options.length > 1}
+                <small class="now">{$t('check_now')}</small>
+              {/if}
+            </span>
+          </label>
+        {/each}
+        {#if WRITTEN.includes(field)}
+          <label>
+            <input type="radio" name="{id}-{field}" value={-1} bind:group={answer.chosen} />
+            <span>{$t('check_other')}</span>
+          </label>
+          {#if answer.chosen < 0}
+            {const label = $derived(
+              `${$t(FIELD_LABELS[field])}${$t('colon')} ${$t('check_other')}`,
+            )}
+            <div class="own">
+              {#if field === 'authors'}
+                <ListInput
+                  bind:this={inputs[i] as ListInput}
+                  {label}
+                  bind:values={answer.names}
+                  suggest={suggest('authors')}
+                />
+              {:else if field === 'languages'}
+                <LanguagesInput
+                  bind:this={inputs[i] as LanguagesInput}
+                  library={book.library_id}
+                  {label}
+                  bind:values={answer.names}
+                />
+              {:else if field === 'pubdate'}
+                <input type="date" aria-label={label} bind:value={answer.text} />
+              {:else}
+                <input aria-label={label} bind:value={answer.text} autocomplete="off" />
+                {#if field === 'series'}
+                  <input
+                    class="number"
+                    type="number"
+                    step="any"
+                    aria-label={$t('series_index')}
+                    bind:value={answer.index}
+                  />
+                {/if}
+              {/if}
+            </div>
+          {/if}
+        {/if}
+      {/if}
+    </fieldset>
+  {/each}
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  <div class="actions">
+    <button type="submit" class="primary" disabled={busy}>{$t('check_confirm')}</button>
+    <button type="button" disabled={busy} onclick={() => confirm(true)}>
+      {$t('check_confirm_next')}
+    </button>
+  </div>
+</form>
+
+<style>
+  .check {
+    margin: var(--space-5) 0 0;
+    padding: var(--space-4);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    font-size: var(--text-sm);
+  }
+  fieldset {
+    min-width: 0;
+    margin: 0 0 var(--space-3);
+    padding: 0;
+    border: none;
+  }
+  legend {
+    padding: 0;
+    font-weight: var(--weight-medium);
+  }
+  p {
+    margin: 0 0 var(--space-1);
+  }
+  label {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    padding: var(--space-1) 0;
+    overflow-wrap: anywhere;
+  }
+  label input {
+    flex: none;
+    width: auto;
+  }
+  label span {
+    min-width: 0;
+  }
+  small {
+    margin-left: var(--space-1);
+    font-size: var(--text-xs);
+  }
+  .now {
+    color: var(--accent);
+  }
+  .own {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding-left: var(--space-5);
+  }
+  .own > input {
+    flex: 1;
+    min-width: 0;
+  }
+  .own > .number {
+    flex: 0 0 5rem;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+</style>

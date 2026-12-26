@@ -1,5 +1,5 @@
 //! Background work: text of the books, then vectors, colours and lengths, smaller
-//! files, and questions about many books.
+//! files, questions about many books, and completion of new ones.
 //!
 //! It runs in the server, or in a process of its own (`rayonne worker`) if the
 //! server has `RAYONNE_WORKER=external`.
@@ -11,6 +11,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::batches::Batches;
 use crate::clean::job::Cleaner;
+use crate::complete::job::Completer;
 use crate::indexer::Indexer;
 use crate::looks::Looks;
 use crate::settings::Settings;
@@ -47,7 +48,8 @@ pub async fn run(
         Looks::new(pool.clone(), store.clone()).run(),
         Cleaner::new(pool.clone(), store).run(),
         VectorIndexer::new(pool.clone(), settings.clone()).run(),
-        Batches::new(pool, settings, pace).run()
+        Batches::new(pool.clone(), settings.clone(), pace.clone()).run(),
+        Completer::new(pool, settings, pace).run()
     );
 }
 

@@ -1103,6 +1103,25 @@ tous pour un.</p>');
                 .await
                 .unwrap();
             assert_eq!(outcome.imported, 2);
+            // They are completed together, after those that come alone.
+            let runs: Vec<(String, i64)> = sqlx::query_as(
+                "SELECT r.kind, count(*) FROM completion_runs r \
+                 JOIN completions c ON c.run_id = r.id WHERE r.library_id = $1 GROUP BY r.id",
+            )
+            .bind(library)
+            .fetch_all(&app.pool)
+            .await
+            .unwrap();
+            assert_eq!(runs, [("import".to_string(), 2)]);
+            // What is to check stays here.
+            sqlx::query(
+                "INSERT INTO book_doubts (book_id, field, reason, choices) \
+                 SELECT id, 'publisher', 'missing', '[]' FROM books WHERE library_id = $1",
+            )
+            .bind(library)
+            .execute(&app.pool)
+            .await
+            .unwrap();
             let books = export(&app.pool, &app.store, library, &folder(n + 1)).await;
             assert_eq!(books.unwrap(), 2);
             let exported = facts(&folder(n + 1));

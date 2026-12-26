@@ -31,6 +31,7 @@ of the values is enough: *author* Hugo or Dumas, **and** *format* EPUB.
 | `rating` | Lowest rating, up to 5 |
 | `added_from`, `added_before` | Moments between which the book was added; the second is not included |
 | `published_from`, `published_before` | The same for the day of publication, as `YYYY-MM-DD` |
+| `to_check` | `true` for the books and comics that have [doubtful values](metadata.md#new-books-by-themselves) |
 
 They are repeated to give several values, and work for the list of books
 (`GET /libraries/{id}/books`) as for the search (`GET /libraries/{id}/search`):

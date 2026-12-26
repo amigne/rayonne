@@ -1,0 +1,183 @@
+import { derived } from 'svelte/store';
+import type { BookRecord } from './api';
+import { locale, t } from './i18n';
+import { languageName } from './languages';
+import { roles, type Roles } from './people';
+
+/** What can be doubtful in a book. `record` is about the book as a whole. */
+export type CheckedField =
+  | 'record'
+  | 'title'
+  | 'authors'
+  | 'roles'
+  | 'series'
+  | 'publisher'
+  | 'pubdate'
+  | 'languages'
+  | 'isbn'
+  | 'comments'
+  | 'tags';
+
+/** A text, names, names by role, or `{ name, index }` for a series. */
+export type FieldValue = unknown;
+
+export interface Doubt {
+  field: CheckedField;
+  /** Why someone should have a look. */
+  reason: string;
+  choices: { value: FieldValue; sources: string[] }[];
+}
+
+export interface Provenance {
+  origin: 'file' | 'source' | 'ai' | 'person';
+  /** Identifiers of the sources. */
+  sources: string[];
+  at: string;
+  confirmed: boolean;
+}
+
+/** What the server did by itself to complete a book. */
+export interface Completion {
+  state: 'waiting' | 'done' | 'left' | 'failed' | 'undoing' | 'undone' | null;
+  can_undo: boolean;
+  doubts: Doubt[];
+  origins: Partial<Record<CheckedField, Provenance>>;
+}
+
+export interface CompletionRun {
+  id: string;
+  kind: 'import' | 'books';
+  started_at: string;
+  books: number;
+  waiting: number;
+  changed: number;
+  undoable: number;
+  undoing: number;
+}
+
+export interface CompletionState {
+  enabled: boolean;
+  waiting: number;
+  sources: { id: string; name: string; server: string }[];
+  runs: CompletionRun[];
+}
+
+/** Also those that are no longer in use: they still have to be named. */
+const SOURCES: Record<string, string> = {
+  bnf: 'Bibliothèque nationale de France',
+  dnb: 'Deutsche Nationalbibliothek',
+  bne: 'Biblioteca Nacional de España',
+  open_library: 'Open Library',
+  google_books: 'Google Books',
+};
+
+/** Names of sources, or of the file. */
+export const sourceNames = derived(
+  t,
+  ($t) => (sources: string[]) =>
+    sources.map((id) => (id === 'file' ? $t('check_from_file') : (SOURCES[id] ?? id))).join(', '),
+);
+
+/** The label of each field, as elsewhere on the page of a book. */
+export const FIELD_LABELS: Record<CheckedField, string> = {
+  record: 'check_record',
+  title: 'book_title',
+  authors: 'authors',
+  roles: 'src_roles',
+  series: 'series',
+  publisher: 'publisher',
+  pubdate: 'published',
+  languages: 'languages',
+  isbn: 'isbn',
+  comments: 'comments',
+  tags: 'tags',
+};
+
+/** The value that a book has, in the form of the choices. */
+export function currentValue(book: BookRecord, field: CheckedField): FieldValue {
+  switch (field) {
+    case 'record':
+      return null;
+    case 'series':
+      return book.series ? { name: book.series, index: book.series_index } : null;
+    case 'pubdate':
+      return book.pubdate?.slice(0, 10) ?? null;
+    case 'isbn':
+      return book.isbn || (book.identifiers.find(({ type }) => type === 'isbn')?.val ?? null);
+    case 'roles':
+      return Object.keys(book.roles).length ? book.roles : null;
+    case 'authors':
+    case 'languages':
+    case 'tags':
+      return book[field].length ? book[field] : null;
+    default:
+      return book[field] || null;
+  }
+}
+
+/** Whether two values are the same, whatever the order of the keys. */
+export function sameValue(a: FieldValue, b: FieldValue): boolean {
+  const text = (value: FieldValue): string =>
+    JSON.stringify(value, (_, inner: unknown) =>
+      inner && typeof inner === 'object' && !Array.isArray(inner)
+        ? Object.fromEntries(Object.entries(inner).sort(([x], [y]) => (x < y ? -1 : 1)))
+        : inner,
+    );
+  return text(a) === text(b);
+}
+
+/** A value, to be read. */
+export const valueText = derived(
+  [t, locale, languageName],
+  ([$t, $locale, $languageName]) =>
+    (field: CheckedField, value: FieldValue): string => {
+      if (!value) return $t('src_empty');
+      switch (field) {
+        case 'pubdate':
+          // The same day everywhere.
+          return new Intl.DateTimeFormat($locale, { dateStyle: 'long', timeZone: 'UTC' }).format(
+            new Date(value as string),
+          );
+        case 'languages':
+          return (value as string[]).map($languageName).join(', ');
+        case 'authors':
+        case 'tags':
+          return (value as string[]).join(', ');
+        case 'series': {
+          const { name, index } = value as { name: string; index: number | null };
+          return index === null ? name : `${name} #${index}`;
+        }
+        case 'roles': {
+          const people = value as Partial<Roles>;
+          return roles
+            .filter((role) => people[role]?.length)
+            .map((role) => `${$t(`role_${role}`)}${$t('colon')} ${people[role]!.join(', ')}`)
+            .join(' · ');
+        }
+        default:
+          return String(value);
+      }
+    },
+);
+
+/** What to change in a book for it to have these values. */
+export function editFor(
+  book: BookRecord,
+  values: Map<CheckedField, FieldValue>,
+): Record<string, unknown> {
+  const edit: Record<string, unknown> = {};
+  for (const [field, value] of values) {
+    if (field === 'record' || sameValue(value, currentValue(book, field))) continue;
+    if (field === 'series') {
+      const { name, index } = (value ?? { name: '' }) as { name: string; index?: number | null };
+      edit.series = name;
+      if (name && typeof index === 'number') edit.series_index = index;
+    } else if (field === 'isbn') {
+      const others = book.identifiers.filter(({ type }) => type !== 'isbn');
+      edit.identifiers = value ? [...others, { type: 'isbn', val: value }] : others;
+    } else {
+      edit[field] = value ?? (['authors', 'languages', 'tags'].includes(field) ? [] : '');
+    }
+  }
+  return edit;
+}

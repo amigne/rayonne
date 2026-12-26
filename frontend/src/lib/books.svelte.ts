@@ -26,6 +26,8 @@ export interface Book {
   cover_color: string | null;
   status: Status;
   rating: number | null;
+  /** It has doubtful values. */
+  to_check: boolean;
 }
 
 /** Goes up when the cover of a book is replaced: its address stays the same. */
@@ -36,6 +38,8 @@ const PAGE = 100;
 /** A list of books, loaded by parts as they are needed. */
 export class BookPages {
   total = $state(0);
+  /** Those among them that have doubtful values. */
+  toCheck = $state(0);
   /** What the last request failed with, if it did. */
   error = $state.raw<unknown>(null);
   private pages = new SvelteMap<number, Book[]>();
@@ -91,6 +95,7 @@ export class BookPages {
         this.asked = new Set([page]);
       }
       this.total = answer.total;
+      this.toCheck = answer.to_check;
       this.pages.set(page, answer.books);
       this.error = null;
     } catch (e) {

@@ -20,6 +20,9 @@ Under **Metadata sources**:
 
 They receive the ISBN of a book, or its title, author and language.
 
+Except Google Books, they are also asked by themselves about each new book, unless the administrators
+of its library turn off **Automatic completion**, in **Manage**. Without any source, nothing is asked.
+
 ## AI
 
 An AI can summarise a book, propose tags and complete a record. It receives the record,

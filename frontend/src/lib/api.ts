@@ -1,6 +1,7 @@
 // Client of the API: keeps the token in localStorage and sends it, also to download
 // covers and files as blobs.
 
+import type { Completion, CompletionState } from './completion';
 import type { Book } from './books.svelte';
 import type {
   Catalogue,
@@ -535,6 +536,8 @@ export interface BookRecord {
   custom: { label: string; value: string }[];
   /** Those that can be asked about it. */
   sources: Source[];
+  /** Where its values come from, and those to check. */
+  completion: Completion;
 }
 
 export interface Publication {
@@ -878,7 +881,7 @@ export const api = {
   async books(
     libraries: string[],
     query: [string, string][],
-  ): Promise<{ books: Book[]; total: number }> {
+  ): Promise<{ books: Book[]; total: number; to_check: number }> {
     await positionSaved;
     return request(`/books?${among(libraries, query)}`);
   },
@@ -889,6 +892,55 @@ export const api = {
   /** Changes the given fields only; an empty value clears a field. */
   editBook(id: string, fields: Record<string, unknown>): Promise<unknown> {
     return request(`/books/${id}`, { method: 'PATCH', body: JSON.stringify(fields) });
+  },
+  completion(library: string): Promise<CompletionState> {
+    return request(`/libraries/${library}/completion`);
+  },
+  setCompletion(library: string, enabled: boolean): Promise<unknown> {
+    return request(`/libraries/${library}/completion`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    });
+  },
+  /** Completes books that are already there: those chosen, or all those of the filters. */
+  startCompletion(
+    library: string,
+    filters: [string, string][],
+    chosen: string[] | null,
+  ): Promise<{ books: number }> {
+    return request(`/libraries/${library}/completion?${new URLSearchParams(filters)}`, {
+      method: 'POST',
+      body: JSON.stringify(chosen ? { books: chosen } : {}),
+    });
+  },
+  stopCompletion(library: string): Promise<{ books: number }> {
+    return request(`/libraries/${library}/completion/stop`, { method: 'POST' });
+  },
+  undoRun(library: string, run: string): Promise<{ books: number }> {
+    return request(`/libraries/${library}/completion/undo`, {
+      method: 'POST',
+      body: JSON.stringify({ run }),
+    });
+  },
+  undoCompletion(id: string): Promise<unknown> {
+    return request(`/books/${id}/completion/undo`, { method: 'POST' });
+  },
+  /** Says that a book is right, once these changes are made. */
+  confirmBook(id: string, changes: Record<string, unknown>): Promise<unknown> {
+    return request(`/books/${id}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify(Object.keys(changes).length ? { changes } : {}),
+    });
+  },
+  confirmBooks(
+    library: string,
+    filters: [string, string][],
+    chosen: string[] | null,
+  ): Promise<{ books: number }> {
+    return request(`/libraries/${library}/books/confirm?${new URLSearchParams(filters)}`, {
+      method: 'POST',
+      body: JSON.stringify(chosen ? { books: chosen } : {}),
+    });
   },
   /** Without a choice, changes all those of the filters. */
   changeTypes(

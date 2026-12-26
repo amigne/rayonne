@@ -1,0 +1,468 @@
+//! Completes new books and comics by themselves, and marks those to check.
+//!
+//! [`job`] asks the sources, [`decide`] chooses, and this module reads and writes the
+//! records: where each value comes from, what is doubtful, and what was there before.
+
+pub mod decide;
+pub mod job;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sqlx::types::Json;
+use sqlx::{PgConnection, PgExecutor, Postgres, Transaction};
+use uuid::Uuid;
+
+use crate::error::AppError;
+use crate::roles;
+use crate::routes::edit::{self, BookEdit};
+use decide::{Choice, Decision, Field, Origin, Reason, Values};
+
+/// Whether the book `b` has something to check.
+pub const TO_CHECK: &str = "(b.kind IN ('book', 'comic') \
+     AND EXISTS (SELECT FROM book_doubts d WHERE d.book_id = b.id))";
+
+/// The values of a book.
+pub async fn current(db: &mut PgConnection, book: Uuid) -> sqlx::Result<Values> {
+    let values: Json<BTreeMap<Field, Value>> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT jsonb_build_object('title', b.title, \
+         'authors', COALESCE((SELECT jsonb_agg(a.name ORDER BY l.position) FROM book_authors l \
+           JOIN authors a ON a.id = l.author_id WHERE l.book_id = b.id AND l.main), '[]'), \
+         'roles', {}, \
+         'series', (SELECT jsonb_build_object('name', s.name, 'index', b.series_index) \
+           FROM series s WHERE s.id = b.series_id), \
+         'publisher', (SELECT p.name FROM publishers p WHERE p.id = b.publisher_id), \
+         'pubdate', to_char(b.pubdate AT TIME ZONE 'UTC', 'YYYY-MM-DD'), \
+         'languages', COALESCE((SELECT jsonb_agg(v.code ORDER BY l.position) \
+           FROM book_languages l JOIN languages v ON v.id = l.language_id \
+           WHERE l.book_id = b.id), '[]'), \
+         'isbn', COALESCE(NULLIF(b.isbn, ''), (SELECT i.val FROM book_identifiers i \
+           WHERE i.book_id = b.id AND i.type = 'isbn')), \
+         'comments', b.comments, \
+         'tags', COALESCE((SELECT jsonb_agg(t.name ORDER BY t.name) FROM book_tags l \
+           JOIN tags t ON t.id = l.tag_id WHERE l.book_id = b.id), '[]')) \
+         FROM books b WHERE b.id = $1",
+        roles::OF_BOOK
+    )))
+    .bind(book)
+    .fetch_one(db)
+    .await?;
+    let mut values = values.0;
+    values.retain(|_, value| !is_empty(value));
+    Ok(values)
+}
+
+fn is_empty(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::String(text) => text.is_empty(),
+        Value::Array(list) => list.is_empty(),
+        Value::Object(map) => map.is_empty(),
+        _ => false,
+    }
+}
+
+/// Where a value comes from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
+pub struct Provenance {
+    #[serde(skip, default = "whole")]
+    pub field: Field,
+    pub origin: Origin,
+    /// Identifiers of the sources that gave it.
+    pub sources: Vec<String>,
+    /// When it was written.
+    pub at: String,
+    /// Someone said that it is right.
+    pub confirmed: bool,
+}
+
+fn whole() -> Field {
+    Field::Record
+}
+
+pub async fn origins(
+    db: &mut PgConnection,
+    book: Uuid,
+) -> sqlx::Result<BTreeMap<Field, Provenance>> {
+    let rows: Vec<Provenance> = sqlx::query_as(
+        "SELECT field, origin, sources, confirmed, \
+         to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS at \
+         FROM book_origins WHERE book_id = $1",
+    )
+    .bind(book)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|row| (row.field, row)).collect())
+}
+
+async fn set_origin(
+    db: &mut PgConnection,
+    book: Uuid,
+    fields: &[Field],
+    origin: Origin,
+    sources: &[String],
+) -> sqlx::Result<()> {
+    let fields: Vec<&str> = fields.iter().map(|field| field.name()).collect();
+    sqlx::query(
+        "INSERT INTO book_origins (book_id, field, origin, sources) \
+         SELECT $1, unnest($2::text[]), $3, $4 \
+         ON CONFLICT (book_id, field) DO UPDATE SET origin = EXCLUDED.origin, \
+         sources = EXCLUDED.sources, at = now(), confirmed = false",
+    )
+    .bind(book)
+    .bind(fields)
+    .bind(origin)
+    .bind(sources)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Tells that all that is known of a new book comes from its file.
+pub async fn from_file(db: &mut PgConnection, book: Uuid) -> sqlx::Result<()> {
+    let known: Vec<Field> = current(&mut *db, book).await?.into_keys().collect();
+    set_origin(db, book, &known, Origin::File, &[]).await
+}
+
+/// Books that are completed together: `kind` is `import` or `books`.
+pub async fn new_run(
+    db: impl PgExecutor<'_>,
+    library: Uuid,
+    kind: &str,
+    user: Option<Uuid>,
+) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar(
+        "INSERT INTO completion_runs (library_id, kind, started_by) VALUES ($1, $2, $3) \
+         RETURNING id",
+    )
+    .bind(library)
+    .bind(kind)
+    .bind(user)
+    .fetch_one(db)
+    .await
+}
+
+/// Has a book completed once it is ready, if its library wants it.
+pub async fn enqueue_new(db: &mut PgConnection, book: Uuid, run: Option<Uuid>) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO completions (book_id, run_id) \
+         SELECT b.id, $2 FROM books b JOIN libraries l ON l.id = b.library_id \
+         WHERE b.id = $1 AND l.completes AND b.kind IN ('book', 'comic') \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(book)
+    .bind(run)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Applies what someone changes: from now on, these values are theirs, even those that
+/// they emptied.
+pub async fn edit_by_person(
+    db: &mut PgConnection,
+    library: Uuid,
+    book: Uuid,
+    change: &BookEdit,
+) -> Result<(), AppError> {
+    let before = current(&mut *db, book).await?;
+    edit::apply(&mut *db, library, book, change).await?;
+    let after = current(&mut *db, book).await?;
+    let changed: Vec<Field> = Field::ALL
+        .into_iter()
+        .filter(|field| before.get(field) != after.get(field))
+        .collect();
+    if !changed.is_empty() {
+        set_origin(&mut *db, book, &changed, Origin::Person, &[]).await?;
+        let names: Vec<&str> = changed.iter().map(|field| field.name()).collect();
+        sqlx::query("DELETE FROM book_doubts WHERE book_id = $1 AND field = ANY($2)")
+            .bind(book)
+            .bind(names)
+            .execute(db)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Takes the values of books as they are for right. Returns how many were to check.
+pub async fn confirm(db: &mut PgConnection, books: &[Uuid]) -> sqlx::Result<u64> {
+    // An empty value was also looked at.
+    sqlx::query(
+        "INSERT INTO book_origins (book_id, field, origin, confirmed) \
+         SELECT book_id, field, 'person', true FROM book_doubts WHERE book_id = ANY($1) \
+         ON CONFLICT (book_id, field) DO UPDATE SET confirmed = true",
+    )
+    .bind(books)
+    .execute(&mut *db)
+    .await?;
+    let confirmed: i64 = sqlx::query_scalar(
+        "WITH gone AS (DELETE FROM book_doubts WHERE book_id = ANY($1) RETURNING book_id) \
+         SELECT count(DISTINCT book_id) FROM gone",
+    )
+    .bind(books)
+    .fetch_one(db)
+    .await?;
+    Ok(confirmed as u64)
+}
+
+/// A doubt, with the value that the book has.
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Marked {
+    pub field: Field,
+    pub reason: Reason,
+    pub choices: Json<Vec<Choice>>,
+}
+
+pub async fn doubts(db: &mut PgConnection, book: Uuid) -> sqlx::Result<Vec<Marked>> {
+    let mut doubts: Vec<Marked> = sqlx::query_as(
+        "SELECT d.field, d.reason, d.choices FROM book_doubts d \
+         JOIN books b ON b.id = d.book_id \
+         WHERE d.book_id = $1 AND b.kind IN ('book', 'comic')",
+    )
+    .bind(book)
+    .fetch_all(db)
+    .await?;
+    doubts.sort_by_key(|doubt| doubt.field);
+    Ok(doubts)
+}
+
+/// What the procedure changed, as it was.
+#[derive(Default, Serialize, Deserialize)]
+struct Before {
+    /// Null if there was nothing.
+    values: BTreeMap<Field, Value>,
+    /// Null if nobody knew.
+    origins: BTreeMap<Field, Option<Provenance>>,
+    title_sort: Option<String>,
+    author_sort: Option<String>,
+}
+
+/// Writes a decision, and keeps what it replaces. The book is locked. Returns the
+/// fields that changed.
+async fn write(
+    tx: &mut Transaction<'_, Postgres>,
+    library: Uuid,
+    book: Uuid,
+    decision: &Decision,
+) -> Result<Vec<Field>, AppError> {
+    let old = current(&mut *tx, book).await?;
+    let old_origins = origins(&mut *tx, book).await?;
+    let sorts: (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT title_sort, author_sort FROM books WHERE id = $1")
+            .bind(book)
+            .fetch_one(&mut **tx)
+            .await?;
+    let mut change = BookEdit::default();
+    for changed in &decision.changes {
+        fill(&mut change, changed.field, &changed.value);
+    }
+    edit::apply(&mut *tx, library, book, &change).await?;
+    let new = current(&mut *tx, book).await?;
+    let fields: Vec<Field> = Field::ALL
+        .into_iter()
+        .filter(|field| old.get(field) != new.get(field))
+        .collect();
+    for field in &fields {
+        // Roles also bring authors.
+        let from = decision
+            .changes
+            .iter()
+            .find(|c| c.field == *field || c.field == Field::Roles && *field == Field::Authors);
+        let sources = from.map(|c| c.sources.clone()).unwrap_or_default();
+        set_origin(&mut *tx, book, &[*field], Origin::Source, &sources).await?;
+    }
+    if !fields.is_empty() {
+        let before: Option<Json<Before>> =
+            sqlx::query_scalar("SELECT before FROM completions WHERE book_id = $1")
+                .bind(book)
+                .fetch_one(&mut **tx)
+                .await?;
+        // After several times, what was there before the first one.
+        let mut before = before.map_or_else(
+            || Before {
+                title_sort: sorts.0,
+                author_sort: sorts.1,
+                ..Before::default()
+            },
+            |before| before.0,
+        );
+        for field in &fields {
+            before
+                .values
+                .entry(*field)
+                .or_insert_with(|| old.get(field).cloned().unwrap_or_default());
+            before
+                .origins
+                .entry(*field)
+                .or_insert_with(|| old_origins.get(field).cloned());
+        }
+        sqlx::query("UPDATE completions SET before = $2 WHERE book_id = $1")
+            .bind(book)
+            .bind(Json(before))
+            .execute(&mut **tx)
+            .await?;
+    }
+
+    sqlx::query("DELETE FROM book_doubts WHERE book_id = $1")
+        .bind(book)
+        .execute(&mut **tx)
+        .await?;
+    for doubt in &decision.doubts {
+        sqlx::query(
+            "INSERT INTO book_doubts (book_id, field, reason, choices) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(book)
+        .bind(doubt.field)
+        .bind(doubt.reason)
+        .bind(Json(&doubt.choices))
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(fields)
+}
+
+/// Puts a value in an edit. Null empties the field.
+fn fill(edit: &mut BookEdit, field: Field, value: &Value) {
+    let text = || Some(value.as_str().unwrap_or_default().to_string());
+    let list = || Some(serde_json::from_value(value.clone()).unwrap_or_default());
+    match field {
+        // The ISBN is never written here.
+        Field::Record | Field::Isbn => {}
+        Field::Title => edit.title = text(),
+        Field::Authors => edit.authors = list(),
+        Field::Roles => {
+            edit.roles = Some(serde_json::from_value(value.clone()).unwrap_or_default())
+        }
+        Field::Series => {
+            edit.series = Some(value["name"].as_str().unwrap_or_default().to_string());
+            edit.series_index = value["index"].as_f64();
+        }
+        Field::Publisher => edit.publisher = text(),
+        Field::Pubdate => edit.pubdate = text(),
+        Field::Languages => edit.languages = list(),
+        Field::Comments => edit.comments = text(),
+        Field::Tags => edit.tags = list(),
+    }
+}
+
+/// Brings back what the procedure changed in a book, except what someone changed
+/// since. Returns false if there is nothing to bring back.
+pub async fn undo(
+    tx: &mut Transaction<'_, Postgres>,
+    library: Uuid,
+    book: Uuid,
+) -> Result<bool, AppError> {
+    sqlx::query("SELECT FROM books WHERE id = $1 FOR UPDATE")
+        .bind(book)
+        .execute(&mut **tx)
+        .await?;
+    let before: Option<Option<Json<Before>>> =
+        sqlx::query_scalar("SELECT before FROM completions WHERE book_id = $1")
+            .bind(book)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let had_doubts = sqlx::query("DELETE FROM book_doubts WHERE book_id = $1")
+        .bind(book)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+    sqlx::query(
+        "UPDATE completions SET state = 'undone', before = NULL, answers = '{}' WHERE book_id = $1",
+    )
+    .bind(book)
+    .execute(&mut **tx)
+    .await?;
+    let Some(before) = before.flatten().map(|before| before.0) else {
+        return Ok(had_doubts > 0);
+    };
+    let origins = origins(&mut *tx, book).await?;
+    let is_ours = |field: &Field| {
+        let origin = origins.get(field).map(|o| o.origin);
+        matches!(origin, Some(Origin::Source | Origin::Ai))
+    };
+    let mut fields: HashSet<Field> = before.values.keys().copied().filter(is_ours).collect();
+    // These two only make sense together.
+    let people = [Field::Authors, Field::Roles];
+    if people
+        .iter()
+        .any(|f| before.values.contains_key(f) && !fields.contains(f))
+    {
+        fields.retain(|field| !people.contains(field));
+    }
+    let mut change = BookEdit::default();
+    for field in &fields {
+        fill(&mut change, *field, &before.values[field]);
+    }
+    if fields.contains(&Field::Roles) && !fields.contains(&Field::Authors) {
+        let authors = current(&mut *tx, book).await?.remove(&Field::Authors);
+        fill(&mut change, Field::Authors, &authors.unwrap_or_default());
+    }
+    if fields.contains(&Field::Series) && change.series_index.is_none() {
+        change.series_index = Some(1.0);
+    }
+    edit::apply(&mut *tx, library, book, &change).await?;
+    // They can come from Calibre, and not from the title and the authors.
+    for (field, column, sort) in [
+        (Field::Title, "title_sort", &before.title_sort),
+        (Field::Authors, "author_sort", &before.author_sort),
+        (Field::Languages, "title_sort", &before.title_sort),
+    ] {
+        let title_stays = field != Field::Languages
+            || fields.contains(&Field::Title)
+            || !before.values.contains_key(&Field::Title);
+        if fields.contains(&field) && title_stays {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE books SET {column} = $2 WHERE id = $1"
+            )))
+            .bind(book)
+            .bind(sort)
+            .execute(&mut **tx)
+            .await?;
+        }
+    }
+    for field in &fields {
+        sqlx::query("DELETE FROM book_origins WHERE book_id = $1 AND field = $2")
+            .bind(book)
+            .bind(field)
+            .execute(&mut **tx)
+            .await?;
+        if let Some(Some(origin)) = before.origins.get(field) {
+            sqlx::query(
+                "INSERT INTO book_origins (book_id, field, origin, sources, at, confirmed) \
+                 VALUES ($1, $2, $3, $4, $5::timestamptz, $6)",
+            )
+            .bind(book)
+            .bind(field)
+            .bind(origin.origin)
+            .bind(&origin.sources)
+            .bind(&origin.at)
+            .bind(origin.confirmed)
+            .execute(&mut **tx)
+            .await?;
+        }
+    }
+    sqlx::query("UPDATE books SET last_modified = now() WHERE id = $1")
+        .bind(book)
+        .execute(&mut **tx)
+        .await?;
+    Ok(true)
+}
+
+/// What the page of a book tells about its completion.
+pub async fn describe(db: &mut PgConnection, book: Uuid) -> sqlx::Result<Value> {
+    let state: Option<(String, bool)> =
+        sqlx::query_as("SELECT state, before IS NOT NULL FROM completions WHERE book_id = $1")
+            .bind(book)
+            .fetch_optional(&mut *db)
+            .await?;
+    let origins = origins(&mut *db, book).await?;
+    Ok(json!({
+        "state": state.as_ref().map(|(state, _)| state),
+        "can_undo": state.is_some_and(|(_, can)| can),
+        "doubts": doubts(db, book).await?,
+        "origins": origins,
+    }))
+}

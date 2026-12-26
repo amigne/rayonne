@@ -163,45 +163,7 @@ impl Batches {
             language: &batch.language,
             extent: Extent::Missing,
         };
-        let left = sources
-            .iter()
-            .filter(|source| !gathered.answers.contains_key(source.id()));
-        // Libraries of other languages are only asked when nobody knows the book.
-        let (first, others): (Vec<_>, Vec<_>) = left.partition(|s| s.is_first_for(&record));
-        let (mut usage, mut problem) = (Vec::new(), None);
-        let mut answers = find_all(first, &lookup).await;
-        let failed = |answer: &Result<_, _>| matches!(answer, Err(AppError::Rejected(..)));
-        let known = gathered.answers.values().any(|a| a["matched"].is_object())
-            || answers.iter().any(|(_, answer)| {
-                let found = answer.as_ref().ok().and_then(Option::as_ref);
-                found.is_some_and(|found: &Found| found.matched.is_some())
-            });
-        if known {
-            for source in others {
-                let skipped = json!({ "skipped": true });
-                gathered.answers.insert(source.id().to_string(), skipped);
-            }
-        } else if !answers.iter().any(|(_, answer)| failed(answer)) {
-            answers.extend(find_all(others, &lookup).await);
-        }
-        for (source, answer) in answers {
-            let answer = match answer {
-                Ok(found) => {
-                    let used = found.as_ref().map(|found| found.usage);
-                    usage.extend(used.filter(|_| source == "ai"));
-                    json!(found)
-                }
-                Err(AppError::Rejected(code, _)) => match code {
-                    "source_busy" | "source_key" | "ai_busy" | "ai_key" | "ai_limit" => {
-                        problem = Some(code);
-                        continue;
-                    }
-                    _ => json!({ "error": code }),
-                },
-                Err(e) => return Err(e),
-            };
-            gathered.answers.insert(source.to_string(), answer);
-        }
+        let (usage, problem) = ask_all(sources, &lookup, &mut gathered.answers).await?;
         Ok(Outcome {
             gathered,
             usage,
@@ -310,6 +272,55 @@ impl Batches {
         }
         Ok(false)
     }
+}
+
+/// Asks the sources that have not answered yet, and adds what they say to `answers`.
+/// Returns what was used, and why a source has to be asked again later.
+pub async fn ask_all(
+    sources: &[Source],
+    lookup: &Lookup<'_>,
+    answers: &mut Map<String, Value>,
+) -> Result<(Vec<Usage>, Option<&'static str>), AppError> {
+    let left = sources
+        .iter()
+        .filter(|source| !answers.contains_key(source.id()));
+    // Libraries of other languages are only asked when nobody knows the book.
+    let (first, others): (Vec<_>, Vec<_>) = left.partition(|s| s.is_first_for(lookup.record));
+    let (mut usage, mut problem) = (Vec::new(), None);
+    let mut new = find_all(first, lookup).await;
+    let failed = |answer: &Result<_, _>| matches!(answer, Err(AppError::Rejected(..)));
+    let known = answers.values().any(|a| a["matched"].is_object())
+        || new.iter().any(|(_, answer)| {
+            let found = answer.as_ref().ok().and_then(Option::as_ref);
+            found.is_some_and(|found: &Found| found.matched.is_some())
+        });
+    if known {
+        for source in others {
+            let skipped = json!({ "skipped": true });
+            answers.insert(source.id().to_string(), skipped);
+        }
+    } else if !new.iter().any(|(_, answer)| failed(answer)) {
+        new.extend(find_all(others, lookup).await);
+    }
+    for (source, answer) in new {
+        let answer = match answer {
+            Ok(found) => {
+                let used = found.as_ref().map(|found| found.usage);
+                usage.extend(used.filter(|_| source == "ai"));
+                json!(found)
+            }
+            Err(AppError::Rejected(code, _)) => match code {
+                "source_busy" | "source_key" | "ai_busy" | "ai_key" | "ai_limit" => {
+                    problem = Some(code);
+                    continue;
+                }
+                _ => json!({ "error": code }),
+            },
+            Err(e) => return Err(e),
+        };
+        answers.insert(source.to_string(), answer);
+    }
+    Ok((usage, problem))
 }
 
 async fn find_all(

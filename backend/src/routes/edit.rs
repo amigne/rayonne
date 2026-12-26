@@ -16,6 +16,7 @@ use super::books::book_library;
 use super::AppState;
 use crate::audit;
 use crate::auth::{self, AuthUser};
+use crate::complete;
 use crate::error::AppError;
 use crate::filters::Scope;
 use crate::import::{upsert_language, upsert_named};
@@ -44,25 +45,25 @@ pub fn routes() -> Router<AppState> {
 
 /// Fields to change; absent ones are left as they are. An empty text or list
 /// clears the field.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct BookEdit {
+pub struct BookEdit {
     /// The values that do not suit the new type are kept.
     #[serde(rename = "type")]
     kind: Option<Kind>,
-    title: Option<String>,
-    authors: Option<Vec<String>>,
+    pub title: Option<String>,
+    pub authors: Option<Vec<String>>,
     /// Those who wrote or drew it are authors too.
-    roles: Option<Roles>,
-    series: Option<String>,
-    series_index: Option<f64>,
-    publisher: Option<String>,
+    pub roles: Option<Roles>,
+    pub series: Option<String>,
+    pub series_index: Option<f64>,
+    pub publisher: Option<String>,
     /// `YYYY-MM-DD`
-    pubdate: Option<String>,
-    languages: Option<Vec<String>>,
-    tags: Option<Vec<String>>,
+    pub pubdate: Option<String>,
+    pub languages: Option<Vec<String>>,
+    pub tags: Option<Vec<String>>,
     identifiers: Option<Vec<Identifier>>,
-    comments: Option<String>,
+    pub comments: Option<String>,
     /// Values by custom column label.
     custom: Option<BTreeMap<String, Vec<String>>>,
     /// For newspapers and magazines, whose name is that of the series. With an empty
@@ -73,7 +74,7 @@ struct BookEdit {
 impl BookEdit {
     /// The names of the fields to change. As in Calibre, custom columns start
     /// with `#`.
-    fn fields(&self) -> Vec<String> {
+    pub fn fields(&self) -> Vec<String> {
         let issue = |has: fn(&IssueEdit) -> bool| self.issue.as_ref().is_some_and(has);
         let fields = [
             ("type", self.kind.is_some()),
@@ -105,7 +106,7 @@ impl BookEdit {
 }
 
 #[derive(Deserialize)]
-struct Identifier {
+pub struct Identifier {
     #[serde(rename = "type")]
     kind: String,
     val: String,
@@ -136,7 +137,7 @@ async fn edit_book(
         .bind(book_id)
         .execute(&mut *tx)
         .await?;
-    apply(&mut tx, library_id, book_id, &edit).await?;
+    complete::edit_by_person(&mut tx, library_id, book_id, &edit).await?;
 
     tx.commit().await?;
     Ok(Json(json!({ "id": book_id })))
@@ -184,7 +185,8 @@ async fn change_types(
     Ok(Json(json!({ "changed": changed })))
 }
 
-async fn apply(
+/// Changes a book. See [`complete::edit_by_person`] for what someone asks for.
+pub async fn apply(
     db: &mut PgConnection,
     library_id: Uuid,
     book_id: Uuid,
@@ -380,17 +382,6 @@ async fn apply(
                 .execute(&mut *db)
                 .await?;
         }
-        // From now on it is theirs, even if they removed it.
-        sqlx::query(
-            "INSERT INTO book_origins (book_id, field, origin) \
-             SELECT id, 'isbn', 'person' FROM books \
-             WHERE id = $1 AND NULLIF(isbn, '') IS DISTINCT FROM $2 \
-             ON CONFLICT (book_id, field) DO UPDATE SET origin = EXCLUDED.origin",
-        )
-        .bind(book_id)
-        .bind(identifiers.get("isbn"))
-        .execute(&mut *db)
-        .await?;
         sqlx::query("UPDATE books SET isbn = $2 WHERE id = $1")
             .bind(book_id)
             .bind(identifiers.get("isbn"))

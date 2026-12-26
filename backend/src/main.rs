@@ -14,6 +14,7 @@ mod calibre_dir;
 mod calibre_marks;
 mod clean;
 mod comic;
+mod complete;
 mod config;
 mod contents;
 mod cover;

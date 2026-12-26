@@ -168,6 +168,7 @@ fn filtered(mut parameters: Value) -> Value {
         ("added_before", moment(), "Books added before this moment"),
         ("published_from", day(), "Published from this day on. A week, a month or a year counts from its first day"),
         ("published_before", day(), "Published before this day"),
+        ("to_check", json!({ "type": "boolean" }), "Only books and comics with doubtful values"),
     ] {
         parameters.as_array_mut().unwrap().push(json!({
             "name": name, "in": "query", "schema": schema, "description": description
@@ -415,7 +416,7 @@ pub fn spec() -> Value {
                         { "name": "limit", "in": "query", "schema": { "type": "integer", "maximum": 200 } },
                         { "name": "offset", "in": "query", "schema": { "type": "integer" } }
                     ])),
-                    "responses": { "200": obj("{ total, limit, offset, books: [{id,library_id,type,title,issue,series,series_index,has_cover,authors,formats,status,rating}] }"), "403": obj("No access") }
+                    "responses": { "200": obj("{ total, limit, offset, to_check, books: [{id,library_id,type,title,issue,series,series_index,has_cover,authors,formats,status,rating,to_check}] }. The first to_check is the number of those that have doubtful values"), "403": obj("No access") }
                 },
                 "post": {
                     "summary": "Upload a file as a new book (write access)",
@@ -453,7 +454,7 @@ pub fn spec() -> Value {
             "/books/{id}": {
                 "get": { "summary": "Details of a book", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("All its metadata. authors has the main people; roles has the names by role: writer, artist, inker, colorist, letterer, cover_artist, translator. issue tells an issue of a newspaper or a magazine: {publication,frequency,number,date,edition,title_built}"), "403": obj("No access") } },
+                    "responses": { "200": obj("All its metadata. authors has the main people; roles has the names by role: writer, artist, inker, colorist, letterer, cover_artist, translator. issue tells an issue of a newspaper or a magazine: {publication,frequency,number,date,edition,title_built}. completion: {state, can_undo, doubts: [{field,reason,choices}], origins}, see docs/metadata.md"), "403": obj("No access") } },
                 "delete": { "summary": "Permanently delete a trashed book and its files (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Deleted"), "400": obj("Not in the trash"), "403": obj("Library admin required") } },
@@ -1000,6 +1001,51 @@ pub fn spec() -> Value {
                 "get": { "summary": "Download an export. The ticket is enough, without a session",
                     "parameters": [ { "name": "ticket", "in": "path", "required": true, "schema": { "type": "string" } } ],
                     "responses": { "200": { "description": "ZIP archive", "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } } }, "400": obj("Unknown, expired or used link") } }
+            },
+            "/libraries/{id}/completion": {
+                "get": { "summary": "Whether new books are completed by themselves, and the progress (library admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ enabled, waiting, sources: [{id,name,server}], runs: [{id,kind,started_at,books,waiting,changed,undoable,undoing}] }. The last 10 runs; kind is import or books"), "403": obj("Library admin required") } },
+                "put": { "summary": "Turn it on or off. Off, books that wait are left as they are (library admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["enabled"], "properties": { "enabled": { "type": "boolean" } } } } } },
+                    "responses": { "200": obj("{ enabled }"), "403": obj("Library admin required") } },
+                "post": { "summary": "Complete books that are already there: those of the filters, or only those of { books: [id] } (library admin)", "security": secured(),
+                    "parameters": filtered(json!([ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ])),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": {
+                        "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } }
+                    } } } } },
+                    "responses": { "200": obj("{ books }: how many will be"), "400": obj("Code completion_empty, source_not_configured or too_many_chosen"), "403": obj("Library admin required") } }
+            },
+            "/libraries/{id}/completion/stop": {
+                "post": { "summary": "Give up the books that wait. What was done stays (library admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ books }"), "403": obj("Library admin required") } }
+            },
+            "/libraries/{id}/completion/undo": {
+                "post": { "summary": "Bring back the values from before in all the books of a run, except what someone changed since. In the background (library admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["run"], "properties": { "run": { "type": "string", "format": "uuid" } } } } } },
+                    "responses": { "200": obj("{ books }"), "400": obj("Code undo_empty"), "403": obj("Library admin required") } }
+            },
+            "/libraries/{id}/books/confirm": {
+                "post": { "summary": "Take the values of books to check for right: those of the filters, or only those of { books: [id] } (write access)", "security": secured(),
+                    "parameters": filtered(json!([ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ])),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": {
+                        "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } }
+                    } } } } },
+                    "responses": { "200": obj("{ books }: how many were to check"), "400": obj("Code too_many_chosen"), "403": obj("Write access required") } }
+            },
+            "/books/{id}/confirm": {
+                "post": { "summary": "Take the values of a book for right, once `changes` are made, as for PATCH /books/{id} (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "changes": { "type": "object" } } } } } },
+                    "responses": { "200": obj("Confirmed"), "400": obj("Invalid value"), "403": obj("Write access required") } }
+            },
+            "/books/{id}/completion/undo": {
+                "post": { "summary": "Bring back the values from before the completion, except what someone changed since (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Undone"), "400": obj("Code undo_empty"), "403": obj("Write access required") } }
             },
             "/libraries/{id}/cleaning": {
                 "get": { "summary": "The last cleaning of files that was started, and its progress (library admin)", "security": secured(),

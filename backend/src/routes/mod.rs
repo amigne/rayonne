@@ -8,6 +8,7 @@ mod batches;
 mod books;
 mod catalogues;
 mod cleaning;
+mod completion;
 mod contents;
 pub mod edit;
 mod export;
@@ -106,6 +107,7 @@ pub fn router(
         .merge(proposals::routes())
         .merge(batches::routes())
         .merge(cleaning::routes())
+        .merge(completion::routes())
         .merge(names::routes())
         .merge(export::routes())
         .fallback(crate::error::no_route)

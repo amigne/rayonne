@@ -22,10 +22,13 @@
   let {
     libraries,
     present = $bindable(),
+    toCheck,
   }: {
     libraries: string[];
     /** Types of the documents of these libraries. */
     present: DocumentType[];
+    /** How many of the books on screen are to check, for those who can do so. */
+    toCheck: number | null;
   } = $props();
 
   const id = $props.id();
@@ -215,6 +218,15 @@
 {/snippet}
 
 <div class="filters" role="group" aria-label={$t('filters')}>
+  {#if toCheck !== null && (toCheck || browse.filters.to_check)}
+    <button
+      class={['chip', browse.filters.to_check && 'on']}
+      aria-pressed={browse.filters.to_check}
+      onclick={() => (browse.filters.to_check = !browse.filters.to_check)}
+    >
+      {$t('to_check')} ({new Intl.NumberFormat($locale).format(toCheck)})
+    </button>
+  {/if}
   {#each shown as criterion (criterion)}
     <Popover
       label={$t(labels[criterion])}

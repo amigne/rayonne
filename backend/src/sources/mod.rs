@@ -269,6 +269,11 @@ impl Source {
         !matches!(self, Self::GoogleBooks { .. })
     }
 
+    /// Whether new books are completed with it.
+    pub fn completes(&self) -> bool {
+        self.can_be_kept() && !matches!(self, Self::Ai(_))
+    }
+
     pub fn name(&self) -> &str {
         match self {
             Self::OpenLibrary { .. } => "Open Library",

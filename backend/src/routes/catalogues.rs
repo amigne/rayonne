@@ -202,6 +202,7 @@ struct ViewFilters {
     to: String,
     published_from: String,
     published_to: String,
+    to_check: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -551,7 +552,7 @@ mod tests {
                 "publication": ["Le Temps"], "frequency": ["weekly"],
                 "format": ["EPUB"], "status": ["unread"], "rating": "4",
                 "from": "2026-01-31", "to": "",
-                "published_from": "2025-01-01", "published_to": "" } })
+                "published_from": "2025-01-01", "published_to": "", "to_check": true } })
         };
         for (who, sort) in [(&user, "title"), (&user, "rating"), (&other, "added")] {
             let body = json!({ "name": "To read", "settings": settings(sort) });
