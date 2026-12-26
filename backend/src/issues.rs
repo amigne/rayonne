@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::error::AppError;
 use crate::kind::Kind;
 use crate::metadata::is_date;
-use crate::routes::edit::title_sort;
+use crate::style::title_sort;
 
 /// SQL that is true of a newspaper or a magazine `b`.
 pub const PERIODICAL: &str = "b.kind IN ('newspaper', 'magazine')";
@@ -169,7 +169,7 @@ impl Issue {
     }
 
     fn sort(&self) -> String {
-        let name = std::iter::once(title_sort(&self.publication));
+        let name = std::iter::once(title_sort(&self.publication, None));
         name.chain(self.details()).collect::<Vec<_>>().join(", ")
     }
 }

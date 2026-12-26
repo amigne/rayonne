@@ -24,6 +24,7 @@ use crate::kind::Kind;
 use crate::languages;
 use crate::metadata::is_date;
 use crate::roles::{self, Roles};
+use crate::style::title_sort;
 
 const MAX_COVER_BYTES: usize = 10 * 1024 * 1024;
 
@@ -202,11 +203,10 @@ async fn apply(
         // Without one, it is made once the rest is known.
         if !title.is_empty() {
             sqlx::query(
-                "UPDATE books SET title = $2, title_sort = $3, title_built = false WHERE id = $1",
+                "UPDATE books SET title = $2, title_sort = NULL, title_built = false WHERE id = $1",
             )
             .bind(book_id)
             .bind(title)
-            .bind(title_sort(title))
             .execute(&mut *db)
             .await?;
         }
@@ -301,6 +301,7 @@ async fn apply(
                 json!({ "language": unknown }),
             ));
         }
+        let spoken = first_language(&mut *db, book_id).await?;
         sqlx::query("DELETE FROM book_languages WHERE book_id = $1")
             .bind(book_id)
             .execute(&mut *db)
@@ -316,6 +317,20 @@ async fn apply(
             .execute(&mut *db)
             .await?;
         }
+        if first_language(&mut *db, book_id).await? != spoken {
+            // The articles change. A sort text that someone made in Calibre stays.
+            let (title, sort): (String, Option<String>) =
+                sqlx::query_as("SELECT title, title_sort FROM books WHERE id = $1")
+                    .bind(book_id)
+                    .fetch_one(&mut *db)
+                    .await?;
+            if sort == Some(title_sort(&title, spoken.as_deref())) {
+                sqlx::query("UPDATE books SET title_sort = NULL WHERE id = $1")
+                    .bind(book_id)
+                    .execute(&mut *db)
+                    .await?;
+            }
+        }
         // The text is indexed according to the language: do it again.
         if let Some(code) = languages.first() {
             sqlx::query(
@@ -328,6 +343,8 @@ async fn apply(
             .await?;
         }
     }
+
+    sort_title(&mut *db, book_id).await?;
 
     if let Some(tags) = &edit.tags {
         sqlx::query("DELETE FROM book_tags WHERE book_id = $1")
@@ -474,15 +491,33 @@ pub fn clean_list(values: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// "Les Trois Mousquetaires" → "Trois Mousquetaires, Les", as Calibre does.
-pub fn title_sort(title: &str) -> String {
-    const ARTICLES: [&str; 9] = ["the", "a", "an", "le", "la", "les", "un", "une", "des"];
-    if let Some((article, rest)) = title.split_once(' ') {
-        if ARTICLES.contains(&article.to_lowercase().as_str()) && !rest.trim().is_empty() {
-            return format!("{}, {article}", rest.trim());
-        }
+/// That of the articles of its title.
+async fn first_language(db: &mut PgConnection, book: Uuid) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT l.code FROM book_languages bl JOIN languages l ON l.id = bl.language_id \
+         WHERE bl.book_id = $1 ORDER BY bl.position LIMIT 1",
+    )
+    .bind(book)
+    .fetch_optional(db)
+    .await
+}
+
+/// Makes the sort text of a title that has none, now that its language is known.
+async fn sort_title(db: &mut PgConnection, book: Uuid) -> sqlx::Result<()> {
+    let title: Option<String> =
+        sqlx::query_scalar("SELECT title FROM books WHERE id = $1 AND title_sort IS NULL")
+            .bind(book)
+            .fetch_optional(&mut *db)
+            .await?;
+    if let Some(title) = title {
+        let language = first_language(&mut *db, book).await?;
+        sqlx::query("UPDATE books SET title_sort = $2 WHERE id = $1")
+            .bind(book)
+            .bind(title_sort(&title, language.as_deref()))
+            .execute(&mut *db)
+            .await?;
     }
-    title.to_string()
+    Ok(())
 }
 
 /// "Alexandre Dumas" → "Dumas, Alexandre". Names with a comma are kept.
@@ -638,8 +673,6 @@ mod tests {
 
     #[test]
     fn sort_keys() {
-        assert_eq!(title_sort("Les Misérables"), "Misérables, Les");
-        assert_eq!(title_sort("Germinal"), "Germinal");
         assert_eq!(author_sort("Victor Hugo"), "Hugo, Victor");
         assert_eq!(author_sort("Hugo, Victor"), "Hugo, Victor");
     }

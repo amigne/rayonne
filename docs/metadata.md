@@ -111,6 +111,27 @@ An ISBN that someone wrote is kept, and one that someone removed does not come b
 that were there before this version stay as they are. The text of a book never leaves the
 server for this.
 
+## One way of writing
+
+What new files and sources say is written in one way, by fixed rules (`backend/src/style.rs`),
+without any AI. Applying them twice changes nothing more.
+
+- **Titles** lose the author, the format, the name of a shop and mentions of edition, such as
+  "(French Edition)". "Series, volume 1: Title" gives the title, the series and the number. The
+  subtitle follows two points, with a space before them in French.
+- **Capitals**: titles all in capitals or in small letters follow the usage of the language of the
+  book, in French, English, German and Spanish. In French and English, usual capitals are also
+  added to the others: "Le Petit Prince", "The Name of the Rose". Without a known language, titles
+  keep theirs. Nothing tells names of people and places from other words: those of a title that
+  was all in capitals may have to be corrected by hand.
+- **People** are written "First Last", with initials as in "J. R. R. Tolkien", without dates or
+  roles. Those joined in one text are separated when each part looks like a whole name.
+- **Publishers** lose their city and their legal form, and **series** the number of the book.
+- Titles are sorted without the article of the language of the book: "Étranger, L'".
+
+A rule only applies when the form leaves no doubt. "1984", "SPQR" or "Simon & Schuster" stay as
+they are. These rules never touch imports from Calibre, nor what people write.
+
 ## One spelling for each name
 
 What sources propose is written as the library already does, whatever the case,

@@ -33,6 +33,7 @@ use crate::metadata::is_date;
 use crate::proposals::Extent;
 use crate::roles::Roles;
 use crate::settings::{self, Settings};
+use crate::style;
 
 /// Tells sources which application asks, as Open Library wants.
 const USER_AGENT: &str = concat!(
@@ -323,13 +324,19 @@ impl Source {
         if !self.knows(lookup.record.kind) {
             return Ok(None);
         }
+        let failed = |failure| self.rejected(failure);
         let found = match self {
-            Self::OpenLibrary { url } => open_library::find(url, lookup).await,
-            Self::GoogleBooks { url, key } => google_books::find(url, key, lookup).await,
-            Self::Library { library, url } => sru::find(library, url, lookup).await,
-            Self::Ai(model) => return Ok(Some(model::ask(model, lookup).await?)),
+            Self::OpenLibrary { url } => open_library::find(url, lookup).await.map_err(failed),
+            Self::GoogleBooks { url, key } => {
+                google_books::find(url, key, lookup).await.map_err(failed)
+            }
+            Self::Library { library, url } => sru::find(library, url, lookup).await.map_err(failed),
+            Self::Ai(model) => model::ask(model, lookup).await.map(Some),
         };
-        found.map_err(|failure| self.rejected(failure))
+        found.map(|mut found| {
+            found.iter_mut().for_each(style::of_source);
+            found
+        })
     }
 
     /// The image of a cover that this source proposed.

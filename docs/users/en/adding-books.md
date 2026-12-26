@@ -29,6 +29,10 @@ you see:
 - **Restored from the trash**: it was in the trash, and is back in its place;
 - **Failed**: the reason is given.
 
+Rayonne writes what it reads in one way: "HUGO, Victor (1802-1885)" becomes "Victor Hugo", and
+"LE PETIT PRINCE (French Edition)" becomes "Le Petit Prince". When it is not sure, it leaves the
+text as it is. What you write yourself is never changed.
+
 ### Smaller files
 
 Soon after they are added, Rayonne makes EPUB and CBZ files smaller: it leaves out what is of no

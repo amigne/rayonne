@@ -21,8 +21,9 @@ use crate::issues::{Frequency, PERIODICAL};
 use crate::kind::Kind;
 use crate::languages;
 use crate::roles::Role;
-use crate::routes::edit::{author_sort, title_sort};
+use crate::routes::edit::author_sort;
 use crate::storage::EncryptedStore;
+use crate::style::title_sort;
 use crate::zip_stream::{Added, ZipStream};
 
 const SCHEMA: &str = include_str!("calibre_schema.sql");
@@ -675,7 +676,7 @@ impl Database {
             params![
                 number,
                 book.title,
-                title.unwrap_or_else(|| title_sort(&book.title)),
+                title.unwrap_or_else(|| title_sort(&book.title, None)),
                 sort,
                 book.series_index,
                 book.isbn.as_deref().unwrap_or_default(),
@@ -716,7 +717,10 @@ impl Database {
                             "authors" => (n.name.replace(',', "|"), Some(sorted(n))),
                             "series" => {
                                 let sort = n.sort.clone();
-                                (n.name.clone(), sort.or_else(|| Some(title_sort(&n.name))))
+                                (
+                                    n.name.clone(),
+                                    sort.or_else(|| Some(title_sort(&n.name, None))),
+                                )
                             }
                             _ => (n.name.clone(), n.sort.clone()),
                         };

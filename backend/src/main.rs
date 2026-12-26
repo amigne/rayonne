@@ -48,6 +48,7 @@ mod settings;
 mod shops;
 mod sources;
 mod storage;
+mod style;
 mod taste;
 #[cfg(test)]
 mod test_support;

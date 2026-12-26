@@ -20,8 +20,8 @@ use crate::languages;
 use crate::metadata::ExtractedMeta;
 use crate::names::{Field, Spellings};
 use crate::roles::{self, Roles};
-use crate::routes::edit::title_sort;
 use crate::storage::EncryptedStore;
+use crate::style::title_sort;
 
 /// Adds a book from an uploaded file and its metadata. Returns its id.
 #[allow(clippy::too_many_arguments)]
@@ -188,7 +188,7 @@ async fn insert_upload(
     .bind(&meta.pubdate)
     .bind(&meta.description)
     .bind(cover)
-    .bind(title_sort(&meta.title))
+    .bind(title_sort(&meta.title, meta.language.as_deref()))
     .bind(roles::sort_key(&authors))
     .bind(kind)
     .fetch_one(&mut *db)

@@ -30,6 +30,10 @@ chaque fichier, vous voyez :
 - **Restauré depuis la corbeille** : il était dans la corbeille, et retrouve sa place ;
 - **Échec** : la raison est indiquée.
 
+Rayonne écrit ce qu'il lit d'une seule façon : « HUGO, Victor (1802-1885) » devient « Victor
+Hugo », et « LE PETIT PRINCE (French Edition) » devient « Le Petit Prince ». Dans le doute, il
+laisse le texte tel quel. Ce que vous écrivez vous-même n'est jamais modifié.
+
 ### Des fichiers plus légers
 
 Peu après l'ajout, Rayonne allège les fichiers EPUB et CBZ : il en retire ce qui ne sert à rien,

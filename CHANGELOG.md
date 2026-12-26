@@ -37,6 +37,7 @@ What 0.0.0, the first release, will contain.
   advance, then goes back to its place the same way.
 - Search in the records and inside the books, by words and by meaning, with
   embeddings computed locally.
+- Titles, people, publishers and series of new files and of sources are written in one way.
 - The ISBN of a new book is found in its file, in the metadata or on the copyright page,
   when it is certain to be that of this edition.
 - Metadata from Open Library, the national libraries of France, Germany and Spain, Google
