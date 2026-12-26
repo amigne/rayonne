@@ -259,11 +259,12 @@ pub async fn merge(
 
     let change = match field {
         Field::Authors => {
-            "INSERT INTO book_authors (book_id, author_id, position) \
-             SELECT book_id, $2, min(position) FROM book_authors \
+            "INSERT INTO book_authors (book_id, author_id, position, main) \
+             SELECT book_id, $2, min(position), bool_or(main) FROM book_authors \
              WHERE author_id = ANY($1) GROUP BY book_id \
              ON CONFLICT (book_id, author_id) DO UPDATE \
-             SET position = LEAST(book_authors.position, EXCLUDED.position)"
+             SET position = LEAST(book_authors.position, EXCLUDED.position), \
+             main = book_authors.main OR EXCLUDED.main"
         }
         Field::Tags => {
             "INSERT INTO book_tags (book_id, tag_id) \
@@ -278,6 +279,19 @@ pub async fn merge(
         .bind(new)
         .execute(&mut **tx)
         .await?;
+    if field == Field::Authors {
+        sqlx::query(
+            "INSERT INTO book_roles (book_id, author_id, role, position) \
+             SELECT book_id, $2, role, min(position) FROM book_roles \
+             WHERE author_id = ANY($1) GROUP BY book_id, role \
+             ON CONFLICT (book_id, role, author_id) DO UPDATE \
+             SET position = LEAST(book_roles.position, EXCLUDED.position)",
+        )
+        .bind(&old)
+        .bind(new)
+        .execute(&mut **tx)
+        .await?;
+    }
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "DELETE FROM {table} WHERE id = ANY($1)"
     )))
@@ -295,7 +309,7 @@ pub async fn merge(
 async fn sort_by_authors(tx: &mut Transaction<'_, Postgres>, books: &[Uuid]) -> sqlx::Result<()> {
     let authors: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
         "SELECT l.book_id, a.name, NULLIF(a.sort, '') FROM book_authors l \
-         JOIN authors a ON a.id = l.author_id WHERE l.book_id = ANY($1) \
+         JOIN authors a ON a.id = l.author_id WHERE l.book_id = ANY($1) AND l.main \
          ORDER BY l.book_id, l.position",
     )
     .bind(books)

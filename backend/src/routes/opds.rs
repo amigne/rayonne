@@ -112,6 +112,8 @@ struct FeedBook {
     has_cover: bool,
     updated: Option<String>,
     authors: Vec<String>,
+    /// Who else took part.
+    others: Vec<String>,
 }
 
 async fn library_feed(
@@ -131,7 +133,9 @@ async fn library_feed(
         "SELECT b.id, b.kind, b.title, b.comments, b.has_cover, \
          to_char(b.last_modified AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS updated, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
-           JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id), '{}') AS authors \
+           JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main), '{}') AS authors, \
+         ARRAY(SELECT a.name FROM book_authors bo JOIN authors a ON a.id = bo.author_id \
+               WHERE bo.book_id = b.id AND NOT bo.main ORDER BY bo.position) AS others \
          FROM books b WHERE b.library_id = $1 AND b.deleted_at IS NULL ORDER BY b.title",
     )
     .bind(library_id)
@@ -174,8 +178,10 @@ async fn library_feed(
             "<category scheme=\"urn:rayonne:type\" term=\"{}\"/>\n",
             b.kind.name()
         ));
-        for a in &b.authors {
-            x.push_str(&format!("<author><name>{}</name></author>\n", esc(a)));
+        let authors = b.authors.iter().map(|name| ("author", name));
+        for (element, name) in authors.chain(b.others.iter().map(|name| ("contributor", name))) {
+            let name = esc(name);
+            x.push_str(&format!("<{element}><name>{name}</name></{element}>\n"));
         }
         if let Some(c) = &b.comments {
             x.push_str(&format!("<summary type=\"text\">{}</summary>\n", esc(c)));

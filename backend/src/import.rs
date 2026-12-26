@@ -15,7 +15,8 @@ use crate::error::AppError;
 use crate::kind::Kind;
 use crate::metadata::ExtractedMeta;
 use crate::names::{Field, Spellings};
-use crate::routes::edit::{author_sort, title_sort};
+use crate::roles::{self, Roles};
+use crate::routes::edit::title_sort;
 use crate::storage::EncryptedStore;
 
 /// Adds a book from an uploaded file and its metadata. Returns its id.
@@ -155,10 +156,19 @@ async fn insert_upload(
         names.iter().map(|name| known.same(name)).collect()
     };
     let known = Spellings::load(&mut *db, Field::Authors, library_id).await?;
-    let author_names = spell(known, &meta.authors);
+    let mut roles = Roles::new();
+    for (role, names) in &meta.roles {
+        let mut names: Vec<String> = names.iter().map(|name| known.same(name)).collect();
+        let mut seen = HashSet::new();
+        names.retain(|name| seen.insert(name.clone()));
+        roles.insert(*role, names);
+    }
+    let mut authors = spell(known, &meta.authors);
+    let mut seen = HashSet::new();
+    authors.retain(|name| seen.insert(name.clone()));
+    let authors = roles::with_main(authors, &roles);
     let known = Spellings::load(&mut *db, Field::Tags, library_id).await?;
     let tags = spell(known, &meta.tags);
-    let authors: Vec<String> = author_names.iter().map(|a| author_sort(a)).collect();
     let book_id: Uuid = sqlx::query_scalar(
         "INSERT INTO books (library_id, title, title_sort, author_sort, publisher_id, series_id, series_index, pubdate, \
          comments, cover_object_key, has_cover, added_at, last_modified, kind) \
@@ -174,23 +184,12 @@ async fn insert_upload(
     .bind(&meta.description)
     .bind(cover)
     .bind(title_sort(&meta.title))
-    .bind(authors.join(" & "))
+    .bind(roles::sort_key(&authors))
     .bind(kind)
     .fetch_one(&mut *db)
     .await?;
 
-    for (position, name) in author_names.iter().enumerate() {
-        let id = upsert_named(&mut *db, "authors", library_id, name).await?;
-        sqlx::query(
-            "INSERT INTO book_authors (book_id, author_id, position) VALUES ($1, $2, $3) \
-             ON CONFLICT (book_id, author_id) DO NOTHING",
-        )
-        .bind(book_id)
-        .bind(id)
-        .bind(position as i32)
-        .execute(&mut *db)
-        .await?;
-    }
+    roles::store(&mut *db, library_id, book_id, &authors, &roles).await?;
     for name in &tags {
         let id = upsert_named(&mut *db, "tags", library_id, name).await?;
         sqlx::query(
@@ -436,18 +435,12 @@ async fn import_book(
     .fetch_one(pool)
     .await?;
 
-    for (pos, name) in book.authors.iter().enumerate() {
-        let author_id = upsert_named(pool, "authors", library_id, name).await?;
-        sqlx::query(
-            "INSERT INTO book_authors (book_id, author_id, position) VALUES ($1, $2, $3) \
-             ON CONFLICT (book_id, author_id) DO NOTHING",
-        )
-        .bind(book_id)
-        .bind(author_id)
-        .bind(pos as i32)
-        .execute(pool)
-        .await?;
-    }
+    let mut seen = HashSet::new();
+    let authors = book.authors.iter().filter(|name| seen.insert(*name));
+    let authors = roles::with_main(authors.cloned().collect(), &book.roles);
+    let mut tx = pool.begin().await?;
+    roles::store(&mut tx, library_id, book_id, &authors, &book.roles).await?;
+    tx.commit().await?;
 
     for name in &book.tags {
         let tag_id = upsert_named(pool, "tags", library_id, name).await?;

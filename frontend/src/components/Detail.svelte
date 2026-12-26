@@ -5,8 +5,9 @@
   import { draggedFormat, dropped, hasFiles } from '../lib/drop';
   import type { Status } from '../lib/browse.svelte';
   import { holdPage, keepFocus } from '../lib/focus';
-  import { explain, fill, languageName, locale, t } from '../lib/i18n';
+  import { explain, fill, inSeries, languageName, locale, t } from '../lib/i18n';
   import { notices } from '../lib/notices.svelte';
+  import { roles, withoutRole } from '../lib/people';
   import { paragraphs } from '../lib/text';
   import AddFormats from './AddFormats.svelte';
   import ChipSelect from './ChipSelect.svelte';
@@ -187,6 +188,15 @@
       .filter((f) => f.text);
   }
 
+  /** Who did what in a comic. */
+  function credits(b: BookRecord): { role: string; names: string }[] {
+    if (b.type !== 'comic' || !Object.keys(b.roles).length) return [];
+    const all = [...roles.map((role) => [role, b.roles[role] ?? []] as const)];
+    return [...all, ['none', withoutRole(b)] as const]
+      .filter(([, names]) => names.length)
+      .map(([role, names]) => ({ role, names: names.join(', ') }));
+  }
+
   async function download(format: string): Promise<void> {
     if (!book) return;
     try {
@@ -270,7 +280,7 @@
           <h2>{book.title}</h2>
           {#if (book.authors ?? []).length}<p class="authors">{book.authors.join(', ')}</p>{/if}
           {#if book.series}
-            <p class="series">{book.series} #{book.series_index}</p>
+            <p class="series">{$inSeries(book)}</p>
           {/if}
           {#if book.calibre_rating}
             <p class="rated" title={$t('calibre_rating')}>
@@ -306,6 +316,12 @@
           <dt>{$t('type')}</dt>
           <dd>{$t(`type_${book.type}`)}</dd>
         </div>
+        {#each credits(book) as { role, names } (role)}
+          <div>
+            <dt>{$t(`role_${role}`)}</dt>
+            <dd>{names}</dd>
+          </div>
+        {/each}
         <div>
           <dt>{$t('reading_status')}</dt>
           <dd>

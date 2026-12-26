@@ -34,6 +34,7 @@ mod nextcloud;
 mod poppler;
 mod proposals;
 mod ratelimit;
+mod roles;
 mod routes;
 mod s3;
 mod sealed;

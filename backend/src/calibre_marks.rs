@@ -6,16 +6,20 @@
 
 use serde_json::{json, Value};
 
+use crate::roles::Role;
+
 /// Key of the mark in the settings of a column.
 const MARK: &str = "rayonne";
 
 /// Marks a column that has the type of the documents.
 pub const TYPE: &str = "type";
 
-/// The mark of a column, if it is one that Rayonne made and still knows.
+/// The mark of a column, if it is one that Rayonne made and still knows. Those of
+/// the roles have their names.
 pub fn mark(display: &str) -> Option<&'static str> {
     let display: Value = serde_json::from_str(display).ok()?;
-    [TYPE].into_iter().find(|known| display[MARK] == *known)
+    let mut known = std::iter::once(TYPE).chain(Role::ALL.map(Role::name));
+    known.find(|known| display[MARK] == *known)
 }
 
 /// Settings of a marked column.

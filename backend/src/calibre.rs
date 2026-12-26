@@ -5,7 +5,7 @@
 //! volumes and the duplicates **before anything is written**.
 #![allow(dead_code)] // not everything that is read is imported
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{anyhow, ensure, Result};
@@ -15,6 +15,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use crate::calibre_marks;
 use crate::error::AppError;
 use crate::kind::Kind;
+use crate::roles::{Role, Roles};
 
 #[derive(Debug, Clone)]
 pub struct CalibreFormat {
@@ -53,6 +54,8 @@ pub struct CalibreBook {
     pub sort: Option<String>,
     pub author_sort: Option<String>,
     pub authors: Vec<String>,
+    /// Those that an export of Rayonne gives.
+    pub roles: Roles,
     pub series: Option<String>,
     pub series_index: f64,
     /// In half stars.
@@ -172,10 +175,19 @@ fn collect_strings(conn: &Connection, sql: &str, book_id: i64) -> Result<Vec<Str
 /// values back to the books.
 fn take_marked(columns: &mut Vec<CalibreCustomColumn>, books: &mut [CalibreBook]) {
     let marked = columns.extract_if(.., |c| calibre_marks::mark(&c.display).is_some());
-    let labels: HashSet<String> = marked.map(|column| column.label).collect();
-    for book in books.iter_mut().filter(|_| !labels.is_empty()) {
-        for custom in book.custom.extract_if(.., |v| labels.contains(&v.label)) {
-            book.kind = Kind::from_name(&custom.value).or(book.kind);
+    let marks: HashMap<String, &str> = marked
+        .filter_map(|c| Some((c.label, calibre_marks::mark(&c.display)?)))
+        .collect();
+    for book in books.iter_mut().filter(|_| !marks.is_empty()) {
+        for custom in book.custom.extract_if(.., |v| marks.contains_key(&v.label)) {
+            if let Some(role) = Role::from_name(marks[&custom.label]) {
+                let names = book.roles.entry(role).or_default();
+                if !names.contains(&custom.value) {
+                    names.push(custom.value);
+                }
+            } else {
+                book.kind = Kind::from_name(&custom.value).or(book.kind);
+            }
         }
     }
 }
@@ -405,6 +417,7 @@ impl CalibreLibrary {
                 sort,
                 author_sort,
                 authors,
+                roles: Roles::new(),
                 series,
                 series_index: series_index.unwrap_or(1.0),
                 rating,

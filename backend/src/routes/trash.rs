@@ -41,7 +41,7 @@ async fn list_trash(
     let books: Vec<(Uuid, String, Vec<String>, String)> = sqlx::query_as(
         "SELECT b.id, b.title, \
          ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
-               WHERE ba.book_id = b.id ORDER BY ba.position), \
+               WHERE ba.book_id = b.id AND ba.main ORDER BY ba.position), \
          to_char(b.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
          FROM books b WHERE b.library_id = $1 AND b.deleted_at IS NOT NULL \
          ORDER BY b.deleted_at DESC, b.title",

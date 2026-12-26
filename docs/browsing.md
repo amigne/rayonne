@@ -22,7 +22,7 @@ of the values is enough: *author* Hugo or Dumas, **and** *format* EPUB.
 | Parameter | Meaning |
 | --- | --- |
 | `type` | `book`, `comic`, `newspaper` or `magazine` |
-| `author`, `series`, `tag`, `publisher` | Exact names, as given by `/libraries/{id}/suggestions` |
+| `author`, `series`, `tag`, `publisher` | Exact names, as given by `/libraries/{id}/suggestions`. `author` finds all the people of a comic |
 | `language`, `format` | Codes in use in the library, such as `fra` and `EPUB` |
 | `status` | The user's own reading status: `unread`, `reading` or `read` |
 | `rating` | Lowest rating, up to 5 |
@@ -36,6 +36,22 @@ They are repeated to give several values, and work for the list of books
 The **rating** of a book is the user's own overall rating. Without one, it is the
 average of those shared with the library, then the rating that came from Calibre.
 Private ratings of other people never count.
+
+## People of comics
+
+`roles` in `GET /books/{id}` gives the names by role: `writer`, `artist`, `inker`, `colorist`,
+`letterer`, `cover_artist` and `translator`. They come from `ComicInfo.xml`, where the artist is
+the `Penciller`, or from the people who edit the comic. `authors` has the main ones: writers,
+artists, and people whose role is not known. An OPDS catalogue gives the others as contributors.
+
+`PATCH /books/{id}` takes `roles`, `authors` or both:
+
+- `roles` replaces all the roles. Writers and artists are added to the authors, and people
+  without a role stay;
+- `authors` alone replaces the authors: those who are no longer there lose their role of writer
+  or artist, and the others keep theirs.
+
+Books keep their roles if they were comics, but the interface only shows them for comics.
 
 ## Sorting
 

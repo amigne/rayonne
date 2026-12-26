@@ -98,6 +98,17 @@ An exported library has one more custom column, _Document type_, for the
 - Without this column, or without one of these values, a document whose files are all CBZ or
   CBR is a comic, and any other is a book.
 
+### People of comics
+
+Writers, artists and people without a known role are the authors of the book in Calibre. Each
+role that someone has in the library also gets a custom column: _Writers_, _Artists_, _Inkers_,
+_Colorists_, _Letterers_, _Cover artists_ and _Translators_, with labels such as
+`rayonne_writer`, recognised in the same way (`"rayonne": "writer"`).
+
+- An import reads them back, with the order of the people.
+- To rename or remove a writer or an artist in Calibre, change both the authors and the
+  column: someone who is still in the column is an author again after the import.
+
 ## What is lost
 
 What Rayonne does not import cannot be exported:

@@ -2,6 +2,14 @@
   import { api, type BookRecord } from '../lib/api';
   import { types } from '../lib/browse.svelte';
   import { explain, t, tFor } from '../lib/i18n';
+  import {
+    roles,
+    setRole,
+    setWithoutRole,
+    withoutRole,
+    type People,
+    type Roles,
+  } from '../lib/people';
   import ListInput from './ListInput.svelte';
   import Modal from './Modal.svelte';
 
@@ -26,6 +34,9 @@
       type: original.type,
       title: original.title,
       authors: [...original.authors],
+      roles: Object.fromEntries(
+        roles.map((role) => [role, [...(original.roles[role] ?? [])]]),
+      ) as Roles,
       series: original.series ?? '',
       series_index: original.series_index as number | null,
       publisher: original.publisher ?? '',
@@ -46,6 +57,7 @@
   let error = $state('');
   let options = $state<Record<string, string[]>>({});
   let lists: ListInput[] = $state([]);
+  let roleLists: ListInput[] = $state([]);
 
   $effect(() => () => URL.revokeObjectURL(coverUrl));
 
@@ -106,7 +118,7 @@
   async function save(e: Event): Promise<void> {
     e.preventDefault();
     if (busy) return;
-    lists.forEach((l) => l?.commit());
+    [...lists, ...roleLists].forEach((l) => l?.commit());
     busy = true;
     error = '';
     try {
@@ -118,6 +130,11 @@
       error = $explain(err);
     }
     busy = false;
+  }
+
+  function setPeople(people: People): void {
+    form.authors = people.authors;
+    form.roles = people.roles;
   }
 
   function single(label: string): string {
@@ -141,14 +158,33 @@
       <input bind:value={form.title} required />
     </label>
 
-    <div class="full">
+    {#if form.type === 'comic'}
+      {#each roles as role, i (role)}
+        <ListInput
+          bind:this={roleLists[i]}
+          label={$t(`role_${role}`)}
+          bind:values={
+            () => form.roles[role] ?? [], (names) => setPeople(setRole(form, role, names))
+          }
+          suggest={suggest('authors')}
+        />
+      {/each}
       <ListInput
-        bind:this={lists[0]}
-        label={$t('authors')}
-        bind:values={form.authors}
+        bind:this={roleLists[roles.length]}
+        label={$t('role_none')}
+        bind:values={() => withoutRole(form), (names) => setPeople(setWithoutRole(form, names))}
         suggest={suggest('authors')}
       />
-    </div>
+    {:else}
+      <div class="full">
+        <ListInput
+          bind:this={lists[0]}
+          label={$t('authors')}
+          bind:values={form.authors}
+          suggest={suggest('authors')}
+        />
+      </div>
+    {/if}
 
     <label>
       {$tFor('series', form.type)}

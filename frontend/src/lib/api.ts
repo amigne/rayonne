@@ -11,6 +11,7 @@ import type {
   View,
   ViewSettings,
 } from './browse.svelte';
+import type { Roles } from './people';
 import type { SearchResult } from './search';
 
 const TOKEN_KEY = 'rayonne_token';
@@ -428,6 +429,7 @@ export interface BookRecord {
   title_sort: string | null;
   author_sort: string | null;
   authors: string[];
+  roles: Roles;
   series: string | null;
   series_index: number;
   publisher: string | null;
