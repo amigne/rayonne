@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { api, getToken, setToken, type User } from './lib/api';
+  import { api, getToken, setToken, TOKEN_KEY, type User } from './lib/api';
   import { fill, t } from './lib/i18n';
   import { browse, forgetBrowsing } from './lib/browse.svelte';
   import { isAdminAddress } from './lib/admin';
@@ -118,10 +118,19 @@
     forgetBrowsing();
     notices.clear();
     moves.cancel();
+    // What is still in progress must not go on with the account of the next person.
+    window.location.reload();
+  }
+
+  /** Someone signed in or out in another tab: this one would act with their account. */
+  function onStorage(e: StorageEvent): void {
+    if ((e.key === TOKEN_KEY || e.key === null) && e.oldValue !== e.newValue)
+      window.location.reload();
   }
 </script>
 
 <svelte:window
+  onstorage={onStorage}
   ondragstart={dragStarted}
   ondragend={dragEnded}
   ondragover={ignoreDrop}

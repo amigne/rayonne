@@ -19,7 +19,7 @@ import type { Frequency, Issue } from './issues';
 import type { Roles } from './people';
 import type { Destination, SearchResult } from './search';
 
-const TOKEN_KEY = 'rayonne_token';
+export const TOKEN_KEY = 'rayonne_token';
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -97,7 +97,8 @@ async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
 
   const res = await fetch(`/api${path}`, { ...opts, headers });
   if (!res.ok) {
-    if (res.status === 401) setToken(null);
+    // Someone else may have signed in since.
+    if (res.status === 401 && getToken() === token) setToken(null);
     throw await refusal(res);
   }
   const ct = res.headers.get('content-type') ?? '';
@@ -720,10 +721,11 @@ export const api = {
   },
   /** Connects it, or refuses with null. Gives the address that takes the answer to it. */
   connectDecision(
+    user: string,
     asked: Record<string, string>,
     given: { rights: Right[]; libraries: string[] | null; expires_at: string | null } | null,
   ): Promise<{ redirect: string }> {
-    const body = JSON.stringify({ request: asked, given });
+    const body = JSON.stringify({ user, request: asked, given });
     return request('/oauth/decision', { method: 'POST', body });
   },
   createToken(choice: {

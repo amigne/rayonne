@@ -3,6 +3,9 @@
 //!
 //! A link works for a few minutes, with the rights that its token has when it is used.
 
+use std::collections::HashSet;
+use std::sync::Mutex;
+
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap};
 use axum::response::Response;
@@ -17,7 +20,7 @@ use crate::auth::{self, rights::Right, AuthUser};
 use crate::error::AppError;
 use crate::form::Form;
 use crate::routes::edit::BookEdit;
-use crate::routes::{books, AppState};
+use crate::routes::{books, oauth, AppState};
 use crate::{audit, records};
 
 /// Enough for a program to start. A transfer that has started goes on.
@@ -101,7 +104,12 @@ async fn open(state: &AppState, ticket: &str) -> Result<(Link, AuthUser), AppErr
     let link = link.ok_or_else(over)?;
     let user = auth::token_owner(&state.pool, link.token_id).await?;
     let user = user.ok_or_else(over)?;
-    if !is_on(state).await? {
+    let by_sign_in: bool =
+        sqlx::query_scalar("SELECT client_id IS NOT NULL FROM api_tokens WHERE id = $1")
+            .bind(link.token_id)
+            .fetch_one(&state.pool)
+            .await?;
+    if !is_on(state).await? || by_sign_in && !oauth::is_wanted(state).await? {
         return Err(over());
     }
     Ok((link, user))
@@ -127,11 +135,37 @@ async fn receive(
     books::send_format(&state, &user, book, &format, &headers).await
 }
 
+/// Links through which a file is being added. They stay when it is refused, for another try,
+/// but only take one at a time.
+static SENDING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+struct Turn(String);
+
+impl Turn {
+    fn take(ticket: &str) -> Result<Self, AppError> {
+        let mut sending = SENDING.lock().unwrap();
+        let hash = auth::token_hash(ticket);
+        if sending.get_or_insert_default().insert(hash.clone()) {
+            return Ok(Self(hash));
+        }
+        Err(over())
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if let Some(sending) = SENDING.lock().unwrap().as_mut() {
+            sending.remove(&self.0);
+        }
+    }
+}
+
 async fn send(
     State(state): State<AppState>,
     Path(ticket): Path<String>,
     form: Form,
 ) -> Result<Json<Value>, AppError> {
+    let _turn = Turn::take(&ticket)?;
     let (link, user) = open(&state, &ticket).await?;
     user.ensure(Right::Add)?;
     let (status, book) = match (link.library_id, link.book_id) {

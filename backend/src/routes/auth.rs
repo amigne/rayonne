@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::extract::State;
 use axum::http::{header, HeaderMap};
 use axum::routing::{get, post};
@@ -76,6 +78,7 @@ async fn verify_captcha(state: &AppState, token: Option<&str>) -> Result<(), App
     }
     let resp = reqwest::Client::new()
         .post(url)
+        .timeout(Duration::from_secs(10))
         .form(&[("secret", secret.as_str()), ("response", token)])
         .send()
         .await
@@ -145,6 +148,7 @@ struct InvitationData {
     can_download: bool,
 }
 
+/// An invitation gives nothing that its author could no longer give.
 async fn load_invitation(
     pool: &sqlx::PgPool,
     token: &str,
@@ -152,8 +156,13 @@ async fn load_invitation(
     let row: Option<InvitationData> = sqlx::query_as(
         "SELECT email::text AS email, is_global_admin, library_id, \
          library_role::text AS library_role, can_download \
-         FROM invitations \
-         WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now()",
+         FROM invitations i \
+         WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now() \
+         AND (invited_by IS NULL OR EXISTS ( \
+           SELECT FROM users u WHERE u.id = i.invited_by AND u.is_global_admin \
+           AND u.deactivated_at IS NULL AND (i.library_id IS NULL OR EXISTS ( \
+             SELECT FROM library_members m WHERE m.user_id = u.id \
+             AND m.library_id = i.library_id AND m.role = 'admin'))))",
     )
     .bind(auth::token_hash(token))
     .fetch_optional(pool)

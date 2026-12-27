@@ -104,7 +104,7 @@ async fn receive(
     let mut fmt_hint: Option<String> = None;
     let mut given = Given::default();
 
-    while let Some(field) = multipart.next_field().await.map_err(map_mp)? {
+    while let Some(mut field) = multipart.next_field().await.map_err(map_mp)? {
         match field.name() {
             Some("file") => {
                 if let Some(fname) = field.file_name() {
@@ -114,7 +114,8 @@ async fn receive(
                 data = Some(content_of(field, map_mp).await?);
             }
             Some("format") => {
-                fmt_hint = Some(field.text().await.map_err(AppError::malformed)?);
+                let text = small(field, MAX_FORMAT_BYTES, map_mp).await?;
+                fmt_hint = Some(String::from_utf8(text).map_err(AppError::malformed)?);
             }
             Some("record") => {
                 let text = small(field, MAX_RECORD_BYTES, map_mp).await?;
@@ -128,9 +129,7 @@ async fn receive(
                 edit::check_cover(&image)?;
                 given.cover = Some(image);
             }
-            _ => {
-                let _ = field.bytes().await;
-            }
+            _ => while field.chunk().await.map_err(map_mp)?.is_some() {},
         }
     }
 
@@ -146,6 +145,9 @@ async fn receive(
         given,
     })
 }
+
+/// Longest name of a format.
+const MAX_FORMAT_BYTES: usize = 100;
 
 /// Receives a part of a form that stays in memory.
 async fn small(

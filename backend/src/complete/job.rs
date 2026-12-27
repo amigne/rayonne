@@ -100,8 +100,11 @@ impl Completer {
 
     /// Completes a few books. Returns false if none can be now.
     pub async fn next(&self) -> Result<bool, AppError> {
-        if self.undo_next().await? {
-            return Ok(true);
+        match self.undo_next().await {
+            Ok(false) => {}
+            Ok(true) => return Ok(true),
+            // Tried again later. The documents that wait go on.
+            Err(e) => tracing::warn!(error = ?e, "undoing a completion"),
         }
         let mut sources = Source::all(&self.settings).await?;
         sources.retain(Source::completes);
@@ -150,15 +153,29 @@ impl Completer {
         let mut tx = self.pool.begin().await?;
         let next: Option<(Uuid, Uuid)> = sqlx::query_as(
             "SELECT b.id, b.library_id FROM completions c JOIN books b ON b.id = c.book_id \
-             WHERE c.state = 'undoing' LIMIT 1",
+             WHERE c.state = 'undoing' ORDER BY random() LIMIT 1",
         )
         .fetch_optional(&mut *tx)
         .await?;
         let Some((book, library)) = next else {
             return Ok(false);
         };
-        undo(&mut tx, library, book).await?;
-        tx.commit().await?;
+        match undo(&mut tx, library, book).await {
+            Ok(_) => tx.commit().await?,
+            // The document changed since, and cannot be as it was: it stays as it is.
+            Err(e @ (AppError::Rejected(..) | AppError::RejectedWith(..))) => {
+                tx.rollback().await?;
+                tracing::warn!(%book, error = ?e, "a completion cannot be undone");
+                sqlx::query(
+                    "UPDATE completions SET state = 'failed', ended_at = now() \
+                     WHERE book_id = $1 AND state = 'undoing'",
+                )
+                .bind(book)
+                .execute(&self.pool)
+                .await?;
+            }
+            Err(e) => return Err(e),
+        }
         Ok(true)
     }
 

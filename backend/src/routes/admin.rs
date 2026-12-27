@@ -660,8 +660,9 @@ async fn create_invitation(
         .await?;
     let row: InvitationRow = sqlx::query_as(
         "INSERT INTO invitations \
-         (token_hash, email, is_global_admin, library_id, library_role, can_download, expires_at) \
-         VALUES ($1, $2, $3, $4, $5::library_role, $6, now() + interval '7 days') \
+         (token_hash, email, is_global_admin, library_id, library_role, can_download, \
+          invited_by, expires_at) \
+         VALUES ($1, $2, $3, $4, $5::library_role, $6, $7, now() + interval '7 days') \
          RETURNING id, expires_at::text AS expires_at",
     )
     .bind(&token_hash)
@@ -670,6 +671,7 @@ async fn create_invitation(
     .bind(req.library_id)
     .bind(role)
     .bind(req.can_download)
+    .bind(user.id)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -968,6 +970,43 @@ mod tests {
             .post_any(&admin, "/admin/invitations", invitation("ADA@example.org"))
             .await;
         assert_eq!(taken["code"], "email_taken");
+    }
+
+    #[sqlx::test]
+    async fn an_invitation_gives_no_more_than_its_author_can(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let admin = global_admin(&app).await;
+        let library = app.library().await;
+        app.join(library, &admin, "admin", true).await;
+        let mut wanted = invitation("ada@example.org");
+        wanted["library_id"] = json!(library);
+        wanted["role"] = json!("admin");
+        let token = invite(&app, &admin, wanted).await;
+        let path = format!("/auth/invitations/{token}");
+        let nobody = Token(String::new());
+
+        for (without, with) in [
+            (
+                "UPDATE users SET deactivated_at = now()",
+                "UPDATE users SET deactivated_at = NULL",
+            ),
+            (
+                "UPDATE users SET is_global_admin = false",
+                "UPDATE users SET is_global_admin = true",
+            ),
+            (
+                "UPDATE library_members SET role = 'read'",
+                "UPDATE library_members SET role = 'admin'",
+            ),
+        ] {
+            sqlx::query(without).execute(&app.pool).await.unwrap();
+            assert_eq!(app.get_json(&nobody, &path).await["valid"], false);
+            let accept = "/auth/accept-invitation";
+            let (_, refused) = app.post_any(&nobody, accept, acceptance(&token)).await;
+            assert_eq!(refused["code"], "invitation_invalid", "{without}");
+            sqlx::query(with).execute(&app.pool).await.unwrap();
+            assert_eq!(app.get_json(&nobody, &path).await["valid"], true);
+        }
     }
 
     #[sqlx::test]
