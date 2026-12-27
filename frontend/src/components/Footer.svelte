@@ -18,4 +18,9 @@
       {$t('free_software')}
     </a>
   </span>
+  <span class="footer__sep" aria-hidden="true">·</span>
+  <!-- Made by the build, see notices.ts. -->
+  <a class="footer__notices" href="/notices.txt" target="_blank" rel="noreferrer">
+    {$t('notices')}
+  </a>
 </footer>

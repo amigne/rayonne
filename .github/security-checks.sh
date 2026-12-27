@@ -18,6 +18,15 @@ tool() { docker run --rm --volume "$PWD:/repo:ro" --workdir /repo "$@"; }
 dependencies() {
   (cd backend && cargo audit)
   (cd frontend && pnpm audit --audit-level moderate)
+  licences
+}
+
+# Licences of what the server is made of. The build of the interface checks its own.
+licences() {
+  local target
+  target=$(rustc -vV | sed -n 's/^host: //p')
+  (cd backend && cargo metadata --format-version 1 --locked --filter-platform "$target") |
+    node frontend/notices.ts >/dev/null
 }
 
 # Dangerous code, and workflows that could be abused. The rules of ESLint complete

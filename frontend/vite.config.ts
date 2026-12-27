@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { noticesOfInterface } from './notices';
 import { pdfjsAssets } from './pdfjs-assets';
 
 // Shown in the footer, as `import.meta.env.VITE_APP_VERSION`. CI checks that
@@ -11,7 +12,7 @@ const pkg = JSON.parse(
 ) as { version: string };
 
 export default defineConfig({
-  plugins: [svelte(), pdfjsAssets()],
+  plugins: [svelte(), pdfjsAssets(), noticesOfInterface()],
   define: {
     'import.meta.env.VITE_APP_VERSION': JSON.stringify(pkg.version),
   },

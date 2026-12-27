@@ -35,6 +35,14 @@ page() { printf 'P5\n64 64\n255\n'; head -c 4096 /dev/zero | tr '\0' '\377'; }
 read_page() { compose run --rm --no-deps -T app rayonne read-page /usr/share/rayonne/pp-ocr; }
 [ "$(page | read_page)" = '{"width":64,"height":64,"lines":[]}' ]
 
+echo "Licences"
+for file in rayonne/LICENSE rayonne/notices.txt rayonne/rust/COPYRIGHT.html poppler-utils/copyright; do
+  compose run --rm --no-deps app test -s "/usr/share/doc/$file"
+done
+for name in svelte pdfjs-dist axum PP-OCRv6 invisible.ttf; do
+  compose run --rm --no-deps app grep -q "$name" /usr/share/doc/rayonne/notices.txt
+done
+
 echo "User of the image"
 [ "$(compose run --rm --no-deps app id -u)" = 10001 ]
 

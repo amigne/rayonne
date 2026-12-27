@@ -22,6 +22,16 @@ RUN mkdir src && echo 'fn main() {}' > src/main.rs \
 COPY backend/ ./
 # Cargo compares dates, and those of the sources may be older.
 RUN touch src/main.rs && cargo build --release --locked
+# What the notices are made from.
+RUN cargo metadata --format-version 1 --locked \
+        --filter-platform "$(rustc -vV | sed -n 's/^host: //p')" > /app/metadata.json \
+    && cp -r "$(rustc --print sysroot)/share/doc/rust" /app/rust
+
+# --- Licences and copyrights of what the image has from others ---
+FROM frontend AS notices
+COPY --from=backend /usr/local/cargo/registry/src /usr/local/cargo/registry/src
+COPY --from=backend /app/metadata.json /app/metadata.json
+RUN node notices.ts < /app/metadata.json >> dist/notices.txt
 
 # --- Runtime image ---
 FROM debian:trixie-slim AS runtime
@@ -50,7 +60,11 @@ ADD --chmod=644 --checksum=sha256:ab078671bb49f06228eadccd34f1bb501e157f7a047095
     https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml \
     /usr/share/rayonne/pp-ocr/rec.yml
 COPY --from=backend /app/backend/target/release/rayonne /usr/local/bin/rayonne
-COPY --from=frontend /app/frontend/dist ./frontend/dist
+COPY --from=notices /app/frontend/dist ./frontend/dist
+# Debian has those of its packages in the folders next to this one.
+COPY LICENSE /usr/share/doc/rayonne/
+COPY --from=backend /app/rust /usr/share/doc/rayonne/rust
+RUN ln -s /app/frontend/dist/notices.txt /usr/share/doc/rayonne/notices.txt
 # With a fixed number, so that volumes keep their owner from one image to the next.
 # A new volume takes the owner of the folder that it covers.
 RUN useradd --system --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin rayonne \
