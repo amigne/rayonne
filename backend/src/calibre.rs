@@ -317,11 +317,13 @@ impl CalibreLibrary {
     /// Same as [`open`](Self::open), for a folder that someone chose and that has a
     /// `metadata.db`. The log tells why it cannot be read, but not where it is.
     pub fn open_chosen(root: impl Into<PathBuf>) -> Result<Self, AppError> {
-        Self::open(root).map_err(|e| {
-            // In quotes and escaped: names of the database can be part of the reason.
-            tracing::warn!(reason = ?format!("{e:#}"), "a Calibre library cannot be read");
-            AppError::rejected("import_failed", "this Calibre library cannot be read")
-        })
+        Self::open(root).map_err(Self::unreadable)
+    }
+
+    fn unreadable(e: anyhow::Error) -> AppError {
+        // In quotes and escaped: names of the database can be part of the reason.
+        tracing::warn!(reason = ?format!("{e:#}"), "a Calibre library cannot be read");
+        AppError::rejected("import_failed", "this Calibre library cannot be read")
     }
 
     /// Same as [`open_chosen`](Self::open_chosen), beside the requests: it can take long.
@@ -329,8 +331,9 @@ impl CalibreLibrary {
         // Of all the people who ask at the same time.
         static READING: Semaphore = Semaphore::const_new(2);
         let _place = READING.acquire().await;
-        let read = tokio::task::spawn_blocking(move || Self::open_chosen(root));
-        read.await.map_err(|e| AppError::Internal(e.to_string()))?
+        let read = tokio::task::spawn_blocking(move || Self::open(root));
+        let read = read.await.map_err(|e| AppError::Internal(e.to_string()))?;
+        read.map_err(Self::unreadable)
     }
 
     /// Opens and reads the Calibre library whose folder has this `metadata.db`.
