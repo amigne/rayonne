@@ -104,6 +104,7 @@ pub const CODES: &[&str] = &[
     "no_cover",
     "no_images",
     "no_library",
+    "no_previous_cover",
     "no_such_account",
     "not_a_comic",
     "not_found",

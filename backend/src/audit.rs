@@ -71,6 +71,7 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("PUT", "/libraries/:id/books/type") => "book.type",
         ("PUT", "/books/:id/articles") => "book.edit",
         ("PUT", "/books/:id/cover") => "book.cover",
+        ("POST", "/books/:id/cover/previous") => "book.cover",
         ("POST", "/books/:id/formats") => "book.format",
         ("POST", "/books/:id/trash") => "book.trash",
         ("POST", "/books/:id/restore") => "book.restore",

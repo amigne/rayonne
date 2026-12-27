@@ -116,8 +116,8 @@ async fn purge_book(
 
     let mut tx = state.pool.begin().await?;
     // Locks the book, so that it cannot be restored or get a new cover meanwhile.
-    let cover: Option<String> = sqlx::query_scalar(
-        "SELECT cover_object_key FROM books WHERE id = $1 AND deleted_at IS NOT NULL FOR UPDATE",
+    let covers: (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT cover_object_key, previous_cover_key FROM books WHERE id = $1 AND deleted_at IS NOT NULL FOR UPDATE",
     )
     .bind(book_id)
     .fetch_optional(&mut *tx)
@@ -132,7 +132,7 @@ async fn purge_book(
 
     // Files go first: on failure the rows still name them, the book stays in the
     // trash and the purge can be retried. The other way round would leak them.
-    for key in files.iter().chain(&cover) {
+    for key in files.iter().chain(&covers.0).chain(&covers.1) {
         state.store.delete(key)?;
     }
     sqlx::query("DELETE FROM books WHERE id = $1")

@@ -131,7 +131,13 @@
           <li>
             <button class="card" onclick={() => onOpen(s.id)}>
               <span class="cover">
-                <Cover bookId={s.id} hasCover={s.has_cover} alt="" />
+                <Cover
+                  bookId={s.id}
+                  hasCover={s.has_cover}
+                  alt=""
+                  title={$cardTitle(s)}
+                  by={$issueLine(s)}
+                />
               </span>
               <span class="text">
                 <span class="title">{$cardTitle(s)}</span>

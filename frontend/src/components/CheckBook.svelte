@@ -126,7 +126,9 @@
     <fieldset>
       <legend>{$t(FIELD_LABELS[field])}</legend>
       <p class="muted">{$t(`check_reason_${reason}`)}</p>
-      {#if field !== 'record'}
+      {#if field === 'cover'}
+        <p>{$t('check_cover')}</p>
+      {:else if field !== 'record'}
         {#each answer.options as { value, sources }, n (n)}
           <label>
             <input type="radio" name="{id}-{field}" value={n} bind:group={answer.chosen} />

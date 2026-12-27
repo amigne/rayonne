@@ -98,6 +98,7 @@ fn read_volume(volume: &Value, by_isbn: bool) -> Found {
             url: page.and_then(link),
         }),
         cover: None,
+        cover_is_exact: false,
         usage: Usage::default(),
         facts: Facts {
             tags: categories

@@ -692,6 +692,11 @@ pub fn spec() -> Value {
                     "requestBody": { "required": true, "content": { "image/jpeg": {} } },
                     "responses": { "200": obj("Saved"), "403": obj("Write access required") } }
             },
+            "/books/{id}/cover/previous": {
+                "post": { "summary": "Bring back the cover before this one, which can then be brought back too (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("Done"), "400": obj("Code no_previous_cover"), "403": obj("Write access required") } }
+            },
             "/books/{id}/formats": {
                 "post": { "summary": "Add a file to a book, or replace the one it has in the same format (write access)", "security": secured(),
                     "parameters": [

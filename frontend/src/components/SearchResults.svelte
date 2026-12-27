@@ -22,7 +22,7 @@
   {#each results as book (book.id)}
     <li>
       <button class="cover" tabindex="-1" aria-hidden="true" onclick={() => onOpen(book.id)}>
-        <Cover bookId={book.id} hasCover={book.has_cover} alt="" />
+        <Cover bookId={book.id} hasCover={book.has_cover} alt="" title={$cardTitle(book)} />
       </button>
       <div class="book">
         <button class="title" onclick={() => onOpen(book.id)}>{$cardTitle(book)}</button>

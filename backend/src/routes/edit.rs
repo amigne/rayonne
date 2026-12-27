@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::routing::{get, patch, put};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -16,7 +16,7 @@ use super::books::book_library;
 use super::AppState;
 use crate::audit;
 use crate::auth::{self, AuthUser};
-use crate::complete;
+use crate::complete::{self, covers};
 use crate::error::AppError;
 use crate::filters::Scope;
 use crate::import::{upsert_language, upsert_named};
@@ -39,6 +39,7 @@ pub fn routes() -> Router<AppState> {
         .merge(
             Router::new()
                 .route("/books/:id/cover", put(replace_cover))
+                .route("/books/:id/cover/previous", post(previous_cover))
                 .layer(DefaultBodyLimit::max(MAX_COVER_BYTES)),
         )
 }
@@ -537,32 +538,36 @@ async fn replace_cover(
 
     let new_key = state.store.store(&image)?;
     let mut tx = state.pool.begin().await?;
-    let old_key: Option<Option<String>> = sqlx::query_scalar(
-        "SELECT cover_object_key FROM books WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
-    )
-    .bind(book_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(old_key) = old_key else {
+    let found: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM books WHERE id = $1 AND deleted_at IS NULL FOR UPDATE")
+            .bind(book_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if found.is_none() {
         // Trashed or purged in the meantime: do not leave the new file behind.
         state.store.delete(&new_key)?;
         return Err(AppError::rejected("book_not_found", "no such book"));
-    };
-    sqlx::query(
-        "UPDATE books SET cover_object_key = $2, has_cover = true, last_modified = now() \
-         WHERE id = $1",
-    )
-    .bind(book_id)
-    .bind(&new_key)
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
-
-    if let Some(key) = old_key {
-        if let Err(e) = state.store.delete(&key) {
-            tracing::warn!(%book_id, error = %e, "previous cover not deleted");
-        }
     }
+    covers::choose(&mut tx, book_id, &new_key).await?;
+    tx.commit().await?;
+    Ok(Json(json!({ "id": book_id })))
+}
+
+/// Brings back the cover before this one, which can then be brought back too.
+async fn previous_cover(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(book_id): Path<Uuid>,
+) -> Result<Json<Value>, AppError> {
+    writable_book(&state, &user, book_id).await?;
+    let mut tx = state.pool.begin().await?;
+    if !covers::bring_back(&mut tx, book_id).await? {
+        return Err(AppError::rejected(
+            "no_previous_cover",
+            "no cover to bring back",
+        ));
+    }
+    tx.commit().await?;
     Ok(Json(json!({ "id": book_id })))
 }
 
@@ -712,13 +717,15 @@ mod tests {
         assert_eq!(app.patch(&writer, &path, full_edit()).await, StatusCode::OK);
         let cover = [&[0xFF, 0xD8, 0xFF][..], b"cover"].concat();
         let cover_path = format!("{path}/cover");
-        for _ in 0..2 {
+        for _ in 0..3 {
             let status = app.put_bytes(&writer, &cover_path, &cover).await;
             assert_eq!(status, StatusCode::OK);
         }
         assert_eq!(app.get(&writer, &cover_path).await.1, cover);
-        // The book file and one cover: the replaced cover is gone.
-        assert_eq!(app.stored_objects(), 2);
+        // The book file, its cover and the one before: the first one is gone.
+        let removed = crate::discarded::remove(&app.pool, &app.store).await;
+        removed.unwrap();
+        assert_eq!(app.stored_objects(), 3);
 
         let detail = app.get_json(&writer, &path).await;
         assert_eq!(detail["title"], "Les Misérables");

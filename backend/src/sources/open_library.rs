@@ -201,6 +201,7 @@ async fn found(
             url: link(&format!("{url}{page}")),
         }),
         cover: cover.map(|id| format!("open_library/{id}")),
+        cover_is_exact: by_isbn && edition["cover_i"].is_u64(),
         usage: Usage::default(),
         facts: Facts {
             summary,

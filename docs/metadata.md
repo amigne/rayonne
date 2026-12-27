@@ -94,6 +94,36 @@ except what someone changed since. The audit log has an entry for each book that
 `GET /libraries/{id}/books?to_check=true` lists the books to check, and
 `POST /books/{id}/confirm` confirms one. See `/api/docs` for the rest.
 
+### Covers
+
+A new book or comic also gets a cover that is good enough (`backend/src/complete/covers.rs`):
+
+1. That of the file stays when it is good, even if a source has a larger one.
+2. Otherwise that of Open Library takes its place. When it is not certainly the one of this edition,
+   since the book was found by its title or Open Library only knows a cover of the work, the book is
+   to check.
+3. Otherwise Rayonne makes one, from the title and the authors.
+
+A cover is not good enough when one of these is true (`cover::flaw`):
+
+| Flaw | Limit |
+|---|---|
+| It is small | less than 150 pixels for its shorter side, or 200 for the longer one |
+| It has not the shape of a cover | its height is less than half its width, or more than two and a half times |
+| It is blank | more than 99.8% of it has the same colour, such as an empty page |
+| It is a page of text | at least 15 lines of dark text across a light page without colours |
+
+- What someone chose is never replaced, nor is a good cover from Calibre. A poor one from Calibre is
+  only replaced by a better one, never by one that Rayonne makes.
+- The cover before is kept: "Previous cover", on the page of a book, brings it back, and again to
+  change one's mind. Only one is kept.
+- Made covers are drawn by the interface, so they always have the title and the authors of the book,
+  in any alphabet. They are not stored: a real cover replaces them as soon as there is one, and
+  neither exports to Calibre nor reading apps get them, since those make their own.
+- When someone writes the ISBN of a book without a cover, the sources are asked again.
+- The covers of the BnF are not used. The licence of its records does not say that it applies to
+  images, which can belong to publishers.
+
 ### When the AI chooses
 
 If the administrator has set up an AI, it settles what the rules above leave open. The

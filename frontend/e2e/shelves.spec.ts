@@ -81,30 +81,34 @@ test('a book goes back to its shelf the way it came out', async ({ person }) => 
   const taken = page.locator('.taken');
   const width = async () => Math.round((await taken.locator('.front').boundingBox())?.width ?? 0);
 
-  /** Follows the book frame by frame, once `leave` is dispatched to the page. */
-  const follow = (event: string) =>
-    page.evaluate(
-      (event) =>
-        new Promise<WayBack>((resolve) => {
-          const covers: number[] = [];
-          let empty = true;
-          const watch = (start: number) => {
-            const front = document.querySelector('.taken .front');
-            if (!front) {
-              resolve({ lasted: performance.now() - start, covers, empty });
-              return;
-            }
-            covers.push(front.getBoundingClientRect().width);
-            empty &&= !!document.querySelector('.spine.out');
-            requestAnimationFrame(() => watch(start));
-          };
-          document.addEventListener(event, () => watch(performance.now()), {
-            once: true,
-            capture: true,
-          });
-        }),
-      event,
-    );
+  /** Follows the book frame by frame, from this event of the page, which `leave` causes. */
+  const follow = async (event: string, leave: () => Promise<unknown>): Promise<WayBack> => {
+    // The page has to listen before anything happens.
+    const way = await page.evaluateHandle((event) => {
+      const result = new Promise<WayBack>((resolve) => {
+        const covers: number[] = [];
+        let empty = true;
+        const watch = (start: number) => {
+          const front = document.querySelector('.taken .front');
+          if (!front) {
+            resolve({ lasted: performance.now() - start, covers, empty });
+            return;
+          }
+          covers.push(front.getBoundingClientRect().width);
+          empty &&= !!document.querySelector('.spine.out');
+          requestAnimationFrame(() => watch(start));
+        };
+        document.addEventListener(event, () => watch(performance.now()), {
+          once: true,
+          capture: true,
+        });
+      });
+      // In an object, so that nobody waits for it yet.
+      return { result };
+    }, event);
+    await leave();
+    return way.evaluate(({ result }) => result);
+  };
   const check = ({ lasted, covers, empty }: WayBack) => {
     // As long as the way out, except for a frame or two.
     expect(lasted).toBeGreaterThan(440);
@@ -122,18 +126,15 @@ test('a book goes back to its shelf the way it came out', async ({ person }) => 
   await expect.poll(width).toBe(176);
   // Completely out, and still for a while.
   await page.waitForTimeout(300);
-  const left = follow('pointerout');
-  await page.mouse.move(5, 5);
-  check(await left);
+  check(await follow('pointerout', () => page.mouse.move(5, 5)));
 
   await page.locator('.spine').filter({ hasText: 'Alpha' }).focus();
   await page.keyboard.press('Tab');
   await expect(taken).toContainText('Beta');
   await expect.poll(width).toBe(176);
   await page.waitForTimeout(300);
-  const blurred = follow('focusout');
-  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
-  check(await blurred);
+  const blur = () => page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  check(await follow('focusout', blur));
 });
 
 test('a book comes off its shelf with its cover', async ({ person }) => {

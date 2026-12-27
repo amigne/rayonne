@@ -180,6 +180,10 @@ To confirm many books as they are, choose **Confirm several documents** in **Man
 **Where the information comes from**, on the page of a book, tells the origin of each value and its
 date. **Undo the completion** brings back the values from before, except what someone changed since.
 
+A cover that is missing, blank or too small is looked for too. When none is found, Rayonne makes one
+with the title and the authors. On the page of the book, **Previous cover** brings back the one
+before.
+
 If the administrator of the server has set up an AI, it chooses between the sources that disagree. It
 cannot write a value of its own, except a summary and tags when no source has any. The origin of the
 information tells what it chose, and between which values.

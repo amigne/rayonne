@@ -401,7 +401,7 @@
     >
       {#if book}
         <div class="name" role="cell">
-          <Cover bookId={book.id} hasCover={book.has_cover} alt="" />
+          <Cover bookId={book.id} hasCover={book.has_cover} alt="" title={$cardTitle(book)} />
           <button
             class="card__title"
             data-book={book.id}
@@ -542,7 +542,13 @@
               aria-pressed={selected?.has(book.id)}
               onclick={() => onOpen(book.id)}
             >
-              <Cover bookId={book.id} hasCover={book.has_cover} alt={$shownTitle(book)} />
+              <Cover
+                bookId={book.id}
+                hasCover={book.has_cover}
+                alt={$shownTitle(book)}
+                title={$cardTitle(book)}
+                by={$byline(book)}
+              />
               <div class="card__meta">
                 <span class="card__title">{$cardTitle(book)}</span>
                 <span class="card__authors">{$byline(book)}</span>

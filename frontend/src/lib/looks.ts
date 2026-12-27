@@ -4,9 +4,14 @@ import type { Book } from './books.svelte';
 /** For books whose cover says nothing. */
 const plain = ['#6d4c41', '#455a64', '#5d4037', '#37474f', '#4e342e', '#263238', '#795548'];
 
-/** Colour of a spine: always the same for a book. */
+/** The colour of a book without a cover: always the same. */
+export function plainColor(id: string): string {
+  return plain[parseInt(id.slice(-6), 16) % plain.length];
+}
+
+/** Colour of a spine. */
 function color(book: Book): string {
-  return book.cover_color ?? plain[parseInt(book.id.slice(-6), 16) % plain.length];
+  return (book.has_cover && book.cover_color) || plainColor(book.id);
 }
 
 /** Black or white, whichever is easier to read on `#rrggbb`. The contrast is at
@@ -38,4 +43,35 @@ export function spine(book: Book): { color: string; ink: string; width: number; 
     width: Math.round(Math.min(Math.max(width, THINNEST), THICKEST)),
     height,
   };
+}
+
+/** Room of the title on a cover that is made, in hundredths of the width of the cover. */
+const TITLE_WIDTH = 82;
+const TITLE_HEIGHT = 88;
+const TITLE_SIZES = [13, 11.5, 10, 9, 8, 7, 6];
+
+/**
+ * Size of a title on a cover that is made, in hundredths of its width, and the number of
+ * lines that fit: the largest size where nothing is cut, not even a word.
+ */
+export function titleFit(title: string): { size: number; lines: number } {
+  const words = title
+    .split(/\s+/)
+    // Letters such as those of Chinese are wider, and lines can end after each.
+    .flatMap((word) => word.split(/(?<=[\u2e80-\uffff])|(?=[\u2e80-\uffff])/))
+    .map((word) => (word > '\u2e80' ? 1 : [...word].length * 0.68));
+  const fits = (size: number) => {
+    const width = TITLE_WIDTH / size;
+    let lines = 1;
+    let used = 0;
+    for (const word of words) {
+      if (word > width) return false;
+      const wanted = used ? used + (word === 1 ? 0 : 0.35) + word : word;
+      if (wanted > width) lines += 1;
+      used = wanted > width ? word : wanted;
+    }
+    return lines * size * 1.2 <= TITLE_HEIGHT;
+  };
+  const size = TITLE_SIZES.find(fits) ?? TITLE_SIZES[TITLE_SIZES.length - 1];
+  return { size, lines: Math.floor(TITLE_HEIGHT / (size * 1.2)) };
 }

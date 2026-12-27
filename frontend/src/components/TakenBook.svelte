@@ -2,7 +2,7 @@
   import { onDestroy, untrack } from 'svelte';
   import type { Book } from '../lib/books.svelte';
   import { covers } from '../lib/covers';
-  import { shownTitle } from '../lib/i18n';
+  import { byline, cardTitle, shownTitle } from '../lib/i18n';
   import { spine as look } from '../lib/looks';
   import { coverBox, type Box } from '../lib/taken';
   import Cover from './Cover.svelte';
@@ -120,7 +120,14 @@
       <span>{$shownTitle(book)}</span>
     </div>
     <div class={['front', selected && 'selected']} style:background-color={color}>
-      <Cover bookId={book.id} hasCover={book.has_cover} alt={$shownTitle(book)} loaded={image} />
+      <Cover
+        bookId={book.id}
+        hasCover={book.has_cover}
+        alt={$shownTitle(book)}
+        title={$cardTitle(book)}
+        by={$byline(book)}
+        loaded={image}
+      />
     </div>
   </div>
 </div>

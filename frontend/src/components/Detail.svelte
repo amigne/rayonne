@@ -8,6 +8,7 @@
   import { holdPage, keepFocus } from '../lib/focus';
   import {
     byline,
+    cardTitle,
     explain,
     fileSize,
     fill,
@@ -148,6 +149,16 @@
     coverVersions.set(bookId, (coverVersions.get(bookId) ?? 0) + 1);
     onChanged();
     book = await api.book(bookId);
+  }
+
+  async function previousCover(): Promise<void> {
+    error = '';
+    try {
+      await api.previousCover(bookId);
+      await onSaved();
+    } catch (e) {
+      error = $explain(e);
+    }
   }
 
   async function onFilesChanged(): Promise<void> {
@@ -305,7 +316,17 @@
     {:else}
       <div class="hero">
         <div class="hero__cover">
-          <Cover bookId={book.id} hasCover={book.has_cover} alt={title} />
+          <Cover
+            bookId={book.id}
+            hasCover={book.has_cover}
+            alt={title}
+            title={$cardTitle(book)}
+            by={$byline(book)}
+          />
+          {#if !book.has_cover}<small class="muted">{$t('cover_made')}</small>{/if}
+          {#if book.can_write && book.previous_cover}
+            <button class="ghost small" onclick={previousCover}>{$t('cover_previous')}</button>
+          {/if}
         </div>
         <div class="hero__meta">
           <h2>{title}</h2>
