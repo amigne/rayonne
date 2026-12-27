@@ -49,6 +49,7 @@ oxipng = { version = "10", default-features = false }
 rten = "0.28"
 rten-tensor = "0.28"
 memmap2 = "0.9.12"
+rmcp = { version = "3.17", default-features = false, features = ["server", "transport-streamable-http-server"] }
 
 [dev-dependencies]
 http-body-util = "0.1"

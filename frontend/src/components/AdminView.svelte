@@ -7,6 +7,7 @@
   import AbsentSettings from './AbsentSettings.svelte';
   import AccountList from './AccountList.svelte';
   import AiSettings from './AiSettings.svelte';
+  import AssistantSettings from './AssistantSettings.svelte';
   import AuditLog from './AuditLog.svelte';
   import InvitationForm from './InvitationForm.svelte';
   import MailSettings from './MailSettings.svelte';
@@ -137,6 +138,8 @@
       {:else if tab === 'ai'}
         <AiSettings />
         <VoyageSettings />
+      {:else if tab === 'assistants'}
+        <AssistantSettings />
       {:else if tab === 'email'}
         <MailSettings />
       {:else}

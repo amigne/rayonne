@@ -59,7 +59,9 @@ impl RateLimiter {
 /// Limits how many requests each API token makes, in memory. A token can make all those of
 /// a minute at once, then has to wait.
 pub struct TokenRate {
-    per_minute: u32,
+    /// At once.
+    most: f64,
+    each_second: f64,
     inner: Mutex<HashMap<String, Allowance>>,
 }
 
@@ -71,28 +73,36 @@ struct Allowance {
 impl TokenRate {
     /// 0 for no limit.
     pub fn new(per_minute: u32) -> Self {
+        Self::of(f64::from(per_minute), Duration::from_secs(60))
+    }
+
+    /// Of something else than requests, such as characters.
+    pub fn of(most: f64, during: Duration) -> Self {
         Self {
-            per_minute,
+            most,
+            each_second: most / during.as_secs_f64(),
             inner: Mutex::default(),
         }
     }
 
     /// Counts a request. If it is one too many, gives the seconds to wait.
     pub fn spend(&self, token: &str) -> Result<(), u64> {
-        self.spend_at(token, Instant::now())
+        self.spend_at(token, 1.0, Instant::now())
     }
 
-    fn spend_at(&self, token: &str, now: Instant) -> Result<(), u64> {
+    /// Counts what is only known once it is done: something must be left, but it can be less.
+    pub fn spend_all(&self, token: &str, amount: usize) -> Result<(), u64> {
+        self.spend_at(token, amount as f64, Instant::now())
+    }
+
+    fn spend_at(&self, token: &str, amount: f64, now: Instant) -> Result<(), u64> {
         /// Tokens to remember before looking for those that are not used any more.
         const MANY: usize = 1000;
 
-        if self.per_minute == 0 {
+        if self.most == 0.0 {
             return Ok(());
         }
-        let (most, each) = (
-            f64::from(self.per_minute),
-            f64::from(self.per_minute) / 60.0,
-        );
+        let (most, each) = (self.most, self.each_second);
         let now_left = |a: &Allowance| {
             let since = now.saturating_duration_since(a.at).as_secs_f64();
             (a.left + since * each).min(most)
@@ -106,7 +116,7 @@ impl TokenRate {
             return Err(((1.0 - left) / each).ceil().max(1.0) as u64);
         }
         let allowance = Allowance {
-            left: left - 1.0,
+            left: left - amount,
             at: now,
         };
         all.insert(token.to_string(), allowance);
@@ -124,22 +134,22 @@ mod tests {
         let start = Instant::now();
         let after = |seconds| start + Duration::from_secs_f64(seconds);
         for _ in 0..120 {
-            assert_eq!(pace.spend_at("a", start), Ok(()));
+            assert_eq!(pace.spend_at("a", 1.0, start), Ok(()));
         }
-        assert_eq!(pace.spend_at("a", start), Err(1));
-        assert_eq!(pace.spend_at("b", start), Ok(()));
-        assert_eq!(pace.spend_at("a", after(0.6)), Ok(()));
-        assert_eq!(pace.spend_at("a", after(0.6)), Err(1));
+        assert_eq!(pace.spend_at("a", 1.0, start), Err(1));
+        assert_eq!(pace.spend_at("b", 1.0, start), Ok(()));
+        assert_eq!(pace.spend_at("a", 1.0, after(0.6)), Ok(()));
+        assert_eq!(pace.spend_at("a", 1.0, after(0.6)), Err(1));
         // Waiting longer than a minute gives no more.
         for _ in 0..120 {
-            assert_eq!(pace.spend_at("a", after(600.0)), Ok(()));
+            assert_eq!(pace.spend_at("a", 1.0, after(600.0)), Ok(()));
         }
-        assert!(pace.spend_at("a", after(600.0)).is_err());
+        assert!(pace.spend_at("a", 1.0, after(600.0)).is_err());
 
         let slow = TokenRate::new(1);
-        assert_eq!(slow.spend_at("a", start), Ok(()));
-        assert_eq!(slow.spend_at("a", after(15.0)), Err(45));
+        assert_eq!(slow.spend_at("a", 1.0, start), Ok(()));
+        assert_eq!(slow.spend_at("a", 1.0, after(15.0)), Err(45));
         let none = TokenRate::new(0);
-        assert!((0..1000).all(|_| none.spend_at("a", start).is_ok()));
+        assert!((0..1000).all(|_| none.spend_at("a", 1.0, start).is_ok()));
     }
 }

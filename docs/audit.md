@@ -20,12 +20,12 @@ and the outcome: `success`, `refused` (not allowed, or wrong credentials) or
 | --- | --- |
 | `session` | sign-in, password accepted with a second factor still to give, sign-out |
 | `account` | creation, change, deactivation, deletion, invitation, invitation accepted, second factor turned on or off, new recovery codes, new name, export of personal data |
-| `settings` | registration, AI, sources of metadata, email |
+| `settings` | registration, AI, access of assistants, sources of metadata, email |
 | `token` | creation, reduction and revocation of API tokens |
 | `library` | creation, import, export, merged names, cleaning of files started or stopped, automatic completion turned on or off, started, stopped or undone |
 | `batch` | request for metadata about many books: start, stop, new try, discarded proposals |
 | `member` | access given, changed or removed |
-| `book` | upload, edit (including accepted proposals), completion by the server itself, without an account, or undone, confirmation of what was to check, cover, also when the previous one is brought back, trash, restoration, permanent deletion, move to or from another library, which is not named |
+| `book` | upload, download with a link that an assistant got, edit (including accepted proposals), completion by the server itself, without an account, or undone, confirmation of what was to check, cover, also when the previous one is brought back, trash, restoration, permanent deletion, move to or from another library, which is not named |
 
 Names are kept as they were at the time, so an entry can still be read once the
 book or the account is gone. What a program did has the name of its API token.
@@ -36,7 +36,7 @@ book or the account is gone. What a program did has the name of its API token.
   fields were sent, not what was put in them. The email address of a failed
   sign-in is only kept if the account exists, because people sometimes type their
   password in the wrong field.
-- What people read, download, annotate or rate, including whether they share it.
+- What people read, download themselves, annotate or rate, including whether they share it.
   This is personal, and not the business of administrators.
 - Sign-in attempts blocked because there were too many, and other requests from
   people who are not signed in. Anyone could otherwise fill the log. The failures

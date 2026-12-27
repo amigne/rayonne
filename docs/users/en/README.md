@@ -16,6 +16,7 @@ again. Are you new here? Follow the [tutorial](tutorial.md).
 - [Downloading and exporting](exporting.md)
 - [Reading with an application](reading-apps.md): OPDS and API tokens
 - [Using your libraries from a program](programs.md): scripts and other tools
+- [Using your libraries with an AI assistant](assistants.md): Claude and others
 
 ## For administrators
 

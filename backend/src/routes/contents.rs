@@ -27,10 +27,29 @@ async fn contents(
     user: AuthUser,
     Path(book_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
+    let inside = of(&state, &user, book_id).await?;
+    let chapters: Value = inside
+        .chapters
+        .into_iter()
+        .map(|(format, entries)| json!({ "format": format, "entries": entries }))
+        .collect();
+    Ok(Json(
+        json!({ "chapters": chapters, "articles": inside.articles }),
+    ))
+}
+
+pub struct Inside {
+    /// By format.
+    pub chapters: Vec<(String, sqlx::types::Json<Value>)>,
+    pub articles: Vec<Article>,
+}
+
+/// What is inside a document that this person can see.
+pub async fn of(state: &AppState, user: &AuthUser, book_id: Uuid) -> Result<Inside, AppError> {
     let library_id = book_library(&state.pool, book_id).await?;
-    auth::library_access(&state.pool, &user, library_id).await?;
+    auth::library_access(&state.pool, user, library_id).await?;
     // Not those of a file that was replaced since.
-    let chapters: Vec<(String, sqlx::types::Json<Value>)> = sqlx::query_as(
+    let chapters = sqlx::query_as(
         "SELECT format, contents FROM book_formats \
          WHERE book_id = $1 AND contents IS NOT NULL AND contents_key = object_key \
          ORDER BY format",
@@ -38,7 +57,7 @@ async fn contents(
     .bind(book_id)
     .fetch_all(&state.pool)
     .await?;
-    let articles: Vec<Article> = sqlx::query_as(
+    let articles = sqlx::query_as(
         "SELECT a.title, a.authors, a.section, a.page FROM articles a \
          JOIN books b ON b.id = a.book_id \
          WHERE a.book_id = $1 AND b.kind IN ('newspaper', 'magazine') ORDER BY a.position",
@@ -46,11 +65,7 @@ async fn contents(
     .bind(book_id)
     .fetch_all(&state.pool)
     .await?;
-    let chapters: Value = chapters
-        .into_iter()
-        .map(|(format, entries)| json!({ "format": format, "entries": entries }))
-        .collect();
-    Ok(Json(json!({ "chapters": chapters, "articles": articles })))
+    Ok(Inside { chapters, articles })
 }
 
 #[derive(Deserialize)]

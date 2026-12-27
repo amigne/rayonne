@@ -15,6 +15,7 @@ mod export;
 mod health;
 mod issues;
 mod libraries;
+pub mod mcp;
 mod moves;
 mod names;
 mod opds;
@@ -34,6 +35,7 @@ use axum::http::{header, HeaderValue};
 use axum::{middleware, Router};
 use sqlx::PgPool;
 use std::sync::Arc;
+use std::time::Duration;
 use tower_http::set_header::SetResponseHeader;
 
 use crate::calibre_dir::CalibreDir;
@@ -45,6 +47,9 @@ use crate::sources::Pace;
 use crate::storage::EncryptedStore;
 use crate::web;
 
+/// Characters that a token reads in an hour: some books. A library is not copied that way.
+const TEXT_EACH_HOUR: f64 = 3_000_000.0;
+
 /// What all handlers share.
 #[derive(Clone)]
 pub struct AppState {
@@ -52,6 +57,12 @@ pub struct AppState {
     pub limiter: Arc<RateLimiter>,
     /// Of the API tokens.
     pub token_rate: Arc<TokenRate>,
+    /// Characters of documents that each of them reads.
+    pub text_rate: Arc<TokenRate>,
+    /// The address of the server, if it was given.
+    pub address: Option<String>,
+    /// Websites whose pages may use the API.
+    pub origins: Vec<HeaderValue>,
     pub store: Arc<EncryptedStore>,
     pub settings: Arc<Settings>,
     pub comics: Arc<ComicCache>,
@@ -79,6 +90,9 @@ pub fn router(
         pool,
         limiter: Arc::new(RateLimiter::new()),
         token_rate: Arc::new(TokenRate::new(programs.per_minute)),
+        text_rate: Arc::new(TokenRate::of(TEXT_EACH_HOUR, Duration::from_secs(3600))),
+        address: programs.address,
+        origins: programs.origins.clone(),
         store,
         settings,
         comics: Arc::default(),
@@ -120,6 +134,7 @@ pub fn router(
         .merge(scans::routes())
         .merge(names::routes())
         .merge(export::routes())
+        .merge(mcp::router(&state))
         .fallback(crate::error::no_route)
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

@@ -6,8 +6,8 @@ const tabs = sections.flatMap(({ tabs }): readonly string[] => tabs) as Tab[];
 
 describe('the tabs of the administration', () => {
   it('are each there once, and none is about access to libraries', () => {
-    expect(tabs).toHaveLength(8);
-    expect(new Set(tabs).size).toBe(8);
+    expect(tabs).toHaveLength(9);
+    expect(new Set(tabs).size).toBe(9);
     expect(tabs).not.toContain('access');
   });
 

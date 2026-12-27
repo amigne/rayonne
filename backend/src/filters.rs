@@ -4,7 +4,7 @@ use axum::extract::{FromRequestParts, RawPathParams};
 use axum::http::request::Parts;
 use axum_extra::extract::Query;
 use serde::{Deserialize, Serialize};
-use sqlx::{Postgres, QueryBuilder};
+use sqlx::{PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use crate::auth::{self, rights::Right, AuthUser};
@@ -95,6 +95,7 @@ impl FromRequestParts<AppState> for Scope {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
         let user = AuthUser::from_request_parts(parts, state).await?;
+        let pool = &state.pool;
         let wrong = |e: &dyn std::fmt::Display| AppError::malformed(e);
         let path = RawPathParams::from_request_parts(parts, state)
             .await
@@ -102,29 +103,43 @@ impl FromRequestParts<AppState> for Scope {
         let library = path.iter().find(|(name, _)| *name == "id");
         let libraries = if let Some((_, id)) = library {
             let id = id.parse().map_err(|e: uuid::Error| wrong(&e))?;
-            auth::library_access(&state.pool, &user, id).await?;
+            auth::library_access(pool, &user, id).await?;
             vec![id]
         } else {
             let Query(Wanted { library }) = Query::from_request_parts(parts, state)
                 .await
                 .map_err(|e| wrong(&e))?;
-            // Those that the user has no access to any more are left out, so that
-            // the others can still be browsed.
-            sqlx::query_scalar(
-                "SELECT library_id FROM library_members \
-                 WHERE user_id = $1 AND (library_id = ANY($2) OR $2 = '{}') \
-                 AND ($3::uuid[] IS NULL OR library_id = ANY($3))",
-            )
-            .bind(user.id)
-            .bind(library)
-            .bind(user.only_libraries())
-            .fetch_all(&state.pool)
-            .await?
+            Self::reached(pool, &user, &library).await?
         };
         let Query(filters) = Query::from_request_parts(parts, state)
             .await
             .map_err(|e| wrong(&e))?;
-        let filters: Filters = filters;
+        Self::new(&user, libraries, filters)
+    }
+}
+
+impl Scope {
+    /// These libraries, or all if there are none. Those that the user has no access to any
+    /// more are left out, so that the others can still be browsed.
+    pub async fn reached(
+        pool: &PgPool,
+        user: &AuthUser,
+        wanted: &[Uuid],
+    ) -> sqlx::Result<Vec<Uuid>> {
+        sqlx::query_scalar(
+            "SELECT library_id FROM library_members \
+             WHERE user_id = $1 AND (library_id = ANY($2) OR $2 = '{}') \
+             AND ($3::uuid[] IS NULL OR library_id = ANY($3))",
+        )
+        .bind(user.id)
+        .bind(wanted)
+        .bind(user.only_libraries())
+        .fetch_all(pool)
+        .await
+    }
+
+    /// The books of libraries that this person reaches.
+    pub fn new(user: &AuthUser, libraries: Vec<Uuid>, filters: Filters) -> Result<Self, AppError> {
         if let Some(wrong) = filters.identifier.iter().find(|i| !i.contains(':')) {
             return Err(wrong_identifier(wrong));
         }

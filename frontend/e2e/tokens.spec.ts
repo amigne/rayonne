@@ -57,3 +57,49 @@ test('a program only does what its token allows', async ({ page, person, request
   expect((await send('GET', book)).status()).toBe(401);
   await page.keyboard.press('Escape');
 });
+
+test('an assistant searches, and gives a link that opens the document', async ({
+  page,
+  person,
+  request,
+}) => {
+  await person.createLibrary(unique('Shared'));
+  const title = unique('Lighthouse');
+  await person.addBooks(epub(title, 'A. Author'));
+  await expect(person.books.filter({ hasText: title })).toBeVisible();
+
+  await person.menu('account', 'preferences');
+  const dialog = person.dialog(person.t('preferences'));
+  await dialog.getByText(person.t('mcp'), { exact: true }).click();
+  const address = await dialog.getByText(/\/api\/mcp$/).innerText();
+  await dialog.getByLabel(person.t('token_name')).fill('Assistant');
+  await dialog.getByLabel(person.t('token_preset'), { exact: true }).selectOption('assistant');
+  const online = dialog.getByRole('checkbox', { name: person.t('token_right_read_online') });
+  await expect(online).toBeChecked();
+  await dialog.getByRole('button', { name: person.t('token_create'), exact: true }).click();
+  const token = await dialog.getByText(/^rayonne_/).innerText();
+
+  const answer = await request.post(address, {
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: 'application/json, text/event-stream',
+      'mcp-protocol-version': '2025-11-25',
+    },
+    data: {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'search', arguments: { query: title } },
+    },
+  });
+  expect(answer.status()).toBe(200);
+  const { result } = await answer.json();
+  const [found] = result.structuredContent.documents;
+  // The server writes titles in one way: a letter can become a capital.
+  expect(found.title.toLowerCase()).toBe(title.toLowerCase());
+
+  await page.goto(found.link);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  // Closed, it does not come back when the page is loaded again.
+  expect(page.url()).not.toContain('book=');
+});

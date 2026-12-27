@@ -30,15 +30,20 @@
   let prefsOpen = $state(false);
   /** The book shown in the right-side drawer, over the browse grid. */
   let drawerBook = $state<string | null>(null);
+  // Link to a book, such as those that assistants give: ?book=<id>, kept while signing in.
+  let linked = new URLSearchParams(window.location.search).get('book');
   let browseView = $state<Browse>();
 
   // Link of an invitation: ?invite=<token> opens the page that creates the account.
   let inviteToken = $state(new URLSearchParams(window.location.search).get('invite') ?? '');
+  function forgetParameter(name: string): void {
+    const url = new URL(window.location.href);
+    url.searchParams.delete(name);
+    window.history.replaceState({}, '', url);
+  }
   function clearInvite(): void {
     inviteToken = '';
-    const url = new URL(window.location.href);
-    url.searchParams.delete('invite');
-    window.history.replaceState({}, '', url);
+    forgetParameter('invite');
   }
 
   type View =
@@ -79,7 +84,13 @@
     user = u;
     view = firstView(u);
     const reading = takeReading();
-    if (reading) view = { name: 'reader', ...reading };
+    if (linked) {
+      drawerBook = linked;
+      linked = null;
+      forgetParameter('book');
+    } else if (reading) {
+      view = { name: 'reader', ...reading };
+    }
     if (u.tokens_ending.length) {
       const names = u.tokens_ending.join(', ');
       notices.add({ text: $fill($t('token_ending'), { names }), error: false });

@@ -79,6 +79,10 @@ What 0.0.0, the first release, will contain.
   delete them, and follow what changes. It has a guide with examples. Each token can make 600
   requests a minute, and pages of other websites are refused, unless the administrator chooses
   otherwise. The other routes are only for the interface.
+- AI assistants, such as Claude, can use the libraries through the Model Context Protocol, at
+  `/api/mcp`, with an API token: they search, read passages and quote the page, and, only if
+  the token allows it, add, change, move, download and move to the trash. What they read is sent
+  to the company that runs them. The administrator can turn it off.
 - API tokens whose rights, libraries and end are chosen. Those made with a version from before
   0.0.0 keep full access: the preferences tell which, to replace them.
 - Settings of the server in the administration page. Keys and passwords are never

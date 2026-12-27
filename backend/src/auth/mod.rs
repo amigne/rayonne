@@ -125,6 +125,14 @@ pub struct AuthUser {
 }
 
 impl AuthUser {
+    /// Names them in the entry of the audit log.
+    pub fn told(&self) {
+        audit::actor(self.id, &self.email);
+        if let Some(limits) = &self.limits {
+            audit::detail("api_token", limits.name.as_str());
+        }
+    }
+
     pub fn has(&self, right: Right) -> bool {
         let rights = self.limits.as_ref().and_then(|l| l.rights.as_ref());
         rights.is_none_or(|rights| rights.contains(&right))
@@ -169,6 +177,7 @@ async fn session_user(pool: &sqlx::PgPool, token: &str) -> Result<Option<AuthUse
 struct TokenRow {
     #[sqlx(flatten)]
     owner: AuthRow,
+    token: uuid::Uuid,
     name: String,
     rights: Option<Vec<String>>,
     libraries: Option<Vec<uuid::Uuid>>,
@@ -187,22 +196,12 @@ async fn api_token_user(
 
     let pool = &state.pool;
     let hash = token_hash(token);
-    let row: Option<TokenRow> = sqlx::query_as(
-        "SELECT u.id, u.email::text AS email, u.is_global_admin, t.name, t.rights, \
-         CASE WHEN NOT t.all_libraries THEN ARRAY(SELECT l.library_id \
-           FROM api_token_libraries l WHERE l.token_id = t.id) END AS libraries \
-         FROM api_tokens t JOIN users u ON u.id = t.user_id \
-         WHERE t.token_hash = $1 AND NOT t.revoked AND u.deactivated_at IS NULL \
-         AND (t.expires_at IS NULL OR t.expires_at > now())",
-    )
-    .bind(&hash)
-    .fetch_optional(pool)
-    .await?;
-    let Some(row) = row else { return Ok(None) };
+    let Some(row) = valid_token(pool, Some(&hash), None).await? else {
+        return Ok(None);
+    };
     if parts.extensions.insert(Counted).is_none() {
         state.token_rate.spend(&hash).map_err(AppError::TooFast)?;
     }
-    audit::detail("api_token", row.name);
     // To the minute: programs send many requests at once.
     let _ = sqlx::query(
         "UPDATE api_tokens SET last_used_at = now() WHERE token_hash = $1 \
@@ -211,12 +210,7 @@ async fn api_token_user(
     .bind(&hash)
     .execute(pool)
     .await;
-    let mut user = row.owner.signed_in();
-    let rights = row.rights.as_ref();
-    let limits = Limits {
-        rights: rights.map(|names| names.iter().filter_map(|n| Right::from_name(n)).collect()),
-        libraries: row.libraries,
-    };
+    let user = row.limited();
     let path = parts.extensions.get::<MatchedPath>();
     let access = path.and_then(|path| {
         let path = path.as_str();
@@ -225,11 +219,55 @@ async fn api_token_user(
     if access == Some(Access::Person) {
         return Err(AppError::Forbidden);
     }
-    if let Some(right) = limits.missing(access) {
+    if let Some(right) = user
+        .limits
+        .as_ref()
+        .and_then(|limits| limits.missing(access))
+    {
         return Err(AppError::MissingRight(right));
     }
-    user.limits = Some(limits);
     Ok(Some(user))
+}
+
+/// The token that has this hash or this identifier, unless it is over.
+async fn valid_token(
+    pool: &sqlx::PgPool,
+    hash: Option<&str>,
+    id: Option<uuid::Uuid>,
+) -> sqlx::Result<Option<TokenRow>> {
+    sqlx::query_as(
+        "SELECT u.id, u.email::text AS email, u.is_global_admin, t.id AS token, t.name, t.rights, \
+         CASE WHEN NOT t.all_libraries THEN ARRAY(SELECT l.library_id \
+           FROM api_token_libraries l WHERE l.token_id = t.id) END AS libraries \
+         FROM api_tokens t JOIN users u ON u.id = t.user_id \
+         WHERE (t.token_hash = $1 OR t.id = $2) AND NOT t.revoked AND u.deactivated_at IS NULL \
+         AND (t.expires_at IS NULL OR t.expires_at > now())",
+    )
+    .bind(hash)
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Who a token belongs to, with what it can do now. None if it is over.
+pub async fn token_owner(pool: &sqlx::PgPool, id: uuid::Uuid) -> sqlx::Result<Option<AuthUser>> {
+    let row = valid_token(pool, None, Some(id)).await?;
+    Ok(row.map(TokenRow::limited))
+}
+
+impl TokenRow {
+    fn limited(self) -> AuthUser {
+        let mut user = self.owner.signed_in();
+        let rights = self.rights.as_ref();
+        user.limits = Some(Limits {
+            token: self.token,
+            rights: rights.map(|names| names.iter().filter_map(|n| Right::from_name(n)).collect()),
+            libraries: self.libraries,
+            name: self.name,
+        });
+        user.told();
+        user
+    }
 }
 
 impl AuthRow {

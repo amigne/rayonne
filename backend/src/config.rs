@@ -31,6 +31,9 @@ pub struct Programs {
     pub per_minute: u32,
     /// Websites whose pages may use the API, such as `https://example.org`.
     pub origins: Vec<HeaderValue>,
+    /// Where users find the server, such as `https://books.example.org`. Without it, the
+    /// address that each request was sent to.
+    pub address: Option<String>,
 }
 
 impl Default for Programs {
@@ -38,6 +41,7 @@ impl Default for Programs {
         Self {
             per_minute: 600,
             origins: Vec::new(),
+            address: None,
         }
     }
 }
@@ -52,6 +56,13 @@ impl Programs {
         }
         if let Some(list) = set("RAYONNE_API_ORIGINS") {
             programs.origins = origins(&list).context("invalid RAYONNE_API_ORIGINS")?;
+        }
+        if let Some(address) = set("RAYONNE_PUBLIC_URL") {
+            let read = origins(&address).context("invalid RAYONNE_PUBLIC_URL")?;
+            let [address] = &read[..] else {
+                anyhow::bail!("invalid RAYONNE_PUBLIC_URL: one address is expected");
+            };
+            programs.address = Some(address.to_str()?.to_string());
         }
         Ok(programs)
     }

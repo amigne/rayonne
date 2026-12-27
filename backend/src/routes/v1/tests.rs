@@ -12,7 +12,7 @@ use super::spec::spec;
 use crate::config::Programs;
 use crate::test_support::{epub, image, pdf, TestApp, Token};
 
-const ALL: [&str; 8] = [
+pub const ALL: [&str; 8] = [
     "catalogue",
     "download",
     "read_online",
@@ -102,7 +102,7 @@ fn faults(spec: &Value, schema: &Value, value: &Value, at: &str, found: &mut Vec
     }
 }
 
-fn assert_suits(spec: &Value, schema: &Value, value: &Value, at: &str) {
+pub fn assert_suits(spec: &Value, schema: &Value, value: &Value, at: &str) {
     let mut found = Vec::new();
     faults(spec, schema, value, at, &mut found);
     assert!(found.is_empty(), "{found:#?}");

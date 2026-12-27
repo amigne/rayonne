@@ -9,6 +9,7 @@ describe('what an API token can do', () => {
   it('knows the ready choices, whatever the order', () => {
     expect(presetOf(['download', 'catalogue'])).toBe('reader');
     expect(presetOf(['catalogue'])).toBe('read');
+    expect(presetOf(['read_online', 'catalogue'])).toBe('assistant');
     expect(presetOf(['catalogue', 'personal'])).toBe('own');
     expect(presetOf([])).toBe('own');
   });
