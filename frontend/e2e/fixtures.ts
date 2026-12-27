@@ -94,6 +94,13 @@ export class Person {
     await this.page.getByRole('menuitem', { name: this.t(item), exact: true }).click();
   }
 
+  /** The page is loaded again after it. */
+  async signOut(): Promise<void> {
+    const loaded = this.page.waitForEvent('load');
+    await this.menu('account', 'sign_out');
+    await loaded;
+  }
+
   async administer(tab: string): Promise<void> {
     await this.menu('account', 'admin');
     await this.page.getByRole('tab', { name: this.t(`tab_${tab}`), exact: true }).click();

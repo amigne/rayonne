@@ -1241,6 +1241,7 @@ pub fn spec() -> Value {
                 "post": { "summary": "Connect an assistant, or refuse. Gives the address that takes the answer to it", "security": secured(),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["request"], "properties": {
                         "request": assistant_request(),
+                        "user": { "type": ["string", "null"], "format": "uuid", "description": "The account that the person saw. Refused if it is not that of the session" },
                         "given": { "type": ["object", "null"], "description": "Null to refuse", "required": ["rights"], "properties": {
                             "rights": { "type": "array", "minItems": 1, "items": { "type": "string", "enum": rights() } },
                             "libraries": { "type": ["array", "null"], "description": "Null for all those of the person, later ones included", "items": { "type": "string", "format": "uuid" } },

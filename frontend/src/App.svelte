@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { api, ApiError, getToken, setToken, type User } from './lib/api';
+  import { api, ApiError, getToken, setToken, TOKEN_KEY, type User } from './lib/api';
   import { explain, fill, t } from './lib/i18n';
   import { browse, forgetBrowsing } from './lib/browse.svelte';
   import { isAdminAddress } from './lib/admin';
@@ -73,11 +73,13 @@
   async function start(): Promise<void> {
     ready = false;
     unreachable = '';
+    const token = getToken();
     try {
-      if (getToken()) onLogin(await api.me());
+      if (token) onLogin(await api.me());
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) setToken(null);
-      else unreachable = $explain(e);
+      if (!(e instanceof ApiError) || e.status !== 401) unreachable = $explain(e);
+      // Someone else may have signed in since.
+      else if (getToken() === token) setToken(null);
     }
     ready = true;
   }
@@ -123,10 +125,19 @@
     forgetBrowsing();
     notices.clear();
     moves.cancel();
+    // What is still in progress must not go on with the account of the next person.
+    window.location.reload();
+  }
+
+  /** Someone signed in or out in another tab: this one would act with their account. */
+  function onStorage(e: StorageEvent): void {
+    if ((e.key === TOKEN_KEY || e.key === null) && e.oldValue !== e.newValue)
+      window.location.reload();
   }
 </script>
 
 <svelte:window
+  onstorage={onStorage}
   ondragstart={dragStarted}
   ondragend={dragEnded}
   ondragover={ignoreDrop}

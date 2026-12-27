@@ -1,6 +1,6 @@
 mod accounts;
 mod admin;
-mod annotations;
+pub mod annotations;
 mod appreciations;
 mod audit;
 mod auth;
@@ -50,12 +50,19 @@ use crate::web;
 
 /// Characters that a token reads in an hour: some books. A library is not copied that way.
 const TEXT_EACH_HOUR: f64 = 3_000_000.0;
+/// Enough to see that someone tries addresses at random.
+pub const UNKNOWN_EACH_HOUR: f64 = 60.0;
 
 /// What all handlers share.
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
+    /// Of the checks of passwords.
     pub limiter: Arc<RateLimiter>,
+    /// Apart, so that they cannot make those above be forgotten.
+    pub registrations: Arc<RateLimiter>,
+    /// Entries of the audit log about sign-ins to accounts that do not exist.
+    pub unknown_rate: Arc<TokenRate>,
     /// Of the API tokens.
     pub token_rate: Arc<TokenRate>,
     /// Characters of documents that each of them reads.
@@ -93,6 +100,8 @@ pub fn router(
     let state = AppState {
         pool,
         limiter: Arc::new(RateLimiter::new()),
+        registrations: Arc::new(RateLimiter::new()),
+        unknown_rate: Arc::new(TokenRate::of(UNKNOWN_EACH_HOUR, Duration::from_secs(3600))),
         token_rate: Arc::new(TokenRate::new(programs.per_minute)),
         text_rate: Arc::new(TokenRate::of(TEXT_EACH_HOUR, Duration::from_secs(3600))),
         sign_in_rate: Arc::new(TokenRate::new(oauth::REQUESTS_EACH_MINUTE)),

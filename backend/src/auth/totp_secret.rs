@@ -120,6 +120,15 @@ pub async fn lost(pool: &PgPool, master: &Key) -> Result<Vec<String>> {
     Ok(lost.map(|row| row.email).collect())
 }
 
+/// How many accounts have an encrypted secret, and how many of them this key cannot read.
+pub async fn readable(pool: &PgPool, master: &Key) -> Result<(usize, usize)> {
+    let rows: Vec<Stored> = sqlx::query_as(STORED).fetch_all(pool).await?;
+    let secret = |row: &Stored| row.totp_secret.clone();
+    let all = rows.iter().filter_map(secret);
+    let all = all.filter(|secret| secret.starts_with(PREFIX)).count();
+    Ok((all, lost(pool, master).await?.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -751,3 +751,39 @@ async fn results_come_in_pages(pool: PgPool) {
         assert_eq!(seen.len(), 5, "{query}");
     }
 }
+
+#[sqlx::test]
+async fn links_follow_the_sign_in_and_add_one_file(pool: PgPool) {
+    let app = TestApp::new(pool.clone());
+    let library = app.library().await;
+    let owner = app.member(library, "admin", true).await;
+    let rights = ["catalogue", "add"];
+    let assistant = Assistant::new(&app, app.program(&owner, Some(&rights), None).await);
+    let place = json!({ "library": library });
+    let link = path(&assistant.call("add_document", place.clone()).await);
+
+    // The same link, several times at once.
+    let files: Vec<Vec<u8>> = ["a", "b", "c", "d"].map(|text| epub(&[text])).into();
+    let sent = files
+        .iter()
+        .map(|file| async { app.send_file(&nobody(), &link, "a.epub", file).await.0 });
+    let sent = futures_util::future::join_all(sent).await;
+    let added = sent.iter().filter(|status| **status == StatusCode::OK);
+    assert_eq!(added.count(), 1, "{sent:?}");
+    let books: i64 = sqlx::query_scalar("SELECT count(*) FROM books")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(books, 1);
+
+    // That of an assistant that signed in, when this is off.
+    let link = path(&assistant.call("add_document", place).await);
+    for sql in [
+        "UPDATE api_tokens SET client_id = 'https://assistant.example/me', token_hash = NULL",
+        "INSERT INTO app_settings (key, value) VALUES ('mcp_sign_in', 'false')",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    let (_, answer) = app.send_file(&nobody(), &link, "a.epub", &files[0]).await;
+    assert_eq!(answer["code"], "link_over");
+}

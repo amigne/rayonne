@@ -42,7 +42,7 @@ struct Confirmation {
 /// to take the account over.
 async fn confirm(state: &AppState, user: &AuthUser, password: &str) -> Result<(), AppError> {
     let key = format!("confirm:{}", user.id);
-    if !state.limiter.check(&key) {
+    if !state.limiter.take(&key) {
         return Err(AppError::TooManyRequests);
     }
     let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
@@ -50,7 +50,6 @@ async fn confirm(state: &AppState, user: &AuthUser, password: &str) -> Result<()
         .fetch_one(&state.pool)
         .await?;
     if !auth::verify_password(password, &hash) {
-        state.limiter.record_failure(&key);
         // Not a 401, which means that the session is over.
         let message = "wrong password".to_string();
         return Err(AppError::Rejected("wrong_password", message));
@@ -453,6 +452,33 @@ mod tests {
         }
         assert_eq!(statuses[4], StatusCode::BAD_REQUEST);
         assert_eq!(statuses[5], StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[sqlx::test]
+    async fn attempts_at_the_same_time_are_all_counted(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let (email, _) = person(&app).await;
+        let nobody = Token(String::new());
+        let attempts = (0..20).map(|i| {
+            // As the database sees it, the same address.
+            let email = if i % 2 == 0 {
+                email.to_uppercase()
+            } else {
+                email.clone()
+            };
+            app.post(
+                &nobody,
+                "/auth/login",
+                json!({ "email": email, "password": "no" }),
+            )
+        });
+        let statuses = futures_util::future::join_all(attempts).await;
+        let checked = statuses.iter().filter(|s| **s == StatusCode::UNAUTHORIZED);
+        assert_eq!(checked.count(), 5);
+        let blocked = statuses
+            .iter()
+            .filter(|s| **s == StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(blocked.count(), 15);
     }
 
     #[test]

@@ -2,20 +2,34 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// Failures allowed for a key within the window.
+use sha2::{Digest, Sha256};
+
+/// Attempts allowed for a key within the window.
 const MAX_ATTEMPTS: u32 = 5;
-/// Length of the sliding window.
+/// Length of the window, from the first attempt.
 const WINDOW: Duration = Duration::from_secs(15 * 60);
+/// Keys in memory. Beyond, the oldest half is forgotten.
+const MAX_KEYS: usize = 200_000;
+/// Keys to have before looking for those that do not count any more.
+const MANY_KEYS: usize = 1000;
 
 struct Attempt {
     count: u32,
     first: Instant,
 }
 
-/// Limits the attempts for each key, such as the address of an account, in memory.
+/// Limits the attempts for each key, such as an account, in memory.
 #[derive(Default)]
 pub struct RateLimiter {
-    inner: Mutex<HashMap<String, Attempt>>,
+    inner: Mutex<Attempts>,
+}
+
+#[derive(Default)]
+struct Attempts {
+    /// By the hash of their key, which can be anything that people send.
+    all: HashMap<[u8; 32], Attempt>,
+    /// How many there were after the last cleaning.
+    kept: usize,
 }
 
 impl RateLimiter {
@@ -23,37 +37,57 @@ impl RateLimiter {
         Self::default()
     }
 
-    /// Whether one more attempt is allowed for this key.
-    pub fn check(&self, key: &str) -> bool {
-        let mut map = self.inner.lock().unwrap();
-        match map.get(key) {
-            Some(a) if a.first.elapsed() >= WINDOW => {
-                map.remove(key);
-                true
-            }
-            Some(a) => a.count < MAX_ATTEMPTS,
-            None => true,
-        }
+    /// Counts one more attempt for this key, unless there were too many. It is counted
+    /// before anything is checked: many can come at the same time.
+    pub fn take(&self, key: &str) -> bool {
+        self.take_at(key, Instant::now())
     }
 
-    /// Records a failure for this key.
-    pub fn record_failure(&self, key: &str) {
-        let mut map = self.inner.lock().unwrap();
-        let entry = map.entry(key.to_string()).or_insert(Attempt {
-            count: 0,
-            first: Instant::now(),
-        });
-        if entry.first.elapsed() >= WINDOW {
-            entry.count = 0;
-            entry.first = Instant::now();
+    fn take_at(&self, key: &str, now: Instant) -> bool {
+        let is_over = |a: &Attempt| now.saturating_duration_since(a.first) >= WINDOW;
+        let mut attempts = self.inner.lock().unwrap();
+        if attempts.all.len() >= MANY_KEYS.max(2 * attempts.kept).min(MAX_KEYS) {
+            attempts.all.retain(|_, a| !is_over(a));
+            if attempts.all.len() > MAX_KEYS / 2 {
+                let mut starts: Vec<Instant> = attempts.all.values().map(|a| a.first).collect();
+                let (_, middle, _) = starts.select_nth_unstable(attempts.all.len() / 2);
+                let middle = *middle;
+                attempts.all.retain(|_, a| a.first > middle);
+            }
+            attempts.kept = attempts.all.len();
         }
-        entry.count += 1;
+        let attempt = attempts.all.entry(hash(key)).or_insert(Attempt {
+            count: 0,
+            first: now,
+        });
+        if is_over(attempt) {
+            *attempt = Attempt {
+                count: 0,
+                first: now,
+            };
+        }
+        if attempt.count >= MAX_ATTEMPTS {
+            return false;
+        }
+        attempt.count += 1;
+        true
+    }
+
+    /// The last attempt was not a failure, but does not end the count either.
+    pub fn give_back(&self, key: &str) {
+        if let Some(attempt) = self.inner.lock().unwrap().all.get_mut(&hash(key)) {
+            attempt.count = attempt.count.saturating_sub(1);
+        }
     }
 
     /// Starts the count again, after a success.
     pub fn reset(&self, key: &str) {
-        self.inner.lock().unwrap().remove(key);
+        self.inner.lock().unwrap().all.remove(&hash(key));
     }
+}
+
+fn hash(key: &str) -> [u8; 32] {
+    Sha256::digest(key.as_bytes()).into()
 }
 
 /// Limits how many requests each API token makes, in memory. A token can make all those of
@@ -127,6 +161,44 @@ impl TokenRate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attempts_are_counted_before_they_are_checked() {
+        let limiter = RateLimiter::new();
+        let start = Instant::now();
+        for _ in 0..MAX_ATTEMPTS {
+            assert!(limiter.take_at("a", start));
+        }
+        assert!(!limiter.take_at("a", start));
+        assert!(limiter.take_at("b", start));
+        assert!(!limiter.take_at("a", start + WINDOW / 2));
+        assert!(limiter.take_at("a", start + WINDOW));
+
+        limiter.reset("a");
+        // An attempt that is given back costs nothing.
+        for _ in 0..20 {
+            assert!(limiter.take_at("a", start));
+            limiter.give_back("a");
+        }
+    }
+
+    #[test]
+    fn keys_do_not_fill_the_memory() {
+        let limiter = RateLimiter::new();
+        let start = Instant::now();
+        let count = || limiter.inner.lock().unwrap().all.len();
+        for i in 0..MANY_KEYS {
+            limiter.take_at(&format!("old {i}"), start);
+        }
+        limiter.take_at("new", start + WINDOW);
+        assert_eq!(count(), 1);
+        for i in 0..2 * MAX_KEYS {
+            let at = start + WINDOW + Duration::from_micros(i as u64);
+            limiter.take_at(&i.to_string(), at);
+            assert!(count() <= MAX_KEYS);
+        }
+        assert!(count() >= MAX_KEYS / 4);
+    }
 
     #[test]
     fn a_token_waits_once_it_has_used_its_minute() {

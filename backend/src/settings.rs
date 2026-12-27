@@ -218,11 +218,15 @@ pub fn validate_password(password: &str) -> Result<(), AppError> {
     Ok(())
 }
 
+/// The longest address that mail servers accept.
+pub const MAX_EMAIL_BYTES: usize = 254;
+
 /// Checks roughly that an email address is one: text on both sides of an `@`.
 pub fn validate_email(email: &str) -> Result<(), AppError> {
     let e = email.trim();
     let parts: Vec<&str> = e.split('@').collect();
-    if parts.len() == 2 && !parts[0].is_empty() && parts[1].contains('.') {
+    let is_short = email.len() <= MAX_EMAIL_BYTES;
+    if is_short && parts.len() == 2 && !parts[0].is_empty() && parts[1].contains('.') {
         Ok(())
     } else {
         Err(AppError::rejected("email_invalid", "invalid email address"))
@@ -247,5 +251,6 @@ mod tests {
         assert!(validate_email("pasdemail").is_err());
         assert!(validate_email("@b.com").is_err());
         assert!(validate_email("a@bcom").is_err());
+        assert!(validate_email(&format!("{}@b.com", "a".repeat(300))).is_err());
     }
 }

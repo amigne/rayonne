@@ -34,7 +34,9 @@ use crate::export::{Library, Progress};
 const TICKET: Duration = Duration::from_secs(300);
 /// How long the result can still be asked for.
 const KEPT: Duration = Duration::from_secs(3600);
-const MAX_RUNNING: usize = 3;
+const MAX_RUNNING: usize = 6;
+/// Of them, for the same person.
+const MAX_EACH: usize = 2;
 /// A download that takes nothing for this long is over.
 const STALLED: Duration = Duration::from_secs(1800);
 const BLOCK: usize = 256 * 1024;
@@ -55,6 +57,7 @@ enum Step {
 }
 
 pub struct Export {
+    user: Uuid,
     library: Uuid,
     with_text: bool,
     books: i64,
@@ -77,7 +80,13 @@ impl Export {
 pub struct Exports(Mutex<HashMap<String, Arc<Export>>>);
 
 impl Exports {
-    fn add(&self, library: Uuid, with_text: bool, books: i64) -> Result<String, AppError> {
+    fn add(
+        &self,
+        user: Uuid,
+        library: Uuid,
+        with_text: bool,
+        books: i64,
+    ) -> Result<String, AppError> {
         let mut exports = self.0.lock().unwrap();
         exports.retain(|_, export| {
             let (step, since) = *export.step.lock().unwrap();
@@ -88,12 +97,15 @@ impl Exports {
             }
         });
         let busy = |e: &&Arc<Export>| matches!(e.step(), Step::Ready | Step::Running);
-        if exports.values().filter(busy).count() >= MAX_RUNNING {
+        let busy: Vec<_> = exports.values().filter(busy).collect();
+        let own = busy.iter().filter(|export| export.user == user).count();
+        if busy.len() >= MAX_RUNNING || own >= MAX_EACH {
             let message = "too many exports at the same time, try again later".to_string();
             return Err(AppError::Rejected("too_many_exports", message));
         }
         let ticket = auth::generate_token();
         let export = Export {
+            user,
             library,
             with_text,
             books,
@@ -148,7 +160,9 @@ async fn prepare(
     .bind(library_id)
     .fetch_one(&state.pool)
     .await?;
-    let ticket = state.exports.add(library_id, options.with_text, books)?;
+    let ticket = state
+        .exports
+        .add(user.id, library_id, options.with_text, books)?;
     audit::detail("books", books);
     Ok(Json(json!({
         "ticket": ticket,
@@ -376,21 +390,26 @@ mod tests {
     #[test]
     fn tickets_are_few_and_expire() {
         let exports = Exports::default();
-        let tickets: Vec<String> = (0..MAX_RUNNING)
-            .map(|_| exports.add(Uuid::nil(), false, 0).unwrap())
-            .collect();
-        assert!(exports.add(Uuid::nil(), false, 0).is_err());
+        let add = |user: u128| exports.add(Uuid::from_u128(user), Uuid::nil(), false, 0);
+        let tickets: Vec<String> = (0..MAX_EACH).map(|_| add(0).unwrap()).collect();
+        assert!(add(0).is_err());
         let started = exports.start(&tickets[0]).unwrap();
         assert!(exports.start(&tickets[0]).is_err());
-        assert!(exports.add(Uuid::nil(), false, 0).is_err());
+        assert!(add(0).is_err());
         started.set(Step::Failed);
-        assert!(exports.add(Uuid::nil(), false, 0).is_ok());
+        assert!(add(0).is_ok());
         let Some(before) = Instant::now().checked_sub(TICKET) else {
             return;
         };
         exports.find(&tickets[1]).unwrap().step.lock().unwrap().1 = before;
         assert!(exports.start(&tickets[1]).is_err());
-        assert!(exports.add(Uuid::nil(), false, 0).is_ok());
+        assert!(add(0).is_ok());
         assert!(exports.find(&tickets[1]).is_err());
+
+        // One person leaves room for the others, and all together have a limit.
+        for number in MAX_EACH..MAX_RUNNING {
+            assert!(add(number as u128).is_ok());
+        }
+        assert!(add(MAX_RUNNING as u128).is_err());
     }
 }

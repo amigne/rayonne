@@ -69,6 +69,7 @@ What 0.0.0, the first release, will contain.
   deactivate and delete. They have no rights on the libraries that nobody shared with
   them: those who used a version from before 0.0.0 lose this access.
 - Two-factor authentication, an OPDS catalogue and an audit log.
+- The server does not start with a wrong master key, so that no file is encrypted with it.
 - When a page was opened before an update of the server, the PDF reader says so and offers to
   reload it, then comes back to the same document. When it cannot be loaded for another
   reason, it says that too.
@@ -101,5 +102,6 @@ What 0.0.0, the first release, will contain.
 - Interface in French and English, in the language of the browser or the one that was
   chosen, with a light and a dark theme.
 - Docker images for amd64 and arm64.
+- Licences and copyrights of all that the image contains, from the bottom of each page.
 
 [Unreleased]: https://github.com/amigne/rayonne/commits/dev-0.0.0

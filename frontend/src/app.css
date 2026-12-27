@@ -454,6 +454,9 @@ input[type='range'] {
 .footer__sep {
   color: var(--line);
 }
+.footer__notices {
+  flex: none;
+}
 .footer__copy {
   min-width: 0;
   overflow: hidden;

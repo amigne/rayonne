@@ -14,6 +14,7 @@ use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 
 use crate::error::AppError;
+use crate::storage;
 use crate::webdav::{self, WebDavSource};
 
 const CATALOGUE: &str = "metadata.db";
@@ -35,6 +36,18 @@ pub enum Got {
     File,
     Missing,
     TooLarge,
+}
+
+/// Bytes to write before looking again whether the disk has room.
+const ROOM_EACH: u64 = 16 << 20;
+
+/// Checks that this much more leaves the reserve free on the disk of a file.
+fn has_room(file: &Path, reserve: u64, more: u64) -> std::io::Result<()> {
+    let room = file.parent().and_then(storage::room);
+    match room.is_none_or(|room| room >= reserve.saturating_add(more)) {
+        true => Ok(()),
+        false => Err(ErrorKind::StorageFull.into()),
+    }
 }
 
 /// Why a file did not come. It may next time.
@@ -78,18 +91,29 @@ impl Place {
         }))
     }
 
-    /// Writes a file of the library to `to`, or the rest of it. `came` follows its size.
+    /// Writes a file of the library to `to`, or the rest of it, and leaves `reserve` bytes
+    /// free. `came` follows its size.
     pub async fn get(
         &self,
         path: &str,
         to: &Path,
         limit: u64,
+        reserve: u64,
         came: &AtomicU64,
     ) -> Result<Got, Trouble> {
-        match self {
-            Self::Folder(root) => copy(root, path, to, limit, came).await,
-            Self::WebDav(remote) => remote.get(path, to, limit, came).await,
+        let got = match self {
+            Self::Folder(root) => copy(root, path, to, limit, reserve, came).await,
+            Self::WebDav(remote) => remote.get(path, to, limit, reserve, came).await,
+        };
+        if matches!(got, Err(Trouble::Local(_)) | Ok(Got::TooLarge)) {
+            // What came would only take the room that is missing.
+            for file in [to.to_path_buf(), to.with_extension("json")] {
+                std::fs::remove_file(file)
+                    .or_else(ignore_missing)
+                    .map_err(Trouble::Local)?;
+            }
         }
+        got
     }
 
     /// Whether the library is there: otherwise, the trouble is not that of one file.
@@ -116,6 +140,7 @@ async fn copy(
     path: &str,
     to: &Path,
     limit: u64,
+    reserve: u64,
     came: &AtomicU64,
 ) -> Result<Got, Trouble> {
     let find = async || {
@@ -135,6 +160,7 @@ async fn copy(
     if size > limit {
         return Ok(Got::TooLarge);
     }
+    has_room(to, reserve, size).map_err(Trouble::Local)?;
     let mut from = File::open(from).await.map_err(|_| Trouble::Unreadable)?;
     let mut file = File::create(to).await.map_err(Trouble::Local)?;
     // Both can fail: only a full disk is not about this file.
@@ -199,6 +225,7 @@ impl Remote {
         path: &str,
         to: &Path,
         limit: u64,
+        reserve: u64,
         came: &AtomicU64,
     ) -> Result<Got, Trouble> {
         let note = to.with_extension("json");
@@ -245,6 +272,7 @@ impl Remote {
         if whole.is_some_and(|whole| whole > limit) {
             return Ok(Got::TooLarge);
         }
+        has_room(to, reserve, whole.map_or(0, |whole| whole - size)).map_err(local)?;
 
         let mut file = match goes_on {
             true => File::options().append(true).open(to).await,
@@ -260,6 +288,7 @@ impl Remote {
             std::fs::write(&note, text).map_err(local)?;
         }
         came.store(size, Ordering::Relaxed);
+        let mut checked = size;
         loop {
             // The announced size may be missing or wrong.
             let piece = match answer.chunk().await {
@@ -274,6 +303,10 @@ impl Remote {
             if size > limit {
                 forget().map_err(local)?;
                 return Ok(Got::TooLarge);
+            }
+            if size - checked >= ROOM_EACH {
+                has_room(to, reserve, 0).map_err(local)?;
+                checked = size;
             }
             file.write_all(&piece).await.map_err(local)?;
             came.store(size, Ordering::Relaxed);
