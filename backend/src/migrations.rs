@@ -124,22 +124,25 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrations = false)]
     async fn a_database_older_than_the_first_release_is_updated(pool: PgPool) {
+        MIGRATIONS.run_to(first().version, &pool).await.unwrap();
         let current = history(&pool).await;
+        assert_eq!(current.len(), 1);
         make_former(&pool).await;
         assert_eq!(history(&pool).await.len(), 50);
         let refused = run(&pool).await.unwrap_err().to_string();
         assert!(refused.contains("docs/deployment.md"), "{refused}");
 
         assert!(update_history(&pool).await.unwrap());
-        assert_eq!(history(&pool).await, current[..1]);
+        assert_eq!(history(&pool).await, current);
         // Then come those made since.
         run(&pool).await.unwrap();
-        assert_eq!(history(&pool).await, current);
+        let updated = history(&pool).await;
+        assert_eq!(updated.len(), MIGRATIONS.iter().count());
         // Once more does no harm.
         assert!(!update_history(&pool).await.unwrap());
-        assert_eq!(history(&pool).await, current);
+        assert_eq!(history(&pool).await, updated);
     }
 
     #[sqlx::test(migrations = "./migrations")]
