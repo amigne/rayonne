@@ -6,8 +6,10 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sqlx::AssertSqlSafe;
 use uuid::Uuid;
 
+use super::annotations::IS_SHARED;
 use super::books::book_library;
 use super::AppState;
 use crate::auth::{self, AuthUser};
@@ -170,12 +172,14 @@ async fn delete_appreciation(
 ) -> Result<Json<Value>, AppError> {
     sqlx::query(
         "DELETE FROM appreciations WHERE user_id = $1 AND book_id = $2 AND criterion = $3 \
-         AND format IS NOT DISTINCT FROM $4",
+         AND format IS NOT DISTINCT FROM $4 AND ($5::uuid[] IS NULL OR EXISTS ( \
+           SELECT FROM books b WHERE b.id = book_id AND b.library_id = ANY($5)))",
     )
     .bind(user.id)
     .bind(book_id)
     .bind(target.criterion.name())
     .bind(target.format()?)
+    .bind(user.only_libraries())
     .execute(&state.pool)
     .await?;
     Ok(Json(json!({ "status": "deleted" })))
@@ -207,19 +211,20 @@ async fn book_appreciations(
     Path(book_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     ensure_access(&state, &user, book_id).await?;
-    let averages: Vec<Average> = sqlx::query_as(
-        "SELECT criterion, format, count(*), avg(rating)::float8 AS average FROM appreciations \
-         WHERE book_id = $1 AND shared GROUP BY criterion, format ORDER BY criterion, format",
-    )
+    let averages: Vec<Average> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT criterion, format, count(*), avg(rating)::float8 AS average FROM appreciations a \
+         WHERE book_id = $1 AND {IS_SHARED} \
+         GROUP BY criterion, format ORDER BY criterion, format",
+    )))
     .bind(book_id)
     .fetch_all(&state.pool)
     .await?;
-    let reviews: Vec<Review> = sqlx::query_as(
+    let reviews: Vec<Review> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT u.name AS user, a.criterion, a.format, a.rating, a.review, \
          a.updated_at::text FROM appreciations a \
-         JOIN users u ON u.id = a.user_id WHERE a.book_id = $1 AND a.shared \
+         JOIN users u ON u.id = a.user_id WHERE a.book_id = $1 AND {IS_SHARED} \
          ORDER BY a.updated_at DESC",
-    )
+    )))
     .bind(book_id)
     .fetch_all(&state.pool)
     .await?;
@@ -364,5 +369,23 @@ mod tests {
         let path = format!("/books/{liked}/appreciation");
         app.put_json(&admin, &path, json!({ "rating": 5 })).await;
         assert_eq!(found().await, [json!(other)]);
+    }
+
+    #[sqlx::test]
+    async fn a_token_only_deletes_in_its_libraries(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let (library, other) = (app.library().await, app.library().await);
+        let who = app.member(library, "read", false).await;
+        app.join(other, &who, "read", false).await;
+        let book = app.book(library, "EPUB", b"x").await;
+        let path = format!("/books/{book}/appreciation");
+        app.put_json(&who, &path, json!({ "rating": 5 })).await;
+        let rights = Some(&["personal"][..]);
+        for (libraries, left) in [(&[other][..], 1), (&[library][..], 0)] {
+            let program = app.program(&who, rights, Some(libraries)).await;
+            app.delete(&program, &path).await;
+            let mine = app.get_json(&who, &path).await;
+            assert_eq!(mine["appreciations"].as_array().unwrap().len(), left);
+        }
     }
 }

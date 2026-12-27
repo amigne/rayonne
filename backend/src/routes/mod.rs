@@ -1,6 +1,6 @@
 mod accounts;
 mod admin;
-mod annotations;
+pub mod annotations;
 mod appreciations;
 mod audit;
 mod auth;

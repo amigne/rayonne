@@ -13,7 +13,7 @@ use crate::error::AppError;
 use crate::issues::{Frequency, PERIODICAL};
 use crate::kind::Kind;
 use crate::languages;
-use crate::routes::AppState;
+use crate::routes::{annotations::IS_SHARED, AppState};
 use crate::sources::{isbn10, isbn13};
 
 /// What a user has done with a book.
@@ -349,9 +349,10 @@ pub fn push_rating(query: &mut QueryBuilder<Postgres>, user: Uuid) {
         .push_bind(user)
         .push(
             "), (SELECT avg(a.rating)::float8 FROM appreciations a \
-             WHERE a.book_id = b.id AND a.criterion = 'overall' AND a.shared), \
-             NULLIF(b.calibre_rating, 0)::float8 / 2)",
-        );
+             WHERE a.book_id = b.id AND a.criterion = 'overall' AND ",
+        )
+        .push(IS_SHARED)
+        .push("), NULLIF(b.calibre_rating, 0)::float8 / 2)");
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
