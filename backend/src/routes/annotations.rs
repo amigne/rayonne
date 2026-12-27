@@ -5,6 +5,7 @@ use axum::routing::{get, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sqlx::AssertSqlSafe;
 use uuid::Uuid;
 
 use super::books::book_library;
@@ -55,6 +56,13 @@ struct Annotation {
     updated_at: String,
 }
 
+/// What `a`, an annotation or an appreciation, shares with the library where its book is
+/// now. The book can have moved, or its author left: then nobody else sees it, since they
+/// could no longer take it back.
+pub const IS_SHARED: &str = "(a.shared AND EXISTS (SELECT FROM library_members m \
+     JOIN books held ON held.library_id = m.library_id \
+     WHERE held.id = a.book_id AND m.user_id = a.user_id))";
+
 /// The user's own annotations, and apart from them the ones other members share.
 async fn list_annotations(
     State(state): State<AppState>,
@@ -63,14 +71,14 @@ async fn list_annotations(
     Query(q): Query<FormatFilter>,
 ) -> Result<Json<Value>, AppError> {
     ensure_access(&state, &user, book_id).await?;
-    let rows: Vec<Annotation> = sqlx::query_as(
+    let rows: Vec<Annotation> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT a.id, a.user_id = $1 AS mine, u.name AS user, a.format, \
          a.location::text, a.excerpt, a.note, a.color, a.shared, \
          a.created_at::text, a.updated_at::text \
          FROM annotations a JOIN users u ON u.id = a.user_id \
-         WHERE a.book_id = $2 AND (a.user_id = $1 OR a.shared) \
+         WHERE a.book_id = $2 AND (a.user_id = $1 OR {IS_SHARED}) \
          AND ($3::text IS NULL OR a.format = $3) ORDER BY a.created_at",
-    )
+    )))
     .bind(user.id)
     .bind(book_id)
     .bind(q.format.map(|s| s.to_uppercase()))
