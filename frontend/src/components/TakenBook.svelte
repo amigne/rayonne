@@ -36,6 +36,8 @@
 
   /** Of the way out, and of the way back. */
   const DURATION = 480;
+  /** After the end of the way back, the book is there even if the browser does not tell it. */
+  const LATE = 100;
 
   const { color, ink } = untrack(() => look(book));
   // The place of the shelf is only measured once.
@@ -98,6 +100,9 @@
     animation.finished.then(onBack).catch(() => {
       /* removed before the end */
     });
+    // Chromium sometimes does not tell the end while nothing else moves in the page.
+    const late = setTimeout(onBack, Number(currentTime) + LATE);
+    return () => clearTimeout(late);
   });
 </script>
 

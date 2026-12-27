@@ -61,6 +61,29 @@ test('a book shows its cover when it is taken off the shelf', async ({ person })
   await expect(person.dialog('Alpha')).toBeVisible();
 });
 
+test('the next book comes even if the browser does not tell the end of an animation', async ({
+  person,
+}) => {
+  test.skip(test.info().project.name === 'mobile', 'needs a keyboard');
+  const { page } = person;
+  await page.addInitScript(() => {
+    Object.defineProperty(Animation.prototype, 'finished', { get: () => new Promise(() => {}) });
+  });
+  await page.reload();
+  await person.createLibrary(unique('Shelves'));
+  await person.addBooks(epub('Alpha', 'A'), epub('Beta', 'B'));
+  await person.button('view_shelves').click();
+  await expect(page.locator('#for-you')).toBeVisible();
+  const taken = page.locator('.taken');
+  await page.locator('.spine').filter({ hasText: 'Alpha' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(taken).toContainText('Beta');
+  // Once it has moved: before, it does not need to go back.
+  await page.waitForTimeout(300);
+  await page.keyboard.press('Shift+Tab');
+  await expect(taken).toContainText('Alpha');
+});
+
 /** What is seen of a book until it is gone, from the moment it is put back. */
 interface WayBack {
   /** In milliseconds. */
