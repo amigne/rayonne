@@ -702,3 +702,18 @@ async fn what_nobody_used_is_forgotten(pool: PgPool) {
     assert_eq!(left.len(), 1);
     assert!(!works(&app, &access).await);
 }
+
+#[sqlx::test]
+async fn the_consent_is_that_of_the_account_that_was_shown(pool: PgPool) {
+    let app = app(pool);
+    let who = app.user().await;
+    let me = app.get_json(&who, "/me").await["id"].clone();
+    for (user, expected) in [
+        (json!(uuid::Uuid::new_v4()), StatusCode::FORBIDDEN),
+        (me, StatusCode::OK),
+    ] {
+        let decision = json!({ "user": user, "request": asked(), "given": reading() });
+        let status = app.post(&who, "/oauth/decision", decision).await;
+        assert_eq!(status, expected);
+    }
+}
