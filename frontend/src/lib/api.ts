@@ -831,6 +831,13 @@ export const api = {
   adminSetAbsent(change: Partial<AbsentSettings>): Promise<AbsentSettings> {
     return request('/admin/settings/absent', { method: 'PUT', body: JSON.stringify(change) });
   },
+  /** Whether AI assistants can use the server. */
+  adminGetMcp(): Promise<{ enabled: boolean }> {
+    return request('/admin/settings/mcp');
+  },
+  adminSetMcp(enabled: boolean): Promise<{ enabled: boolean }> {
+    return request('/admin/settings/mcp', { method: 'PUT', body: JSON.stringify({ enabled }) });
+  },
   adminGetSources(): Promise<SourceSettings> {
     return request('/admin/settings/sources');
   },

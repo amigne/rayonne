@@ -230,10 +230,22 @@ async fn search(
     scope: Scope,
     Query(sq): Query<SearchQuery>,
 ) -> Result<Json<Value>, AppError> {
-    let limit = sq.limit.unwrap_or(20).clamp(1, 100);
-    let query = sq.q.trim();
+    let limit = sq.limit.unwrap_or(20);
+    let (results, meaning) = find(&state, &scope, &sq.q, limit).await?;
+    Ok(Json(json!({ "results": results, "meaning": meaning })))
+}
+
+/// What the search finds, best first, and whether it also went by meaning.
+pub async fn find(
+    state: &AppState,
+    scope: &Scope,
+    query: &str,
+    limit: i64,
+) -> Result<(Vec<Value>, &'static str), AppError> {
+    let limit = limit.clamp(1, 100);
+    let query = query.trim();
     if query.is_empty() {
-        return Ok(Json(json!({ "results": [], "meaning": "off" })));
+        return Ok((Vec::new(), "off"));
     }
     let topic = without_exclusions(query);
     // Quotes ask for these very words.
@@ -246,12 +258,12 @@ async fn search(
     let start = Instant::now();
     let (words, meaning) = tokio::join!(
         async {
-            let words = by_words(&state, &scope, query, limit).await;
+            let words = by_words(state, scope, query, limit).await;
             (words, start.elapsed())
         },
         async {
             let embedder = embedder.as_ref()?;
-            let search = by_meaning(&state, &scope, embedder, &topic, limit);
+            let search = by_meaning(state, scope, embedder, &topic, limit);
             let ranking = match tokio::time::timeout(MEANING_TIMEOUT, search).await {
                 Ok(Ok(ranking)) => Some(ranking),
                 Ok(Err(e)) => {
@@ -288,7 +300,7 @@ async fn search(
         by_name.then(scores[b].total_cmp(&scores[a])).then(a.cmp(b))
     });
     books.truncate(limit as usize);
-    let results = present(&state, &books, &topic, &words, &meaning).await?;
+    let results = present(state, &books, &topic, &words, &meaning).await?;
 
     // The query itself is private and stays out of the log.
     let total = start.elapsed();
@@ -300,9 +312,7 @@ async fn search(
     } else {
         tracing::debug!(?libraries, words_ms, meaning_ms, total_ms, "search");
     }
-    Ok(Json(
-        json!({ "results": results, "meaning": state_of_meaning }),
-    ))
+    Ok((results, state_of_meaning))
 }
 
 /// The query without the words that the results must not have (`-word`).
@@ -597,6 +607,7 @@ fn show(hit: &Hit, found: &HashSet<String>) -> Value {
     }
     json!({
         "format": hit.format,
+        "position": hit.position,
         "location": location,
         "length": visible_chars(text),
         "text": excerpt::pieces(text, found),

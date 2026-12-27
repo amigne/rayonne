@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::auth::rights;
+use crate::auth::{rights, AuthUser};
 use crate::error::AppError;
 use crate::routes::AppState;
 
@@ -47,6 +47,7 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("PUT", "/admin/settings/sources") => "settings.sources",
         ("PUT", "/admin/settings/absent") => "settings.absent",
         ("PUT", "/admin/settings/smtp") => "settings.smtp",
+        ("PUT", "/admin/settings/mcp") => "settings.mcp",
         ("POST", "/tokens") => "token.create",
         ("PATCH", "/tokens/:id") => "token.change",
         ("DELETE", "/tokens/:id") => "token.revoke",
@@ -86,6 +87,9 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("POST", "/books/trash" | "/books/:id/trash") => "book.trash",
         ("POST", "/books/:id/restore") => "book.restore",
         ("DELETE", "/books/:id") => "book.delete",
+        // Only what programs receive with a link.
+        ("GET", "/links/:ticket") => "book.download",
+        ("POST", "/links/:ticket") => "book.add",
         _ => return None,
     })
 }
@@ -136,13 +140,55 @@ pub async fn each<T>(
     let entry = std::mem::take(&mut *entry.lock().unwrap());
     let outcome = match &done {
         Ok(_) => "success",
-        Err(AppError::Forbidden | AppError::MissingRight(_)) => "refused",
+        Err(e) if is_refused(e) => "refused",
         Err(_) => "failed",
     };
     if !entry.skipped {
         all.lock().unwrap().each.push((outcome, entry));
     }
     done
+}
+
+fn is_refused(e: &AppError) -> bool {
+    matches!(
+        e,
+        AppError::Forbidden | AppError::MissingRight(_) | AppError::NoDownload
+    )
+}
+
+/// Does something that has no route of its own, with its entry. As with [`record`], both are
+/// completed even if nobody waits for them any more.
+pub async fn act<T: Send + 'static>(
+    pool: PgPool,
+    action: &'static str,
+    user: AuthUser,
+    (place, id): (&'static str, Uuid),
+    work: impl Future<Output = Result<T, AppError>> + Send + 'static,
+) -> Result<T, AppError> {
+    let entry = Arc::new(Mutex::new(Entry::default()));
+    let (kept, entry_kept) = (pool.clone(), entry.clone());
+    let work = async move {
+        user.told();
+        locate(&pool, place, id).await?;
+        let done = work.await;
+        let status = match &done {
+            Ok(_) => StatusCode::OK,
+            Err(e) if is_refused(e) => StatusCode::FORBIDDEN,
+            Err(_) => StatusCode::BAD_REQUEST,
+        };
+        save(&pool, action, status).await;
+        done
+    };
+    match tokio::spawn(ENTRY.scope(entry, work)).await {
+        Ok(done) => done,
+        Err(e) => {
+            let status = StatusCode::INTERNAL_SERVER_ERROR;
+            ENTRY
+                .scope(entry_kept, async { save(&kept, action, status).await })
+                .await;
+            Err(AppError::Internal(format!("{action} was interrupted: {e}")))
+        }
+    }
 }
 
 /// Nothing happened that is worth an entry.
@@ -245,6 +291,11 @@ pub async fn record(
             status.into_response()
         }
     }
+}
+
+/// What the action is about, by its identifier.
+pub async fn about_book(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
+    locate(pool, "books", id).await
 }
 
 /// Names the library and the book before the action, which may delete them.
@@ -438,7 +489,9 @@ mod tests {
     use crate::test_support::{TestApp, Token};
 
     /// Changes that have no entry, on purpose.
-    const NOT_RECORDED: [(&str, &str); 28] = [
+    const NOT_RECORDED: [(&str, &str); 29] = [
+        // Each tool that changes something writes its own entry.
+        ("POST", "/mcp"),
         // Personal data. Admins must not learn what people read or write.
         ("PUT", "/books/:id/position"),
         ("PUT", "/books/:id/status"),

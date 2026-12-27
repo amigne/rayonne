@@ -25,7 +25,7 @@ pub struct Destination {
     pub library: Uuid,
     /// Other people may lose access to the book.
     #[serde(default)]
-    confirm: bool,
+    pub confirm: bool,
 }
 
 pub async fn move_book(

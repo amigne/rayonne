@@ -1201,6 +1201,27 @@ pub fn spec() -> Value {
                     ])),
                     "responses": { "200": obj("{ results: [{id,library_id,type,title,issue,articles: [{title,authors,section,page,format}],authors,has_cover,passages: [{format,location,length,text: [{text,found}],cut_start,cut_end}]}], meaning: 'on' | 'off' | 'failed' }") } }
             },
+            "/mcp": {
+                "post": { "summary": "The server of AI assistants, with the Model Context Protocol: a JSON-RPC message in each request. See docs/mcp.md", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } },
+                    "responses": { "200": obj("A JSON-RPC answer"), "400": obj("Code mcp_off"), "401": obj("An API token is needed"), "403": obj("Not an API token, or a page of another website"), "429": obj("Too many requests of this token") } }
+            },
+            "/links/{ticket}": {
+                "get": { "summary": "Download the file of a link that an assistant got. The link is enough, for a few minutes",
+                    "parameters": [ { "name": "ticket", "in": "path", "required": true, "schema": { "type": "string" } } ],
+                    "responses": { "200": { "description": "The file", "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } } }, "400": obj("Code link_over") } },
+                "post": { "summary": "Send the file of a link that an assistant got. The link works once",
+                    "parameters": [ { "name": "ticket", "in": "path", "required": true, "schema": { "type": "string" } } ],
+                    "requestBody": { "required": true, "content": { "multipart/form-data": { "schema": { "type": "object", "required": ["file"], "properties": { "file": { "type": "string", "format": "binary" } } } } } },
+                    "responses": { "200": obj("{ status, document }"), "400": obj("Code link_over") } }
+            },
+            "/admin/settings/mcp": {
+                "get": { "summary": "Whether AI assistants can use the server (global admin)", "security": secured(),
+                    "responses": { "200": obj("{ enabled }"), "403": obj("Global admin only") } },
+                "put": { "summary": "Let AI assistants use the server, or not (global admin)", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["enabled"], "properties": { "enabled": { "type": "boolean" } } } } } },
+                    "responses": { "200": obj("{ enabled }"), "403": obj("Global admin only, and not with an API token") } }
+            },
             "/admin/settings/absent": {
                 "get": { "summary": "Recommendations of books that no library has: most of them, as a percentage, and where to find them (global admin)", "security": secured(),
                     "responses": { "200": obj("{ share, shops: [{name,url,enabled}], source }"), "403": obj("Global admin only") } },

@@ -233,6 +233,17 @@ pub async fn add(
     library_id: Uuid,
     multipart: Multipart,
 ) -> Result<Added, AppError> {
+    add_with(state, user, library_id, multipart, None).await
+}
+
+/// The same, with a record that was given before the file.
+pub async fn add_with(
+    state: &AppState,
+    user: &AuthUser,
+    library_id: Uuid,
+    multipart: Multipart,
+    record: Option<BookEdit>,
+) -> Result<Added, AppError> {
     auth::ensure_library_write(&state.pool, user, library_id).await?;
 
     let name_known = |name: &str| audit::target("book", None, name);
@@ -240,8 +251,11 @@ pub async fn add(
         data,
         filename,
         claimed,
-        given,
+        mut given,
     } = receive(multipart, state.max_upload_bytes, name_known).await?;
+    if record.is_some() {
+        given.record = record;
+    }
     let format = metadata::supported(&claimed)?;
 
     audit::detail("format", format);
@@ -309,6 +323,15 @@ pub struct FormatQuery {
     /// Also adds a file that another book of the library has.
     #[serde(default)]
     elsewhere: bool,
+}
+
+impl FormatQuery {
+    pub fn replacing(replace: bool) -> Self {
+        Self {
+            replace,
+            elsewhere: false,
+        }
+    }
 }
 
 /// Adds a file to a book, or replaces the one that it has in the same format. The
@@ -564,6 +587,19 @@ pub struct ListQuery {
     order: Order,
     limit: Option<i64>,
     offset: Option<i64>,
+}
+
+impl ListQuery {
+    /// Without words to find, by title.
+    pub fn part(limit: i64, offset: i64) -> Self {
+        Self {
+            q: None,
+            sort: None,
+            order: Order::default(),
+            limit: Some(limit),
+            offset: Some(offset),
+        }
+    }
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -928,11 +964,32 @@ pub async fn download_format(
     Path((book_id, format)): Path<(Uuid, String)>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let file = open_format(&state, &user, book_id, &format).await?;
-    if !file.can_download {
-        return Err(AppError::NoDownload);
+    send_format(&state, &user, book_id, &format, &headers).await
+}
+
+/// A file that this person can download.
+pub async fn downloadable(
+    state: &AppState,
+    user: &AuthUser,
+    book_id: Uuid,
+    format: &str,
+) -> Result<FormatFile, AppError> {
+    let file = open_format(state, user, book_id, format).await?;
+    match file.can_download {
+        true => Ok(file),
+        false => Err(AppError::NoDownload),
     }
-    file.serve(&state, Disposition::Attachment, &headers).await
+}
+
+pub async fn send_format(
+    state: &AppState,
+    user: &AuthUser,
+    book_id: Uuid,
+    format: &str,
+    headers: &HeaderMap,
+) -> Result<Response, AppError> {
+    let file = downloadable(state, user, book_id, format).await?;
+    file.serve(state, Disposition::Attachment, headers).await
 }
 
 /// The file whose version with text is wanted, for those who can download it.

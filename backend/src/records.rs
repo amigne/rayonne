@@ -116,6 +116,15 @@ pub async fn read(pool: &PgPool, user: &AuthUser, books: &[Uuid]) -> Result<Vec<
     Ok(records)
 }
 
+impl Record {
+    /// Of its files.
+    pub fn formats(&self) -> Vec<String> {
+        let files = self.files.0.as_array().into_iter().flatten();
+        let formats = files.filter_map(|file| file["format"].as_str());
+        formats.map(str::to_string).collect()
+    }
+}
+
 /// The record of a book that this person can see.
 pub async fn one(pool: &PgPool, user: &AuthUser, book: Uuid) -> Result<Record, AppError> {
     let mut records = read(pool, user, &[book]).await?;

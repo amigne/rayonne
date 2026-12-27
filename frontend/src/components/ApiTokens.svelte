@@ -25,6 +25,7 @@
   let busy = $state(false);
   let error = $state('');
 
+  const server = `${location.origin}/api/mcp`;
   const catalogue = `${location.origin}/api/opds`;
   const day = $derived(new Intl.DateTimeFormat($locale, { dateStyle: 'medium' }));
 
@@ -187,7 +188,7 @@
         (preset: Preset) => (rights = preset === 'own' ? rights : [...PRESETS[preset]])
       }
     >
-      {#each ['read', 'reader', 'manage'] as const as preset (preset)}
+      {#each ['read', 'reader', 'assistant', 'manage'] as const as preset (preset)}
         <option value={preset}>{$t(`token_preset_${preset}`)}</option>
       {/each}
       <option value="own" disabled>{$t('token_preset_own')}</option>
@@ -209,6 +210,16 @@
     </button>
   </form>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
+
+  <details>
+    <summary>{$t('mcp')}</summary>
+    <p>{$t('mcp_hint')}</p>
+    <dl>
+      <dt>{$t('mcp_address')}</dt>
+      <dd><code>{server}</code> <CopyButton text={server} /></dd>
+    </dl>
+    <p class="muted">{$t('mcp_privacy')}</p>
+  </details>
 
   <details>
     <summary>{$t('opds')}</summary>

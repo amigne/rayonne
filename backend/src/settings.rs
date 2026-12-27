@@ -28,6 +28,9 @@ pub const AI_PRICE: &str = "ai_price";
 /// What it may use each month, as JSON.
 pub const AI_LIMITS: &str = "ai_limits";
 
+/// Whether AI assistants can use the server: "true" (default) or "false".
+pub const MCP: &str = "mcp";
+
 /// Whether Open Library can be asked: "true" (default) or "false".
 pub const OPEN_LIBRARY: &str = "open_library";
 /// The national libraries of France, Germany and Spain.

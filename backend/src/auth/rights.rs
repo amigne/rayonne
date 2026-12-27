@@ -65,6 +65,8 @@ pub const FULL_ACCESS: &str = "full_access";
 pub enum Access {
     /// Asks nothing of anyone, or something else than a session or a token.
     Open,
+    /// Any token: the route checks its rights itself.
+    Any,
     /// Tokens with this right.
     With(Right),
     /// Tokens with full access only.
@@ -82,7 +84,7 @@ pub fn below_api(path: &str) -> &str {
 
 /// Who a route below `/api` is for.
 pub fn access(method: &Method, path: &str) -> Option<Access> {
-    use Access::{Full, Open, Person, With};
+    use Access::{Any, Full, Open, Person, With};
     use Right::{Add, Catalogue, Delete, Download, Edit, Personal, ReadOnline, Trash};
     Some(match (method.as_str(), path) {
         ("GET", "/health" | "/openapi.json" | "/docs")
@@ -90,7 +92,11 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         | (
             "POST",
             "/auth/login" | "/auth/logout" | "/auth/register" | "/auth/accept-invitation",
-        ) => Open,
+        )
+        // Whoever has a link has what its token can do with this file.
+        | ("GET" | "POST", "/links/:ticket") => Open,
+
+        ("POST", "/mcp") => Any,
 
         (_, "/tokens" | "/tokens/:id")
         | (_, "/auth/totp" | "/auth/totp/:action")
@@ -99,6 +105,7 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         | ("POST", "/admin/invitations")
         | ("PUT", "/admin/settings/registration" | "/admin/settings/ai")
         | ("PUT", "/admin/settings/sources" | "/admin/settings/absent" | "/admin/settings/smtp")
+        | ("PUT", "/admin/settings/mcp")
         | ("POST", "/libraries/:id/members")
         | ("DELETE", "/libraries/:id/members/:user_id") => Person,
         (_, path) if path.starts_with("/auth/totp/") => Person,
@@ -165,7 +172,8 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         | (_, "/libraries/:id/names/duplicates" | "/libraries/:id/names/merge")
         | (_, "/libraries/:id/names/distinct")
         | ("GET", "/admin/users" | "/admin/audit" | "/admin/settings" | "/admin/settings/ai")
-        | ("GET", "/admin/settings/sources" | "/admin/settings/absent" | "/admin/settings/smtp") => {
+        | ("GET", "/admin/settings/sources" | "/admin/settings/absent" | "/admin/settings/smtp")
+        | ("GET", "/admin/settings/mcp") => {
             Full
         }
         _ => return None,
@@ -175,6 +183,9 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
 /// The token of a request.
 #[derive(Clone, Debug)]
 pub struct Limits {
+    pub token: Uuid,
+    /// The name that its owner gave it.
+    pub name: String,
     /// Null for full access.
     pub rights: Option<Vec<Right>>,
     /// Null for all those of the owner.
@@ -224,6 +235,8 @@ mod tests {
     #[test]
     fn a_route_that_says_nothing_refuses_limited_tokens() {
         let every = Limits {
+            token: Uuid::nil(),
+            name: String::new(),
             rights: Some(Right::ALL.to_vec()),
             libraries: None,
         };

@@ -82,7 +82,8 @@ replace them. They can also be reduced there.
 
 ### Use
 
-Programs send it in a header. [api.md](api.md) is their guide:
+Programs send it in a header. [api.md](api.md) is their guide, and [mcp.md](mcp.md)
+that of AI assistants:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" https://books.example.org/api/v1/libraries

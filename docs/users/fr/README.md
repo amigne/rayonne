@@ -16,6 +16,7 @@ retrouver. Vous débutez ? Suivez le [tutoriel](tutorial.md).
 - [Télécharger et exporter](exporting.md)
 - [Lire avec une application](reading-apps.md) : OPDS et jetons d'API
 - [Utiliser vos bibliothèques depuis un programme](programs.md) : scripts et autres outils
+- [Utiliser vos bibliothèques avec un assistant d'IA](assistants.md) : Claude et d'autres
 
 ## Pour les administrateurs
 

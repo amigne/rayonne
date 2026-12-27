@@ -58,6 +58,7 @@ services:
       # Makes the first account, if it does not exist.
       RAYONNE_ADMIN_EMAIL: ${RAYONNE_ADMIN_EMAIL:-}
       RAYONNE_ADMIN_PASSWORD: ${RAYONNE_ADMIN_PASSWORD:-}
+      RAYONNE_PUBLIC_URL: ${RAYONNE_PUBLIC_URL:-}
       RAYONNE_API_RATE: ${RAYONNE_API_RATE:-}
       RAYONNE_API_ORIGINS: ${RAYONNE_API_ORIGINS:-}
     depends_on:

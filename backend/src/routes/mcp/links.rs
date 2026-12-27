@@ -1,0 +1,164 @@
+//! Links to receive or to send one file, for assistants. Files do not go through the
+//! protocol: the program that has the link gets or gives the file by itself.
+//!
+//! A link works for a few minutes, with the rights that its token has when it is used.
+
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::{header, HeaderMap};
+use axum::response::Response;
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use sqlx::types::Json as Jsonb;
+use uuid::Uuid;
+
+use super::is_on;
+use crate::auth::{self, rights::Right, AuthUser};
+use crate::error::AppError;
+use crate::form::Form;
+use crate::routes::edit::BookEdit;
+use crate::routes::{books, AppState};
+use crate::{audit, records};
+
+/// Enough for a program to start. A transfer that has started goes on.
+pub const MINUTES: i32 = 10;
+
+pub fn routes(max_upload_bytes: usize) -> Router<AppState> {
+    Router::new()
+        .route("/links/:ticket", get(receive).post(send))
+        .layer(DefaultBodyLimit::max(max_upload_bytes))
+}
+
+/// What a link is for.
+pub enum Purpose {
+    Download {
+        book: Uuid,
+        format: String,
+    },
+    AddBook {
+        library: Uuid,
+        record: Option<Value>,
+    },
+    AddFile {
+        book: Uuid,
+        replace: bool,
+    },
+}
+
+/// Makes a link, and gives its path below the address of the server.
+pub async fn make(state: &AppState, user: &AuthUser, purpose: Purpose) -> Result<String, AppError> {
+    let token = user.limits.as_ref().ok_or(AppError::Forbidden)?.token;
+    let ticket = auth::generate_token();
+    let (library, book, format, record, replaces) = match purpose {
+        Purpose::Download { book, format } => (None, Some(book), Some(format), None, false),
+        Purpose::AddBook { library, record } => (Some(library), None, None, record, false),
+        Purpose::AddFile { book, replace } => (None, Some(book), None, None, replace),
+    };
+    sqlx::query("DELETE FROM file_links WHERE expires_at < now()")
+        .execute(&state.pool)
+        .await?;
+    sqlx::query(
+        "INSERT INTO file_links \
+         (ticket_hash, token_id, library_id, book_id, format, record, replaces, expires_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(mins => $8))",
+    )
+    .bind(auth::token_hash(&ticket))
+    .bind(token)
+    .bind(library)
+    .bind(book)
+    .bind(format)
+    .bind(record.map(Jsonb))
+    .bind(replaces)
+    .bind(MINUTES)
+    .execute(&state.pool)
+    .await?;
+    Ok(format!("/api/links/{ticket}"))
+}
+
+#[derive(sqlx::FromRow)]
+struct Link {
+    token_id: Uuid,
+    library_id: Option<Uuid>,
+    book_id: Option<Uuid>,
+    format: Option<String>,
+    record: Option<Jsonb<Value>>,
+    replaces: bool,
+}
+
+fn over() -> AppError {
+    AppError::rejected("link_over", "this link is over, or was already used")
+}
+
+/// The link, and whose token it goes with, unless either is over.
+async fn open(state: &AppState, ticket: &str) -> Result<(Link, AuthUser), AppError> {
+    let link: Option<Link> = sqlx::query_as(
+        "SELECT token_id, library_id, book_id, format, record, replaces FROM file_links \
+         WHERE ticket_hash = $1 AND expires_at > now()",
+    )
+    .bind(auth::token_hash(ticket))
+    .fetch_optional(&state.pool)
+    .await?;
+    let link = link.ok_or_else(over)?;
+    let user = auth::token_owner(&state.pool, link.token_id).await?;
+    let user = user.ok_or_else(over)?;
+    if !is_on(state).await? {
+        return Err(over());
+    }
+    Ok((link, user))
+}
+
+async fn receive(
+    State(state): State<AppState>,
+    Path(ticket): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let (link, user) = open(&state, &ticket).await?;
+    let (Some(book), Some(format)) = (link.book_id, link.format) else {
+        return Err(over());
+    };
+    audit::about_book(&state.pool, book).await?;
+    audit::detail("format", format.as_str());
+    let range = headers.get(header::RANGE).map(|range| range.as_bytes());
+    if range.is_some_and(|range| !range.starts_with(b"bytes=0-")) {
+        // The rest of a file whose start has its entry.
+        audit::skip();
+    }
+    user.ensure(Right::Download)?;
+    books::send_format(&state, &user, book, &format, &headers).await
+}
+
+async fn send(
+    State(state): State<AppState>,
+    Path(ticket): Path<String>,
+    form: Form,
+) -> Result<Json<Value>, AppError> {
+    let (link, user) = open(&state, &ticket).await?;
+    user.ensure(Right::Add)?;
+    let (status, book) = match (link.library_id, link.book_id) {
+        (Some(library), _) => {
+            audit::library(library);
+            let record = link
+                .record
+                .map(|Jsonb(record)| serde_json::from_value(record));
+            let record: Option<BookEdit> = record.transpose().map_err(AppError::malformed)?;
+            let added = books::add_with(&state, &user, library, form.0, record).await?;
+            (json!(added.status), added.book)
+        }
+        (None, Some(book)) if link.format.is_none() => {
+            audit::action_is("book.format");
+            audit::about_book(&state.pool, book).await?;
+            let query = Query(books::FormatQuery::replacing(link.replaces));
+            let (state, user) = (State(state.clone()), user.clone());
+            let Json(put) = books::put_format(state, user, Path(book), query, form).await?;
+            (put["status"].clone(), book)
+        }
+        _ => return Err(over()),
+    };
+    // For one file only.
+    sqlx::query("DELETE FROM file_links WHERE ticket_hash = $1")
+        .bind(auth::token_hash(&ticket))
+        .execute(&state.pool)
+        .await?;
+    let record = records::one(&state.pool, &user, book).await?;
+    Ok(Json(json!({ "status": status, "document": record })))
+}

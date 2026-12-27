@@ -28,9 +28,10 @@ export interface ApiToken {
 }
 
 /** Ready choices. Deleting for good is in none of them. */
-export const PRESETS: Record<'read' | 'reader' | 'manage', readonly Right[]> = {
+export const PRESETS: Record<'read' | 'reader' | 'assistant' | 'manage', readonly Right[]> = {
   read: ['catalogue'],
   reader: ['catalogue', 'download'],
+  assistant: ['catalogue', 'read_online'],
   manage: ['catalogue', 'add', 'edit', 'trash'],
 };
 export type Preset = keyof typeof PRESETS | 'own';

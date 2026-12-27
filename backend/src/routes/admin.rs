@@ -4,7 +4,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::AppState;
+use super::{mcp, AppState};
 use crate::absent;
 use crate::ai::{self, Model, Price, Provider};
 use crate::allowance::{self, Limits};
@@ -29,6 +29,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/admin/settings/sources", get(get_sources).put(set_sources))
         .route("/admin/settings/absent", get(get_absent).put(set_absent))
+        .route("/admin/settings/mcp", get(get_mcp).put(set_mcp))
         .route(
             "/admin/settings/smtp",
             get(get_smtp_settings).put(set_smtp_settings),
@@ -277,6 +278,29 @@ async fn set_sources(
         s.set_secret(settings::GOOGLE_BOOKS_KEY, opt(key)).await?;
     }
     get_sources(State(state), user).await
+}
+
+/// Whether AI assistants can use the server.
+async fn get_mcp(State(state): State<AppState>, user: AuthUser) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    let enabled = mcp::is_on(&state).await?;
+    Ok(Json(json!({ "enabled": enabled })))
+}
+
+#[derive(Deserialize)]
+struct SetMcp {
+    enabled: bool,
+}
+
+async fn set_mcp(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<SetMcp>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    state.settings.set_bool(settings::MCP, req.enabled).await?;
+    audit::detail("state", if req.enabled { "on" } else { "off" });
+    get_mcp(State(state), user).await
 }
 
 /// Recommendations of books that no library has: how many, and where to find them.
@@ -775,11 +799,15 @@ mod tests {
             let status = app.post(&admin, path, body).await;
             assert_eq!(status, StatusCode::OK, "{path}");
         }
-        for name in ["registration", "smtp", "ai", "sources", "absent"] {
+        for name in ["registration", "smtp", "ai", "sources", "absent", "mcp"] {
             let path = format!("/admin/settings/{name}");
-            let status = app.put_json(&token, &path, json!({})).await;
+            let change = match name {
+                "mcp" => json!({ "enabled": false }),
+                _ => json!({}),
+            };
+            let status = app.put_json(&token, &path, change.clone()).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{name}");
-            let status = app.put_json(&admin, &path, json!({})).await;
+            let status = app.put_json(&admin, &path, change).await;
             assert_eq!(status, StatusCode::OK, "{name}");
         }
     }

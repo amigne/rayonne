@@ -29,6 +29,7 @@ These pages explain how the features work, and their limits:
 |---|---|
 | Accounts, second factor, API tokens | [account-security.md](docs/account-security.md) |
 | API for programs | [api.md](docs/api.md) |
+| AI assistants (MCP) | [mcp.md](docs/mcp.md) |
 | Adding books | [uploads.md](docs/uploads.md) |
 | Calibre: import and export | [calibre.md](docs/calibre.md) |
 | Browsing, filters and saved views | [browsing.md](docs/browsing.md) |

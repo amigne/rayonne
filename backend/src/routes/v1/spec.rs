@@ -51,34 +51,34 @@ pub fn parameters(method: &Method, path: &str) -> &'static BTreeSet<String> {
     KNOWN.get(&route).unwrap_or(&NONE)
 }
 
-fn text(description: &str) -> Value {
+pub fn text(description: &str) -> Value {
     json!({ "type": "string", "description": description })
 }
 
-fn maybe(kind: &str, description: &str) -> Value {
+pub fn maybe(kind: &str, description: &str) -> Value {
     json!({ "type": [kind, "null"], "description": description })
 }
 
-fn list(items: Value, description: &str) -> Value {
+pub fn list(items: Value, description: &str) -> Value {
     json!({ "type": "array", "items": items, "description": description })
 }
 
-fn id(description: &str) -> Value {
+pub fn id(description: &str) -> Value {
     json!({ "type": "string", "format": "uuid", "description": description })
 }
 
-fn reference(name: &str) -> Value {
+pub fn reference(name: &str) -> Value {
     json!({ "$ref": format!("#/components/schemas/{name}") })
 }
 
 /// An object whose fields are all there.
-fn object(properties: Value) -> Value {
+pub fn object(properties: Value) -> Value {
     let names: Vec<&String> = properties.as_object().unwrap().keys().collect();
     json!({ "type": "object", "required": names, "properties": properties })
 }
 
 /// An object to send: unknown fields are refused.
-fn input(required: &[&str], properties: Value) -> Value {
+pub fn input(required: &[&str], properties: Value) -> Value {
     json!({
         "type": "object", "required": required, "additionalProperties": false,
         "properties": properties,

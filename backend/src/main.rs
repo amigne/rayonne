@@ -194,8 +194,9 @@ fn open_store(config: &config::Config) -> anyhow::Result<storage::EncryptedStore
 }
 
 fn init_tracing() {
-    let filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,rayonne=debug"));
+    // The protocol of assistants tells the start and the end of each request.
+    let usual = "info,rayonne=debug,rmcp=warn";
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(usual));
     tracing_subscriber::registry()
         .with(filter)
         .with(tracing_subscriber::fmt::layer())

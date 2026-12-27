@@ -385,6 +385,7 @@ export const messages: Record<Locale, Dict> = {
     shop_add: 'Ajouter un site',
     rejected_shop_invalid:
       'Il faut l’adresse d’une recherche, qui commence par https:// et contient {query}, {title}, {author} ou {isbn}.',
+    'audit_settings.mcp': 'Accès des assistants d’IA',
     'audit_settings.absent': 'Suggestions de livres absents',
     edit_metadata: 'Modifier les métadonnées',
     book_title: 'Titre',
@@ -633,6 +634,7 @@ export const messages: Record<Locale, Dict> = {
     'audit_book.cover': 'Changement de couverture',
     'audit_book.format': 'Ajout de fichier à un document',
     'audit_book.format_replace': 'Remplacement du fichier d’un document',
+    'audit_book.download': 'Téléchargement par un lien',
     'audit_book.format_remove': 'Suppression du fichier d’un document',
     'audit_book.enrich': 'Enrichissement par IA',
     'audit_book.trash': 'Mise à la corbeille',
@@ -998,6 +1000,7 @@ export const messages: Record<Locale, Dict> = {
     token_once: 'Copiez ce jeton maintenant, il ne sera plus affiché :',
     token_preset: 'Usage',
     token_preset_read: 'Lecture seule',
+    token_preset_assistant: 'Assistant d’IA',
     token_preset_reader: 'Application de lecture',
     token_preset_manage: 'Gestion des documents',
     token_preset_own: 'Choix personnel',
@@ -1030,6 +1033,14 @@ export const messages: Record<Locale, Dict> = {
     token_reduce_hint:
       'Décochez ce que ce jeton ne doit plus permettre. Pour lui donner plus de droits, créez-en un autre.',
     token_ending: 'Un jeton d’API s’arrête bientôt : {names}. Voir les préférences.',
+    mcp: 'Assistants d’IA (MCP)',
+    mcp_hint:
+      'Claude, ChatGPT et d’autres assistants peuvent chercher et lire dans vos documents. Donnez cette adresse à l’assistant, avec un jeton créé ci-dessus.',
+    mcp_address: 'Adresse du serveur MCP',
+    mcp_privacy: 'Ce que l’assistant lit est envoyé à l’entreprise qui le fournit.',
+    mcp_enable: 'Autoriser les assistants d’IA à se connecter',
+    mcp_settings_hint:
+      'Chaque personne connecte son assistant avec un jeton d’API, dont elle choisit les droits. Ce que l’assistant lit est envoyé à l’entreprise qui le fournit.',
     opds: 'Lire avec une application (OPDS)',
     opds_hint:
       'KOReader, Moon+ Reader et d’autres applications peuvent parcourir vos bibliothèques. Ajoutez-y un catalogue OPDS avec :',
@@ -1213,6 +1224,7 @@ export const messages: Record<Locale, Dict> = {
     tab_registration: 'Inscription',
     tab_sources: 'Sources de métadonnées',
     tab_absent: 'Livres absents',
+    tab_assistants: 'Assistants d’IA',
     tab_ai: 'IA',
     tab_email: 'Serveur d’e-mail',
     tab_audit: 'Journal d’audit',
@@ -1306,6 +1318,12 @@ export const messages: Record<Locale, Dict> = {
       'Vous n’avez pas le droit de télécharger les fichiers de cette bibliothèque.',
     rejected_last_file: 'C’est le seul fichier du document : supprimez plutôt le document.',
     rejected_record_changed: 'La fiche a changé entre-temps. Relisez-la avant de la modifier.',
+    rejected_chapter_not_found: 'Ce chapitre n’existe pas.',
+    rejected_format_needed: 'Ce document a plusieurs fichiers : indiquez le format.',
+    rejected_link_over: 'Ce lien n’existe pas, a expiré ou a déjà servi.',
+    rejected_mcp_off: 'L’administrateur n’autorise pas les assistants d’IA.',
+    rejected_text_missing: 'Ce fichier n’a pas de texte à lire.',
+    rejected_text_waiting: 'Le texte de ce fichier n’est pas encore prêt. Réessayez plus tard.',
     rejected_changes_expired: 'Ces changements sont trop anciens : relisez tous les documents.',
     rejected_import_access_needed: 'Donnez un accès à la source de cet import.',
     rejected_import_failed:
@@ -1730,6 +1748,7 @@ export const messages: Record<Locale, Dict> = {
     shop_add: 'Add a site',
     rejected_shop_invalid:
       'This needs the address of a search, which starts with https:// and has {query}, {title}, {author} or {isbn}.',
+    'audit_settings.mcp': 'Access of AI assistants',
     'audit_settings.absent': 'Suggestions of absent books',
     edit_metadata: 'Edit metadata',
     book_title: 'Title',
@@ -1975,6 +1994,7 @@ export const messages: Record<Locale, Dict> = {
     'audit_book.cover': 'Cover changed',
     'audit_book.format': 'File added to a document',
     'audit_book.format_replace': 'File of a document replaced',
+    'audit_book.download': 'Download with a link',
     'audit_book.format_remove': 'File of a document deleted',
     'audit_book.enrich': 'AI enrichment',
     'audit_book.trash': 'Moved to trash',
@@ -2331,6 +2351,7 @@ export const messages: Record<Locale, Dict> = {
     token_once: 'Copy this token now, it will not be shown again:',
     token_preset: 'Use',
     token_preset_read: 'Read only',
+    token_preset_assistant: 'AI assistant',
     token_preset_reader: 'Reading application',
     token_preset_manage: 'Manage documents',
     token_preset_own: 'Own choice',
@@ -2363,6 +2384,14 @@ export const messages: Record<Locale, Dict> = {
     token_reduce_hint:
       'Clear what this token must no longer allow. To give it more rights, create another.',
     token_ending: 'An API token stops working soon: {names}. See the preferences.',
+    mcp: 'AI assistants (MCP)',
+    mcp_hint:
+      'Claude, ChatGPT and other assistants can search and read in your documents. Give this address to the assistant, with a token created above.',
+    mcp_address: 'Address of the MCP server',
+    mcp_privacy: 'What the assistant reads is sent to the company that provides it.',
+    mcp_enable: 'Let AI assistants connect',
+    mcp_settings_hint:
+      'Each person connects their assistant with an API token, and chooses its rights. What the assistant reads is sent to the company that provides it.',
     opds: 'Read with an app (OPDS)',
     opds_hint:
       'KOReader, Moon+ Reader and other apps can browse your libraries. Add an OPDS catalogue there with:',
@@ -2541,6 +2570,7 @@ export const messages: Record<Locale, Dict> = {
     tab_registration: 'Registration',
     tab_sources: 'Metadata sources',
     tab_absent: 'Books outside the library',
+    tab_assistants: 'AI assistants',
     tab_ai: 'AI',
     tab_email: 'Email server',
     tab_audit: 'Audit log',
@@ -2632,6 +2662,12 @@ export const messages: Record<Locale, Dict> = {
     rejected_last_file: 'This is the only file of the document: delete the document instead.',
     rejected_record_changed:
       'The record has changed in the meantime. Read it before you change it.',
+    rejected_chapter_not_found: 'This chapter does not exist.',
+    rejected_format_needed: 'This document has several files: give the format.',
+    rejected_link_over: 'This link does not exist, has expired or was already used.',
+    rejected_mcp_off: 'The administrator does not allow AI assistants.',
+    rejected_text_missing: 'This file has no text to read.',
+    rejected_text_waiting: 'The text of this file is not ready yet. Try again later.',
     rejected_changes_expired: 'These changes are too old: read all the documents again.',
     rejected_import_access_needed: 'Give an access to the source of this import.',
     rejected_import_failed:

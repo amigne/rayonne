@@ -6,7 +6,7 @@
 
 pub mod spec;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, MatchedPath, Path, Query, Request, State};
@@ -140,7 +140,7 @@ pub fn status(code: &str) -> StatusCode {
 }
 
 /// A record, with its version for the next change.
-struct Answer(Record);
+pub struct Answer(Record);
 
 impl IntoResponse for Answer {
     fn into_response(self) -> Response {
@@ -336,7 +336,7 @@ fn check_number(asked: usize) -> Result<(), AppError> {
 }
 
 /// Moving a book that is in the trash changes nothing.
-async fn put_in_trash(state: &AppState, user: &AuthUser, book: Uuid) -> Result<(), AppError> {
+pub async fn put_in_trash(state: &AppState, user: &AuthUser, book: Uuid) -> Result<(), AppError> {
     match trash::trashed_book_library(&state.pool, book).await {
         Ok(library) => {
             auth::ensure_library_write(&state.pool, user, library).await?;
@@ -377,7 +377,7 @@ async fn trash_books(
 }
 
 /// Restoring a book that is not in the trash changes nothing.
-async fn restore_book(
+pub async fn restore_book(
     State(state): State<AppState>,
     user: AuthUser,
     Path(book): Path<Uuid>,
@@ -410,7 +410,7 @@ async fn delete_book(
     trash::purge_book(state, user, path).await
 }
 
-async fn move_book(
+pub async fn move_book(
     state: State<AppState>,
     user: AuthUser,
     path: Path<Uuid>,
