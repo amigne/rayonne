@@ -32,19 +32,27 @@ Three things are needed: the database, the files and the master key.
    ```
 
 4. Copy `rayonne.dump` and `objects.tar` to another machine. Keep `.env`, which holds the
-   master key, **apart from them**.
+   master key, **apart from them**. After a
+   [change of the master key](../../encryption.md#change-the-master-key), older backups still need the
+   former one: keep it with their date.
 
 `objects.tar` is encrypted, but `rayonne.dump` holds the records and the text of the
 books: protect it.
 
 ## Restoring
 
-On a new server, or after emptying the former one:
+1. Put `docker-compose.yml`, `.env`, `rayonne.dump` and `objects.tar` in a folder of the
+   server. In `.env`, give the version that made the backup with `RAYONNE_VERSION`, and the master
+   key of that time with `RAYONNE_MASTER_KEY`.
 
-1. Put `docker-compose.yml`, `.env`, `rayonne.dump` and `objects.tar` in a folder. In
-   `.env`, give the version that made the backup with `RAYONNE_VERSION`.
+2. If Rayonne has already run on this server, empty it. **This deletes all its books and its
+   database for good**: first check that you have the two files of the backup.
 
-2. Restore the database and the files:
+   ```bash
+   docker compose down --volumes
+   ```
+
+3. Restore the database and the files:
 
    ```bash
    docker compose up -d --wait db
@@ -52,13 +60,16 @@ On a new server, or after emptying the former one:
    docker compose run --rm --no-deps -T app tar -C /data/objects -x < objects.tar
    ```
 
-3. Start Rayonne, then open a book to check:
+   With S3 storage, leave the last command out. Give the bucket the content that it had when the
+   backup was made, with the tools of your provider. Files that were added since then do no harm.
+
+4. Start Rayonne, then open a book to check:
 
    ```bash
    docker compose up -d
    ```
 
-Try a restoration before you need one.
+Try a restoration on another machine before you need one.
 
 ## Upgrading
 

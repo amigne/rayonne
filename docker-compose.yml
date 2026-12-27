@@ -24,10 +24,28 @@ x-rayonne: &rayonne
     RAYONNE_OCR_PAGES: ${RAYONNE_OCR_PAGES:-}
     RAYONNE_PPOCR: ${RAYONNE_PPOCR:-}
     RAYONNE_PPOCR_THREADS: ${RAYONNE_PPOCR_THREADS:-}
-    RAYONNE_EMBEDDINGS_URL: http://embeddings:8080
+    # Search by meaning. Set the address to nothing to use Voyage instead.
+    RAYONNE_EMBEDDINGS_URL: ${RAYONNE_EMBEDDINGS_URL-http://embeddings:8080}
+    RAYONNE_EMBEDDINGS_MODEL: ${RAYONNE_EMBEDDINGS_MODEL:-}
+    RAYONNE_EMBEDDINGS_DIMENSIONS: ${RAYONNE_EMBEDDINGS_DIMENSIONS:-}
+    RAYONNE_EMBEDDINGS_PARALLEL: ${RAYONNE_EMBEDDINGS_PARALLEL:-}
+    RAYONNE_VOYAGE_API_KEY: ${RAYONNE_VOYAGE_API_KEY:-}
+    RAYONNE_VOYAGE_MODEL: ${RAYONNE_VOYAGE_MODEL:-}
+    RAYONNE_GRAND_COMICS_TOKEN: ${RAYONNE_GRAND_COMICS_TOKEN:-}
+    RAYONNE_GOOGLE_BOOKS_KEY: ${RAYONNE_GOOGLE_BOOKS_KEY:-}
+    RAYONNE_AI_PROVIDER: ${RAYONNE_AI_PROVIDER:-}
+    RAYONNE_ANTHROPIC_API_KEY: ${RAYONNE_ANTHROPIC_API_KEY:-}
+    RAYONNE_ANTHROPIC_MODEL: ${RAYONNE_ANTHROPIC_MODEL:-}
+    RAYONNE_OPENAI_URL: ${RAYONNE_OPENAI_URL:-}
+    RAYONNE_OPENAI_API_KEY: ${RAYONNE_OPENAI_API_KEY:-}
+    RAYONNE_OPENAI_MODEL: ${RAYONNE_OPENAI_MODEL:-}
+    # A folder of this machine, given with its whole path. Rayonne sees it as /calibre.
+    RAYONNE_CALIBRE_DIR: ${RAYONNE_CALIBRE_DIR:+/calibre}
     RAYONNE_WORKER: external
   volumes:
     - objects:/data/objects
+    # An empty volume as long as no folder is given.
+    - ${RAYONNE_CALIBRE_DIR:-calibre}:/calibre:ro
   # The image has its own user, who needs no privilege.
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -61,9 +79,12 @@ services:
       RAYONNE_PUBLIC_URL: ${RAYONNE_PUBLIC_URL:-}
       RAYONNE_API_RATE: ${RAYONNE_API_RATE:-}
       RAYONNE_API_ORIGINS: ${RAYONNE_API_ORIGINS:-}
+      RAYONNE_MAX_UPLOAD_BYTES: ${RAYONNE_MAX_UPLOAD_BYTES:-}
     depends_on:
       db:
         condition: service_healthy
+    # Open to other machines, whatever the firewall may say. Behind a proxy on this
+    # machine, set RAYONNE_PORT to 127.0.0.1:8080.
     ports:
       - "${RAYONNE_PORT:-8080}:8080"
 
@@ -103,4 +124,5 @@ services:
 volumes:
   pgdata19:
   objects:
+  calibre:
   models:

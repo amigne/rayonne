@@ -35,7 +35,7 @@ applied the former ones. To update such a database, without losing anything:
 
 1. Start the last version from before that change once: commit `9d2c922`. It applies the former
    migrations that are missing.
-2. Stop the server, and make a backup of the database.
+2. Stop the server and the worker, and make a backup of the database.
 3. With the new version, run `rayonne update-migrations`, with the settings of the server. With
    Docker: `docker compose run --rm app rayonne update-migrations`. From the sources:
    `cargo run -- update-migrations`, in `backend/`.
@@ -117,8 +117,18 @@ development. To change it:
    `Cargo.lock`.
 3. Run `.github/check-version.sh`, as CI does, and merge.
 
-To release it, once CI is green, tag that commit:
-`git tag v1.0.0 && git push origin v1.0.0`.
+To release it:
+
+1. Merge `dev-X.Y.Z` into `dev` with a pull request.
+2. In `dev`, remove the suffix of the version as above. In `CHANGELOG.md`, replace *Unreleased* with
+   the version and the date. In `docs/users/*/admin-installation.md`, write the version
+   in the address of `docker-compose.yml` and in `RAYONNE_VERSION`: `check-version.sh` compares the
+   first one.
+3. Merge `dev` into `master` with a pull request.
+4. Once CI is green on `master`, tag that commit:
+   `git tag v1.0.0 && git push origin v1.0.0`.
+5. Once the image is published, create the release of this tag on GitHub, with the part of
+   `CHANGELOG.md` about it. Say if `docker-compose.yml` has to be downloaded again.
 
 The `Image` workflow checks that the tag is exactly the version, builds the image on a
 machine of each architecture, starts it, signs in, and publishes `1.0.0`, one tag

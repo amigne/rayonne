@@ -56,7 +56,8 @@ Importing from a folder of the server itself is disabled by default. To enable i
 dedicated folder and set `RAYONNE_CALIBRE_DIR` to its path:
 
 - Imports cannot leave this folder. Paths are relative to it.
-- With Docker, mount the folder into the `app` container.
+- With Docker, give the whole path of a folder of the server in `.env`, such as `/srv/calibre`.
+  The user `rayonne` (10001) must be able to read it.
 
 Any user can create a library, and can therefore import from this folder. Only
 put in it what all users may read.

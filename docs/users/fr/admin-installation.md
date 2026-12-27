@@ -17,21 +17,22 @@
 
    ```bash
    mkdir rayonne && cd rayonne
-   curl -fO https://raw.githubusercontent.com/amigne/rayonne/master/docker-compose.yml
+   curl -fO https://raw.githubusercontent.com/amigne/rayonne/v0.0.0/docker-compose.yml
    ```
 
-2. Créez la configuration, avec une nouvelle clé maîtresse :
+2. Créez la configuration, avec cette version et une nouvelle clé maîtresse :
 
    ```bash
    (umask 077 && echo "RAYONNE_MASTER_KEY=$(openssl rand -hex 32)" > .env)
+   echo "RAYONNE_VERSION=0.0.0" >> .env
    ```
 
 3. Ajoutez votre compte dans `.env`. Choisissez un mot de passe d'au moins 8
-   caractères :
+   caractères, et écrivez-le entre les apostrophes :
 
    ```bash
    RAYONNE_ADMIN_EMAIL=vous@example.org
-   RAYONNE_ADMIN_PASSWORD=
+   RAYONNE_ADMIN_PASSWORD=''
    ```
 
 4. Démarrez Rayonne :
@@ -64,7 +65,13 @@ un livre envoyé depuis le navigateur peut peser 200 Mo, et l'export d'une bibli
 
 Rayonne envoie ses propres en-têtes de sécurité : le proxy ne doit pas les remplacer.
 
-Fermez le port 8080 aux autres machines avec votre pare-feu.
+Fermez ensuite le port 8080 aux autres machines. Un pare-feu ne suffit pas, car Docker peut le
+contourner : si le proxy est sur le même serveur, ajoutez ceci à `.env`, puis relancez
+`docker compose up -d`.
+
+```bash
+RAYONNE_PORT=127.0.0.1:8080
+```
 
 ## Réglages
 
@@ -74,10 +81,12 @@ relancez `docker compose up -d`.
 | Variable | Rôle |
 |---|---|
 | `RAYONNE_VERSION` | Version à utiliser. Sans elle, la dernière |
-| `RAYONNE_PORT` | Port du serveur, 8080 par défaut |
+| `RAYONNE_PORT` | Port du serveur, 8080 par défaut. Précédé de `127.0.0.1:`, il ne sert qu'au serveur lui-même |
 | `RAYONNE_MASTER_KEY` | Clé qui protège les fichiers. Obligatoire |
 | `RAYONNE_RECOVERY_PUBLIC_KEY` | Voir [Stockage et clés](admin-storage.md) |
 | `RAYONNE_S3_…` | Voir [Stockage et clés](admin-storage.md#utiliser-un-stockage-s3) |
+| `RAYONNE_MAX_UPLOAD_BYTES` | Taille maximale d'un fichier envoyé depuis le navigateur, en octets. 200 Mo par défaut |
+| `RAYONNE_CALIBRE_DIR` | Dossier du serveur depuis lequel chacun peut [importer](../../../README.md#calibre-folder-on-the-server) (en anglais). Aucun par défaut |
 | `RAYONNE_AUDIT_RETENTION_DAYS` | Durée de conservation du journal d'audit, 365 jours par défaut |
 | `RAYONNE_PUBLIC_URL` | Adresse de votre serveur pour ses utilisateurs, par exemple `https://livres.example.org`. Nécessaire pour que chacun [connecte un assistant d'IA](assistants.md) sans jeton. Elle doit être en HTTPS |
 | `RAYONNE_API_RATE` | Requêtes que chaque jeton d'API peut faire par minute, 600 par défaut. 0 pour ne pas limiter |

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Starts a local image as docker-compose.yml does, and signs in.
+# Starts a local image as docker-compose.yml does, signs in, and follows the guides for a
+# backup, a restoration and a change of the master key.
 # Usage: .github/smoke-test.sh TAG, for the image ghcr.io/amigne/rayonne:TAG
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -8,6 +9,7 @@ export RAYONNE_VERSION=$1 RAYONNE_PORT=${RAYONNE_PORT:-18080}
 export RAYONNE_ADMIN_EMAIL=smoke@example.org RAYONNE_ADMIN_PASSWORD=smoke-test-password
 RAYONNE_MASTER_KEY=$(openssl rand -hex 32)
 export RAYONNE_MASTER_KEY
+files=$(mktemp -d)
 url=http://127.0.0.1:$RAYONNE_PORT
 
 # Its own project, so that it never touches a real one.
@@ -16,6 +18,7 @@ finish() {
   status=$?
   if [ $status -ne 0 ]; then compose logs --tail 50; fi
   compose down --volumes --timeout 5
+  rm -rf "$files"
   exit $status
 }
 trap finish EXIT
@@ -58,12 +61,54 @@ grep -q '<div id="app"' <<<"$(curl -fsS "$url/")"
 grep -qi '^content-security-policy: .*sha256-' <<<"$(curl -fsS -D - -o /dev/null "$url/")"
 
 echo "Sign-in"
-body="{\"email\":\"$RAYONNE_ADMIN_EMAIL\",\"password\":\"$RAYONNE_ADMIN_PASSWORD\"}"
-token=$(curl -fsS -H 'Content-Type: application/json' -d "$body" "$url/api/auth/login" |
-  sed -n 's/.*"token":"\([0-9a-f]*\)".*/\1/p')
-curl -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  -d '{"name":"Smoke test"}' "$url/api/libraries" >/dev/null
+first_id() { grep -o '"\(id\|book_id\)":"[0-9a-f-]*"' | head -1 | cut -d\" -f4; }
+sign_in() {
+  local body="{\"email\":\"$RAYONNE_ADMIN_EMAIL\",\"password\":\"$RAYONNE_ADMIN_PASSWORD\"}"
+  token=$(curl -fsS -H 'Content-Type: application/json' -d "$body" "$url/api/auth/login" |
+    sed -n 's/.*"token":"\([0-9a-f]*\)".*/\1/p')
+}
+sign_in
+library=$(curl -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  -d '{"name":"Smoke test"}' "$url/api/libraries" | first_id)
 
 echo "Worker"
 grep -qx worker <<<"$(compose ps --status running --services)"
+
+echo "Backup and restoration"
+# The commands of docs/users/en/admin-backup.md.
+book=$files/book.pdf
+printf '%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]>>endobj\ntrailer<</Root 1 0 R>>\n' >"$book"
+id=$(curl -fsS -H "Authorization: Bearer $token" -F "file=@$book" \
+  "$url/api/libraries/$library/books" | first_id)
+opens_book() {
+  for _ in $(seq 60); do
+    if curl -fsS "$url/api/health" >/dev/null 2>&1; then break; fi
+    sleep 1
+  done
+  sign_in
+  curl -fsS -H "Authorization: Bearer $token" "$url/api/books/$id/formats/PDF" | cmp - "$book"
+}
+opens_book
+compose stop app worker
+compose exec -T db pg_dump -U rayonne -Fc rayonne >"$files/rayonne.dump"
+compose run --rm --no-deps -T app tar -C /data/objects -c . >"$files/objects.tar"
+compose down --volumes
+compose up -d --wait db
+compose exec -T db pg_restore -U rayonne -d rayonne --clean --if-exists <"$files/rayonne.dump"
+compose run --rm --no-deps -T app tar -C /data/objects -x <"$files/objects.tar"
+compose up -d app worker
+opens_book
+
+echo "Change of the master key"
+# As in docs/encryption.md.
+RAYONNE_NEW_MASTER_KEY=$(openssl rand -hex 32)
+export RAYONNE_NEW_MASTER_KEY
+change_key() { compose run --rm -T -e RAYONNE_NEW_MASTER_KEY app rayonne rotate-master-key; }
+if change_key; then echo "The server still runs"; exit 1; fi
+compose stop app worker
+change_key
+if compose run --rm -T app rayonne; then echo "The former key starts the server"; exit 1; fi
+export RAYONNE_MASTER_KEY=$RAYONNE_NEW_MASTER_KEY
+compose up -d app worker
+opens_book
 echo "All good"

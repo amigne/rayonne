@@ -338,6 +338,8 @@ RAYONNE_GRAND_COMICS_TOKEN=
 RAYONNE_GOOGLE_BOOKS_KEY=
 ```
 
+With Docker, they are in `.env`.
+
 **Open Library** (Internet Archive) is on by default and needs no account. As it
 asks, Rayonne says its name, sends one request per second at most for the whole
 server, stops for a while when told to, and keeps the answers: 30 days, or 2 days
