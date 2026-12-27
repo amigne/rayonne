@@ -896,10 +896,10 @@ export const api = {
   completion(library: string): Promise<CompletionState> {
     return request(`/libraries/${library}/completion`);
   },
-  setCompletion(library: string, enabled: boolean): Promise<unknown> {
+  setCompletion(library: string, change: { enabled?: boolean; ai?: boolean }): Promise<unknown> {
     return request(`/libraries/${library}/completion`, {
       method: 'PUT',
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify(change),
     });
   },
   /** Completes books that are already there: those chosen, or all those of the filters. */

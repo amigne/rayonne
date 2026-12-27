@@ -34,6 +34,8 @@ export interface Provenance {
   sources: string[];
   at: string;
   confirmed: boolean;
+  /** If the AI chose the value: those between which it did. */
+  among: Doubt['choices'] | null;
 }
 
 /** What the server did by itself to complete a book. */
@@ -57,6 +59,18 @@ export interface CompletionRun {
 
 export interface CompletionState {
   enabled: boolean;
+  /** Null if the administrator did not set one up. */
+  ai: {
+    model: string;
+    server: string;
+    enabled: boolean;
+    /** For a book that it is asked about. */
+    tokens: number;
+    dollars: number | null;
+    measured: boolean;
+    /** What the monthly limits still allow, if there are any. */
+    left: number | null;
+  } | null;
   waiting: number;
   sources: { id: string; name: string; server: string }[];
   runs: CompletionRun[];

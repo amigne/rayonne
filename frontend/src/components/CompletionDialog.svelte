@@ -36,6 +36,14 @@
   const date = $derived(
     new Intl.DateTimeFormat($locale, { dateStyle: 'medium', timeStyle: 'short' }),
   );
+  const number = $derived(new Intl.NumberFormat($locale));
+  const money = $derived(
+    new Intl.NumberFormat($locale, {
+      style: 'currency',
+      currency: 'USD',
+      maximumSignificantDigits: 2,
+    }),
+  );
   /** What is left to do, to notice when books change. */
   const left = ({ waiting, runs }: CompletionState): number =>
     runs.reduce((sum, run) => sum + run.undoing, waiting);
@@ -80,7 +88,7 @@
         disabled={busy}
         bind:checked={
           () => completion?.enabled ?? false,
-          (enabled) => void change(() => api.setCompletion(libraryId, enabled))
+          (enabled) => void change(() => api.setCompletion(libraryId, { enabled }))
         }
       />
       {$t('completion_enabled')}
@@ -94,9 +102,41 @@
     {:else}
       <p class="muted">{$t('completion_no_source')}</p>
     {/if}
+    {#if completion.ai}
+      <label class="switch">
+        <input
+          type="checkbox"
+          disabled={busy}
+          bind:checked={
+            () => completion?.ai?.enabled ?? false,
+            (ai) => void change(() => api.setCompletion(libraryId, { ai }))
+          }
+        />
+        {$t('completion_ai')}
+      </label>
+      <p class="muted">
+        {$t('completion_ai_hint')}
+        {$t('src_ai')}
+        {completion.ai.model} ({completion.ai.server}).
+      </p>
+    {/if}
 
     <h3>{$t('completion_existing')}</h3>
     <p class="muted">{$t('completion_existing_hint')}</p>
+    {#if completion.ai?.enabled && count}
+      {const { tokens, dollars, measured, left } = $derived(completion.ai)}
+      <p>
+        {$t('completion_cost')}
+        {number.format(tokens * count)}
+        {$t('batch_tokens')}, {dollars === null
+          ? $t('batch_no_price')
+          : `${$t('batch_about')} ${money.format(dollars * count)}`}.
+        <span class="muted">{$t(measured ? 'batch_measured' : 'batch_rough')}</span>
+      </p>
+      {#if left !== null && left < tokens * count}
+        <p class="muted">{$fill($t('completion_over_limit'), { left })}</p>
+      {/if}
+    {/if}
     <div class="actions">
       <button
         disabled={busy || !count || !completion.sources.length}

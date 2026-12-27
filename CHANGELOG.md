@@ -39,7 +39,8 @@ What 0.0.0, the first release, will contain.
   embeddings computed locally.
 - New books and comics are completed by themselves from public sources. What is not sure is marked
   "To check", with a filter and the values to choose from. The record tells where each value comes
-  from, and all this can be undone or turned off.
+  from, and all this can be undone or turned off. An AI, if there is one, chooses between the
+  sources that disagree, without writing any fact, and libraries can do without it.
 - Titles, people, publishers and series of new files and of sources are written in one way.
 - The ISBN of a new book is found in its file, in the metadata or on the copyright page,
   when it is certain to be that of this edition.
