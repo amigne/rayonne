@@ -30,6 +30,8 @@ pub const AI_LIMITS: &str = "ai_limits";
 
 /// Whether AI assistants can use the server: "true" (default) or "false".
 pub const MCP: &str = "mcp";
+/// Whether people can connect them by signing in: "true" (default) or "false".
+pub const MCP_SIGN_IN: &str = "mcp_sign_in";
 
 /// Whether Open Library can be asked: "true" (default) or "false".
 pub const OPEN_LIBRARY: &str = "open_library";

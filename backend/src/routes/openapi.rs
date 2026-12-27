@@ -240,6 +240,23 @@ fn view() -> Value {
     })
 }
 
+/// What an assistant writes in the address of the page that asks the person.
+fn assistant_request() -> Value {
+    let names = [
+        "client_id",
+        "redirect_uri",
+        "response_type",
+        "code_challenge",
+        "code_challenge_method",
+        "resource",
+        "scope",
+        "state",
+    ];
+    let text = |name: &str| (name.to_string(), json!({ "type": "string" }));
+    let values: serde_json::Map<String, Value> = names.into_iter().map(text).collect();
+    json!({ "type": "object", "properties": values })
+}
+
 /// Marks an operation that needs a session or a token.
 /// What a token can be allowed to do.
 fn rights() -> Value {
@@ -825,7 +842,7 @@ pub fn spec() -> Value {
             },
             "/tokens": {
                 "get": { "summary": "Personal API tokens", "security": secured(),
-                    "responses": { "200": obj("{ tokens: [{id, name, created_at, last_used_at, revoked, rights, libraries, expires_at, ended, ends_soon}] }. rights is null for full access, libraries for all of them") } },
+                    "responses": { "200": obj("{ tokens: [{id, name, assistant, created_at, last_used_at, revoked, rights, libraries, expires_at, ended, ends_soon}], sign_in }. assistant is the domain of an assistant that was connected by signing in, sign_in tells whether others can be. rights is null for full access, libraries for all of them") } },
                 "post": { "summary": "Create a personal API token", "security": secured(),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object", "required": ["name", "rights"], "properties": {
@@ -1215,12 +1232,38 @@ pub fn spec() -> Value {
                     "requestBody": { "required": true, "content": { "multipart/form-data": { "schema": { "type": "object", "required": ["file"], "properties": { "file": { "type": "string", "format": "binary" } } } } } },
                     "responses": { "200": obj("{ status, document }"), "400": obj("Code link_over") } }
             },
+            "/oauth/request": {
+                "post": { "summary": "Who an assistant is and what it asks for, from the values of the address that it opened. For the page that asks the person", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": assistant_request() } } },
+                    "responses": { "200": obj("{ name, domain, destination, asked, rights, refused: {reason,redirect} | null }. The destination is null for an application on the computer of the person"), "400": obj("Code assistant_unknown, assistant_address or sign_in_off"), "403": obj("Not with an API token"), "429": obj("Too many requests") } }
+            },
+            "/oauth/decision": {
+                "post": { "summary": "Connect an assistant, or refuse. Gives the address that takes the answer to it", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["request"], "properties": {
+                        "request": assistant_request(),
+                        "given": { "type": ["object", "null"], "description": "Null to refuse", "required": ["rights"], "properties": {
+                            "rights": { "type": "array", "minItems": 1, "items": { "type": "string", "enum": rights() } },
+                            "libraries": { "type": ["array", "null"], "description": "Null for all those of the person, later ones included", "items": { "type": "string", "format": "uuid" } },
+                            "expires_at": { "type": ["string", "null"], "format": "date-time", "description": "Null for never" }
+                        } }
+                    } } } } },
+                    "responses": { "200": obj("{ redirect }"), "400": obj("As for the request, and code token_rights, token_ended or date_invalid"), "403": obj("Not with an API token, or not a member of one of the libraries"), "429": obj("Too many requests") } }
+            },
+            "/oauth/token": {
+                "post": { "summary": "The token endpoint of OAuth 2.1, for assistants: a code with its PKCE proof, or a refresh token. See docs/mcp.md",
+                    "requestBody": { "required": true, "content": { "application/x-www-form-urlencoded": { "schema": { "type": "object", "required": ["grant_type", "client_id"], "properties": {
+                        "grant_type": { "type": "string", "enum": ["authorization_code", "refresh_token"] },
+                        "client_id": { "type": "string" }, "code": { "type": "string" }, "redirect_uri": { "type": "string" },
+                        "code_verifier": { "type": "string" }, "refresh_token": { "type": "string" }, "resource": { "type": "string" }
+                    } } } } },
+                    "responses": { "200": obj("{ access_token, token_type, expires_in, refresh_token, scope }"), "400": obj("{ error, error_description }"), "429": obj("Too many requests"), "503": obj("Assistants cannot connect at the moment") } }
+            },
             "/admin/settings/mcp": {
                 "get": { "summary": "Whether AI assistants can use the server (global admin)", "security": secured(),
-                    "responses": { "200": obj("{ enabled }"), "403": obj("Global admin only") } },
-                "put": { "summary": "Let AI assistants use the server, or not (global admin)", "security": secured(),
-                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["enabled"], "properties": { "enabled": { "type": "boolean" } } } } } },
-                    "responses": { "200": obj("{ enabled }"), "403": obj("Global admin only, and not with an API token") } }
+                    "responses": { "200": obj("{ enabled, sign_in, sign_in_status: 'on' | 'off' | 'mcp_off' | 'no_address' }"), "403": obj("Global admin only") } },
+                "put": { "summary": "Let AI assistants use the server, or not, and be connected by signing in (global admin)", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["enabled"], "properties": { "enabled": { "type": "boolean" }, "sign_in": { "type": "boolean", "description": "Unchanged when missing" } } } } } },
+                    "responses": { "200": obj("As above"), "403": obj("Global admin only, and not with an API token") } }
             },
             "/admin/settings/absent": {
                 "get": { "summary": "Recommendations of books that no library has: most of them, as a percentage, and where to find them (global admin)", "security": secured(),

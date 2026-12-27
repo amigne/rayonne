@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -34,6 +35,9 @@ pub struct Programs {
     /// Where users find the server, such as `https://books.example.org`. Without it, the
     /// address that each request was sent to.
     pub address: Option<String>,
+    /// Documents of assistants, by their address, that are not asked for. Only for tests:
+    /// the server never gets a document from the computer that it runs on.
+    pub assistants: HashMap<String, String>,
 }
 
 impl Default for Programs {
@@ -42,6 +46,7 @@ impl Default for Programs {
             per_minute: 600,
             origins: Vec::new(),
             address: None,
+            assistants: HashMap::new(),
         }
     }
 }
@@ -63,6 +68,11 @@ impl Programs {
                 anyhow::bail!("invalid RAYONNE_PUBLIC_URL: one address is expected");
             };
             programs.address = Some(address.to_str()?.to_string());
+        }
+        // Not in the program that people run.
+        #[cfg(debug_assertions)]
+        if let Some(documents) = set("RAYONNE_TEST_ASSISTANTS") {
+            programs.assistants = serde_json::from_str(&documents)?;
         }
         Ok(programs)
     }

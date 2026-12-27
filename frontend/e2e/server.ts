@@ -7,6 +7,7 @@ import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from 'pg';
+import { documents } from './assistants';
 
 const root = resolve(import.meta.dirname, '../..');
 const target = process.env.CARGO_TARGET_DIR ?? join(root, 'backend/target');
@@ -108,6 +109,8 @@ export default async function start(): Promise<() => Promise<void>> {
       RAYONNE_MASTER_KEY: randomBytes(32).toString('hex'),
       RAYONNE_STATIC_DIR: site,
       RAYONNE_STORAGE_DIR: join(folder, 'objects'),
+      RAYONNE_PUBLIC_URL: url,
+      RAYONNE_TEST_ASSISTANTS: documents,
     },
     stdio: ['ignore', log.fd, log.fd],
   });

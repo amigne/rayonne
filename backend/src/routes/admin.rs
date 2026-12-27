@@ -4,7 +4,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{mcp, AppState};
+use super::{mcp, oauth, AppState};
 use crate::absent;
 use crate::ai::{self, Model, Price, Provider};
 use crate::allowance::{self, Limits};
@@ -283,13 +283,19 @@ async fn set_sources(
 /// Whether AI assistants can use the server.
 async fn get_mcp(State(state): State<AppState>, user: AuthUser) -> Result<Json<Value>, AppError> {
     auth::ensure_global_admin(&user)?;
-    let enabled = mcp::is_on(&state).await?;
-    Ok(Json(json!({ "enabled": enabled })))
+    Ok(Json(json!({
+        "enabled": mcp::is_on(&state).await?,
+        "sign_in": oauth::is_wanted(&state).await?,
+        // Whether it works, or why not.
+        "sign_in_status": oauth::status(&state).await?.name(),
+    })))
 }
 
 #[derive(Deserialize)]
 struct SetMcp {
     enabled: bool,
+    /// Unchanged when missing.
+    sign_in: Option<bool>,
 }
 
 async fn set_mcp(
@@ -299,7 +305,12 @@ async fn set_mcp(
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_global_admin(&user)?;
     state.settings.set_bool(settings::MCP, req.enabled).await?;
-    audit::detail("state", if req.enabled { "on" } else { "off" });
+    let told = |on| if on { "on" } else { "off" };
+    audit::detail("state", told(req.enabled));
+    if let Some(on) = req.sign_in {
+        state.settings.set_bool(settings::MCP_SIGN_IN, on).await?;
+        audit::detail("sign_in", told(on));
+    }
     get_mcp(State(state), user).await
 }
 

@@ -74,6 +74,24 @@ Some actions are not offered for any token: managing libraries (import, export, 
 scans, completion, requests for many documents), sharing them, the account, tokens
 themselves, the second factor, and the administration of the server.
 
+### Assistants connected by signing in
+
+An AI assistant can be [connected without a token to copy](mcp.md#signing-in). Its owner chooses
+the same limits, and finds it in the same list, where it is reduced or disconnected at once. What
+the assistant has only works for assistants, at `/api/mcp`: the rest of the API refuses it.
+
+The server keeps a hash of each secret, never the secret:
+
+| Secret | Lasts | |
+| --- | --- | --- |
+| Code | 1 minute | Works once, with a proof (PKCE) that only the assistant that asked has |
+| Access token | 1 hour | Sent with each request |
+| Refresh token | 90 days | Works once, and gives the next two tokens |
+
+A code or a refresh token that is used twice was stolen, or its answer was lost. A refresh token
+works again for one minute, if nobody has used the one that it gave. Otherwise, the connection
+ends, with an entry in the [audit log](audit.md).
+
 ### Tokens made before rights could be chosen
 
 They keep working with **full access**: everything that their owner can do, except tokens,

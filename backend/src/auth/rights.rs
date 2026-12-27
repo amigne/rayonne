@@ -94,7 +94,9 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
             "/auth/login" | "/auth/logout" | "/auth/register" | "/auth/accept-invitation",
         )
         // Whoever has a link has what its token can do with this file.
-        | ("GET" | "POST", "/links/:ticket") => Open,
+        | ("GET" | "POST", "/links/:ticket")
+        // An assistant brings its code or its refresh token.
+        | ("POST", "/oauth/token") => Open,
 
         ("POST", "/mcp") => Any,
 
@@ -106,6 +108,7 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         | ("PUT", "/admin/settings/registration" | "/admin/settings/ai")
         | ("PUT", "/admin/settings/sources" | "/admin/settings/absent" | "/admin/settings/smtp")
         | ("PUT", "/admin/settings/mcp")
+        | ("POST", "/oauth/request" | "/oauth/decision")
         | ("POST", "/libraries/:id/members")
         | ("DELETE", "/libraries/:id/members/:user_id") => Person,
         (_, path) if path.starts_with("/auth/totp/") => Person,

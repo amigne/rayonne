@@ -22,6 +22,7 @@ and the outcome: `success`, `refused` (not allowed, or wrong credentials) or
 | `account` | creation, change, deactivation, deletion, invitation, invitation accepted, second factor turned on or off, new recovery codes, new name, export of personal data |
 | `settings` | registration, AI, access of assistants, sources of metadata, email |
 | `token` | creation, reduction and revocation of API tokens |
+| `assistant` | connection of an AI assistant by signing in, refusal, reduction and disconnection, and the end of a connection whose secret was used twice |
 | `library` | creation, import, export, merged names, cleaning of files started or stopped, automatic completion turned on or off, started, stopped or undone |
 | `batch` | request for metadata about many books: start, stop, new try, discarded proposals |
 | `member` | access given, changed or removed |

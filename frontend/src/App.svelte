@@ -8,6 +8,7 @@
   import { moves } from './lib/moves.svelte';
   import { notices } from './lib/notices.svelte';
   import { takeReading } from './lib/parts';
+  import { askedIn } from './lib/connect';
   import type { Destination } from './lib/search';
   import { unsaved } from './lib/unsaved.svelte';
   import MoveBookDialog from './components/MoveBookDialog.svelte';
@@ -23,6 +24,7 @@
   import AccountMenu from './components/AccountMenu.svelte';
   import PreferencesDialog from './components/PreferencesDialog.svelte';
   import AdminView from './components/AdminView.svelte';
+  import ConnectAssistant from './components/ConnectAssistant.svelte';
   import AcceptInvitation from './components/AcceptInvitation.svelte';
 
   let user = $state<User | null>(null);
@@ -33,6 +35,9 @@
   // Link to a book, such as those that assistants give: ?book=<id>, kept while signing in.
   let linked = new URLSearchParams(window.location.search).get('book');
   let browseView = $state<Browse>();
+
+  /** An assistant opened this page to connect. It has nothing else. */
+  const connecting = askedIn(window.location);
 
   // Link of an invitation: ?invite=<token> opens the page that creates the account.
   let inviteToken = $state(new URLSearchParams(window.location.search).get('invite') ?? '');
@@ -57,7 +62,11 @@
     name: u.is_global_admin && isAdminAddress(window.location.hash) ? 'admin' : 'browse',
   });
   let view = $state<View>({ name: 'browse' });
-  const toBooks = (): void => unsaved.leave(() => (view = { name: 'browse' }));
+  const toBooks = (): void =>
+    unsaved.leave(() => {
+      if (connecting) window.location.assign('/');
+      view = { name: 'browse' };
+    });
 
   $effect(() => {
     if (getToken()) {
@@ -119,7 +128,7 @@
   ondrop={ignoreDrop}
 />
 
-{#if ready && user && view.name === 'browse'}
+{#if ready && user && view.name === 'browse' && !connecting}
   <!-- The main view has the whole window, with its own sidebar and top bar. -->
   <Browse
     bind:this={browseView}
@@ -156,7 +165,7 @@
         <span class="brand__name">Rayonne</span>
       </button>
       <div class="spacer"></div>
-      {#if user}
+      {#if user && !connecting}
         <ImportReminder
           onShow={(library) =>
             unsaved.leave(() => {
@@ -167,7 +176,7 @@
         />
       {/if}
       <ThemeToggle />
-      {#if user}
+      {#if user && !connecting}
         <AccountMenu
           {user}
           onAdmin={() => (view = { name: 'admin' })}
@@ -183,7 +192,10 @@
       {:else if inviteToken && !user}
         <AcceptInvitation token={inviteToken} onDone={clearInvite} />
       {:else if !user}
+        {#if connecting}<p class="why">{$t('connect_sign_in')}</p>{/if}
         <Login {onLogin} />
+      {:else if connecting}
+        <ConnectAssistant asked={connecting} {user} onLogout={logout} />
       {:else if view.name === 'reader'}
         <Reader
           bookId={view.bookId}
@@ -216,3 +228,10 @@
 {#if prefsOpen && user}
   <PreferencesDialog {user} onUser={(u) => (user = u)} onClose={() => (prefsOpen = false)} />
 {/if}
+
+<style>
+  .why {
+    margin: var(--space-4) auto 0;
+    text-align: center;
+  }
+</style>

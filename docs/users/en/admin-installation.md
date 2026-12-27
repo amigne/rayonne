@@ -77,7 +77,7 @@ They are in `.env`, next to `docker-compose.yml`. After a change, run
 | `RAYONNE_RECOVERY_PUBLIC_KEY` | See [Storage and keys](admin-storage.md) |
 | `RAYONNE_S3_…` | See [Storage and keys](admin-storage.md#using-s3-storage) |
 | `RAYONNE_AUDIT_RETENTION_DAYS` | How long the audit log is kept, 365 days by default |
-| `RAYONNE_PUBLIC_URL` | Address of your server for its users, such as `https://books.example.org`. Only needed if the links that [AI assistants](assistants.md) give are wrong |
+| `RAYONNE_PUBLIC_URL` | Address of your server for its users, such as `https://books.example.org`. Needed for people to [connect an AI assistant](assistants.md) without a token. It must be in HTTPS |
 | `RAYONNE_API_RATE` | Requests that each API token can make in a minute, 600 by default. 0 for no limit |
 | `RAYONNE_API_ORIGINS` | Websites whose pages can use the API of your server, such as `https://tool.example.org`. None by default |
 | `RAYONNE_WEBDAV_LOCAL_HOSTS` | File servers of the local network that imports may read, such as `nas.example.org`. Others must be reachable from the Internet |

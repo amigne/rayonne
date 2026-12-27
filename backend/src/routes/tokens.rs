@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::AppState;
+use super::{oauth, AppState};
 use crate::audit;
 use crate::auth::{self, rights::Right, SessionUser};
 use crate::error::AppError;
@@ -46,31 +46,66 @@ async fn create_token(
         let message = "a name of up to 100 characters is needed".to_string();
         return Err(AppError::Rejected("token_name", message));
     }
-    let rights = names(&req.rights)?;
     let token = format!("rayonne_{}", auth::generate_token());
-    let hash = auth::token_hash(&token);
+    let limits = Limits {
+        rights: &req.rights,
+        libraries: req.libraries.as_deref(),
+        expires_at: req.expires_at.as_deref(),
+    };
     let mut tx = state.pool.begin().await?;
-    let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO api_tokens (user_id, name, token_hash, rights, all_libraries) \
-         VALUES ($1, $2, $3, $4, $5) RETURNING id",
-    )
-    .bind(user.id)
-    .bind(name)
-    .bind(&hash)
-    .bind(&rights)
-    .bind(req.libraries.is_none())
-    .fetch_one(&mut *tx)
-    .await?;
-    if let Some(libraries) = &req.libraries {
-        limit(&mut tx, id, user.id, libraries).await?;
-    }
-    if let Some(end) = &req.expires_at {
-        end_at(&mut tx, id, end).await?;
-    }
+    let id = insert(&mut tx, user.id, name, Secret::Token(&token), limits).await?;
     tx.commit().await?;
     audit::target("token", Some(id), name);
-    audit::detail("rights", rights);
     Ok(Json(json!({ "id": id, "name": name, "token": token })))
+}
+
+/// How whoever has a token proves it.
+pub enum Secret<'a> {
+    /// With this value.
+    Token(&'a str),
+    /// With secrets that change, for the assistant that has this identifier.
+    Assistant(&'a str),
+}
+
+pub struct Limits<'a> {
+    pub rights: &'a [Right],
+    pub libraries: Option<&'a [Uuid]>,
+    pub expires_at: Option<&'a str>,
+}
+
+/// Creates a token with its limits.
+pub async fn insert(
+    db: &mut PgConnection,
+    owner: Uuid,
+    name: &str,
+    secret: Secret<'_>,
+    limits: Limits<'_>,
+) -> Result<Uuid, AppError> {
+    let rights = names(limits.rights)?;
+    let (hash, client) = match secret {
+        Secret::Token(token) => (Some(auth::token_hash(token)), None),
+        Secret::Assistant(client) => (None, Some(client)),
+    };
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO api_tokens (user_id, name, token_hash, client_id, rights, all_libraries) \
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+    )
+    .bind(owner)
+    .bind(name)
+    .bind(hash)
+    .bind(client)
+    .bind(&rights)
+    .bind(limits.libraries.is_none())
+    .fetch_one(&mut *db)
+    .await?;
+    if let Some(libraries) = limits.libraries {
+        limit(db, id, owner, libraries).await?;
+    }
+    if let Some(end) = limits.expires_at {
+        end_at(db, id, end).await?;
+    }
+    audit::detail("rights", rights);
+    Ok(id)
 }
 
 /// The rights as they are stored: each one once.
@@ -134,6 +169,7 @@ async fn end_at(db: &mut PgConnection, token: Uuid, end: &str) -> Result<(), App
 struct TokenRow {
     id: Uuid,
     name: String,
+    client_id: Option<String>,
     created_at: String,
     last_used_at: Option<String>,
     revoked: bool,
@@ -149,14 +185,14 @@ async fn list_tokens(
     SessionUser(user): SessionUser,
 ) -> Result<Json<Value>, AppError> {
     let rows: Vec<TokenRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT id, name, to_json(created_at)#>>'{{}}' AS created_at, \
+        "SELECT id, name, client_id, to_json(created_at)#>>'{{}}' AS created_at, \
          to_json(last_used_at)#>>'{{}}' AS last_used_at, revoked, rights, \
          CASE WHEN NOT all_libraries THEN ARRAY(SELECT l.library_id \
            FROM api_token_libraries l WHERE l.token_id = t.id ORDER BY 1) END AS libraries, \
          to_json(expires_at)#>>'{{}}' AS expires_at, \
          COALESCE(expires_at <= now(), false) AS ended, \
          COALESCE(expires_at <= now() + interval '{SOON}', false) AS ends_soon \
-         FROM api_tokens t WHERE user_id = $1 ORDER BY t.created_at DESC"
+         FROM api_tokens t WHERE user_id = $1 AND {CONNECTED} ORDER BY t.created_at DESC"
     )))
     .bind(user.id)
     .fetch_all(&state.pool)
@@ -165,7 +201,11 @@ async fn list_tokens(
         .into_iter()
         .map(|r| {
             json!({
-                "id": r.id, "name": r.name, "created_at": r.created_at,
+                "id": r.id, "name": r.name,
+                // The domain of an assistant that was connected by signing in. Null for the
+                // others, whose value was copied.
+                "assistant": r.client_id.map(|id| domain(&id)),
+                "created_at": r.created_at,
                 "last_used_at": r.last_used_at, "revoked": r.revoked,
                 // Null for a token made when there was no choice: it has full access.
                 "rights": r.rights,
@@ -175,13 +215,25 @@ async fn list_tokens(
             })
         })
         .collect();
-    Ok(Json(json!({ "tokens": tokens })))
+    // Whether assistants can connect by signing in, or why not.
+    let sign_in = oauth::status(&state).await?.name();
+    Ok(Json(json!({ "tokens": tokens, "sign_in": sign_in })))
+}
+
+/// An assistant is only connected once it has used its code.
+const CONNECTED: &str = "(client_id IS NULL OR EXISTS (SELECT FROM oauth_secrets s \
+    WHERE s.token_id = t.id AND s.kind = 'refresh'))";
+
+fn domain(client: &str) -> String {
+    let url = reqwest::Url::parse(client).ok();
+    let domain = url.as_ref().and_then(|url| url.host_str());
+    domain.unwrap_or_default().to_string()
 }
 
 /// The names of the tokens of a person that end soon.
 pub async fn ending(pool: &sqlx::PgPool, user: Uuid) -> sqlx::Result<Vec<String>> {
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT name FROM api_tokens WHERE user_id = $1 AND NOT revoked \
+        "SELECT name FROM api_tokens t WHERE user_id = $1 AND NOT revoked AND {CONNECTED} \
          AND expires_at > now() AND expires_at <= now() + interval '{SOON}' ORDER BY expires_at"
     )))
     .bind(user)
@@ -205,11 +257,11 @@ async fn reduce_token(
     Path(id): Path<Uuid>,
     Json(req): Json<ReduceToken>,
 ) -> Result<Json<Value>, AppError> {
-    type Now = (String, Option<Vec<String>>, Option<Vec<Uuid>>);
+    type Now = (String, bool, Option<Vec<String>>, Option<Vec<Uuid>>);
     let more = || AppError::rejected("token_limits", "a token cannot get more: create another");
     let mut tx = state.pool.begin().await?;
     let now: Option<Now> = sqlx::query_as(
-        "SELECT name, rights, CASE WHEN NOT all_libraries THEN ARRAY(SELECT l.library_id \
+        "SELECT name, client_id IS NOT NULL, rights, CASE WHEN NOT all_libraries THEN ARRAY(SELECT l.library_id \
            FROM api_token_libraries l WHERE l.token_id = t.id) END \
          FROM api_tokens t WHERE id = $1 AND user_id = $2 AND NOT revoked FOR UPDATE",
     )
@@ -217,7 +269,10 @@ async fn reduce_token(
     .bind(user.id)
     .fetch_optional(&mut *tx)
     .await?;
-    let (name, rights, libraries) = now.ok_or_else(no_token)?;
+    let (name, is_assistant, rights, libraries) = now.ok_or_else(no_token)?;
+    if is_assistant {
+        audit::action_is("assistant.change");
+    }
     audit::target("token", Some(id), &name);
     if let Some(wanted) = &req.rights {
         let wanted = names(wanted)?;
@@ -273,14 +328,18 @@ async fn revoke_token(
     SessionUser(user): SessionUser,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
-    let name: Option<String> = sqlx::query_scalar(
-        "UPDATE api_tokens SET revoked = true WHERE id = $1 AND user_id = $2 RETURNING name",
+    let token: Option<(String, bool)> = sqlx::query_as(
+        "UPDATE api_tokens SET revoked = true WHERE id = $1 AND user_id = $2 \
+         RETURNING name, client_id IS NOT NULL",
     )
     .bind(id)
     .bind(user.id)
     .fetch_optional(&state.pool)
     .await?;
-    let name = name.ok_or_else(no_token)?;
+    let (name, is_assistant) = token.ok_or_else(no_token)?;
+    if is_assistant {
+        audit::action_is("assistant.disconnect");
+    }
     audit::target("token", Some(id), &name);
     Ok(Json(json!({ "status": "revoked" })))
 }

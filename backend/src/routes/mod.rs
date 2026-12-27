@@ -18,6 +18,7 @@ mod libraries;
 pub mod mcp;
 mod moves;
 mod names;
+mod oauth;
 mod opds;
 pub mod openapi;
 mod personal;
@@ -59,6 +60,9 @@ pub struct AppState {
     pub token_rate: Arc<TokenRate>,
     /// Characters of documents that each of them reads.
     pub text_rate: Arc<TokenRate>,
+    /// Of those who connect an assistant.
+    pub sign_in_rate: Arc<TokenRate>,
+    pub clients: Arc<oauth::Clients>,
     /// The address of the server, if it was given.
     pub address: Option<String>,
     /// Websites whose pages may use the API.
@@ -91,6 +95,8 @@ pub fn router(
         limiter: Arc::new(RateLimiter::new()),
         token_rate: Arc::new(TokenRate::new(programs.per_minute)),
         text_rate: Arc::new(TokenRate::of(TEXT_EACH_HOUR, Duration::from_secs(3600))),
+        sign_in_rate: Arc::new(TokenRate::new(oauth::REQUESTS_EACH_MINUTE)),
+        clients: Arc::new(oauth::Clients::new(programs.assistants)),
         address: programs.address,
         origins: programs.origins.clone(),
         store,
@@ -135,6 +141,7 @@ pub fn router(
         .merge(names::routes())
         .merge(export::routes())
         .merge(mcp::router(&state))
+        .merge(oauth::routes(&state))
         .fallback(crate::error::no_route)
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -159,8 +166,13 @@ pub fn router(
         },
     );
 
+    let well_known = oauth::well_known()
+        .layer(middleware::map_response(crate::error::with_code))
+        .with_state(state.clone());
+
     web::protect(
         Router::new()
+            .merge(well_known)
             .nest("/api/v1", v1::router(state, programs.origins))
             .nest("/api", api)
             .fallback_service(static_service),
