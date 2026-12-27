@@ -21,7 +21,7 @@ test('signing in and out', async ({ page, language, newAccount }) => {
   await expect(person.heading(person.t('libraries'))).toBeVisible();
   await expect(page.getByText(person.t('no_libraries'))).toBeVisible();
 
-  await person.menu('account', 'sign_out');
+  await person.signOut();
   await expect(person.button('sign_in')).toBeVisible();
   // Nothing of the session is left in the browser.
   await page.reload();
@@ -42,7 +42,7 @@ test('the language is that of the browser, until another one is chosen', async (
   await expect(root).toHaveAttribute('lang', other);
   await page.reload();
   await expect(person.heading(person.t('libraries'))).toBeVisible();
-  await person.menu('account', 'sign_out');
+  await person.signOut();
   await page.reload();
   await expect(person.button('sign_in')).toBeVisible();
 });

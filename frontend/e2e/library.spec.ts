@@ -63,7 +63,7 @@ test('sharing a library, with the rights of each role', async ({
 
   await person.share(account.email, 'role_read');
   const again = async (): Promise<void> => {
-    await member.menu('account', 'sign_out');
+    await member.signOut();
     await member.signIn(account);
   };
   await again();
