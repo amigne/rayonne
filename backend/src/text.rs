@@ -7,6 +7,7 @@ use anyhow::{anyhow, ensure, Context, Result};
 use serde_json::{json, Value};
 
 use crate::archive::open_zip;
+use crate::content::Content;
 use crate::metadata::{open_package, zip_entry};
 use crate::poppler;
 pub use crate::poppler::PdfError;
@@ -350,7 +351,7 @@ impl Blocks {
 // ----- PDF --------------------------------------------------------------
 
 /// Reads a PDF with `pdftotext`.
-pub async fn pdf(bytes: Vec<u8>) -> Result<Vec<Passage>, PdfError> {
+pub async fn pdf(bytes: Content) -> Result<Vec<Passage>, PdfError> {
     let arguments = ["-q", "-enc", "UTF-8", "-", "-"];
     let text = poppler::run("pdftotext", &arguments, &bytes, MAX_TEXT_BYTES, PDF_TIMEOUT).await?;
     Ok(pdf_passages(&String::from_utf8_lossy(&text)))

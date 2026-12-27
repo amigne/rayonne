@@ -10,6 +10,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::comic::Comic;
+use crate::content::Content;
 use crate::metadata;
 use crate::sources::{isbn13, plain};
 
@@ -381,7 +382,7 @@ fn is_separator(c: char) -> bool {
 }
 
 /// What the metadata of a file say of ISBNs.
-pub async fn declared(format: &str, bytes: Vec<u8>) -> Vec<String> {
+pub async fn declared(format: &str, bytes: Content) -> Vec<String> {
     if format == "PDF" {
         return metadata::pdf_isbns(&bytes).await;
     }

@@ -2,7 +2,8 @@
 //!
 //! Each object has its own random key. Version 1 wraps that key with the master
 //! key only and encrypts the content in one piece. Version 2 also wraps it for
-//! the offline recovery key, and encrypts the content in chunks.
+//! the offline recovery key, and encrypts the content in chunks. Version 3 has the same
+//! chunks without a recovery key.
 
 use std::io::{self, BufRead, BufReader, Cursor, Read};
 use std::ops::Range;
@@ -23,6 +24,7 @@ pub type Key = [u8; 32];
 
 const V1: u8 = 1;
 const V2: u8 = 2;
+const V3: u8 = 3;
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 const WRAPPED_LEN: usize = 32 + TAG_LEN;
@@ -33,10 +35,14 @@ const V1_HEADER_LEN: usize = 1 + MASTER_LEN + NONCE_LEN;
 const KEY_ID_LEN: usize = 8;
 /// Recovery key identifier, X-Wing ciphertext and wrapped object key.
 const RECOVERY_LEN: usize = KEY_ID_LEN + x_wing::CIPHERTEXT_SIZE + WRAPPED_LEN;
-pub const V2_HEADER_LEN: usize = 1 + RECOVERY_LEN + MASTER_LEN;
+const V2_HEADER_LEN: usize = 1 + RECOVERY_LEN + MASTER_LEN;
+const V3_HEADER_LEN: usize = 1 + MASTER_LEN;
+/// Enough bytes of any object to find its key.
+pub const HEAD_LEN: usize = V2_HEADER_LEN;
 const CHUNK_LEN: usize = 64 * 1024;
 
 const MASTER_LABEL: &[u8] = b"rayonne object v2 master";
+const MASTER_LABEL_V3: &[u8] = b"rayonne object v3 master";
 const RECOVERY_LABEL: &[u8] = b"rayonne object v2 recovery";
 
 pub fn random<const N: usize>() -> [u8; N] {
@@ -146,7 +152,7 @@ pub fn open_value(key: &Key, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>> {
 // ----- Object keys ------------------------------------------------------
 
 /// Where the master key section is, and what it authenticates besides the key:
-/// for version 2, the name of the object and its recovery section.
+/// the name of the object, and its recovery section for version 2.
 fn master_section(object: &[u8], name: &str) -> Result<(Range<usize>, Vec<u8>)> {
     match object.first() {
         Some(&V1) if object.len() >= V1_HEADER_LEN => Ok((1..1 + MASTER_LEN, Vec::new())),
@@ -157,7 +163,20 @@ fn master_section(object: &[u8], name: &str) -> Result<(Range<usize>, Vec<u8>)> 
                 [MASTER_LABEL, name.as_bytes(), recovery].concat(),
             ))
         }
+        Some(&V3) if object.len() >= V3_HEADER_LEN => Ok((
+            1..V3_HEADER_LEN,
+            [MASTER_LABEL_V3, name.as_bytes()].concat(),
+        )),
         _ => bail!("not an encrypted object"),
+    }
+}
+
+/// Where the chunks start, for the versions that have some.
+pub fn header_len(object: &[u8]) -> Option<usize> {
+    match version(object)? {
+        V2 => Some(V2_HEADER_LEN),
+        V3 => Some(V3_HEADER_LEN),
+        _ => None,
     }
 }
 
@@ -175,7 +194,7 @@ pub fn key_from_master(master: &Key, name: &str, object: &[u8]) -> Result<Key> {
 /// Same as [`key_from_master`], with the recovery key.
 pub fn key_from_recovery(recovery: &RecoveryPrivateKey, name: &str, object: &[u8]) -> Result<Key> {
     ensure!(
-        version(object) != Some(1),
+        !matches!(version(object), Some(V1 | V3)),
         "stored before a recovery key was set up: only the lost master key opens it"
     );
     master_section(object, name)?;
@@ -201,18 +220,21 @@ pub fn set_master(object: &mut [u8], name: &str, key: &Key, master: &Key) -> Res
     Ok(())
 }
 
-/// Replaces both envelopes of a version 2 object, in place.
-pub fn set_recovery(
-    object: &mut [u8],
+/// The start of an object made of chunks, which are the same with a recovery key
+/// (version 2) and without (version 3): one becomes the other with a new header.
+pub fn header(
+    master: &Key,
+    recovery: Option<&RecoveryPublicKey>,
     name: &str,
     key: &Key,
-    master: &Key,
-    recovery: &RecoveryPublicKey,
-) -> Result<()> {
-    ensure!(version(object) == Some(V2), "not a version 2 object");
-    master_section(object, name)?;
-    object[1..1 + RECOVERY_LEN].copy_from_slice(&recovery_section(recovery, name, key)?);
-    set_master(object, name, key, master)
+) -> Result<Vec<u8>> {
+    let mut head = match recovery {
+        Some(recovery) => [&[V2][..], &recovery_section(recovery, name, key)?].concat(),
+        None => vec![V3],
+    };
+    head.resize(head.len() + MASTER_LEN, 0);
+    set_master(&mut head, name, key, master)?;
+    Ok(head)
 }
 
 pub fn version(object: &[u8]) -> Option<u8> {
@@ -226,8 +248,7 @@ pub fn is_for(object: &[u8], recovery: &RecoveryPublicKey) -> bool {
 
 // ----- Content ----------------------------------------------------------
 
-/// Encrypts in version 1. Still used for short values kept in the database, and
-/// for files as long as no recovery key is set up.
+/// Encrypts in version 1, in one piece. Only for short values kept in the database.
 pub fn seal_v1(master: &Key, plaintext: &[u8]) -> Result<Vec<u8>> {
     let key = random();
     let nonce = random();
@@ -236,25 +257,49 @@ pub fn seal_v1(master: &Key, plaintext: &[u8]) -> Result<Vec<u8>> {
     Ok([&[V1][..], &wrapped, &nonce, &content].concat())
 }
 
-pub fn seal_v2(
+/// Encrypts a content in chunks while it is read: in version 2 with a recovery key, in
+/// version 3 without.
+pub fn seal<R: Read>(
     master: &Key,
-    recovery: &RecoveryPublicKey,
+    recovery: Option<&RecoveryPublicKey>,
     name: &str,
-    plaintext: &[u8],
-) -> Result<Vec<u8>> {
+    content: R,
+) -> Result<Sealing<R>> {
     let key = random();
-    let chunks = plaintext.len().div_ceil(CHUNK_LEN).max(1);
-    let mut object = Vec::with_capacity(V2_HEADER_LEN + plaintext.len() + chunks * TAG_LEN);
-    object.push(V2);
-    object.resize(V2_HEADER_LEN, 0);
-    set_recovery(&mut object, name, &key, master, recovery)?;
-    for i in 0..chunks {
-        let start = i * CHUNK_LEN;
-        let end = plaintext.len().min(start + CHUNK_LEN);
-        let nonce = chunk_nonce(i as u64, i + 1 == chunks);
-        object.extend(encrypt(&key, &nonce, &[], &plaintext[start..end])?);
+    Ok(Sealing {
+        content: BufReader::with_capacity(CHUNK_LEN, content),
+        ready: Cursor::new(header(master, recovery, name, &key)?),
+        key,
+        position: 0,
+        finished: false,
+    })
+}
+
+/// An object made as it is read.
+pub struct Sealing<R> {
+    content: BufReader<R>,
+    key: Key,
+    position: u64,
+    ready: Cursor<Vec<u8>>,
+    finished: bool,
+}
+
+impl<R: Read> Read for Sealing<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if !self.finished && self.ready.position() == self.ready.get_ref().len() as u64 {
+            let mut chunk = Vec::with_capacity(CHUNK_LEN);
+            (&mut self.content)
+                .take(CHUNK_LEN as u64)
+                .read_to_end(&mut chunk)?;
+            let last = self.content.fill_buf()?.is_empty();
+            let nonce = chunk_nonce(self.position, last);
+            let sealed = encrypt(&self.key, &nonce, &[], &chunk).map_err(io::Error::other)?;
+            self.ready = Cursor::new(sealed);
+            self.position += 1;
+            self.finished = last;
+        }
+        self.ready.read(buf)
     }
-    Ok(object)
 }
 
 /// The position makes reordered chunks fail, the last byte truncated objects.
@@ -298,37 +343,32 @@ pub fn open(
                 reader: Box::new(Cursor::new(plaintext)),
             })
         }
-        V2 => {
-            head.resize(V2_HEADER_LEN, 0);
+        V2 | V3 => {
+            let header = header_len(&head).context("not an encrypted object")?;
+            head.resize(header, 0);
             object
                 .read_exact(&mut head[1..])
                 .context("truncated object")?;
             let key = unwrap(&head)?;
             Ok(Plain {
-                len: len.and_then(v2_content).map(|(len, _)| len),
-                reader: Box::new(ChunkReader {
-                    object: BufReader::new(object),
-                    key,
-                    position: 0,
-                    chunks: None,
-                    chunk: Cursor::default(),
-                    finished: false,
-                }),
+                len: len
+                    .and_then(|len| content_len(header, len))
+                    .map(|(len, _)| len),
+                reader: Box::new(ChunkReader::new(object, key)),
             })
         }
         _ => bail!("not an encrypted object"),
     }
 }
 
-/// Size of the content of a version 2 object of `len` bytes, and its number of
-/// chunks.
-fn v2_content(len: u64) -> Option<(u64, u64)> {
-    let sealed = len.checked_sub(V2_HEADER_LEN as u64)?;
+/// Size of the content of an object of `len` bytes made of chunks, and their number.
+fn content_len(header: usize, len: u64) -> Option<(u64, u64)> {
+    let sealed = len.checked_sub(header as u64)?;
     let chunks = sealed.div_ceil((CHUNK_LEN + TAG_LEN) as u64);
     Some((sealed.checked_sub(chunks * TAG_LEN as u64)?, chunks))
 }
 
-/// Part of the content of a version 2 object, in whole chunks.
+/// Part of the content of an object made of chunks.
 pub struct Section {
     /// Size of the whole content.
     pub len: u64,
@@ -340,14 +380,14 @@ pub struct Section {
 
 impl Section {
     /// Finds the bytes `wanted` of the content, in an object of `object_len`
-    /// bytes. `wanted` is cut at the end of the content, and can be empty.
-    pub fn new(object_len: u64, wanted: Range<u64>) -> Result<Self> {
+    /// bytes whose chunks start at `header`. `wanted` is cut at the end of the content, and can be empty.
+    pub fn new(header: usize, object_len: u64, wanted: Range<u64>) -> Result<Self> {
         const PLAIN: u64 = CHUNK_LEN as u64;
         const SEALED: u64 = (CHUNK_LEN + TAG_LEN) as u64;
 
-        let (len, chunks) = v2_content(object_len).context("truncated object")?;
+        let (len, chunks) = content_len(header, object_len).context("truncated object")?;
         let wanted = wanted.start.min(len)..wanted.end.min(len);
-        let header = V2_HEADER_LEN as u64;
+        let header = header as u64;
         let start = header + wanted.start / PLAIN * SEALED;
         let end = (header + wanted.end.div_ceil(PLAIN) * SEALED).min(object_len);
         Ok(Self {
@@ -363,12 +403,10 @@ impl Section {
     pub fn open(&self, key: Key, object: impl Read + Send + 'static) -> Result<Plain> {
         let len = self.wanted.end.saturating_sub(self.wanted.start);
         let mut content = ChunkReader {
-            object: BufReader::new(object),
-            key,
             position: self.wanted.start / CHUNK_LEN as u64,
             chunks: Some(self.chunks),
-            chunk: Cursor::default(),
             finished: len == 0,
+            ..ChunkReader::new(object, key)
         };
         let skipped = self.wanted.start % CHUNK_LEN as u64;
         if len > 0 {
@@ -391,26 +429,88 @@ struct ChunkReader<R> {
     finished: bool,
 }
 
+impl<R: Read> ChunkReader<R> {
+    fn new(object: R, key: Key) -> Self {
+        Self {
+            object: BufReader::with_capacity(CHUNK_LEN, object),
+            key,
+            position: 0,
+            chunks: None,
+            chunk: Cursor::default(),
+            finished: false,
+        }
+    }
+
+    /// The next chunk as it is stored, once it was checked, and its content.
+    fn next(&mut self) -> io::Result<(Vec<u8>, Vec<u8>)> {
+        let mut sealed = Vec::with_capacity(CHUNK_LEN + TAG_LEN);
+        (&mut self.object)
+            .take((CHUNK_LEN + TAG_LEN) as u64)
+            .read_to_end(&mut sealed)?;
+        let last = match self.chunks {
+            Some(chunks) => self.position + 1 == chunks,
+            None => self.object.fill_buf()?.is_empty(),
+        };
+        let nonce = chunk_nonce(self.position, last);
+        let chunk = decrypt(&self.key, &nonce, &[], &sealed).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "altered or truncated object")
+        })?;
+        self.position += 1;
+        self.finished = last;
+        Ok((sealed, chunk))
+    }
+}
+
 impl<R: Read> Read for ChunkReader<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if !self.finished && self.chunk.position() == self.chunk.get_ref().len() as u64 {
-            let mut sealed = Vec::with_capacity(CHUNK_LEN + TAG_LEN);
-            (&mut self.object)
-                .take((CHUNK_LEN + TAG_LEN) as u64)
-                .read_to_end(&mut sealed)?;
-            let last = match self.chunks {
-                Some(chunks) => self.position + 1 == chunks,
-                None => self.object.fill_buf()?.is_empty(),
-            };
-            let nonce = chunk_nonce(self.position, last);
-            let chunk = decrypt(&self.key, &nonce, &[], &sealed).map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidData, "altered or truncated object")
-            })?;
-            self.position += 1;
-            self.finished = last;
-            self.chunk = Cursor::new(chunk);
+            self.chunk = Cursor::new(self.next()?.1);
         }
         self.chunk.read(buf)
+    }
+}
+
+/// An object made of chunks, with another header. Everything is checked while it is read:
+/// an error means that what was read so far must not be kept.
+pub struct Rewrapped<R> {
+    chunks: ChunkReader<R>,
+    ready: Cursor<Vec<u8>>,
+    digest: Sha256,
+    /// What the SHA-256 of the content must be, in hexadecimal.
+    expected: Option<String>,
+}
+
+impl<R: Read> Rewrapped<R> {
+    pub fn new(mut object: R, head: Vec<u8>, key: Key, expected: Option<&str>) -> Result<Self> {
+        let mut version = [0];
+        object.read_exact(&mut version).context("empty object")?;
+        let old = header_len(&version).context("not an object made of chunks")? as u64 - 1;
+        let skipped = io::copy(&mut (&mut object).take(old), &mut io::sink())?;
+        ensure!(skipped == old, "truncated object");
+        Ok(Self {
+            chunks: ChunkReader::new(object, key),
+            ready: Cursor::new(head),
+            digest: Sha256::new(),
+            expected: expected.map(str::to_lowercase),
+        })
+    }
+}
+
+impl<R: Read> Read for Rewrapped<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.ready.position() == self.ready.get_ref().len() as u64 && !self.chunks.finished {
+            let (sealed, chunk) = self.chunks.next()?;
+            self.digest.update(&chunk);
+            let digest = || hex::encode(self.digest.clone().finalize());
+            if self.chunks.finished && self.expected.as_ref().is_some_and(|e| *e != digest()) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "the content is not the one recorded in the database",
+                ));
+            }
+            self.ready = Cursor::new(sealed);
+        }
+        self.ready.read(buf)
     }
 }
 
@@ -446,8 +546,26 @@ mod tests {
         (0..len).map(|i| (i / 251) as u8 ^ i as u8).collect()
     }
 
+    fn seal_with(recovery: Option<&RecoveryPublicKey>, content: &[u8]) -> Vec<u8> {
+        let mut object = Vec::new();
+        // Some sources give little at a time.
+        let slow = content
+            .chunks(9_999)
+            .fold(Box::new(io::empty()) as Box<dyn Read>, |before, part| {
+                Box::new(before.chain(part.to_vec().leak() as &[u8]))
+            });
+        let mut sealing = seal(&MASTER, recovery, NAME, slow).unwrap();
+        sealing.read_to_end(&mut object).unwrap();
+        object
+    }
+
     fn sealed(len: usize) -> Vec<u8> {
-        seal_v2(&MASTER, &recovery().public(), NAME, &content(len)).unwrap()
+        seal_with(Some(&recovery().public()), &content(len))
+    }
+
+    /// In version 3.
+    fn sealed_alone(len: usize) -> Vec<u8> {
+        seal_with(None, &content(len))
     }
 
     #[test]
@@ -456,17 +574,31 @@ mod tests {
             let object = sealed(len);
             assert_eq!(with_master(&object).unwrap(), content(len), "{len}");
             assert_eq!(with_recovery(&object).unwrap(), content(len), "{len}");
+            let object = sealed_alone(len);
+            assert_eq!(object[0], V3);
+            assert_eq!(with_master(&object).unwrap(), content(len), "{len}");
+            let error = with_recovery(&object).unwrap_err().to_string();
+            assert!(error.contains("before a recovery key"), "{error}");
         }
     }
 
     #[test]
     fn any_part_can_be_read_alone() {
         let len = 2 * CHUNK_LEN + 10;
-        let object = sealed(len);
+        for object in [sealed(len), sealed_alone(len)] {
+            parts(len, &object);
+        }
+    }
+
+    fn parts(len: usize, object: &[u8]) {
+        let header = header_len(object).unwrap();
         let all = content(len);
         let part = |object: &[u8], wanted: Range<usize>| -> Result<(Vec<u8>, usize)> {
-            let section =
-                Section::new(object.len() as u64, wanted.start as u64..wanted.end as u64)?;
+            let section = Section::new(
+                header,
+                object.len() as u64,
+                wanted.start as u64..wanted.end as u64,
+            )?;
             let bytes = object[section.object.start as usize..section.object.end as usize].to_vec();
             let read = bytes.len();
             let key = key_from_master(&MASTER, NAME, object)?;
@@ -488,21 +620,21 @@ mod tests {
         ];
         for start in edges {
             for end in edges.into_iter().filter(|end| *end >= start) {
-                let (out, _) = part(&object, start..end).unwrap();
+                let (out, _) = part(object, start..end).unwrap();
                 assert_eq!(out, all[start..end], "{start}..{end}");
             }
         }
-        assert_eq!(part(&object, len - 1..len + 99).unwrap().0, all[len - 1..]);
-        assert_eq!(part(&object, len + 5..len + 9).unwrap().0, b"");
+        assert_eq!(part(object, len - 1..len + 99).unwrap().0, all[len - 1..]);
+        assert_eq!(part(object, len + 5..len + 9).unwrap().0, b"");
         // Only the chunks needed are read.
-        assert_eq!(part(&object, 5..9).unwrap().1, CHUNK_LEN + TAG_LEN);
+        assert_eq!(part(object, 5..9).unwrap().1, CHUNK_LEN + TAG_LEN);
 
-        let mut altered = object.clone();
-        altered[V2_HEADER_LEN + CHUNK_LEN + TAG_LEN] ^= 1;
+        let mut altered = object.to_vec();
+        altered[header + CHUNK_LEN + TAG_LEN] ^= 1;
         assert!(part(&altered, 5..9).is_ok());
         assert!(part(&altered, CHUNK_LEN..CHUNK_LEN + 1).is_err());
         // The end of a truncated object is not taken for the last chunk.
-        let truncated = &object[..V2_HEADER_LEN + 2 * (CHUNK_LEN + TAG_LEN)];
+        let truncated = &object[..header + 2 * (CHUNK_LEN + TAG_LEN)];
         assert!(part(truncated, CHUNK_LEN..CHUNK_LEN + 1).is_err());
     }
 
@@ -516,10 +648,25 @@ mod tests {
         let v2 = include_bytes!("../testdata/object-v2.bin");
         assert_eq!(with_master(v2).unwrap(), text);
         assert_eq!(with_recovery(v2).unwrap(), text);
+        let v3 = include_bytes!("../testdata/object-v3.bin");
+        assert_eq!(with_master(v3).unwrap(), text);
+    }
+
+    #[test]
+    fn a_recovery_key_added_later_only_changes_the_header() {
+        let object = sealed_alone(CHUNK_LEN + 5);
+        let key = key_from_master(&MASTER, NAME, &object).unwrap();
+        let head = header(&MASTER, Some(&recovery().public()), NAME, &key).unwrap();
+        let upgraded = [&head, &object[V3_HEADER_LEN..]].concat();
+        assert_eq!(with_master(&upgraded).unwrap(), content(CHUNK_LEN + 5));
+        assert_eq!(with_recovery(&upgraded).unwrap(), content(CHUNK_LEN + 5));
     }
 
     #[test]
     fn other_keys_and_names_are_refused() {
+        let alone = sealed_alone(10);
+        assert!(read(&alone, |h| key_from_master(&[8; 32], NAME, h)).is_err());
+        assert!(read(&alone, |h| key_from_master(&MASTER, "other", h)).is_err());
         let object = sealed(10);
         assert!(read(&object, |h| key_from_master(&[8; 32], NAME, h)).is_err());
         assert!(read(&object, |h| key_from_master(&MASTER, "other", h)).is_err());
@@ -530,18 +677,25 @@ mod tests {
 
     #[test]
     fn any_altered_byte_is_detected() {
-        let object = sealed(20);
-        for i in 0..object.len() {
-            let mut altered = object.clone();
-            altered[i] ^= 1;
-            assert!(with_master(&altered).is_err(), "byte {i}");
+        for object in [sealed(20), sealed_alone(20)] {
+            for i in 0..object.len() {
+                let mut altered = object.clone();
+                altered[i] ^= 1;
+                assert!(with_master(&altered).is_err(), "byte {i}");
+            }
         }
     }
 
     #[test]
     fn truncated_reordered_or_extended_content_is_detected() {
-        let object = sealed(3 * CHUNK_LEN);
-        let (head, body) = object.split_at(V2_HEADER_LEN);
+        for object in [sealed(3 * CHUNK_LEN), sealed_alone(3 * CHUNK_LEN)] {
+            cut(&object);
+        }
+    }
+
+    fn cut(object: &[u8]) {
+        let header = header_len(object).unwrap();
+        let (head, body) = object.split_at(header);
         let chunks: Vec<&[u8]> = body.chunks(CHUNK_LEN + TAG_LEN).collect();
         assert_eq!(chunks.len(), 3);
         let build = |order: &[usize]| {
@@ -562,10 +716,10 @@ mod tests {
         ] {
             assert!(with_master(&build(order)).is_err(), "{order:?}");
         }
-        for len in [0, 1, 100, V2_HEADER_LEN, object.len() - 1] {
+        for len in [0, 1, 60, 100, header, object.len() - 1] {
             assert!(with_master(&object[..len]).is_err(), "{len} bytes");
         }
-        let mut longer = object.clone();
+        let mut longer = object.to_vec();
         longer.push(0);
         assert!(with_master(&longer).is_err());
     }

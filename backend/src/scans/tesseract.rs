@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::poppler::{self, PdfError};
+use crate::poppler::{self, Input, PdfError};
 
 pub const NAME: &str = "tesseract";
 const TIMEOUT: Duration = Duration::from_secs(300);
@@ -76,7 +76,11 @@ impl Reading {
 }
 
 /// Runs a tool with limits, on what it reads from its input.
-pub async fn limited(tool: &[&str], input: &[u8], max: u64) -> Result<Vec<u8>, PdfError> {
+pub async fn limited(
+    tool: &[&str],
+    input: impl Into<Input<'_>>,
+    max: u64,
+) -> Result<Vec<u8>, PdfError> {
     let arguments = [&["-c", LIMITS, "sh"], tool].concat();
     poppler::run_whole("sh", &arguments, input, max, TIMEOUT).await
 }

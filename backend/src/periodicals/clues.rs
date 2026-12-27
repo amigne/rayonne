@@ -98,7 +98,7 @@ pub async fn gather(
             continue;
         };
         let (from, key) = (store.clone(), key.clone());
-        let bytes = match tokio::task::spawn_blocking(move || from.load(&key)).await? {
+        let bytes = match tokio::task::spawn_blocking(move || from.whole(&key)).await? {
             Ok(bytes) => bytes,
             Err(e) => {
                 tracing::warn!(%book, error = %format!("{e:#}"), "file unavailable");

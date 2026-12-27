@@ -172,7 +172,7 @@ impl Setting {
             reserve: 0,
             again: Duration::from_millis(5),
             waits: vec![0.0],
-            ..Setup::new(Some(calibre_dir), 1_000_000)
+            ..Setup::new(Some(calibre_dir))
         };
         Self {
             app,
@@ -487,7 +487,7 @@ async fn a_file_that_is_cut_goes_on(pool: PgPool) {
 
 #[sqlx::test]
 async fn files_that_cannot_be_had_do_not_stop_the_others(pool: PgPool) {
-    let mut s = Setting::new(pool).await;
+    let s = Setting::new(pool).await;
     s.change(|f| {
         f.broken = vec![
             ("epub", StatusCode::NOT_FOUND),
@@ -516,23 +516,12 @@ async fn files_that_cannot_be_had_do_not_stop_the_others(pool: PgPool) {
     let code = s.post("resume", json!({})).await["code"].clone();
     assert_eq!(code, "import_access_needed");
     s.change(|f| f.broken.clear());
-    // Too large for this server, for now.
-    s.setup.max_file = 5;
     let access = json!({ "username": "me", "password": PASSWORD });
-    let view = s.post("resume", access.clone()).await["import"].clone();
+    let view = s.post("resume", access).await["import"].clone();
     assert_eq!(
         (&view["state"], &view["only_problems"]),
         (&json!("running"), &json!(true))
     );
-    let view = s.work().await;
-    assert_eq!(view["problems"], 2);
-    assert!(view["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|f| f["reason"] == "too_large"));
-    s.setup.max_file = 100;
-    s.post("resume", access).await;
     let view = s.work().await;
     assert_eq!(view["problems"], 0);
     s.has_files(&["azw3 1", "epub 1", "pdf"]).await;

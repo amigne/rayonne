@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { addressOf, sections, tabOf, type Tab } from '../lib/admin';
-  import type { User } from '../lib/api';
+  import { api, type User } from '../lib/api';
   import { t } from '../lib/i18n';
   import { unsaved } from '../lib/unsaved.svelte';
   import AbsentSettings from './AbsentSettings.svelte';
@@ -27,6 +27,15 @@
   }
   $effect(() => write(addressOf(tab)));
   onMount(() => () => write(''));
+
+  let recoverable = $state(true);
+  onMount(() => {
+    // Only a warning: the tabs tell what does not work.
+    api
+      .adminGetRegistration()
+      .then((settings) => (recoverable = settings.recovery_key_set !== false))
+      .catch(() => {});
+  });
 
   /** The top bar stays above the page: the tabs stop below it. */
   let above = $state(0);
@@ -82,6 +91,8 @@
     <button onclick={onBack}>← {$t('back')}</button>
     <h2>{$t('admin')}</h2>
   </div>
+
+  {#if !recoverable}<p class="warning" role="note">{$t('no_recovery_key')}</p>{/if}
 
   <div class="panes">
     <div class="tabs" bind:this={list}>
@@ -145,6 +156,14 @@
   }
   .head h2 {
     margin: 0;
+  }
+  .warning {
+    margin: 0 0 var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--warning);
+    border-radius: var(--radius);
   }
   .panes {
     display: grid;

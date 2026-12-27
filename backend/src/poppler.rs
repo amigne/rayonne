@@ -1,15 +1,44 @@
 //! Reading PDFs with the tools of Poppler, JPEG images with `jpegtran`, and scans with
 //! Tesseract, each in a process of its own: a damaged file cannot take the server down.
-//! Nothing is written to disk.
 
+use std::fs::File;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use anyhow::anyhow;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use crate::content::Content;
+
 /// What these tools need to know of the environment.
 const KEPT: [&str; 3] = ["PATH", "LD_LIBRARY_PATH", "TESSDATA_PREFIX"];
+
+/// A file given to a tool.
+#[derive(Clone, Copy)]
+pub enum Input<'a> {
+    Memory(&'a [u8]),
+    /// The tool opens it, so that it does not hold all of it in memory: its first
+    /// argument `-` becomes the path of the file.
+    File(&'a File),
+}
+
+impl<'a> From<&'a Content> for Input<'a> {
+    fn from(content: &'a Content) -> Self {
+        content.file().map_or(Self::Memory(content), Self::File)
+    }
+}
+
+impl<'a> From<&'a [u8]> for Input<'a> {
+    fn from(bytes: &'a [u8]) -> Self {
+        Self::Memory(bytes)
+    }
+}
+
+impl<'a> From<&'a Vec<u8>> for Input<'a> {
+    fn from(bytes: &'a Vec<u8>) -> Self {
+        Self::Memory(bytes)
+    }
+}
 
 /// Why a file could not be read.
 #[derive(Debug)]
@@ -24,7 +53,7 @@ pub enum PdfError {
 pub async fn run(
     tool: &str,
     arguments: &[&str],
-    pdf: &[u8],
+    pdf: impl Into<Input<'_>>,
     max: u64,
     timeout: Duration,
 ) -> Result<Vec<u8>, PdfError> {
@@ -40,7 +69,7 @@ pub async fn run(
 pub async fn run_whole(
     tool: &str,
     arguments: &[&str],
-    file: &[u8],
+    file: impl Into<Input<'_>>,
     max: u64,
     timeout: Duration,
 ) -> Result<Vec<u8>, PdfError> {
@@ -56,17 +85,28 @@ pub async fn run_whole(
 pub async fn execute(
     tool: &str,
     arguments: &[&str],
-    file: &[u8],
+    file: impl Into<Input<'_>>,
     max: u64,
     timeout: Duration,
 ) -> Result<(Vec<u8>, ExitStatus), PdfError> {
+    let mut arguments = arguments.to_vec();
+    let (stdin, bytes): (Stdio, &[u8]) = match file.into() {
+        Input::Memory(bytes) => (Stdio::piped(), bytes),
+        Input::File(file) => {
+            if let Some(name) = arguments.iter_mut().find(|name| **name == "-") {
+                *name = "/dev/stdin";
+            }
+            let file = file.try_clone().map_err(|e| PdfError::File(e.into()))?;
+            (file.into(), &[])
+        }
+    };
     let mut child = tokio::process::Command::new(tool)
         .args(arguments)
         .env_clear()
         .envs(std::env::vars_os().filter(|(name, _)| KEPT.iter().any(|kept| name == kept)))
         // Tesseract would use all the processors for one page.
         .env("OMP_THREAD_LIMIT", "1")
-        .stdin(Stdio::piped())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
@@ -75,15 +115,16 @@ pub async fn execute(
             std::io::ErrorKind::NotFound => PdfError::NoTool,
             _ => PdfError::File(e.into()),
         })?;
-    let mut stdin = child.stdin.take().expect("piped");
+    let stdin = child.stdin.take();
     let stdout = child.stdout.take().expect("piped");
     let work = async {
         let mut output = Vec::new();
         let mut stdout = stdout.take(max);
         let write = async {
             // An error here means that the tool gave up; its status says so.
-            let _ = stdin.write_all(file).await;
-            drop(stdin);
+            if let Some(mut stdin) = stdin {
+                let _ = stdin.write_all(bytes).await;
+            }
         };
         let (_, read) = tokio::join!(write, stdout.read_to_end(&mut output));
         read?;
@@ -94,5 +135,44 @@ pub async fn execute(
         Ok(Ok(done)) => Ok(done),
         Ok(Err(e)) => Err(PdfError::File(e.into())),
         Err(_) => Err(PdfError::File(anyhow!("reading the file takes too long"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::pdf;
+
+    #[tokio::test]
+    async fn tools_read_a_large_file_from_the_disk() {
+        let file = pdf(&["The Count of Monte Cristo", "Second page"]);
+        let large = Content::on_disk(&file);
+        for (tool, arguments) in [
+            ("pdfinfo", &["-"][..]),
+            ("pdftotext", &["-q", "-", "-"]),
+            ("pdftoppm", &["-q", "-gray", "-scale-to", "50", "-"]),
+            (
+                "sh",
+                &["-c", "exec \"$@\"", "sh", "pdftotext", "-q", "-", "-"],
+            ),
+        ] {
+            let time = Duration::from_secs(60);
+            let small = run(tool, arguments, &file, 1 << 20, time).await.unwrap();
+            // Several can read it at the same time.
+            let (one, two) = tokio::join!(
+                run(tool, arguments, &large, 1 << 20, time),
+                run(tool, arguments, &large, 1 << 20, time),
+            );
+            // `pdfinfo` only knows the size of a file that it opens.
+            let shown = |output: Vec<u8>| -> Vec<String> {
+                let output = String::from_utf8_lossy(&output).into_owned();
+                let lines = output.lines().filter(|line| !line.starts_with("File size"));
+                lines.map(str::to_string).collect()
+            };
+            let small = shown(small);
+            assert!(small.len() > 1, "{tool}");
+            assert_eq!(shown(one.unwrap()), small);
+            assert_eq!(shown(two.unwrap()), small);
+        }
     }
 }

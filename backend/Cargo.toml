@@ -48,6 +48,7 @@ axum-extra = { version = "0.9", default-features = false, features = ["query"] }
 oxipng = { version = "10", default-features = false }
 rten = "0.28"
 rten-tensor = "0.28"
+memmap2 = "0.9.12"
 
 [dev-dependencies]
 http-body-util = "0.1"

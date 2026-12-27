@@ -16,7 +16,7 @@ Books and covers are encrypted before they are written to disk or S3. This docum
 | Recovery public key | `RAYONNE_RECOVERY_PUBLIC_KEY` on the server | Wraps the object keys a second time. Cannot decrypt anything. |
 | Recovery private key | Offline, never on the server | Opens the files if the master key is lost. |
 
-**Without a recovery key, losing the master key means losing every file.** Files are then stored in version 1 of the format, which has no second envelope.
+**Without a recovery key, losing the master key means losing every file.** Files are then stored in version 3 of the format, which has no second envelope. The server says so in its log each time it starts, and in the administration page.
 
 Recovery needs three things: the recovery private key, the stored objects, and the database. Back up the last two together.
 
@@ -41,7 +41,7 @@ The commands use the same environment variables as the server. Stop the server b
    rayonne upgrade-files
    ```
 
-   This rewrites them in version 2. Releases of Rayonne that only know version 1 can no longer read them.
+   This rewrites them in version 2.
 5. Start the server.
 
 Test the key before you rely on it: follow the next section on a **copy** of the database and of the objects.
@@ -78,7 +78,7 @@ The recovery private key is needed for the time of the command. Prefer a trusted
    ```
 3. When it reports no error, set `RAYONNE_MASTER_KEY` to the new key, remove `RAYONNE_NEW_MASTER_KEY`, and start the server.
 
-The contents are not encrypted again, only the object keys are wrapped again. Someone who has both the old master key and an old copy of the objects can still read that copy.
+The contents are not encrypted again, only the object keys are wrapped again, except for files in version 1, which are converted to a newer version. Someone who has both the old master key and an old copy of the objects can still read that copy.
 
 ### Move the files to S3
 
@@ -89,6 +89,14 @@ Names and encryption are the same in both places. To move existing files:
 1. Stop the server.
 2. Copy the content of `RAYONNE_STORAGE_DIR` to the root of the bucket and keep the names, for example with `aws s3 sync ./data/objects s3://<bucket>/`.
 3. Set the `RAYONNE_S3_*` variables, keep the same `RAYONNE_MASTER_KEY`, and start the server.
+
+### Large files in S3
+
+Objects of 16 MiB or more are sent in parts of this size (*multipart upload*), up to 160 GB. The object only appears once all the parts are there. When a transfer fails, the server stops it, which removes its parts. If the server itself was stopped in the middle, it removes later the transfers that began more than two days before: it looks for them when it starts, then every six hours. It only touches those whose names are of the form that it gives.
+
+For this, the credentials need these rights in addition to reading, writing and deleting objects: `s3:AbortMultipartUpload` and `s3:ListBucketMultipartUploads` in the vocabulary of AWS. Without the second one, the log has a warning and interrupted transfers stay in the bucket, where they can be billed. A rule of the bucket that removes them after a few days does the same.
+
+On the local disk, a file is written under a name that ends with `.tmp`, then renamed. What a stop left is removed in the same way.
 
 ## Format
 
@@ -131,6 +139,23 @@ What this detects:
 
 Changing the master key rewrites bytes 1177 to 1236. Changing the recovery key rewrites bytes 1 to 1236.
 
+### Version 3
+
+For files when no recovery key is set up.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | Version: `3` |
+| 1 | 12 | Nonce of the next field, random |
+| 13 | 48 | Object key, wrapped with the master key |
+| 61 | | Chunks |
+
+**Master envelope.** AES-256-GCM with the master key. Associated data: `rayonne object v3 master || name`.
+
+**Chunks.** The same as in version 2, so the same changes are detected and a part can be read alone. When a recovery key is set up later, `upgrade-files` replaces the header by one of version 2 and copies the chunks as they are, after it checked them.
+
+Changing the master key rewrites bytes 1 to 60.
+
 ### Version 1
 
 | Offset | Size | Field |
@@ -141,9 +166,9 @@ Changing the master key rewrites bytes 1177 to 1236. Changing the recovery key r
 | 61 | 12 | Nonce of the content, random |
 | 73 | | Content, encrypted in one piece |
 
-There is no associated data, so swapped objects are not detected. This version is still written for the secret settings, and for files when no recovery key is set up.
+There is no associated data, so swapped objects are not detected. This version is still written for the secret settings. Files that were stored without a recovery key before version 3 have it, and can still be read.
 
-It can only be decrypted whole, so opening a PDF downloads all of it first. For large PDFs, set up a recovery key and run `upgrade-files`.
+It can only be decrypted whole, in memory, so opening a PDF downloads all of it first. `upgrade-files` and `rotate-master-key` convert these files.
 
 ### Secrets of authenticator apps
 
@@ -153,7 +178,7 @@ When it starts, the server encrypts the secrets stored before this format, all o
 
 ### Test files
 
-`backend/testdata/object-v1.bin` and `object-v2.bin` were made from this description by a separate Python program using OpenSSL. They contain `The Count of Monte Cristo`. The name is `0123456789abcdef`, the master key 32 bytes `07`, and the recovery private key 32 bytes `09`. `totp-secret-v1.txt` was made the same way, for the account whose identifier is 16 bytes `01`.
+`backend/testdata/object-v1.bin`, `object-v2.bin` and `object-v3.bin` were made from this description by separate Python programs using OpenSSL. They contain `The Count of Monte Cristo`. The name is `0123456789abcdef`, the master key 32 bytes `07`, and the recovery private key 32 bytes `09`. `totp-secret-v1.txt` was made the same way, for the account whose identifier is 16 bytes `01`.
 
 ## Limits
 
@@ -161,5 +186,5 @@ When it starts, the server encrypts the secrets stored before this format, all o
 - X25519 and AES-GCM come from RustCrypto and Dalek libraries that have been audited in earlier versions. The `x-wing` and `ml-kem` crates have not been audited. Both are standard algorithms: another implementation can replace them without changing the stored files.
 - Anyone with the public key can create an object that the recovery key opens. This is why `recover-files` checks the SHA-256 from the database. Covers have none recorded.
 - Damage late in a large file is found while it is being sent. The download then breaks off instead of ending normally.
-- Files are decrypted as they are sent, but uploads, the commands above and the comic reader still hold a whole file in memory.
+- Files are encrypted and decrypted in pieces. What needs a whole file, such as the tools for PDF, archives and the check of an upload, has it in memory up to 64 MiB. A larger one is **written unencrypted in the temporary folder** (`TMPDIR`), readable by the server only and without a name, so that nothing is left of it when it is closed or when the server stops. An import also has the file that it receives there. If this matters to you, put this folder on an encrypted disk.
 - Names, sizes and dates of objects are not hidden, nor is anything in the database other than the secret settings and the secrets of authenticator apps. This includes the [text extracted for the search](search.md#decisions).

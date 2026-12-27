@@ -4,11 +4,11 @@ use std::io::{Cursor, Read};
 use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Result};
-use axum::body::Bytes;
 use roxmltree::Node;
 
 use crate::archive::{damaged, open_zip};
 use crate::comic::{blocking, Comic};
+use crate::content::Content;
 use crate::cover;
 use crate::error::AppError;
 use crate::isbn;
@@ -66,7 +66,7 @@ pub fn supported(format: &str) -> Result<&'static str, AppError> {
 pub async fn inspect(
     claimed: &'static str,
     filename: &str,
-    data: Bytes,
+    data: Content,
 ) -> Result<(&'static str, ExtractedMeta), AppError> {
     let content = data.clone();
     let format = blocking(move || content_format(&content)).await?;
@@ -318,7 +318,7 @@ pub fn comic_isbns(xml: &[u8]) -> Vec<String> {
 
 // ----- Comics -----------------------------------------------------------
 
-fn comic(data: Bytes) -> Result<ExtractedMeta, AppError> {
+fn comic(data: Content) -> Result<ExtractedMeta, AppError> {
     let comic = match Comic::open(data) {
         Ok(comic) => comic,
         // Cannot be read online, but it is a comic, that other programs can open.
@@ -395,7 +395,7 @@ fn number(text: &str) -> Option<f64> {
 
 /// Reads a PDF with Poppler. A file it cannot open, for instance because it asks
 /// for a password, has no metadata.
-async fn pdf(data: &[u8]) -> ExtractedMeta {
+async fn pdf(data: &Content) -> ExtractedMeta {
     let run = |tool, arguments, max| async move {
         match poppler::run(tool, arguments, data, max, PDF_TIMEOUT).await {
             Ok(output) => output,
@@ -436,7 +436,7 @@ async fn pdf(data: &[u8]) -> ExtractedMeta {
 }
 
 /// The ISBNs in the properties of a PDF.
-pub async fn pdf_isbns(data: &[u8]) -> Vec<String> {
+pub async fn pdf_isbns(data: &Content) -> Vec<String> {
     let run = |arguments: &'static [&'static str]| async move {
         let output = poppler::run("pdfinfo", arguments, data, 4 << 20, PDF_TIMEOUT).await;
         String::from_utf8_lossy(&output.unwrap_or_default()).into_owned()

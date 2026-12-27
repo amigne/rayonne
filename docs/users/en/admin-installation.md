@@ -44,7 +44,7 @@
 
 **Keep a copy of `RAYONNE_MASTER_KEY` somewhere other than the server.** Without it, the
 books cannot be read. Also create a [recovery key](admin-storage.md#creating-a-recovery-key)
-before you add your books.
+before you add your books: without one, all your books are lost if the master key is lost.
 
 ## Serving over HTTPS
 
@@ -58,7 +58,7 @@ books.example.org {
 ```
 
 If your proxy limits the size of uploads or the duration of responses, raise these
-limits: a book can be 200 MB, and the export of a library can take long.
+limits: a book sent from the browser can be 200 MB, and the export of a library can take long.
 
 Rayonne sends its own security headers: the proxy must not replace them.
 

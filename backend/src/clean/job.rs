@@ -100,8 +100,8 @@ impl Cleaner {
         self.tries(&job, job.clean_tries + 1).await?;
 
         let (store, key) = (self.store.clone(), job.object_key.clone());
-        let data = match tokio::task::spawn_blocking(move || store.load(&key)).await? {
-            Ok(data) => Arc::new(data),
+        let data = match tokio::task::spawn_blocking(move || store.whole(&key)).await? {
+            Ok(data) => data,
             Err(e) => return self.later(&job, e).await,
         };
         let (file, format) = (data.clone(), job.format.clone());
@@ -277,14 +277,14 @@ impl Cleaner {
     async fn replace(&mut self, job: &Job, old: &[u8], new: Vec<u8>, log: &Log) -> Result<()> {
         let store = self.store.clone();
         let stored = tokio::task::spawn_blocking(move || {
-            let key = store.store(&new)?;
-            let sha = hex::encode(Sha256::digest(&new));
+            let key = EncryptedStore::new_name();
+            let stored = store.store_from(&key, &new[..])?;
             // The original goes: the new one must be readable.
-            if !store.load(&key).is_ok_and(|content| content == new) {
+            if !store.digest(&key).is_ok_and(|read| read == stored) {
                 store.delete(&key).ok();
                 anyhow::bail!("the new file cannot be read again");
             }
-            Ok((key, sha, new.len() as i64))
+            Ok((key, stored.1, stored.0))
         });
         let (key, sha, size) = match stored.await? {
             Ok(stored) => stored,

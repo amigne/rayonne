@@ -16,6 +16,7 @@ mod clean;
 mod comic;
 mod complete;
 mod config;
+mod content;
 mod contents;
 mod cover;
 mod db;
@@ -105,14 +106,14 @@ async fn main() -> anyhow::Result<()> {
     match &config.recovery_key {
         Some(key) => tracing::info!(id = %key.id(), "recovery key set up"),
         None => tracing::warn!(
-            "no RAYONNE_RECOVERY_PUBLIC_KEY: if the master key is lost, so are all files"
+            "no RAYONNE_RECOVERY_PUBLIC_KEY: if the master key is lost, so are all files. \
+                 See docs/encryption.md to create a recovery key"
         ),
     }
 
     let settings = std::sync::Arc::new(settings::Settings::new(pool.clone(), config.master_key));
     let pace = std::sync::Arc::new(sources::Pace::default());
-    let imports =
-        imports::job::Setup::new(config.calibre_dir.clone(), config.max_upload_bytes as u64);
+    let imports = imports::job::Setup::new(config.calibre_dir.clone());
     let work = worker::run(
         pool.clone(),
         store.clone(),

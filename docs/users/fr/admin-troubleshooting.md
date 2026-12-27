@@ -16,7 +16,7 @@ docker compose logs --tail 100 app worker
 | Un invité ne reçoit rien | Vérifiez **Serveur d’e-mail** et les messages de `app`. En attendant, transmettez-lui le lien affiché |
 | Les codes de double authentification sont toujours refusés | Réglez l'heure du serveur et celle du téléphone |
 | Quelqu'un a perdu son téléphone et ses codes de secours | Voir [plus bas](#désactiver-la-double-authentification-de-quelquun) |
-| Un gros fichier est refusé | Vérifiez la limite de votre proxy. Celle de Rayonne est de 200 Mo |
+| Un gros fichier est refusé | Vérifiez la limite de votre proxy. Celle de Rayonne est de 200 Mo, et peut être [changée](../../uploads.md#large-files) (en anglais). Les imports depuis Calibre n'en ont pas |
 | La recherche ne trouve pas un nouveau livre | Attendez la fin de l'indexation, visible dans **Gérer**, puis **Indexation** |
 | Un PDF n'a pas de texte | Il contient sans doute des images de pages : voyez **Documents numérisés**, dans **Gérer** |
 

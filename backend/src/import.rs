@@ -4,6 +4,7 @@
 //! file is encrypted, then stored under a neutral name.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use anyhow::Result;
 use sqlx::{PgConnection, PgExecutor, PgPool};
@@ -12,6 +13,8 @@ use uuid::Uuid;
 use crate::articles;
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
 use crate::complete;
+use crate::content::Content;
+use crate::discarded;
 use crate::error::AppError;
 use crate::isbn;
 use crate::issues;
@@ -28,15 +31,14 @@ use crate::style::title_sort;
 #[allow(clippy::too_many_arguments)]
 pub async fn create_book_from_upload(
     pool: &PgPool,
-    store: &EncryptedStore,
+    store: &Arc<EncryptedStore>,
     library_id: Uuid,
     meta: &ExtractedMeta,
     format: &str,
     original_name: &str,
-    bytes: &[u8],
-    sha: &str,
+    bytes: &Content,
 ) -> Result<Uuid> {
-    let file = store.store(bytes)?;
+    let (file, size, sha) = discarded::store(pool, store, bytes).await?;
     let cover = meta.cover.as_ref().map(|image| store.store(image));
     let cover = cover.transpose()?;
     let added = async {
@@ -51,11 +53,12 @@ pub async fn create_book_from_upload(
         .bind(book_id)
         .bind(format)
         .bind(original_name)
-        .bind(bytes.len() as i64)
+        .bind(size)
         .bind(&file)
         .bind(sha)
         .execute(&mut *tx)
         .await?;
+        discarded::kept(&mut tx, &file).await?;
         complete::from_file(&mut tx, book_id).await?;
         complete::enqueue_new(&mut tx, book_id, None).await?;
         tx.commit().await?;
@@ -138,6 +141,7 @@ pub async fn put_file(
     .bind(file.sha256)
     .execute(&mut *tx)
     .await?;
+    discarded::kept(&mut tx, file.object_key).await?;
     tx.commit().await?;
     Ok(replaced)
 }

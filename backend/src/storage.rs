@@ -8,10 +8,12 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use anyhow::{anyhow, ensure, Context, Result};
 use sha2::{Digest, Sha256};
 
+use crate::content::{Builder, Content};
 use crate::sealed::{self, Key, Plain, RecoveryPrivateKey, RecoveryPublicKey};
 
 /// Encrypts a secret setting with the master key.
@@ -43,17 +45,26 @@ pub type Object = (Box<dyn Read + Send>, Option<u64>);
 
 /// Storage backend. It only ever sees encrypted bytes.
 pub trait ObjectStore: Send + Sync {
-    /// Creates or replaces an object: readers see the old or the new one.
-    fn put(&self, key: &str, bytes: &[u8]) -> Result<()>;
+    /// Creates or replaces an object: readers see the old or the new one. Nothing is
+    /// changed if its content cannot be read to the end.
+    fn put(&self, key: &str, content: &mut dyn Read) -> Result<()>;
     fn get(&self, key: &str) -> Result<Object>;
     /// Reads some bytes of an object, and gives the size of the whole object.
     /// Stops early if the object ends before the range.
     fn get_range(&self, key: &str, range: Range<u64>) -> Result<(Box<dyn Read + Send>, u64)>;
     fn delete(&self, key: &str) -> Result<()>;
+    /// Removes what transfers left when they were interrupted before a moment.
+    fn clean(&self, before: SystemTime) -> Result<usize>;
     /// Free space in bytes, if it is limited and known.
     fn room(&self) -> Option<u64> {
         None
     }
+}
+
+/// Whether an object can have this name. A bucket can hold other things.
+pub fn is_name(name: &str) -> bool {
+    let is_digit = |c: u8| matches!(c, b'0'..=b'9' | b'a'..=b'f');
+    name.len() == 32 && name.bytes().all(is_digit)
 }
 
 /// Free space of the disk of a folder.
@@ -66,6 +77,9 @@ pub fn room(folder: &std::path::Path) -> Option<u64> {
     );
     blocks.checked_mul(size)
 }
+
+/// Ends the name of an object that is being written.
+const TEMPORARY: &str = ".tmp";
 
 /// Storage on the local disk.
 pub struct LocalStore {
@@ -85,12 +99,18 @@ impl LocalStore {
 }
 
 impl ObjectStore for LocalStore {
-    fn put(&self, key: &str, bytes: &[u8]) -> Result<()> {
+    fn put(&self, key: &str, content: &mut dyn Read) -> Result<()> {
         // Never leave half an object behind, above all when replacing one.
-        let temporary = self.path(&format!("{key}.tmp"));
-        let write = || {
+        let temporary = self.path(&format!("{key}{TEMPORARY}"));
+        let mut write = || {
             let mut file = fs::File::create(&temporary)?;
-            file.write_all(bytes)?;
+            let mut block = vec![0; 128 * 1024];
+            loop {
+                match content.read(&mut block)? {
+                    0 => break,
+                    size => file.write_all(&block[..size])?,
+                }
+            }
             file.sync_all()?;
             fs::rename(&temporary, self.path(key))
         };
@@ -126,6 +146,22 @@ impl ObjectStore for LocalStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e).with_context(|| format!("deleting the object {key}")),
         }
+    }
+
+    fn clean(&self, before: SystemTime) -> Result<usize> {
+        let mut removed = 0;
+        for entry in fs::read_dir(&self.root).context("reading the objects")? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_str().and_then(|name| name.strip_suffix(TEMPORARY));
+            // It can be renamed or removed in the meantime.
+            let written = entry.metadata().and_then(|data| data.modified());
+            if name.is_some_and(is_name) && written.is_ok_and(|written| written < before) {
+                fs::remove_file(entry.path()).context("removing an unfinished object")?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
     }
 
     fn room(&self) -> Option<u64> {
@@ -175,11 +211,33 @@ impl EncryptedStore {
     /// Same as [`store`](Self::store), under a name that is already known, so that the
     /// object can be found again if the server stops.
     pub fn store_as(&self, name: &str, plaintext: &[u8]) -> Result<()> {
-        let object = match &self.recovery {
-            Some(recovery) => sealed::seal_v2(&self.master, recovery, name, plaintext)?,
-            None => sealed::seal_v1(&self.master, plaintext)?,
-        };
-        self.backend.put(name, &object)
+        self.store_from(name, plaintext).map(|_| ())
+    }
+
+    /// Encrypts and stores a content while it is read. Returns its size and SHA-256.
+    pub fn store_from(&self, name: &str, content: impl Read) -> Result<(i64, String)> {
+        let mut content = Digested::new(content);
+        let mut object = sealed::seal(&self.master, self.recovery.as_ref(), name, &mut content)?;
+        self.backend.put(name, &mut object)?;
+        Ok(content.finish())
+    }
+
+    /// Size and SHA-256 of what is stored, read again.
+    pub fn digest(&self, name: &str) -> Result<(i64, String)> {
+        let mut content = Digested::new(self.open(name)?);
+        std::io::copy(&mut content, &mut std::io::sink())
+            .with_context(|| format!("object {name}"))?;
+        Ok(content.finish())
+    }
+
+    /// Removes what transfers left when they were interrupted before a moment.
+    pub fn clean(&self, before: SystemTime) -> Result<usize> {
+        self.backend.clean(before)
+    }
+
+    /// Whether new files can be read again if the master key is lost.
+    pub fn is_recoverable(&self) -> bool {
+        self.recovery.is_some()
     }
 
     pub fn room(&self) -> Option<u64> {
@@ -208,16 +266,12 @@ impl EncryptedStore {
     /// encrypted in one piece (version 1), which can only be read whole.
     pub fn open_range(&self, name: &str, range: Range<u64>) -> Result<Option<Part>> {
         let read = || -> Result<Option<Part>> {
-            let mut head = Vec::new();
-            let (mut start, len) = self
-                .backend
-                .get_range(name, 0..sealed::V2_HEADER_LEN as u64)?;
-            start.read_to_end(&mut head)?;
-            if sealed::version(&head) != Some(2) {
+            let (head, len) = self.head(name)?;
+            let Some(header) = sealed::header_len(&head) else {
                 return Ok(None);
-            }
+            };
             let key = sealed::key_from_master(&self.master, name, &head)?;
-            let section = sealed::Section::new(len, range)?;
+            let section = sealed::Section::new(header, len, range)?;
             let object: Box<dyn Read + Send> = if section.object.is_empty() {
                 Box::new(std::io::empty())
             } else {
@@ -231,7 +285,25 @@ impl EncryptedStore {
         read().with_context(|| format!("object {name}"))
     }
 
-    /// Decrypts a whole object in memory.
+    /// The first bytes of an object, and its size.
+    fn head(&self, name: &str) -> Result<(Vec<u8>, u64)> {
+        let mut head = Vec::new();
+        let (mut start, len) = self.backend.get_range(name, 0..sealed::HEAD_LEN as u64)?;
+        start.read_to_end(&mut head)?;
+        Ok((head, len))
+    }
+
+    /// Decrypts a whole file, for what cannot read it in pieces. A large one is not in
+    /// memory.
+    pub fn whole(&self, name: &str) -> Result<Content> {
+        let mut plain = self.open(name)?;
+        let mut content = Builder::new(plain.len.unwrap_or(0));
+        std::io::copy(&mut plain, &mut content)
+            .and_then(|_| content.finish())
+            .with_context(|| format!("object {name}"))
+    }
+
+    /// Decrypts a whole object in memory: only for what is small.
     pub fn load(&self, name: &str) -> Result<Vec<u8>> {
         let mut plain = self.open(name)?;
         let mut out = Vec::with_capacity(plain.len.unwrap_or(0) as usize);
@@ -249,19 +321,28 @@ impl EncryptedStore {
     // They return false when there is nothing to do, so that an interrupted
     // command can be run again.
 
-    fn raw(&self, name: &str) -> Result<Vec<u8>> {
-        let mut object = Vec::new();
-        self.backend.get(name)?.0.read_to_end(&mut object)?;
-        Ok(object)
-    }
-
-    /// Replaces an object, after checking that `master` opens the new one.
-    fn replace(&self, name: &str, object: Vec<u8>, master: &Key, content: &[u8]) -> Result<()> {
+    /// Replaces the header of an object by one that `master` opens, and checks all the
+    /// rest on the way. Nothing is changed if it is damaged.
+    fn rewrap(
+        &self,
+        name: &str,
+        (head, key): (Vec<u8>, Key),
+        master: &Key,
+        sha256: Option<&str>,
+    ) -> Result<()> {
         ensure!(
-            read_all(&object, |head| sealed::key_from_master(master, name, head))? == content,
+            sealed::key_from_master(master, name, &head)? == key,
             "the new object does not match the old one; nothing was changed"
         );
-        self.backend.put(name, &object)
+        let (object, _) = self.backend.get(name)?;
+        let mut object = sealed::Rewrapped::new(object, head, key, sha256)?;
+        self.backend.put(name, &mut object)
+    }
+
+    /// Encrypts again an object of version 1, which has no chunks.
+    fn seal_again(&self, name: &str, master: &Key) -> Result<()> {
+        let mut object = sealed::seal(master, self.recovery.as_ref(), name, self.open(name)?)?;
+        self.backend.put(name, &mut object)
     }
 
     /// Makes an object recoverable with the current recovery key.
@@ -270,31 +351,34 @@ impl EncryptedStore {
             .recovery
             .as_ref()
             .ok_or_else(|| anyhow!("no recovery key"))?;
-        let mut object = self.raw(name)?;
-        let key = sealed::key_from_master(&self.master, name, &object)?;
-        if sealed::is_for(&object, recovery) {
+        let (head, _) = self.head(name)?;
+        if sealed::header_len(&head).is_none() {
+            self.seal_again(name, &self.master)?;
+            return Ok(true);
+        }
+        let key = sealed::key_from_master(&self.master, name, &head)?;
+        if sealed::is_for(&head, recovery) {
             return Ok(false);
         }
-        let content = read_all(&object, |_| Ok(key))?;
-        if sealed::version(&object) == Some(1) {
-            object = sealed::seal_v2(&self.master, recovery, name, &content)?;
-        } else {
-            sealed::set_recovery(&mut object, name, &key, &self.master, recovery)?;
-        }
-        self.replace(name, object, &self.master, &content)?;
+        let head = sealed::header(&self.master, Some(recovery), name, &key)?;
+        self.rewrap(name, (head, key), &self.master, None)?;
         Ok(true)
     }
 
     /// Protects an object with another master key.
     pub fn change_master(&self, name: &str, new: &Key) -> Result<bool> {
-        let mut object = self.raw(name)?;
-        if sealed::key_from_master(new, name, &object).is_ok() {
+        let (mut head, _) = self.head(name)?;
+        if sealed::key_from_master(new, name, &head).is_ok() {
             return Ok(false);
         }
-        let key = sealed::key_from_master(&self.master, name, &object)?;
-        let content = read_all(&object, |_| Ok(key))?;
-        sealed::set_master(&mut object, name, &key, new)?;
-        self.replace(name, object, new, &content)?;
+        let Some(header) = sealed::header_len(&head) else {
+            self.seal_again(name, new)?;
+            return Ok(true);
+        };
+        let key = sealed::key_from_master(&self.master, name, &head)?;
+        head.truncate(header);
+        sealed::set_master(&mut head, name, &key, new)?;
+        self.rewrap(name, (head, key), new, None)?;
         Ok(true)
     }
 
@@ -307,28 +391,46 @@ impl EncryptedStore {
         recovery: &RecoveryPrivateKey,
         sha256: Option<&str>,
     ) -> Result<bool> {
-        let mut object = self.raw(name)?;
-        if sealed::key_from_master(&self.master, name, &object).is_ok() {
+        let (mut head, _) = self.head(name)?;
+        if sealed::key_from_master(&self.master, name, &head).is_ok() {
             return Ok(false);
         }
-        let key = sealed::key_from_recovery(recovery, name, &object)?;
-        let content = read_all(&object, |_| Ok(key))?;
-        if let Some(expected) = sha256 {
-            ensure!(
-                hex::encode(Sha256::digest(&content)).eq_ignore_ascii_case(expected),
-                "the content is not the one recorded in the database"
-            );
-        }
-        sealed::set_master(&mut object, name, &key, &self.master)?;
-        self.replace(name, object, &self.master, &content)?;
+        let key = sealed::key_from_recovery(recovery, name, &head)?;
+        head.truncate(sealed::header_len(&head).context("not an object made of chunks")?);
+        sealed::set_master(&mut head, name, &key, &self.master)?;
+        self.rewrap(name, (head, key), &self.master, sha256)?;
         Ok(true)
     }
 }
 
-fn read_all(object: &[u8], unwrap: impl FnOnce(&[u8]) -> Result<Key>) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    sealed::open(std::io::Cursor::new(object.to_vec()), None, unwrap)?.read_to_end(&mut out)?;
-    Ok(out)
+/// Counts and digests what is read.
+struct Digested<R> {
+    content: R,
+    size: i64,
+    digest: Sha256,
+}
+
+impl<R: Read> Digested<R> {
+    fn new(content: R) -> Self {
+        Self {
+            content,
+            size: 0,
+            digest: Sha256::new(),
+        }
+    }
+
+    fn finish(self) -> (i64, String) {
+        (self.size, hex::encode(self.digest.finalize()))
+    }
+}
+
+impl<R: Read> Read for Digested<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let size = self.content.read(buf)?;
+        self.digest.update(&buf[..size]);
+        self.size += size as i64;
+        Ok(size)
+    }
 }
 
 #[cfg(test)]
@@ -361,6 +463,54 @@ mod tests {
 
         store.delete(&key).unwrap();
         assert!(store.load(&key).is_err());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Gives some bytes, then fails.
+    struct Interrupted(usize);
+
+    impl Read for Interrupted {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let size = buf.len().min(self.0);
+            self.0 -= size;
+            match size {
+                0 => Err(std::io::Error::other("the source is gone")),
+                size => Ok(size),
+            }
+        }
+    }
+
+    #[test]
+    fn an_interrupted_transfer_leaves_nothing() {
+        let dir = temp_dir();
+        let store = EncryptedStore::new(Box::new(LocalStore::new(&dir).unwrap()), [3; 32], None);
+        let key = store.store(b"before").unwrap();
+        assert!(store.store_from(&key, Interrupted(300_000)).is_err());
+        assert_eq!(store.load(&key).unwrap(), b"before");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+
+        // When the server itself stopped.
+        let left = dir.join(format!("{}.tmp", EncryptedStore::new_name()));
+        fs::write(&left, b"half").unwrap();
+        fs::write(dir.join("other.tmp"), b"not ours").unwrap();
+        let hour = std::time::Duration::from_secs(3600);
+        assert_eq!(store.clean(SystemTime::now() - hour).unwrap(), 0);
+        assert_eq!(store.clean(SystemTime::now() + hour).unwrap(), 1);
+        assert!(!left.exists() && dir.join("other.tmp").exists());
+        assert_eq!(store.load(&key).unwrap(), b"before");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn size_and_digest_are_those_of_the_content() {
+        let dir = temp_dir();
+        let store = EncryptedStore::new(Box::new(LocalStore::new(&dir).unwrap()), [3; 32], None);
+        let content: Vec<u8> = (0..200_000).map(|i| (i / 7) as u8).collect();
+        let name = EncryptedStore::new_name();
+        let stored = store.store_from(&name, &content[..]).unwrap();
+        assert_eq!(stored, (200_000, hex::encode(Sha256::digest(&content))));
+        assert_eq!(store.digest(&name).unwrap(), stored);
+        assert_eq!(&store.whole(&name).unwrap()[..], &content[..]);
         fs::remove_dir_all(&dir).ok();
     }
 

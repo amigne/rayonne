@@ -16,7 +16,6 @@ use std::time::{Duration, Instant};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -46,8 +45,6 @@ pub struct Setup {
     pub local_hosts: Vec<String>,
     /// Checks and reads the address of a source.
     pub address: fn(&str) -> Result<Url, AppError>,
-    /// Largest file.
-    pub max_file: u64,
     pub temporary: PathBuf,
     /// Room that is left to the rest of the server.
     pub reserve: u64,
@@ -60,12 +57,11 @@ pub struct Setup {
 }
 
 impl Setup {
-    pub fn new(calibre_dir: Option<CalibreDir>, max_file: u64) -> Self {
+    pub fn new(calibre_dir: Option<CalibreDir>) -> Self {
         Self {
             calibre_dir,
             local_hosts: webdav::local_hosts(),
             address: webdav::https_url,
-            max_file,
             temporary: std::env::temp_dir(),
             reserve: 1 << 30,
             poll: Duration::from_secs(2),
@@ -544,7 +540,7 @@ impl Run<'_> {
             let key = key.clone();
             let folder = self.folder.clone();
             let open = move || -> anyhow::Result<CalibreLibrary> {
-                std::fs::write(&path, store.load(&key)?)?;
+                std::io::copy(&mut store.open(&key)?, &mut std::fs::File::create(&path)?)?;
                 CalibreLibrary::open(folder)
             };
             return Ok(work(open).await?);
@@ -644,8 +640,10 @@ impl Run<'_> {
             }
             let path = format!("{}/{}", book.path, file.file_name());
             let to = self.folder.join("file");
-            let limit = self.importer.setup.max_file;
-            if let Err(reason) = self.get(&path, file.size.max(0) as u64, limit, &to).await? {
+            if let Err(reason) = self
+                .get(&path, file.size.max(0) as u64, u64::MAX, &to)
+                .await?
+            {
                 current.problems.push(Problem {
                     format: file.format,
                     name: file.name,
@@ -803,11 +801,13 @@ impl Run<'_> {
         };
         let path = format!("{}/{}", missing.path, file.file_name());
         let to = self.folder.join("file");
-        let limit = self.importer.setup.max_file;
         // As for a book, so that it is not lost if the server stops.
         let known = self.import.current.as_ref();
         let known = known.and_then(|c| Some(c.files.first()?.file.key.clone()));
-        if let Err(reason) = self.get(&path, file.size.max(0) as u64, limit, &to).await? {
+        if let Err(reason) = self
+            .get(&path, file.size.max(0) as u64, u64::MAX, &to)
+            .await?
+        {
             if let Some(key) = &known {
                 discard(&mut *self.pool().acquire().await?, key).await?;
                 self.keep(&Current::default(), None).await?;
@@ -964,10 +964,9 @@ impl Run<'_> {
     async fn put(&mut self, path: &Path, key: String) -> Result<(i64, String), Halt> {
         let (store, path) = (self.importer.store.clone(), path.to_path_buf());
         let put = move || {
-            let content = std::fs::read(&path)?;
-            store.store_as(&key, &content)?;
+            let stored = store.store_from(&key, std::fs::File::open(&path)?)?;
             std::fs::remove_file(&path)?;
-            Ok((content.len() as i64, hex::encode(Sha256::digest(&content))))
+            Ok(stored)
         };
         let done = work(put).await.map_err(|e| {
             tracing::warn!(error = ?format!("{e:#}"), "an import cannot store a file");

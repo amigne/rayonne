@@ -10,8 +10,9 @@ use serde_json::{json, Value};
 use super::tesseract::limited;
 use crate::archive::open_zip;
 use crate::clean::images;
+use crate::content::Content;
 use crate::metadata::{open_package, zip_entry};
-use crate::poppler::{self, PdfError};
+use crate::poppler::{self, Input, PdfError};
 use crate::sources::plain;
 use crate::text::{attribute_values, percent_decode, resolve, visible_chars};
 use crate::xml;
@@ -47,7 +48,7 @@ pub fn is_end(index: usize, total: usize) -> bool {
 
 // ----- PDF --------------------------------------------------------------
 
-pub async fn of_pdf(file: &[u8]) -> Result<Vec<Found>, PdfError> {
+pub async fn of_pdf(file: &Content) -> Result<Vec<Found>, PdfError> {
     let last = MAX_PAGES.to_string();
     let run = |tool, arguments: Vec<&'static str>| async move {
         poppler::run(tool, &arguments, file, MAX_BYTES, TIMEOUT)
@@ -171,7 +172,7 @@ pub fn is_garbled(text: &str) -> bool {
 }
 
 /// A page of a PDF as a grey image, in the PNM format.
-pub async fn draw(file: &[u8], page: i32, side: i32) -> Result<Vec<u8>, PdfError> {
+pub async fn draw(file: impl Into<Input<'_>>, page: i32, side: i32) -> Result<Vec<u8>, PdfError> {
     let (page, side) = (page.to_string(), side.to_string());
     let tool = [
         "pdftoppm",

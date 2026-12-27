@@ -403,6 +403,8 @@ export interface Registration {
   captcha_site_key: string | null;
   captcha_verify_url: string | null;
   captcha_secret_set: boolean;
+  /** Without it, all the files are lost with the master key. */
+  recovery_key_set?: boolean;
 }
 
 export interface Smtp {
