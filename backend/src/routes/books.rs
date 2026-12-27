@@ -25,6 +25,7 @@ use crate::auth::{self, rights::Right, AuthUser, ReaderUser};
 use crate::comic::blocking;
 use crate::complete::{self, TO_CHECK};
 use crate::content::{Builder, Content};
+use crate::disposition::Disposition;
 use crate::error::AppError;
 use crate::filters::{self, Order, Scope, Sort, Status};
 use crate::form::Form;
@@ -931,7 +932,7 @@ pub async fn download_format(
     if !file.can_download {
         return Err(AppError::NoDownload);
     }
-    file.serve(&state, "attachment", &headers).await
+    file.serve(&state, Disposition::Attachment, &headers).await
 }
 
 /// The file whose version with text is wanted, for those who can download it.
@@ -976,7 +977,7 @@ async fn download_text(
     let copy = scans::copies::stored(&state.pool, book_id).await?;
     file.object_key = Some(copy.ok_or_else(no_text)?);
     file.original_name.push_str(" (text)");
-    file.into_response(&state, "attachment").await
+    file.into_response(&state, Disposition::Attachment).await
 }
 
 /// Serves a file to the online reader. Library access is enough.
@@ -990,7 +991,7 @@ async fn read_format(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let file = open_format(&state, &user, book_id, &format).await?;
-    file.serve(&state, "inline", &headers).await
+    file.serve(&state, Disposition::Inline, &headers).await
 }
 
 /// Reads `bytes=first-last` and `bytes=first-`. A server may ignore the header, which this
@@ -1058,7 +1059,7 @@ impl FormatFile {
     async fn serve(
         self,
         state: &AppState,
-        disposition: &str,
+        disposition: Disposition,
         headers: &HeaderMap,
     ) -> Result<Response, AppError> {
         // Changes when the file is replaced, so that nobody mixes parts of two files.
@@ -1088,12 +1089,11 @@ impl FormatFile {
     async fn into_response(
         self,
         state: &AppState,
-        disposition: &str,
+        disposition: Disposition,
     ) -> Result<Response, AppError> {
         let (store, key) = (state.store.clone(), self.stored_key()?);
         let (len, body) = send(move || store.open(&key)).await?;
-        let filename = format!("{}.{}", self.original_name, self.format.to_lowercase());
-        let disposition = format!("{disposition}; filename=\"{}\"", filename.replace('"', ""));
+        let disposition = disposition.named(&self.original_name, &self.format.to_lowercase());
         let mut response = (
             [
                 (header::CONTENT_TYPE, content_type(&self.format).to_string()),
@@ -1179,6 +1179,48 @@ mod tests {
     use uuid::Uuid;
 
     use crate::test_support::{epub, index, pdf, TestApp};
+
+    #[sqlx::test]
+    async fn a_file_is_sent_whatever_its_name(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let who = app.member(library, "read_write", true).await;
+        // As a browser sends it.
+        let path = format!("/libraries/{library}/books");
+        let file = crate::test_support::epub(&["Summer"]);
+        let (status, added) = app.send_file(&who, &path, "Été.epub", &file).await;
+        assert_eq!(status, StatusCode::OK);
+        let book = added["book_id"].as_str().unwrap();
+        let encoded = "filename*=UTF-8''%C3%89t%C3%A9";
+
+        let long = "é".repeat(3000);
+        for name in [
+            "",
+            "E\u{301}te\u{301}",
+            "日本 «x»",
+            "a\"\\b",
+            "a\r\nX-Added: 1",
+            &long,
+        ] {
+            if !name.is_empty() {
+                sqlx::query("UPDATE book_formats SET original_name = $1")
+                    .bind(name)
+                    .execute(&app.pool)
+                    .await
+                    .unwrap();
+            }
+            for (end, kind) in [("", "attachment"), ("/read", "inline")] {
+                let path = format!("/books/{book}/formats/EPUB{end}");
+                let (status, headers, content) = app.get_with(&who, &path, &[]).await;
+                assert_eq!(status, StatusCode::OK, "{path} {name}");
+                assert_eq!(content, file);
+                assert!(!headers.contains_key("x-added"));
+                let named = headers[header::CONTENT_DISPOSITION].to_str().unwrap();
+                assert!(named.starts_with(kind), "{named}");
+                assert!(!name.is_empty() || named.contains(encoded), "{named}");
+            }
+        }
+    }
 
     #[sqlx::test]
     async fn only_writers_give_files_to_a_book(pool: PgPool) {

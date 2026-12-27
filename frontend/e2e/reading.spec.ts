@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { comic, epub, pdf, type Sample } from './books';
 import { expect, test, unique } from './fixtures';
 
@@ -61,3 +62,20 @@ for (const { title, book, shown } of readers) {
     await shown(later.page, 3);
   });
 }
+
+test('a file keeps its name, whatever its letters', async ({ page, person }) => {
+  await person.createLibrary(unique('Names'));
+  const book = epub('Summer', 'A. Author');
+  await person.addBooks({ ...book, name: 'Été «日本».epub' });
+  const record = await person.open('Summer');
+
+  const started = page.waitForEvent('download');
+  await record.getByRole('button', { name: `${person.t('download')} EPUB` }).click();
+  const file = await started;
+  expect(file.suggestedFilename()).toBe('Été «日本».epub');
+  expect(readFileSync(await file.path()).equals(book.buffer)).toBe(true);
+
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  const chapter = page.frameLocator('.reader__epub iframe').getByRole('heading');
+  await expect(chapter.first()).toBeInViewport();
+});

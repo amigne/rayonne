@@ -69,6 +69,8 @@ What 0.0.0, the first release, will contain.
   deactivate and delete. They have no rights on the libraries that nobody shared with
   them: those who used a version from before 0.0.0 lose this access.
 - Two-factor authentication, an OPDS catalogue and an audit log.
+- Files are downloaded under the name that they were added with, accents and other alphabets
+  included.
 - API for other programs, below `/api/v1`, that updates of the server do not break: they add
   documents with their record, find them by ISBN, identifier or file, change, move, download and
   delete them, and follow what changes. It has a guide with examples. Each token can make 600
