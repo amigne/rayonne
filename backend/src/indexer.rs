@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -20,6 +20,9 @@ use crate::storage::EncryptedStore;
 use crate::text::{self, Passage, PdfError};
 
 const POLL: Duration = Duration::from_secs(10);
+/// After this many tries, what a file has is given up: it stops the server, or what it has
+/// cannot be kept.
+const MAX_TRIES: i16 = 3;
 /// How long to leave files alone after a problem that is not theirs.
 const RETRY: Duration = Duration::from_secs(600);
 
@@ -89,6 +92,40 @@ impl Indexer {
         }
     }
 
+    /// Counts one more try of a file, before anything is read from it. Returns false if
+    /// there were too many.
+    async fn begin(&self, book: Uuid, format: &str, object_key: &str) -> Result<bool> {
+        let tries: Option<i16> = sqlx::query_scalar(
+            "UPDATE book_formats SET index_key = object_key, index_tries = \
+             CASE WHEN index_key = object_key THEN index_tries + 1 ELSE 1 END \
+             WHERE book_id = $1 AND format = $2 AND object_key = $3 RETURNING index_tries",
+        )
+        .bind(book)
+        .bind(format)
+        .bind(object_key)
+        .fetch_optional(&self.pool)
+        .await?;
+        let may_try = tries.is_none_or(|tries| tries <= MAX_TRIES);
+        if !may_try {
+            tracing::error!(%book, format, "reading this file failed too many times");
+        }
+        Ok(may_try)
+    }
+
+    /// The next thing to read in a file has all its tries.
+    async fn end(&self, book: Uuid, format: &str, object_key: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE book_formats SET index_tries = 0 \
+             WHERE book_id = $1 AND format = $2 AND object_key = $3",
+        )
+        .bind(book)
+        .bind(format)
+        .bind(object_key)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     fn no_poppler(&mut self) {
         tracing::warn!("poppler-utils is not installed: PDFs cannot be read by the server");
         self.formats.retain(|f| f != "PDF");
@@ -100,7 +137,7 @@ impl Indexer {
              FROM book_formats f JOIN books b ON b.id = f.book_id \
              WHERE f.object_key IS NOT NULL AND f.contents_key IS DISTINCT FROM f.object_key \
              AND f.format = ANY($1) AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
-             LIMIT 1",
+             ORDER BY f.index_tries LIMIT 1",
         )
         .bind(&self.formats)
         .bind(&self.unavailable)
@@ -112,12 +149,15 @@ impl Indexer {
         let Some(bytes) = self.load(book, &key).await? else {
             return Ok(true);
         };
-        let chapters = if format == "PDF" {
+        let chapters = if !self.begin(book, &format, &key).await? {
+            Ok(Vec::new())
+        } else if format == "PDF" {
             match contents::pdf(&bytes).await {
                 Ok(chapters) => Ok(chapters),
                 Err(PdfError::File(e)) => Err(e),
                 Err(PdfError::NoTool) => {
                     self.no_poppler();
+                    self.end(book, &format, &key).await?;
                     return Ok(true);
                 }
             }
@@ -137,11 +177,12 @@ impl Indexer {
              WHERE book_id = $1 AND format = $2 AND object_key = $3",
         )
         .bind(book)
-        .bind(format)
-        .bind(key)
+        .bind(&format)
+        .bind(&key)
         .bind(chapters)
         .execute(&self.pool)
         .await?;
+        self.end(book, &format, &key).await?;
         Ok(true)
     }
 
@@ -155,7 +196,7 @@ impl Indexer {
                OR f.format = ANY($1) AND f.text_key = f.object_key \
                AND (f.scan_key = f.object_key OR NOT f.scan_new) AND NOT {}) \
              AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
-             LIMIT 1",
+             ORDER BY f.index_tries LIMIT 1",
             scans::ENDS_AWAITED,
         )))
         .bind(&self.formats)
@@ -168,6 +209,11 @@ impl Indexer {
         let Some(bytes) = self.load(book, &key).await? else {
             return Ok(true);
         };
+        if !self.begin(book, &format, &key).await? {
+            isbn::save(&self.pool, book, &format, &key, isbn::Found::default()).await?;
+            self.end(book, &format, &key).await?;
+            return Ok(true);
+        }
         let declared = isbn::declared(&format, bytes).await;
         let passages: Vec<(i64, i64, String, bool)> = sqlx::query_as(
             "SELECT * FROM (SELECT row_number() OVER (ORDER BY position), count(*) OVER (), \
@@ -186,6 +232,7 @@ impl Indexer {
         }
         let found = isbn::find(&format, &declared, &texts);
         isbn::save(&self.pool, book, &format, &key, found).await?;
+        self.end(book, &format, &key).await?;
         Ok(true)
     }
 
@@ -195,7 +242,7 @@ impl Indexer {
              FROM book_formats f JOIN books b ON b.id = f.book_id \
              WHERE f.object_key IS NOT NULL AND f.text_key IS DISTINCT FROM f.object_key \
              AND f.format = ANY($1) AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
-             LIMIT 1",
+             ORDER BY f.index_tries LIMIT 1",
         )
         .bind(&self.formats)
         .bind(&self.unavailable)
@@ -208,12 +255,16 @@ impl Indexer {
         let Some(bytes) = self.load(job.book_id, &job.object_key).await? else {
             return Ok(true);
         };
-        let passages = if job.format == "PDF" {
+        let begun = self.begin(job.book_id, &job.format, &job.object_key);
+        let passages = if !begun.await? {
+            Err(anyhow!("reading the file failed too many times"))
+        } else if job.format == "PDF" {
             match text::pdf(bytes).await {
                 Ok(passages) => Ok(passages),
                 Err(PdfError::File(e)) => Err(e),
                 Err(PdfError::NoTool) => {
                     self.no_poppler();
+                    self.end(job.book_id, &job.format, &job.object_key).await?;
                     return Ok(true);
                 }
             }
@@ -223,6 +274,7 @@ impl Indexer {
                 .unwrap_or_else(|e| Err(e.into()))
         };
         self.save(&job, passages).await?;
+        self.end(job.book_id, &job.format, &job.object_key).await?;
         Ok(true)
     }
 
@@ -263,7 +315,7 @@ impl Indexer {
              FROM book_formats f JOIN books b ON b.id = f.book_id \
              WHERE f.scan_key IS DISTINCT FROM f.object_key AND f.text_key = f.object_key \
              AND f.format = ANY($1) AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
-             AND (NOT $3 OR f.scan_new) LIMIT 1",
+             AND (NOT $3 OR f.scan_new) ORDER BY f.index_tries LIMIT 1",
         )
         .bind(&self.formats)
         .bind(&self.unavailable)
@@ -276,12 +328,15 @@ impl Indexer {
         let Some(bytes) = self.load(book, &key).await? else {
             return Ok(true);
         };
-        let found = if format == "PDF" {
+        let found = if !self.begin(book, &format, &key).await? {
+            Ok(Vec::new())
+        } else if format == "PDF" {
             match scans::pages::of_pdf(&bytes).await {
                 Ok(found) => Ok(found),
                 Err(PdfError::File(e)) => Err(e),
                 Err(PdfError::NoTool) => {
                     self.no_poppler();
+                    self.end(book, &format, &key).await?;
                     return Ok(true);
                 }
             }
@@ -293,6 +348,7 @@ impl Indexer {
         // The search for its text already told what is wrong with it.
         let found = found.unwrap_or_default();
         scans::save(&self.pool, book, &format, &key, &found).await?;
+        self.end(book, &format, &key).await?;
         Ok(true)
     }
 }
@@ -572,5 +628,93 @@ mod tests {
         } else {
             assert_eq!((found.len(), waiting), (0, 2));
         }
+    }
+
+    async fn state(app: &TestApp, book: Uuid) -> (bool, i16, Option<String>) {
+        sqlx::query_as(
+            "SELECT COALESCE(text_key = object_key AND contents_key = object_key \
+             AND isbn_key = object_key AND scan_key = object_key, false), index_tries, text_error \
+             FROM book_formats WHERE book_id = $1",
+        )
+        .bind(book)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+    }
+
+    fn with_package(package: &str, others: &[(&str, &[u8])]) -> Vec<u8> {
+        let container = b"<container><rootfile full-path='p.opf'/></container>";
+        let mut files: Vec<(&str, &[u8])> = vec![
+            ("META-INF/container.xml", container),
+            ("p.opf", package.as_bytes()),
+        ];
+        files.extend(others);
+        crate::test_support::zip(&files)
+    }
+
+    #[sqlx::test]
+    async fn an_anchor_that_the_database_refuses_blocks_nothing(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let package = "<package><manifest><item id='n' href='n.xhtml' properties='nav'/>\
+            <item id='c' href='c.xhtml'/></manifest><spine><itemref idref='c'/></spine></package>";
+        let nav = "<html xmlns:epub='http://www.idpf.org/2007/ops'><nav epub:type='toc'><ol>\
+            <li><a href='c.xhtml#%00'>One</a></li></ol></nav></html>";
+        let page = format!("<p>{FRENCH}</p>");
+        let file = with_package(
+            package,
+            &[("n.xhtml", nav.as_bytes()), ("c.xhtml", page.as_bytes())],
+        );
+        let book = app.book(library, "EPUB", &file).await;
+        index(&app).await;
+        assert_eq!(state(&app, book).await, (true, 0, None));
+        let contents: serde_json::Value =
+            sqlx::query_scalar("SELECT contents FROM book_formats WHERE book_id = $1")
+                .bind(book)
+                .fetch_one(&app.pool)
+                .await
+                .unwrap();
+        assert_eq!(contents[0]["title"], "One");
+        assert_eq!(
+            contents[0]["location"],
+            json!({ "spine": 0, "href": "c.xhtml" })
+        );
+    }
+
+    #[sqlx::test]
+    async fn a_file_that_stops_the_program_each_time_is_given_up(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", &epub(&[FRENCH])).await;
+        let other = app.book(library, "EPUB", &epub(&[ENGLISH])).await;
+        // As if it had stopped it three times, while its text was read.
+        sqlx::query(
+            "UPDATE book_formats SET contents_key = object_key, scan_key = object_key, \
+             isbn_key = object_key, index_key = object_key, index_tries = 3 WHERE book_id = $1",
+        )
+        .bind(book)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let mut indexer = Indexer::new(app.pool.clone(), app.store.clone());
+        // The others go first.
+        assert!(indexer.next().await.unwrap());
+        assert_eq!(state(&app, book).await.1, 3);
+        while indexer.next().await.unwrap() {}
+        let (done, tries, error) = state(&app, book).await;
+        assert_eq!((done, tries), (true, 0));
+        assert!(error.unwrap().contains("too many times"));
+        assert_eq!(state(&app, other).await, (true, 0, None));
+
+        // Another file has all its tries.
+        let key = app.store.store(&epub(&[ENGLISH])).unwrap();
+        sqlx::query("UPDATE book_formats SET object_key = $2, index_tries = 3 WHERE book_id = $1")
+            .bind(book)
+            .bind(key)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        index(&app).await;
+        assert_eq!(state(&app, book).await, (true, 0, None));
     }
 }

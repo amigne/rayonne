@@ -1,6 +1,6 @@
 //! Finds the pages of a file that are only images, and gives these images.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
@@ -11,10 +11,10 @@ use super::tesseract::limited;
 use crate::archive::open_zip;
 use crate::clean::images;
 use crate::content::Content;
-use crate::metadata::{open_package, zip_entry};
+use crate::metadata::{open_package, zip_entry, zip_entry_within};
 use crate::poppler::{self, Input, PdfError};
 use crate::sources::plain;
-use crate::text::{attribute_values, percent_decode, resolve, visible_chars};
+use crate::text::{attribute_values, hrefs, percent_decode, resolve, visible_chars, MAX_CHAPTERS};
 use crate::xml;
 
 const TIMEOUT: Duration = Duration::from_secs(300);
@@ -197,6 +197,12 @@ struct Picture {
     path: String,
 }
 
+/// What can be read of a file in total: images take as much room once out of the archive,
+/// and pages of text a few times more.
+fn budget(file: &[u8]) -> u64 {
+    2 * file.len() as u64 + (256 << 20)
+}
+
 /// These pictures in the order of reading, and whether most chapters have text.
 fn pictures(file: &[u8]) -> Result<(Vec<Picture>, bool)> {
     let mut zip = open_zip(file).map_err(|_| anyhow!("not an EPUB"))?;
@@ -207,17 +213,20 @@ fn pictures(file: &[u8]) -> Result<(Vec<Picture>, bool)> {
             .descendants()
             .filter(move |n| n.is_element() && n.tag_name().name() == name)
     };
-    let hrefs: HashMap<&str, &str> = named("item")
-        .filter_map(|n| Some((n.attribute("id")?, n.attribute("href")?)))
-        .collect();
+    let hrefs = hrefs(&package);
+    let mut budget = budget(file);
+    let mut read = HashSet::new();
     let mut found = Vec::new();
     let (mut with_text, mut chapters) = (0, 0);
-    for (spine, item) in named("itemref").enumerate() {
+    for (spine, item) in named("itemref").enumerate().take(MAX_CHAPTERS) {
         let Some(href) = item.attribute("idref").and_then(|id| hrefs.get(id)) else {
             continue;
         };
         let path = resolve(&folder, href);
-        let Ok(content) = zip_entry(&mut zip, &path, MAX_BYTES) else {
+        if !read.insert(path.clone()) {
+            continue;
+        }
+        let Ok(content) = zip_entry_within(&mut zip, &path, &mut budget) else {
             continue;
         };
         chapters += 1;
@@ -232,7 +241,8 @@ fn pictures(file: &[u8]) -> Result<(Vec<Picture>, bool)> {
             continue;
         }
         let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
-        for source in attribute_values(&html, &[("img", "src"), ("image", "href")]) {
+        let sources = attribute_values(&html, &[("img", "src"), ("image", "href")]);
+        for source in sources.into_iter().take(MAX_PAGES - found.len()) {
             let path = match source.strip_prefix('/') {
                 Some(whole) => percent_decode(whole),
                 None => resolve(parent, &source),
@@ -240,8 +250,7 @@ fn pictures(file: &[u8]) -> Result<(Vec<Picture>, bool)> {
             let location = location.clone();
             found.push(Picture { location, path });
         }
-        if found.len() > MAX_PAGES {
-            found.truncate(MAX_PAGES);
+        if found.len() >= MAX_PAGES {
             break;
         }
     }
@@ -251,14 +260,23 @@ fn pictures(file: &[u8]) -> Result<(Vec<Picture>, bool)> {
 pub fn of_epub(file: &[u8]) -> Result<Vec<Found>> {
     let (pictures, has_text) = pictures(file)?;
     let mut zip = open_zip(file).map_err(|_| anyhow!("not an EPUB"))?;
+    let mut budget = budget(file);
+    // The same picture can be on several pages.
+    let mut sizes: HashMap<String, Option<(u32, u32)>> = HashMap::new();
+    let mut size = |path: &str| {
+        let content = zip_entry_within(&mut zip, path, &mut budget).ok()?;
+        let reader = image::ImageReader::new(std::io::Cursor::new(&content));
+        reader.with_guessed_format().ok()?.into_dimensions().ok()
+    };
     let mut found = Vec::new();
     for (index, picture) in pictures.into_iter().enumerate() {
-        let Ok(content) = zip_entry(&mut zip, &picture.path, MAX_BYTES) else {
-            continue;
-        };
-        let reader = image::ImageReader::new(std::io::Cursor::new(&content));
-        let size = reader.with_guessed_format().ok();
-        let Some((width, height)) = size.and_then(|r| r.into_dimensions().ok()) else {
+        let known = sizes.get(&picture.path).copied();
+        let known = known.unwrap_or_else(|| {
+            let found = size(&picture.path);
+            sizes.insert(picture.path.clone(), found);
+            found
+        });
+        let Some((width, height)) = known else {
             continue;
         };
         // Logos and ornaments.

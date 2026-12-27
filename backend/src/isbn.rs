@@ -41,6 +41,10 @@ pub struct Candidate {
     pub edition: Edition,
 }
 
+/// Metadata name a few ISBNs, not thousands.
+const MAX_DECLARED: usize = 100;
+const MAX_DECLARED_CHARS: usize = 1000;
+
 /// What a file says of its ISBN.
 #[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Found {
@@ -84,8 +88,9 @@ pub fn find(format: &str, declared: &[String], texts: &Texts) -> Found {
         Some(_) => {}
         None => all.push(found),
     };
-    for text in declared {
-        for (_, _, isbn) in numbers(text) {
+    for text in declared.iter().take(MAX_DECLARED) {
+        let end = text.char_indices().nth(MAX_DECLARED_CHARS);
+        for (_, _, isbn) in numbers(&text[..end.map_or(text.len(), |(i, _)| i)]) {
             let edition = Edition::Unknown;
             add(Candidate { isbn, edition });
         }
@@ -181,8 +186,8 @@ fn first_chars(text: &str) -> &str {
 }
 
 fn last_chars(text: &str) -> &str {
-    let skipped = text.chars().count().saturating_sub(NEAR);
-    let start = text.char_indices().nth(skipped).map_or(0, |(i, _)| i);
+    let start = text.char_indices().rev().take(NEAR).last();
+    let start = start.map_or(text.len(), |(i, _)| i);
     &text[start..]
 }
 
@@ -722,5 +727,14 @@ mod tests {
         let id = list["books"][0]["id"].as_str().unwrap();
         let book = app.get_json(&writer, &format!("/books/{id}")).await;
         assert_eq!(book["isbn"], PAPER);
+    }
+
+    #[test]
+    fn endless_metadata_are_read_in_part() {
+        let start = std::time::Instant::now();
+        let declared = vec![format!("ISBN {}", "2070612759 ".repeat(1 << 20)); 200];
+        let found = find("CBZ", &declared, &Texts::default());
+        assert_eq!(found.candidates.len(), 1);
+        assert!(start.elapsed() < std::time::Duration::from_secs(20));
     }
 }
