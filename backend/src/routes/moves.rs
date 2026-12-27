@@ -102,10 +102,11 @@ pub async fn move_book(
 }
 
 /// Checks the rights again, now that nobody can change them before the end. Whoever
-/// cannot download the book must not be able to because it moved.
+/// cannot download the book must not be able to because it moved, at once or once they gave
+/// themself this right.
 async fn allowed(db: &mut PgConnection, user: Uuid, from: Uuid, to: Uuid) -> Result<(), AppError> {
-    let rights: Vec<(Uuid, bool)> = sqlx::query_as(
-        "SELECT library_id, can_download FROM library_members WHERE user_id = $1 \
+    let rights: Vec<(Uuid, bool, bool)> = sqlx::query_as(
+        "SELECT library_id, can_download, role = 'admin' FROM library_members WHERE user_id = $1 \
          AND library_id IN ($2, $3) AND role IN ('read_write', 'admin') FOR SHARE",
     )
     .bind(user)
@@ -113,12 +114,14 @@ async fn allowed(db: &mut PgConnection, user: Uuid, from: Uuid, to: Uuid) -> Res
     .bind(to)
     .fetch_all(db)
     .await?;
-    let downloads = |library| rights.iter().find(|(id, _)| *id == library).map(|r| r.1);
-    match (downloads(from), downloads(to)) {
-        (Some(false), Some(true)) => Err(AppError::rejected(
-            "move_download",
-            "you cannot download from this library, so you cannot move its books where you can",
-        )),
+    let of = |library| rights.iter().find(|right| right.0 == library);
+    match (of(from), of(to)) {
+        (Some((_, false, _)), Some((_, downloads, is_admin))) if *downloads || *is_admin => {
+            Err(AppError::rejected(
+                "move_download",
+                "you cannot download from this library, so you cannot move its books where you can",
+            ))
+        }
         (Some(_), Some(_)) => Ok(()),
         _ => Err(AppError::Forbidden),
     }
@@ -535,6 +538,55 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn what_was_shared_is_not_shown_to_others(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let (from, to, writer, book) = two(&app).await;
+        let author = app.member(from, "read", false).await;
+        let reader = app.member(to, "read", false).await;
+        let path = format!("/books/{book}");
+        let note = json!({ "format": "EPUB", "location": {}, "note": "n", "shared": true });
+        let review = json!({ "rating": 5, "review": "r", "shared": true });
+        for who in [&author, &writer] {
+            app.post(who, &format!("{path}/annotations"), note.clone())
+                .await;
+            app.put_json(who, &format!("{path}/appreciation"), review.clone())
+                .await;
+        }
+        let mine = app.get_json(&author, &format!("{path}/annotations")).await;
+        let seen = |who: &Token| {
+            let (app, who, path) = (&app, Token(who.0.clone()), &path);
+            async move {
+                let notes = app.get_json(&who, &format!("{path}/annotations")).await;
+                let ratings = app.get_json(&who, &format!("{path}/appreciations")).await;
+                (
+                    notes["shared"].as_array().unwrap().len(),
+                    ratings["reviews"].as_array().unwrap().len(),
+                    ratings["averages"][0]["count"].clone(),
+                )
+            }
+        };
+        assert_eq!(seen(&writer).await, (1, 2, json!(2)));
+        let there = json!({ "library": to, "confirm": true });
+        assert_eq!(
+            app.post(&writer, &format!("{path}/move"), there).await,
+            StatusCode::OK
+        );
+        // Only what the writer shared, who is in both.
+        assert_eq!(seen(&reader).await, (1, 1, json!(1)));
+        // Nor can the author publish something there.
+        let id = mine["annotations"][0]["id"].as_str().unwrap();
+        let change = json!({ "note": "new", "shared": true });
+        app.put_json(&author, &format!("/annotations/{id}"), change)
+            .await;
+        assert_eq!(seen(&reader).await, (1, 1, json!(1)));
+
+        // Back where it was, everything is as before.
+        let back = json!({ "library": from, "confirm": true });
+        app.post(&writer, &format!("{path}/move"), back).await;
+        assert_eq!(seen(&writer).await, (1, 2, json!(2)));
+    }
+
+    #[sqlx::test]
     async fn both_libraries_must_be_writable(pool: PgPool) {
         let app = TestApp::new(pool);
         let (from, to, writer, book) = two(&app).await;
@@ -548,6 +600,8 @@ mod tests {
         // The right to download is not won by moving a book.
         app.join(from, &writer, "admin", false).await;
         app.join(to, &writer, "admin", true).await;
+        assert_eq!(go(&app, &writer, book, to).await.1["code"], "move_download");
+        app.join(to, &writer, "admin", false).await;
         assert_eq!(go(&app, &writer, book, to).await.1["code"], "move_download");
         app.join(from, &writer, "admin", true).await;
         // A program needs both rights, and both libraries.
