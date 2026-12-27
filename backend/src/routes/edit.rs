@@ -717,13 +717,15 @@ mod tests {
         assert_eq!(app.patch(&writer, &path, full_edit()).await, StatusCode::OK);
         let cover = [&[0xFF, 0xD8, 0xFF][..], b"cover"].concat();
         let cover_path = format!("{path}/cover");
-        for _ in 0..2 {
+        for _ in 0..3 {
             let status = app.put_bytes(&writer, &cover_path, &cover).await;
             assert_eq!(status, StatusCode::OK);
         }
         assert_eq!(app.get(&writer, &cover_path).await.1, cover);
-        // The book file and one cover: the replaced cover is gone.
-        assert_eq!(app.stored_objects(), 2);
+        // The book file, its cover and the one before: the first one is gone.
+        let removed = crate::discarded::remove(&app.pool, &app.store).await;
+        removed.unwrap();
+        assert_eq!(app.stored_objects(), 3);
 
         let detail = app.get_json(&writer, &path).await;
         assert_eq!(detail["title"], "Les Misérables");
