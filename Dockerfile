@@ -24,8 +24,8 @@ COPY backend/ ./
 RUN touch src/main.rs && cargo build --release --locked
 # What the notices are made from.
 RUN cargo metadata --format-version 1 --locked \
-        --filter-platform "$(rustc -vV | sed -n 's/^host: //p')" > /app/metadata.json \
-    && cp -r "$(rustc --print sysroot)/share/doc/rust" /app/rust
+        --filter-platform "$(rustc --print host-tuple)" > /app/metadata.json \
+    && cp -R "$(rustc --print sysroot)/share/doc/rust" /app/rust
 
 # --- Licences and copyrights of what the image has from others ---
 FROM frontend AS notices

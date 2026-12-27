@@ -28,6 +28,15 @@ async function above(page: Page, element: Locator): Promise<void> {
     .toBeLessThanOrEqual(0);
 }
 
+test('the footer gives the licences of what others wrote', async ({ person }) => {
+  const link = person.page.locator('.footer__notices');
+  await expect(link).toBeInViewport({ ratio: 1 });
+  const answer = await person.page.request.get((await link.getAttribute('href'))!);
+  expect(answer.headers()['content-type']).toContain('text/plain');
+  const text = await answer.text();
+  for (const name of ['svelte', 'pdfjs-dist', 'epubjs']) expect(text).toContain(`\n${name} `);
+});
+
 test('the footer stays at the bottom of the main view', async ({ person }) => {
   const { page } = person;
   await atBottom(page);

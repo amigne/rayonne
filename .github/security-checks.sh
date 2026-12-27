@@ -24,7 +24,7 @@ dependencies() {
 # Licences of what the server is made of. The build of the interface checks its own.
 licences() {
   local target
-  target=$(rustc -vV | sed -n 's/^host: //p')
+  target=$(rustc --print host-tuple)
   (cd backend && cargo metadata --format-version 1 --locked --filter-platform "$target") |
     node frontend/notices.ts >/dev/null
 }
