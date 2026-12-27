@@ -58,6 +58,16 @@ CREATE TABLE sessions (
 );
 
 CREATE INDEX sessions_user_id_idx ON sessions (user_id);
+CREATE INDEX sessions_expires_at_idx ON sessions (expires_at);
+
+-- Links that let someone choose a new password, at most one for each account.
+CREATE TABLE password_links (
+    user_id    uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    token_hash text NOT NULL UNIQUE,  -- hash of the token, which is not stored itself
+    -- The administrator who made it, or null for the command of the server.
+    made_by    uuid REFERENCES users(id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+);
 
 -- Books. Close to the schema of Calibre, so that an import followed by an export loses
 -- nothing. Authors, series, publishers, languages and tags belong to one library, as a
@@ -239,6 +249,10 @@ CREATE TABLE book_formats (
     scan_key        text,
     -- Read without being asked for. False for files older than this reading.
     scan_new        boolean NOT NULL DEFAULT true,
+    -- The file that is being read for its text, chapters, ISBN and scanned pages, and how many
+    -- times one of these was started, in case it stops the program each time.
+    index_key       text,
+    index_tries     smallint NOT NULL DEFAULT 0,
     UNIQUE (book_id, format)
 );
 
@@ -384,7 +398,9 @@ CREATE TABLE invitations (
     can_download    boolean NOT NULL DEFAULT false,
     expires_at      timestamptz NOT NULL,
     accepted_at     timestamptz,  -- when it was used
-    created_at      timestamptz NOT NULL DEFAULT now()
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    -- Who made it: it only counts while they may still make it.
+    invited_by      uuid REFERENCES users(id) ON DELETE CASCADE
 );
 
 CREATE INDEX invitations_email_idx ON invitations (email);
@@ -1447,3 +1463,11 @@ CREATE TABLE oauth_secrets (
 );
 
 CREATE INDEX idx_oauth_secrets_token ON oauth_secrets (token_id);
+
+-- Tells whether a master key is that of the data. Only one row.
+CREATE TABLE master_key_check (
+    only_row  boolean PRIMARY KEY DEFAULT true CHECK (only_row),
+    proof     bytea NOT NULL,  -- opens with the key, and tells nothing about it
+    -- A command is protecting everything with another key.
+    changing  boolean NOT NULL DEFAULT false
+);

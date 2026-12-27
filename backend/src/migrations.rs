@@ -2,8 +2,8 @@
 //!
 //! `sqlx` stores the checksum of each migration, and refuses to start when one is no
 //! longer the same. The first release has one migration, which stands for the 50 that made
-//! its database until then: `rayonne update-migrations` gives a database that applied all of
-//! them the history of the new one.
+//! its database until then, and for what came last: `rayonne update-migrations` gives a database
+//! that applied all of them the same tables and the same history.
 
 use anyhow::{bail, ensure, Result};
 use sqlx::migrate::Migrator;
@@ -13,6 +13,8 @@ static MIGRATIONS: Migrator = sqlx::migrate!("./migrations");
 
 /// The version of each migration before the first release, and its SHA-384.
 const FORMER: &str = include_str!("former_migrations.txt");
+/// What they lack.
+const CHANGES: &str = include_str!("former_changes.sql");
 
 /// Applies the migrations, which are part of the program.
 pub async fn run(pool: &PgPool) -> Result<()> {
@@ -23,7 +25,7 @@ pub async fn run(pool: &PgPool) -> Result<()> {
     Ok(())
 }
 
-/// Replaces the history of a database that applied all the former migrations. Changes nothing
+/// Updates a database that applied all the former migrations, and its history. Changes nothing
 /// if it applied others, or only some. Returns false if there was nothing to do.
 pub async fn update_history(pool: &PgPool) -> Result<bool> {
     ensure!(created(pool).await?, "this database is empty");
@@ -51,6 +53,7 @@ pub async fn update_history(pool: &PgPool) -> Result<bool> {
         applied.len() == former().count(),
         "this database applied migrations that are unknown"
     );
+    sqlx::raw_sql(CHANGES).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM _sqlx_migrations")
         .execute(&mut *tx)
         .await?;
@@ -108,12 +111,35 @@ mod tests {
         .unwrap()
     }
 
-    /// The history of a database made by the former migrations: its tables are the same.
+    /// The columns, constraints and indexes of all tables.
+    async fn tables(pool: &PgPool) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT concat_ws(' ', table_name, column_name, data_type, \
+             is_nullable, column_default) FROM information_schema.columns \
+             WHERE table_schema = 'public' \
+             UNION ALL SELECT concat_ws(' ', conrelid::regclass, conname, \
+             pg_get_constraintdef(oid)) FROM pg_constraint \
+             WHERE connamespace = 'public'::regnamespace \
+             UNION ALL SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    /// The tables and the history of a database made by the former migrations.
     async fn make_former(pool: &PgPool) {
-        sqlx::query("DELETE FROM _sqlx_migrations")
-            .execute(pool)
-            .await
-            .unwrap();
+        sqlx::raw_sql(
+            "ALTER TABLE book_formats DROP COLUMN IF EXISTS index_key, \
+             DROP COLUMN IF EXISTS index_tries; \
+             ALTER TABLE invitations DROP COLUMN IF EXISTS invited_by; \
+             DROP TABLE IF EXISTS password_links, master_key_check; \
+             DROP INDEX IF EXISTS sessions_expires_at_idx; \
+             DELETE FROM _sqlx_migrations",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
         for (version, checksum) in former() {
             sqlx::query("INSERT INTO _sqlx_migrations VALUES ($1, 'former', now(), true, $2, 1)")
                 .bind(version)
@@ -124,25 +150,22 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = false)]
+    #[sqlx::test(migrations = "./migrations")]
     async fn a_database_older_than_the_first_release_is_updated(pool: PgPool) {
-        MIGRATIONS.run_to(first().version, &pool).await.unwrap();
-        let current = history(&pool).await;
-        assert_eq!(current.len(), 1);
+        let (current, expected) = (history(&pool).await, tables(&pool).await);
         make_former(&pool).await;
         assert_eq!(history(&pool).await.len(), 50);
+        assert_ne!(tables(&pool).await, expected);
         let refused = run(&pool).await.unwrap_err().to_string();
         assert!(refused.contains("docs/deployment.md"), "{refused}");
 
         assert!(update_history(&pool).await.unwrap());
         assert_eq!(history(&pool).await, current);
-        // Then come those made since.
+        assert_eq!(tables(&pool).await, expected);
         run(&pool).await.unwrap();
-        let updated = history(&pool).await;
-        assert_eq!(updated.len(), MIGRATIONS.iter().count());
         // Once more does no harm.
         assert!(!update_history(&pool).await.unwrap());
-        assert_eq!(history(&pool).await, updated);
+        assert_eq!(history(&pool).await, current);
     }
 
     #[sqlx::test(migrations = "./migrations")]

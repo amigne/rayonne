@@ -30,7 +30,7 @@ no size limit.
 ### Databases created before the first release
 
 The first release creates its database with one migration, which stands for the 50 that made
-it until then. The tables are the same, but a server refuses to start with a database that
+it until then, and for what was added last. A server refuses to start with a database that
 applied the former ones. To update such a database, without losing anything:
 
 1. Start the last version from before that change once: commit `9d2c922`. It applies the former
@@ -41,8 +41,9 @@ applied the former ones. To update such a database, without losing anything:
    `cargo run -- update-migrations`, in `backend/`.
 4. Start the server.
 
-The command only changes the list of the migrations that were applied. It refuses a database
-that applied others, or only some, and can be run again without harm.
+The command adds the tables and columns that are missing, and changes the list of the migrations
+that were applied. It refuses a database that applied others, or only some, and can be run again
+without harm.
 
 ### Volumes from before 0.0.0
 
