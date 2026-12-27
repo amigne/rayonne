@@ -1034,7 +1034,7 @@ pub fn spec() -> Value {
             "/libraries/{id}/scans": {
                 "get": { "summary": "Whether pages that are only images are read, and the progress (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ enabled, engine: {version,languages} or null, files, waiting, left, pages: {done,total} of the files that wait, problems: [{id,title,format,missing,failed}] }"), "403": obj("Library admin required") } },
+                    "responses": { "200": obj("{ enabled, engine: {version,languages} or null, second: {version,pages} or null, files, waiting, left, pages: {done,total} of the files that wait, problems: [{id,title,format,missing,failed,poor}] }. second is the slower engine that reads difficult pages again, with the number of those that wait for it; failed and poor are numbers of pages"), "403": obj("Library admin required") } },
                 "put": { "summary": "Turn it on or off for new books. Off, those that wait are left as they are (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["enabled"], "properties": { "enabled": { "type": "boolean" } } } } } },
@@ -1043,7 +1043,8 @@ pub fn spec() -> Value {
                     "parameters": filtered(json!([ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ])),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": {
                         "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } },
-                        "again": { "type": "boolean", "description": "Also the pages that were already read" }
+                        "again": { "type": "boolean", "description": "Also the pages that were already read" },
+                        "second": { "type": "boolean", "description": "Only the pages that were already read, with the slower engine: the better text of each page is kept" }
                     } } } } },
                     "responses": { "200": obj("{ books }: how many files will be"), "400": obj("Code scans_empty, scans_unavailable or too_many_chosen"), "403": obj("Library admin required") } }
             },
