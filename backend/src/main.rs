@@ -39,6 +39,7 @@ mod languages;
 mod looks;
 mod mailer;
 mod maintenance;
+mod master_key;
 mod metadata;
 mod migrations;
 mod names;
@@ -95,6 +96,10 @@ async fn main() -> anyhow::Result<()> {
     migrations::run(&pool)
         .await
         .context("applying the migrations")?;
+    let store = std::sync::Arc::new(open_store(&config)?);
+    // Without a key of its own, this run must not decide for the next ones.
+    let is_set = std::env::var("RAYONNE_MASTER_KEY").is_ok();
+    master_key::verify(&pool, &store, &config.master_key, is_set).await?;
     let protected = auth::totp_secret::protect(&pool, &config.master_key).await?;
     if protected > 0 {
         tracing::info!(accounts = protected, "secrets of second factors encrypted");
@@ -105,7 +110,6 @@ async fn main() -> anyhow::Result<()> {
     if converted > 0 {
         tracing::info!(converted, "languages now have the code that Calibre uses");
     }
-    let store = std::sync::Arc::new(open_store(&config)?);
     match &config.recovery_key {
         Some(key) => tracing::info!(id = %key.id(), "recovery key set up"),
         None => tracing::warn!(
