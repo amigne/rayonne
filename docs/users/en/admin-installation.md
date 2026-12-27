@@ -17,20 +17,22 @@
 
    ```bash
    mkdir rayonne && cd rayonne
-   curl -fO https://raw.githubusercontent.com/amigne/rayonne/master/docker-compose.yml
+   curl -fO https://raw.githubusercontent.com/amigne/rayonne/v0.0.0/docker-compose.yml
    ```
 
-2. Create the configuration, with a new master key:
+2. Create the configuration, with this version and a new master key:
 
    ```bash
    (umask 077 && echo "RAYONNE_MASTER_KEY=$(openssl rand -hex 32)" > .env)
+   echo "RAYONNE_VERSION=0.0.0" >> .env
    ```
 
-3. Add your account to `.env`. Choose a password of at least 8 characters:
+3. Add your account to `.env`. Choose a password of at least 8 characters, and
+   write it between the quotes:
 
    ```bash
    RAYONNE_ADMIN_EMAIL=you@example.org
-   RAYONNE_ADMIN_PASSWORD=
+   RAYONNE_ADMIN_PASSWORD=''
    ```
 
 4. Start Rayonne:
@@ -62,7 +64,12 @@ limits: a book sent from the browser can be 200 MB, and the export of a library 
 
 Rayonne sends its own security headers: the proxy must not replace them.
 
-Close port 8080 to other machines with your firewall.
+Then close port 8080 to other machines. A firewall is not enough, since Docker can go around it:
+if the proxy is on the same server, add this to `.env`, then run `docker compose up -d` again.
+
+```bash
+RAYONNE_PORT=127.0.0.1:8080
+```
 
 ## Settings
 
@@ -72,10 +79,12 @@ They are in `.env`, next to `docker-compose.yml`. After a change, run
 | Variable | Role |
 |---|---|
 | `RAYONNE_VERSION` | Version to run. Without it, the latest |
-| `RAYONNE_PORT` | Port of the server, 8080 by default |
+| `RAYONNE_PORT` | Port of the server, 8080 by default. With `127.0.0.1:` before it, only the server itself can use it |
 | `RAYONNE_MASTER_KEY` | Key that protects the files. Required |
 | `RAYONNE_RECOVERY_PUBLIC_KEY` | See [Storage and keys](admin-storage.md) |
 | `RAYONNE_S3_…` | See [Storage and keys](admin-storage.md#using-s3-storage) |
+| `RAYONNE_MAX_UPLOAD_BYTES` | Largest file sent from the browser, in bytes. 200 MB by default |
+| `RAYONNE_CALIBRE_DIR` | Folder of the server that anyone can [import](../../../README.md#calibre-folder-on-the-server) from. None by default |
 | `RAYONNE_AUDIT_RETENTION_DAYS` | How long the audit log is kept, 365 days by default |
 | `RAYONNE_PUBLIC_URL` | Address of your server for its users, such as `https://books.example.org`. Needed for people to [connect an AI assistant](assistants.md) without a token. It must be in HTTPS |
 | `RAYONNE_API_RATE` | Requests that each API token can make in a minute, 600 by default. 0 for no limit |

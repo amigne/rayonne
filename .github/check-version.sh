@@ -23,6 +23,13 @@ fi
 check backend/Cargo.toml "$(cargo_version backend/Cargo.toml)"
 check backend/Cargo.lock "$(cargo_version backend/Cargo.lock)"
 check frontend/package.json "$(sed -n 's/^  "version": "\(.*\)",$/\1/p' frontend/package.json)"
+# People install the version that the guides name: a release needs its own.
+if [[ $version != *-* ]]; then
+  for language in en fr; do
+    guide=docs/users/$language/admin-installation.md
+    check "$guide" "$(sed -n 's|.*/rayonne/v\(.*\)/docker-compose.yml$|\1|p' "$guide")"
+  done
+fi
 if [ $# -gt 0 ]; then check "The tag $1" "${1#v}"; fi
 
 if [ $status -eq 0 ]; then echo "Version $version everywhere"; fi
