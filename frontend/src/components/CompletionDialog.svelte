@@ -137,6 +137,12 @@
         <p class="muted">{$fill($t('completion_over_limit'), { left })}</p>
       {/if}
     {/if}
+    {#if completion.comics_in_a_day}
+      <p class="muted">
+        {$fill($t('comics_in_a_day'), { count: completion.comics_in_a_day })}
+        {$t('comics_wait')}
+      </p>
+    {/if}
     <div class="actions">
       <button
         disabled={busy || !count || !completion.sources.length}

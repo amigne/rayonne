@@ -2,12 +2,13 @@
   import { api, type BookRecord } from '../lib/api';
   import {
     FIELD_LABELS,
-    sourceNames,
+    LICENSES,
     valueText,
     type CheckedField,
     type Provenance,
   } from '../lib/completion';
   import { explain, locale, t } from '../lib/i18n';
+  import SourceNames from './SourceNames.svelte';
 
   // Where the values of a book come from, and the way back.
   let { book, onUndone }: { book: BookRecord; onUndone: () => void } = $props();
@@ -23,9 +24,14 @@
     }),
   );
 
-  function describe({ origin, sources, at, confirmed }: Provenance): string {
-    const from = sources.length ? $sourceNames(sources) : $t(`origin_${origin}`);
-    const text = `${from}, ${day.format(new Date(at))}`;
+  const pages = $derived(book.completion.pages);
+  /** Those whose licence asks to name them where their values are. */
+  const licensed = $derived(
+    Object.keys(LICENSES).filter((id) => known.some(({ origin }) => origin.sources.includes(id))),
+  );
+
+  function since({ origin, at, confirmed }: Provenance): string {
+    const text = day.format(new Date(at));
     return confirmed && origin !== 'person' ? `${text} · ${$t('origin_confirmed')}` : text;
   }
 
@@ -44,6 +50,12 @@
 
 {#if known.length || book.completion.can_undo}
   <section class="origins">
+    {#if licensed.length}
+      <p class="muted">
+        {$t('origins_licensed')}
+        <SourceNames sources={licensed} {pages} />
+      </p>
+    {/if}
     <details>
       <summary>{$t('origins')}</summary>
       <dl>
@@ -51,13 +63,19 @@
           <div>
             <dt>{$t(FIELD_LABELS[field])}</dt>
             <dd>
-              {describe(origin)}
+              {#if origin.sources.length}
+                <SourceNames sources={origin.sources} {pages} />,
+              {:else}
+                {$t(`origin_${origin.origin}`)},
+              {/if}
+              {since(origin)}
               {#if origin.among}
                 <span class="among">
                   {$t('origin_chosen_by_ai')}
-                  {origin.among
-                    .map((c) => `${$valueText(field, c.value)} (${$sourceNames(c.sources)})`)
-                    .join(' ; ')}
+                  {#each origin.among as choice, i (i)}
+                    {i ? '; ' : ''}{$valueText(field, choice.value)} –
+                    <SourceNames sources={choice.sources} {pages} />
+                  {/each}
                 </span>
               {/if}
             </dd>

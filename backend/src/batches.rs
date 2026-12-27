@@ -99,7 +99,7 @@ impl Batches {
         let books: Vec<(Uuid, String)> = sqlx::query_as(
             "SELECT q.book_id, q.answers FROM batch_books q JOIN books b ON b.id = q.book_id \
              WHERE q.batch_id = $1 AND q.state = 'waiting' AND b.deleted_at IS NULL \
-             ORDER BY q.position LIMIT $2",
+             ORDER BY q.limited, q.position LIMIT $2",
         )
         .bind(batch.id)
         .bind(AT_ONCE)
@@ -118,6 +118,8 @@ impl Batches {
             self.save(&batch, outcome).await?;
         }
         match problem {
+            // The others are asked about the next books in the meantime.
+            Some("source_limit") if self.has_new(&batch).await? => {}
             Some(problem) => self.wait(&batch, problem).await?,
             None => {
                 sqlx::query(
@@ -130,6 +132,18 @@ impl Batches {
             }
         }
         Ok(true)
+    }
+
+    /// Whether some of its books do not wait for a source with a limit.
+    async fn has_new(&self, batch: &Batch) -> sqlx::Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM batch_books q JOIN books b ON b.id = q.book_id \
+             WHERE q.batch_id = $1 AND q.state = 'waiting' AND NOT q.limited \
+             AND b.deleted_at IS NULL)",
+        )
+        .bind(batch.id)
+        .fetch_one(&self.pool)
+        .await
     }
 
     /// Leaves a batch alone for a while, longer each time.
@@ -158,6 +172,7 @@ impl Batches {
         let lookup = Lookup {
             pool: &self.pool,
             user: batch.started_by,
+            by_hand: false,
             pace: &self.pace,
             record: &record,
             language: &batch.language,
@@ -197,12 +212,13 @@ impl Batches {
         // A wrong key is not the fault of the book.
         let counts = problem.is_some_and(|code| code.ends_with("_busy"));
         let tries: Option<i32> = sqlx::query_scalar(
-            "UPDATE batch_books SET tries = tries + $3 \
+            "UPDATE batch_books SET tries = tries + $3, limited = $4 \
              WHERE book_id = $1 AND batch_id = $2 AND state = 'waiting' RETURNING tries",
         )
         .bind(book)
         .bind(batch.id)
         .bind(i32::from(counts))
+        .bind(problem == Some("source_limit"))
         .fetch_optional(&mut *tx)
         .await?;
         let Some(tries) = tries else {
@@ -284,8 +300,11 @@ pub async fn ask_all(
     let left = sources
         .iter()
         .filter(|source| !answers.contains_key(source.id()));
+    let (last, left): (Vec<_>, Vec<_>) = left.partition(|source| source.is_last());
     // Libraries of other languages are only asked when nobody knows the book.
-    let (first, others): (Vec<_>, Vec<_>) = left.partition(|s| s.is_first_for(lookup.record));
+    let (first, others): (Vec<_>, Vec<_>) = left
+        .into_iter()
+        .partition(|s| s.is_first_for(lookup.record));
     let (mut usage, mut problem) = (Vec::new(), None);
     let mut new = find_all(first, lookup).await;
     let failed = |answer: &Result<_, _>| matches!(answer, Err(AppError::Rejected(..)));
@@ -302,6 +321,25 @@ pub async fn ask_all(
     } else if !new.iter().any(|(_, answer)| failed(answer)) {
         new.extend(find_all(others, lookup).await);
     }
+    if !last.is_empty() {
+        let found = new
+            .iter()
+            .filter_map(|(_, answer)| answer.as_ref().ok()?.as_ref());
+        let kept: Vec<Found> = answers
+            .values()
+            .filter_map(|answer| serde_json::from_value(answer.clone()).ok())
+            .collect();
+        let record = lookup.record.with_hints(kept.iter().chain(found));
+        let lookup = Lookup {
+            record: &record,
+            ..*lookup
+        };
+        let is_partial = new.iter().any(|(_, answer)| failed(answer));
+        let mut said = find_all(last, &lookup).await;
+        // It is asked again once the others can help it.
+        said.retain(|(_, answer)| !(is_partial && matches!(answer, Ok(None))));
+        new.extend(said);
+    }
     for (source, answer) in new {
         let answer = match answer {
             Ok(found) => {
@@ -310,7 +348,8 @@ pub async fn ask_all(
                 json!(found)
             }
             Err(AppError::Rejected(code, _)) => match code {
-                "source_busy" | "source_key" | "ai_busy" | "ai_key" | "ai_limit" => {
+                "source_busy" | "source_key" | "source_limit" | "ai_busy" | "ai_key"
+                | "ai_limit" => {
                     problem = Some(code);
                     continue;
                 }

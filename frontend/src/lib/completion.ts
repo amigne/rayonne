@@ -45,6 +45,8 @@ export interface Completion {
   can_undo: boolean;
   doubts: Doubt[];
   origins: Partial<Record<CheckedField, Provenance>>;
+  /** Page of the book in each source that knows it. */
+  pages: Record<string, string>;
 }
 
 export interface CompletionRun {
@@ -73,6 +75,8 @@ export interface CompletionState {
     left: number | null;
   } | null;
   waiting: number;
+  /** At most, for a source with a limit. */
+  comics_in_a_day: number | null;
   sources: { id: string; name: string; server: string }[];
   runs: CompletionRun[];
 }
@@ -84,6 +88,12 @@ const SOURCES: Record<string, string> = {
   bne: 'Biblioteca Nacional de España',
   open_library: 'Open Library',
   google_books: 'Google Books',
+  grand_comics: 'Grand Comics Database',
+};
+
+/** Of the sources that ask to be named with it. */
+export const LICENSES: Record<string, { name: string; url: string } | undefined> = {
+  grand_comics: { name: 'CC BY-SA 4.0', url: 'https://creativecommons.org/licenses/by-sa/4.0/' },
 };
 
 /** Names of sources, or of the file. */
@@ -176,6 +186,26 @@ export const valueText = derived(
       }
     },
 );
+
+/** Values taken from a source as they are, for the server to name it. */
+export interface Taken {
+  source: string;
+  url?: string;
+  fields: CheckedField[];
+}
+
+/** Puts together what was taken from each source. */
+export function takenFrom(values: { field: CheckedField; sources: string[] }[]): Taken[] {
+  const all: Taken[] = [];
+  for (const { field, sources } of values) {
+    for (const source of sources.filter((id) => id !== 'file')) {
+      const known = all.find((taken) => taken.source === source);
+      if (!known) all.push({ source, fields: [field] });
+      else if (!known.fields.includes(field)) known.fields.push(field);
+    }
+  }
+  return all;
+}
 
 /** What to change in a book for it to have these values. */
 export function editFor(

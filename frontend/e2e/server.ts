@@ -126,7 +126,7 @@ export default async function start(): Promise<() => Promise<void>> {
     await query(
       address.href,
       `INSERT INTO app_settings (key, value) VALUES ('bnf_url', '${source.url}'), ('dnb', 'false'),
-       ('bne', 'false'), ('open_library', 'false')`,
+       ('bne', 'false'), ('open_library', 'false'), ('grand_comics', 'false')`,
     );
   } catch (error) {
     console.error(await readFile(logFile, 'utf-8'));

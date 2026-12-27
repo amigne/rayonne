@@ -194,6 +194,17 @@ async fn get_sources(
         "bnf": s.get_bool(settings::BNF, true).await?,
         "dnb": s.get_bool(settings::DNB, true).await?,
         "bne": s.get_bool(settings::BNE, true).await?,
+        "grand_comics": s.get_bool(settings::GRAND_COMICS, true).await?,
+        "grand_comics_token_set": s.is_secret_set(settings::GRAND_COMICS_TOKEN).await?,
+        // Requests that it accepts, null if it is off.
+        "grand_comics_quota": match sources.iter().find_map(Source::quota) {
+            Some(quota) => json!({
+                "most": quota.most,
+                "hours": quota.hours,
+                "left": quota.left(&state.pool).await?,
+            }),
+            None => Value::Null,
+        },
         "google_books_key_set": s.is_secret_set(settings::GOOGLE_BOOKS_KEY).await?,
         // The key may also come from the environment.
         "google_books": sources.iter().any(|source| source.id() == "google_books"),
@@ -210,6 +221,11 @@ struct Sources {
     dnb: Option<bool>,
     #[serde(default)]
     bne: Option<bool>,
+    #[serde(default)]
+    grand_comics: Option<bool>,
+    /// Empty to ask without an account.
+    #[serde(default)]
+    grand_comics_token: Option<String>,
     /// Empty to stop using Google Books.
     #[serde(default)]
     google_books_key: Option<String>,
@@ -225,6 +241,8 @@ async fn set_sources(
         ("bnf", req.bnf.is_some()),
         ("dnb", req.dnb.is_some()),
         ("bne", req.bne.is_some()),
+        ("grand_comics", req.grand_comics.is_some()),
+        ("grand_comics_token", req.grand_comics_token.is_some()),
         ("google_books_key", req.google_books_key.is_some()),
     ]);
     auth::ensure_global_admin(&user)?;
@@ -234,10 +252,15 @@ async fn set_sources(
         (settings::BNF, req.bnf),
         (settings::DNB, req.dnb),
         (settings::BNE, req.bne),
+        (settings::GRAND_COMICS, req.grand_comics),
     ] {
         if let Some(on) = on {
             s.set_bool(setting, on).await?;
         }
+    }
+    if let Some(token) = req.grand_comics_token.as_deref() {
+        s.set_secret(settings::GRAND_COMICS_TOKEN, opt(token))
+            .await?;
     }
     if let Some(key) = req.google_books_key.as_deref() {
         s.set_secret(settings::GOOGLE_BOOKS_KEY, opt(key)).await?;

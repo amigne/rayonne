@@ -155,6 +155,7 @@ fn request(url: &str) -> Request<'_> {
         source: "open_library",
         address: url,
         timeout: Duration::from_secs(20),
+        gate: None,
     }
 }
 

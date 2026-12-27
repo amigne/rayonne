@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import ProposalReview from '../src/components/ProposalReview.svelte';
 import { firstAsked } from '../src/components/SourceChoice.svelte';
+import SourceNames from '../src/components/SourceNames.svelte';
 import SourceSettings from '../src/components/SourceSettings.svelte';
 import { api, type Answer, type BookRecord } from '../src/lib/api';
 
@@ -24,6 +25,9 @@ it('turns each free source on or off', async () => {
     bnf: true,
     dnb: false,
     bne: true,
+    grand_comics: true,
+    grand_comics_token_set: false,
+    grand_comics_quota: { most: 30, hours: 1, left: 12 },
     google_books: false,
     google_books_key_set: false,
   };
@@ -34,8 +38,23 @@ it('turns each free source on or off', async () => {
   await waitFor(() => expect(box('Deutsche Nationalbibliothek').checked).toBe(false));
   await user.click(box('Deutsche Nationalbibliothek'));
   await user.click(box('Biblioteca Nacional de España'));
+  expect(screen.getByText(/12.*30/)).toBeTruthy();
+  await user.type(
+    screen.getByLabelText(/Grand Comics Database.*/, { selector: 'input[type=password]' }),
+    'abc',
+  );
   await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
-  expect(save).toHaveBeenCalledWith({ open_library: true, bnf: true, dnb: true, bne: false });
+  const on = { open_library: true, bnf: true, dnb: true, bne: false, grand_comics: true };
+  expect(save).toHaveBeenCalledWith({ ...on, grand_comics_token: 'abc' });
+});
+
+it('names a source with its page and its licence', () => {
+  const page = 'https://www.comics.org/issue/1/';
+  render(SourceNames, { sources: ['grand_comics', 'bnf'], pages: { grand_comics: page } });
+  const link = (name: RegExp) => screen.getByRole<HTMLAnchorElement>('link', { name }).href;
+  expect(link(/Grand Comics Database/)).toBe(page);
+  expect(link(/CC BY-SA 4.0/)).toBe('https://creativecommons.org/licenses/by-sa/4.0/');
+  expect(screen.getAllByRole('link')).toHaveLength(2);
 });
 
 it('saves the roles that a library gives', async () => {
@@ -53,5 +72,7 @@ it('saves the roles that a library gives', async () => {
   const name = 'René Goscinny (Scénario) – Albert Uderzo (Dessin)';
   await user.click(screen.getByRole('radio', { name }));
   await user.click(screen.getByRole('button', { name: /\(1\)$/ }));
-  expect(edit).toHaveBeenCalledWith('b', { roles });
+  // The server names where they come from.
+  const taken = [{ source: 'bnf', url: undefined, fields: ['roles'] }];
+  expect(edit).toHaveBeenCalledWith('b', { roles, taken });
 });

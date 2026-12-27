@@ -6,6 +6,7 @@ import {
   editFor,
   sameValue,
   sourceNames,
+  takenFrom,
   valueText,
   type CheckedField,
   type FieldValue,
@@ -38,6 +39,19 @@ describe('the values to check', () => {
     }
     expect(sameValue({ name: 'Dune', index: 1 }, { index: 1, name: 'Dune' })).toBe(true);
     expect(sameValue(['A', 'B'], ['B', 'A'])).toBe(false);
+  });
+
+  it('are named with where they come from', () => {
+    const taken = takenFrom([
+      { field: 'series', sources: ['grand_comics', 'bnf'] },
+      { field: 'title', sources: ['file'] },
+      { field: 'tags', sources: ['bnf'] },
+      { field: 'tags', sources: ['bnf'] },
+    ]);
+    expect(taken).toEqual([
+      { source: 'grand_comics', fields: ['series'] },
+      { source: 'bnf', fields: ['series', 'tags'] },
+    ]);
   });
 
   it('only change what is different', () => {

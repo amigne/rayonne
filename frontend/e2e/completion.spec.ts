@@ -1,4 +1,4 @@
-import { epub } from './books';
+import { comic, epub } from './books';
 import { expect, test } from './fixtures';
 import { KNOWN } from './server';
 
@@ -101,8 +101,30 @@ test('the AI can be left out, and its choices are shown', async ({ person, page 
   await record.getByText(person.t('origins')).click();
   const origins = record.locator('.origins');
   await expect(origins).toContainText(person.t('origin_chosen_by_ai'));
-  await expect(origins).toContainText('Gallimard (Bibliothèque nationale de France)');
-  await expect(origins).toContainText('Folio (');
+  await expect(origins).toContainText('Gallimard – Bibliothèque nationale de France');
+  await expect(origins).toContainText('Folio – ');
+  expect(person.refused).toEqual([]);
+});
+
+test('values under a licence are named with it', async ({ person, page }) => {
+  const url = 'https://www.comics.org/issue/1/';
+  await page.route('**/api/books/*', async (route) => {
+    const response = await route.fetch();
+    const json = (await response.json()) as { completion: { origins: object; pages: object } };
+    const origin = { origin: 'source', at: '2026-12-26T10:00:00Z', confirmed: false, among: null };
+    json.completion.origins = { series: { ...origin, sources: ['grand_comics'] } };
+    json.completion.pages = { grand_comics: url };
+    return route.fulfill({ response, json });
+  });
+  await person.createLibrary('Licensed');
+  await person.addBooks(comic('Blacksad', 1));
+
+  const record = await person.open('Blacksad');
+  await record.getByText(person.t('origins')).click();
+  const origins = record.locator('.origins');
+  const source = origins.getByRole('link', { name: 'Grand Comics Database' }).first();
+  await expect(source).toHaveAttribute('href', url);
+  await expect(origins.getByRole('link', { name: 'CC BY-SA 4.0' }).first()).toBeVisible();
   expect(person.refused).toEqual([]);
 });
 

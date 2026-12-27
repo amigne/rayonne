@@ -116,6 +116,10 @@ it('takes several languages when proposals are reviewed', async () => {
   await user.clear(input);
   await user.type(input, 'anglais');
   await user.click(save);
-  expect(edit).toHaveBeenCalledWith('b', { languages: ['fra', 'eng'] });
+  expect(edit).toHaveBeenCalledWith('b', {
+    languages: ['fra', 'eng'],
+    // One of them comes from there.
+    taken: [{ source: 'open_library', url: undefined, fields: ['languages'] }],
+  });
   await waitFor(() => expect(onSaved).toHaveBeenCalled());
 });

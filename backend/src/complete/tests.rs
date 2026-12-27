@@ -12,6 +12,7 @@ use uuid::Uuid;
 use super::job::Completer;
 use crate::clean::job::Cleaner;
 use crate::settings::{self, Settings};
+use crate::sources::grand_comics::tests::Fake;
 use crate::sources::Pace;
 use crate::test_support::{index, zip, TestApp, Token, MASTER_KEY};
 
@@ -120,7 +121,11 @@ async fn shelves(app: &TestApp, entries: &[Entry]) -> Shelves {
             .await
             .unwrap();
     }
-    for off in [settings::OPEN_LIBRARY, settings::BNE] {
+    for off in [
+        settings::OPEN_LIBRARY,
+        settings::BNE,
+        settings::GRAND_COMICS,
+    ] {
         s.set_bool(off, false).await.unwrap();
     }
     shelves
@@ -675,6 +680,189 @@ async fn the_ai_settles_nothing_about_another_edition(pool: PgPool) {
     assert_eq!(asked[0]["choices"], json!({}));
 }
 
+/// A comic that says this of itself.
+fn comic(title: &str, series: &str, number: u32, more: &str) -> Vec<u8> {
+    let info = format!(
+        "<ComicInfo><Title>{title}</Title><Series>{series}</Series>\
+         <Number>{number}</Number>{more}</ComicInfo>"
+    );
+    let page = picture(400, 600, false);
+    zip(&[("1.jpg", &page), ("ComicInfo.xml", info.as_bytes())])
+}
+
+async fn add_comic(app: &TestApp, who: &Token, library: Uuid, file: &[u8]) -> String {
+    let path = format!("/libraries/{library}/books");
+    let (status, answer) = app.send_file(who, &path, "a.cbz", file).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    format!("/books/{}", answer["book_id"].as_str().unwrap())
+}
+
+async fn grand_comics(app: &TestApp) -> Fake {
+    let (fake, url) = Fake::start().await;
+    let s = Settings::new(app.pool.clone(), MASTER_KEY);
+    s.set_bool(settings::GRAND_COMICS, true).await.unwrap();
+    s.set_text(settings::GRAND_COMICS_URL, Some(&url))
+        .await
+        .unwrap();
+    fake
+}
+
+const FRENCH: &str = "<LanguageISO>fr</LanguageISO>";
+
+#[sqlx::test]
+async fn comics_are_looked_for_in_their_own_database(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    shelves(&app, &[STRANGER]).await;
+    let fake = grand_comics(&app).await;
+    let blacksad = comic("Quelque part entre les ombres", "Blacksad", 1, FRENCH);
+    let path = add_comic(&app, &writer, library, &blacksad).await;
+    let book = add(&app, &writer, library, &epub("etranger", &with_isbn())).await;
+    let issue = comic("Astérix gladiateur", "Astérix", 4, FRENCH);
+    let issue = add_comic(&app, &writer, library, &issue).await;
+    app.patch(&writer, &issue, json!({ "type": "magazine" }))
+        .await;
+    work(&app).await;
+
+    let known = app.get_json(&writer, &path).await;
+    assert_eq!(known["roles"]["writer"], json!(["Juan Díaz Canales"]));
+    assert_eq!(known["roles"]["artist"], json!(["Juanjo Guarnido"]));
+    assert_eq!(known["roles"]["colorist"], json!(["Juanjo Guarnido"]));
+    assert_eq!(known["publisher"], "Dargaud");
+    let completion = &known["completion"];
+    let from = &completion["origins"]["roles"]["sources"];
+    assert_eq!(*from, json!(["grand_comics"]));
+    let page = "https://www.comics.org/issue/767946/";
+    assert_eq!(completion["pages"]["grand_comics"], page);
+    // Neither books nor magazines are.
+    let asked = fake.asked();
+    assert!(!asked.is_empty());
+    assert!(asked
+        .iter()
+        .all(|a| !a.contains("tranger") && !a.contains("16576")));
+    let book = app.get_json(&writer, &book).await;
+    assert_eq!(book["completion"]["pages"].get("grand_comics"), None);
+}
+
+#[sqlx::test]
+async fn comics_wait_for_the_limit_of_their_database(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    // The library only knows an author.
+    let gladiator = Entry {
+        isbn: OTHER,
+        title: "Astérix gladiateur",
+        author: "Uderzo",
+        publisher: "Another",
+        year: "1999",
+        ..STRANGER
+    };
+    shelves(&app, &[gladiator]).await;
+    let fake = grand_comics(&app).await;
+    let spend = |requests: i32| {
+        sqlx::query(
+            "INSERT INTO source_requests (access) \
+             SELECT 'grand_comics' FROM generate_series(1, $1)",
+        )
+        .bind(requests)
+        .execute(&app.pool)
+    };
+    // What automatic work can use is spent.
+    spend(20).await.unwrap();
+    let file = comic("Astérix gladiateur", "Astérix", 4, FRENCH);
+    let path = add_comic(&app, &writer, library, &file).await;
+    let unknown = comic("Rien de tel", "Personne", 1, FRENCH);
+    let unknown = add_comic(&app, &writer, library, &unknown).await;
+    work(&app).await;
+
+    assert!(fake.asked().is_empty());
+    let book = app.get_json(&writer, &path).await;
+    assert_eq!(book["completion"]["state"], "waiting");
+    assert_eq!(book["publisher"], "Another");
+    // Nobody can tell yet whether it is known.
+    assert_eq!(to_check(&app, &writer, &unknown).await, []);
+    // They wait without being asked about again and again.
+    let tries: Vec<i32> = sqlx::query_scalar("SELECT tries FROM completions WHERE limited")
+        .fetch_all(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(tries, [0, 0]);
+
+    // Someone who asks about one comic does not have to wait.
+    let ask = json!({ "source": "grand_comics", "language": "fr" });
+    let proposals = format!("{path}/proposals");
+    let answer = app.post_json(&writer, &proposals, ask).await;
+    assert_eq!(
+        answer["proposals"]["roles"]["writer"],
+        json!(["René Goscinny"])
+    );
+    assert!(!fake.asked().is_empty());
+
+    sqlx::query("UPDATE source_requests SET at = at - interval '2 hours'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    work(&app).await;
+    let book = app.get_json(&writer, &path).await;
+    assert_eq!(book["completion"]["state"], "done");
+    assert_eq!(book["roles"]["writer"], json!(["René Goscinny"]));
+    assert_eq!(book["authors"], json!(["René Goscinny", "Albert Uderzo"]));
+    // As if both had answered at once: they disagree, and the file says nothing.
+    let doubts = to_check(&app, &writer, &path).await;
+    assert!(doubts.contains(&("publisher".to_string(), "disagree".to_string())));
+    let doubt = book["completion"]["doubts"].as_array().unwrap();
+    let publisher = doubt.iter().find(|d| d["field"] == "publisher").unwrap();
+    let from = publisher["choices"].as_array().unwrap().iter();
+    let from: Vec<&Value> = from.map(|choice| &choice["sources"]).collect();
+    assert_eq!(from, [&json!(["bnf"]), &json!(["grand_comics"])]);
+    let own = pairs(&[("record", "not_found")]);
+    assert_eq!(to_check(&app, &writer, &unknown).await, own);
+
+    // All of it can be undone.
+    let undo = format!("{path}/completion/undo");
+    assert_eq!(app.post(&writer, &undo, json!({})).await, StatusCode::OK);
+    let book = app.get_json(&writer, &path).await;
+    assert_eq!(
+        (&book["publisher"], &book["authors"]),
+        (&Value::Null, &json!([]))
+    );
+}
+
+#[sqlx::test]
+async fn values_that_someone_takes_keep_the_name_of_their_source(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    let path = format!("/books/{}", app.book(library, "PDF", b"1").await);
+    let page = "https://www.comics.org/issue/1/";
+    let edit = |source: &str, url: &str| {
+        json!({ "publisher": "Dargaud", "series": "Blacksad", "series_index": 1,
+            "taken": [{ "source": source, "url": url, "fields": ["publisher", "tags"] }] })
+    };
+    let status = app.patch(&writer, &path, edit("nobody", page)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    app.patch(&writer, &path, edit("grand_comics", page)).await;
+    let completion = &app.get_json(&writer, &path).await["completion"];
+    let publisher = &completion["origins"]["publisher"];
+    assert_eq!(publisher["origin"], "person");
+    assert_eq!(publisher["sources"], json!(["grand_comics"]));
+    assert_eq!(completion["origins"]["series"]["sources"], json!([]));
+    assert_eq!(completion["origins"].get("tags"), None);
+    assert_eq!(completion["pages"], json!({ "grand_comics": page }));
+    // Written by hand, it is from nobody else. A link is an address of the web.
+    let edit = json!({ "publisher": "Me" });
+    app.patch(&writer, &path, edit).await;
+    let edit = json!({ "title": "New", "taken": [
+        { "source": "bnf", "url": "javascript:alert(1)", "fields": ["title"] }] });
+    app.patch(&writer, &path, edit).await;
+    let completion = &app.get_json(&writer, &path).await["completion"];
+    assert_eq!(completion["origins"]["publisher"]["sources"], json!([]));
+    assert_eq!(completion["origins"]["title"]["sources"], json!(["bnf"]));
+    assert_eq!(completion["pages"], json!({ "grand_comics": page }));
+}
+
 /// Tells how often the values are right for known books, with the real sources, and
 /// with the AI of `RAYONNE_AI_PROVIDER` and the variables that go with it, if any.
 ///
@@ -795,7 +983,12 @@ async fn open_library(app: &TestApp, is_exact: bool, cover: Vec<u8>) -> Arc<Mute
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let s = Settings::new(app.pool.clone(), MASTER_KEY);
-    for off in [settings::BNF, settings::DNB, settings::BNE] {
+    for off in [
+        settings::BNF,
+        settings::DNB,
+        settings::BNE,
+        settings::GRAND_COMICS,
+    ] {
         s.set_bool(off, false).await.unwrap();
     }
     s.set_bool(settings::OPEN_LIBRARY, true).await.unwrap();

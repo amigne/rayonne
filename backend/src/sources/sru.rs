@@ -213,6 +213,7 @@ async fn search(
         source: library.id,
         address: address.as_str(),
         timeout: TIMEOUT,
+        gate: None,
     };
     let read = |answer: &str| {
         let entries = read_answer(library, answer)?;
@@ -633,7 +634,7 @@ fn last_name(name: &str) -> &str {
 }
 
 /// Whether two names can be those of one person, when one has initials only.
-fn is_same_person(a: &str, b: &str) -> bool {
+pub(super) fn is_same_person(a: &str, b: &str) -> bool {
     if Names::Authors.key(a) == Names::Authors.key(b) {
         return true;
     }

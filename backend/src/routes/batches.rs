@@ -154,6 +154,17 @@ async fn estimate(
         .fetch_one(&state.pool)
         .await?;
 
+    // A source with a limit only knows comics.
+    let comics_in_a_day = sources.iter().find_map(Source::in_a_day);
+    let comics: i64 = match comics_in_a_day {
+        Some(_) => {
+            let mut query = count(NOT_QUEUED);
+            query.push(" AND b.kind = 'comic'");
+            query.build_query_scalar().fetch_one(&state.pool).await?
+        }
+        None => 0,
+    };
+
     let model = sources.iter().find(|source| source.id() == "ai");
     let mut cost = Value::Null;
     if let Some(model) = model.map(Source::name) {
@@ -193,6 +204,11 @@ async fn estimate(
         "queued": all - books,
         "max": MAX_BOOKS,
         "cost": cost,
+        // How long a source with a limit needs, null without one.
+        "comics": comics_in_a_day.map(|in_a_day| json!({
+            "books": comics,
+            "in_a_day": in_a_day,
+        })),
     })))
 }
 
@@ -244,7 +260,8 @@ async fn start(
     query.push(NOT_QUEUED);
     query.push(
         " ON CONFLICT (book_id) DO UPDATE SET batch_id = EXCLUDED.batch_id, \
-         position = EXCLUDED.position, state = 'waiting', answers = '{}', tries = 0 \
+         position = EXCLUDED.position, state = 'waiting', answers = '{}', tries = 0, \
+         limited = false \
          WHERE batch_books.state = 'failed'",
     );
     let books = query.build().execute(&mut *tx).await?.rows_affected() as i64;
@@ -634,6 +651,55 @@ mod tests {
             }
             all
         }
+    }
+
+    #[sqlx::test]
+    async fn comics_wait_for_the_limit_of_their_database(pool: PgPool) {
+        let s = Setting::new(pool).await;
+        let (app, writer) = (&s.app, &s.writer);
+        let (comics, url) = crate::sources::grand_comics::tests::Fake::start().await;
+        let address = settings::GRAND_COMICS_URL;
+        s.settings.set_text(address, Some(&url)).await.unwrap();
+        for _ in 0..6 {
+            let comic = json!({ "type": "comic", "title": "Blacksad", "series": "Blacksad",
+                "series_index": 1, "languages": ["fra"] });
+            s.book(comic).await;
+        }
+        s.book(json!({ "title": "Zadig" })).await;
+        let request = json!({ "sources": ["grand_comics"], "language": "fr" });
+        let estimate = s.path("batches/estimate");
+        let answer = app.post_json(writer, &estimate, request.clone()).await;
+        assert_eq!(answer["comics"], json!({ "books": 6, "in_a_day": 120 }));
+
+        sqlx::query(
+            "INSERT INTO source_requests (access) \
+             SELECT 'grand_comics' FROM generate_series(1, 20)",
+        )
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        app.post_json(writer, &s.path("batches"), request).await;
+        s.work().await;
+        // The book does not wait behind the comics.
+        let batch = s.batch().await;
+        assert_eq!(batch["problem"], "source_limit");
+        assert_eq!(
+            (&batch["waiting"], &batch["nothing"]),
+            (&json!(6), &json!(1))
+        );
+        assert!(comics.asked().is_empty());
+
+        for query in [
+            "UPDATE source_requests SET at = at - interval '2 hours'",
+            "UPDATE batches SET resume_at = now()",
+        ] {
+            sqlx::query(query).execute(&app.pool).await.unwrap();
+        }
+        s.work().await;
+        let batch = s.batch().await;
+        assert_eq!((&batch["ready"], &batch["failed"]), (&json!(6), &json!(0)));
+        // What was found for the first one served for the others.
+        assert_eq!(comics.asked().len(), 3);
     }
 
     #[sqlx::test]
