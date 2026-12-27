@@ -868,7 +868,8 @@ impl Run<'_> {
         to: &Path,
     ) -> Result<Result<(), &'static str>, Halt> {
         let reserve = self.importer.setup.reserve;
-        let is_full = |room: Option<u64>| room.is_some_and(|room| room < reserve + size);
+        let is_full =
+            |room: Option<u64>| room.is_some_and(|room| room < reserve.saturating_add(size));
         if size > limit {
             return Ok(Err("too_large"));
         }
@@ -928,7 +929,8 @@ impl Run<'_> {
     ) -> Result<Result<Got, Trouble>, Halt> {
         let current = self.import.current.as_ref();
         let before: i64 = current.map_or(0, |c| c.files.iter().map(|f| f.file.size).sum());
-        let mut get = std::pin::pin!(self.place()?.get(path, to, limit, came));
+        let reserve = self.importer.setup.reserve;
+        let mut get = std::pin::pin!(self.place()?.get(path, to, limit, reserve, came));
         loop {
             tokio::select! {
                 got = &mut get => return Ok(got),

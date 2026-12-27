@@ -20,6 +20,9 @@ use crate::error::AppError;
 
 /// Largest `metadata.db`: about ten times that of 50,000 books.
 pub const MAX_DATABASE_BYTES: u64 = 1 << 30;
+/// What a download leaves free on the disk, looked at each time this many bytes came.
+const RESERVE: u64 = 1 << 30;
+const ROOM_EACH: u64 = 16 << 20;
 /// Of an analysis.
 const MAX_DURATION: Duration = Duration::from_secs(60 * 60);
 
@@ -208,12 +211,19 @@ async fn download(
         return Err(too_large());
     }
     let mut file = tokio::fs::File::create(path).await.context("temp file")?;
-    let mut size = 0;
+    let (mut size, mut checked) = (0, 0);
     // The announced size may be missing or wrong.
     while let Some(piece) = answer.chunk().await.map_err(|_| unreachable())? {
         size += piece.len() as u64;
         if size > limit {
             return Err(too_large());
+        }
+        if size - checked >= ROOM_EACH {
+            let room = path.parent().and_then(crate::storage::room);
+            if room.is_some_and(|room| room < RESERVE) {
+                return Err(too_large());
+            }
+            checked = size;
         }
         file.write_all(&piece).await.context("temp file")?;
     }
@@ -291,7 +301,7 @@ pub async fn fetch_from(
     let url = file_url(base, &source.remote_path, "metadata.db");
     let path = folder.path().join("metadata.db");
     download(&client, url, source, &path, limit).await?;
-    let library = CalibreLibrary::open_chosen(folder.path())?;
+    let library = CalibreLibrary::open_apart(folder.path().to_path_buf()).await?;
     Ok((library, folder))
 }
 
