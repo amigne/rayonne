@@ -70,3 +70,6 @@ lists the changes.
 ## License
 
 AGPL-3.0-or-later, see [LICENSE](LICENSE).
+
+What others wrote and Rayonne contains keeps its own licence. The link *Licences*, at the
+bottom of each page, gives them all. In the image, they are in `/usr/share/doc`.

@@ -100,5 +100,6 @@ What 0.0.0, the first release, will contain.
 - Interface in French and English, in the language of the browser or the one that was
   chosen, with a light and a dark theme.
 - Docker images for amd64 and arm64.
+- Licences and copyrights of all that the image contains, from the bottom of each page.
 
 [Unreleased]: https://github.com/amigne/rayonne/commits/dev-0.0.0
