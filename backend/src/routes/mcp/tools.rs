@@ -491,7 +491,7 @@ pub async fn call(
     tool: &Tool,
     arguments: JsonObject,
 ) -> Result<Value, AppError> {
-    let Caller { user, address } = caller;
+    let Caller { user, address, .. } = caller;
     for right in tool.rights {
         user.ensure(*right)?;
     }
@@ -785,7 +785,7 @@ fn list_contents(inside: contents::Inside, offset: usize) -> Value {
 /// Tells an assistant what to do about an error of the API.
 pub fn advise(mut error: Value) -> Value {
     let advice = match error["code"].as_str().unwrap_or_default() {
-        "token_right_missing" => "The user did not give you this right. Tell them: a token gets rights when it is created, in the preferences of Rayonne.",
+        "token_right_missing" => "The user did not give you this right. Tell them: rights are chosen when a token is created, in the preferences of Rayonne, or when an assistant is connected again.",
         "forbidden" => "The user cannot do this in this library. Tell them, and do not try again.",
         "download_forbidden" => "The user cannot download the files of this library. `read_text` can still work.",
         "book_not_found" => "Use `search` to find the document. It can also be in the trash.",

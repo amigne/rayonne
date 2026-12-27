@@ -83,6 +83,8 @@ What 0.0.0, the first release, will contain.
   `/api/mcp`, with an API token: they search, read passages and quote the page, and, only if
   the token allows it, add, change, move, download and move to the trash. What they read is sent
   to the company that runs them. The administrator can turn it off.
+- Assistants such as Claude and ChatGPT are connected without copying a token: a page of
+  Rayonne asks what they can do. This needs `RAYONNE_PUBLIC_URL`.
 - API tokens whose rights, libraries and end are chosen. Those made with a version from before
   0.0.0 keep full access: the preferences tell which, to replace them.
 - Settings of the server in the administration page. Keys and passwords are never

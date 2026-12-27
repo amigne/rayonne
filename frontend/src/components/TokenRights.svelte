@@ -9,6 +9,8 @@
     chosen = $bindable(),
     libraries,
     allowed = RIGHTS,
+    safe,
+    asked = [],
   }: {
     rights: Right[];
     /** Null for all of them. */
@@ -16,29 +18,54 @@
     /** Those that can be chosen. */
     libraries: Library[];
     allowed?: readonly Right[];
+    /** The others are then apart, with a warning. */
+    safe?: readonly Right[];
+    /** Those that an assistant would like to have. */
+    asked?: readonly Right[];
   } = $props();
+
+  const shown = $derived(RIGHTS.filter((right) => allowed.includes(right)));
 
   function toggle<T>(list: T[], item: T): T[] {
     return list.includes(item) ? list.filter((other) => other !== item) : [...list, item];
   }
 </script>
 
+{#snippet choice(right: Right)}
+  <label>
+    <input
+      type="checkbox"
+      checked={rights.includes(right)}
+      onchange={() => (rights = toggle(rights, right))}
+    />
+    <span class={right === 'delete' ? 'danger' : ''}>
+      {$t(`token_right_${right}`)}
+      {#if safe && !safe.includes(right) && asked.includes(right)}
+        <span class="asked">({$t('connect_asked')})</span>
+      {/if}
+    </span>
+  </label>
+{/snippet}
+
 <fieldset>
   <legend>{$t('token_rights')}</legend>
-  {#each RIGHTS.filter((right) => allowed.includes(right)) as right (right)}
-    <label>
-      <input
-        type="checkbox"
-        checked={rights.includes(right)}
-        onchange={() => (rights = toggle(rights, right))}
-      />
-      <span class={right === 'delete' ? 'danger' : ''}>{$t(`token_right_${right}`)}</span>
-    </label>
+  {#each shown.filter((right) => safe?.includes(right) ?? true) as right (right)}
+    {@render choice(right)}
   {/each}
   {#if rights.includes('read_online') && !rights.includes('download')}
     <p class="muted">{$t('token_read_online_hint')}</p>
   {/if}
 </fieldset>
+
+{#if safe}
+  <fieldset>
+    <legend>{$t('connect_risky')}</legend>
+    <p class="muted">{$t('connect_risky_hint')}</p>
+    {#each shown.filter((right) => !safe.includes(right)) as right (right)}
+      {@render choice(right)}
+    {/each}
+  </fieldset>
+{/if}
 
 {#if libraries.length > 1}
   <fieldset>
@@ -89,6 +116,9 @@
   input {
     flex: none;
     width: auto;
+  }
+  .asked {
+    color: var(--muted);
   }
   .danger {
     color: var(--danger);

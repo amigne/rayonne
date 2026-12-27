@@ -1,18 +1,23 @@
 <script lang="ts">
-  import { api } from '../lib/api';
+  import { api, type McpSettings } from '../lib/api';
+  import type { SignIn } from '../lib/connect';
   import { explain, t } from '../lib/i18n';
   import { follow } from '../lib/unsaved.svelte';
   import CopyButton from './CopyButton.svelte';
 
   let enabled = $state<boolean>();
+  let signIn = $state(false);
+  let status = $state<SignIn>();
   let busy = $state(false);
   let saved = $state(false);
   let error = $state('');
-  const draft = follow(() => [enabled]);
+  const draft = follow(() => [enabled, signIn]);
   const server = `${location.origin}/api/mcp`;
 
-  function show(settings: { enabled: boolean }): void {
+  function show(settings: McpSettings): void {
     enabled = settings.enabled;
+    signIn = settings.sign_in;
+    status = settings.sign_in_status;
     draft.saved();
   }
 
@@ -29,7 +34,7 @@
     saved = false;
     error = '';
     try {
-      show(await api.adminSetMcp(enabled === true));
+      show(await api.adminSetMcp(enabled === true, signIn));
       saved = true;
     } catch (err) {
       error = $explain(err);
@@ -46,6 +51,12 @@
       <input type="checkbox" bind:checked={enabled} />
       {$t('mcp_enable')}
     </label>
+    <label>
+      <input type="checkbox" bind:checked={signIn} disabled={!enabled} />
+      {$t('sign_in_enable')}
+    </label>
+    <p class="muted">{$t('sign_in_hint')}</p>
+    {#if status === 'no_address'}<p class="error">{$t('sign_in_no_address')}</p>{/if}
     <p class="address">
       <span class="muted">{$t('mcp_address')}</span>
       <code>{server}</code>

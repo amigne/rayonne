@@ -11,6 +11,7 @@
     'account',
     'settings',
     'token',
+    'assistant',
     'library',
     'member',
     'book',

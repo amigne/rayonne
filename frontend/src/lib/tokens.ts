@@ -14,6 +14,8 @@ export type Right = (typeof RIGHTS)[number];
 export interface ApiToken {
   id: string;
   name: string;
+  /** The domain of an assistant that was connected by signing in. Null for a token to copy. */
+  assistant: string | null;
   created_at: string;
   last_used_at: string | null;
   revoked: boolean;

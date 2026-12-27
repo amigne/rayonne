@@ -51,6 +51,7 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("POST", "/tokens") => "token.create",
         ("PATCH", "/tokens/:id") => "token.change",
         ("DELETE", "/tokens/:id") => "token.revoke",
+        ("POST", "/oauth/decision") => "assistant.connect",
         ("POST", "/libraries") => "library.create",
         ("POST", "/libraries/:id/import") => "library.import",
         ("POST", "/libraries/:id/import/resume") => "library.import_resume",
@@ -489,7 +490,11 @@ mod tests {
     use crate::test_support::{TestApp, Token};
 
     /// Changes that have no entry, on purpose.
-    const NOT_RECORDED: [(&str, &str); 29] = [
+    const NOT_RECORDED: [(&str, &str); 31] = [
+        // Changes nothing.
+        ("POST", "/oauth/request"),
+        // Each hour. The end of a connection writes its own entry.
+        ("POST", "/oauth/token"),
         // Each tool that changes something writes its own entry.
         ("POST", "/mcp"),
         // Personal data. Admins must not learn what people read or write.

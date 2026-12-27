@@ -1,6 +1,7 @@
 // Client of the API: keeps the token in localStorage and sends it, also to download
 // covers and files as blobs.
 
+import type { ConnectRequest, SignIn } from './connect';
 import type { ApiToken, Right } from './tokens';
 import type { Completion, CompletionState } from './completion';
 import type { Book } from './books.svelte';
@@ -55,6 +56,14 @@ export interface SecondFactorSetup {
   secret: string;
   otpauth_url: string;
   qr_svg: string;
+}
+
+export interface McpSettings {
+  enabled: boolean;
+  /** Whether people can connect assistants by signing in, as the administrator chose. */
+  sign_in: boolean;
+  /** Whether it works. */
+  sign_in_status: SignIn;
 }
 
 export class ApiError extends Error {
@@ -702,8 +711,20 @@ export const api = {
       body: JSON.stringify({ password }),
     });
   },
-  tokens(): Promise<{ tokens: ApiToken[] }> {
+  tokens(): Promise<{ tokens: ApiToken[]; sign_in: SignIn }> {
     return request('/tokens');
+  },
+  /** Who the assistant is that opened the page with these values. */
+  connectRequest(asked: Record<string, string>): Promise<ConnectRequest> {
+    return request('/oauth/request', { method: 'POST', body: JSON.stringify(asked) });
+  },
+  /** Connects it, or refuses with null. Gives the address that takes the answer to it. */
+  connectDecision(
+    asked: Record<string, string>,
+    given: { rights: Right[]; libraries: string[] | null; expires_at: string | null } | null,
+  ): Promise<{ redirect: string }> {
+    const body = JSON.stringify({ request: asked, given });
+    return request('/oauth/decision', { method: 'POST', body });
   },
   createToken(choice: {
     name: string;
@@ -832,11 +853,12 @@ export const api = {
     return request('/admin/settings/absent', { method: 'PUT', body: JSON.stringify(change) });
   },
   /** Whether AI assistants can use the server. */
-  adminGetMcp(): Promise<{ enabled: boolean }> {
+  adminGetMcp(): Promise<McpSettings> {
     return request('/admin/settings/mcp');
   },
-  adminSetMcp(enabled: boolean): Promise<{ enabled: boolean }> {
-    return request('/admin/settings/mcp', { method: 'PUT', body: JSON.stringify({ enabled }) });
+  adminSetMcp(enabled: boolean, sign_in: boolean): Promise<McpSettings> {
+    const body = JSON.stringify({ enabled, sign_in });
+    return request('/admin/settings/mcp', { method: 'PUT', body });
   },
   adminGetSources(): Promise<SourceSettings> {
     return request('/admin/settings/sources');

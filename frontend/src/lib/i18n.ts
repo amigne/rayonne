@@ -1034,13 +1034,63 @@ export const messages: Record<Locale, Dict> = {
       'Décochez ce que ce jeton ne doit plus permettre. Pour lui donner plus de droits, créez-en un autre.',
     token_ending: 'Un jeton d’API s’arrête bientôt : {names}. Voir les préférences.',
     mcp: 'Assistants d’IA (MCP)',
-    mcp_hint:
-      'Claude, ChatGPT et d’autres assistants peuvent chercher et lire dans vos documents. Donnez cette adresse à l’assistant, avec un jeton créé ci-dessus.',
+    mcp_hint: 'Claude, ChatGPT et d’autres assistants peuvent chercher et lire dans vos documents.',
     mcp_address: 'Adresse du serveur MCP',
     mcp_privacy: 'Ce que l’assistant lit est envoyé à l’entreprise qui le fournit.',
     mcp_enable: 'Autoriser les assistants d’IA à se connecter',
     mcp_settings_hint:
-      'Chaque personne connecte son assistant avec un jeton d’API, dont elle choisit les droits. Ce que l’assistant lit est envoyé à l’entreprise qui le fournit.',
+      'Chaque personne connecte son assistant et choisit ce qu’il peut faire. Ce que l’assistant lit est envoyé à l’entreprise qui le fournit.',
+    mcp_how_sign_in:
+      'Donnez cette adresse à l’assistant : une page de Rayonne s’ouvre et vous demande ce qu’il peut faire. S’il demande un jeton, créez-le ci-dessus.',
+    mcp_how_token: 'Donnez cette adresse à l’assistant, avec un jeton créé ci-dessus.',
+    mcp_no_address:
+      'Les assistants qui n’acceptent pas de jeton, comme ChatGPT, ne peuvent pas se connecter : l’administrateur n’a pas indiqué l’adresse publique de ce serveur.',
+    sign_in_enable: 'Permettre de connecter un assistant sans copier de jeton',
+    sign_in_hint:
+      'La personne donne l’adresse de Rayonne à l’assistant, puis se connecte et choisit ce qu’il peut faire. Si vous décochez cette case, les assistants connectés ainsi s’arrêtent. Ceux qui ont un jeton continuent.',
+    sign_in_no_address:
+      'Indisponible pour l’instant : donnez l’adresse publique du serveur, en HTTPS, dans la variable RAYONNE_PUBLIC_URL.',
+    assistants_connected: 'Assistants connectés',
+    tokens_created: 'Jetons',
+    assistant_since: 'connecté le',
+    assistant_disconnect: 'Déconnecter',
+    assistant_disconnect_confirm: 'Déconnecter maintenant',
+    connect_title: 'Connecter un assistant',
+    connect_sign_in:
+      'Un assistant demande à utiliser vos bibliothèques. Connectez-vous pour lui répondre.',
+    connect_who: '«\u00a0{name}\u00a0» demande à utiliser vos bibliothèques.',
+    connect_domain: 'Site qui présente cet assistant',
+    connect_destination: 'La réponse sera envoyée à',
+    connect_here: 'une application de cet ordinateur',
+    connect_account: 'Votre compte',
+    connect_other_account: 'Changer de compte',
+    connect_unverified:
+      'Rayonne ne vérifie pas ce nom : son auteur le choisit librement. Regardez le site, et n’acceptez que si vous venez de demander cette connexion.',
+    connect_here_hint:
+      'Une autre application de cet ordinateur pourrait se faire passer pour cet assistant.',
+    connect_risky: 'À accorder avec prudence',
+    connect_risky_hint:
+      'Un document peut contenir des instructions faites pour tromper un assistant. N’accordez que ce dont vous avez besoin.',
+    connect_asked: 'demandé par l’assistant',
+    connect_accept: 'Connecter',
+    connect_refuse: 'Refuser',
+    connect_invalid: 'La demande de cet assistant est incorrecte :',
+    connect_return: 'Revenir à l’assistant',
+    audit_family_assistant: 'Assistants d’IA',
+    'audit_assistant.connect': 'Connexion d’un assistant d’IA',
+    'audit_assistant.refuse': 'Refus d’un assistant d’IA',
+    'audit_assistant.change': 'Réduction des droits d’un assistant d’IA',
+    'audit_assistant.disconnect': 'Déconnexion d’un assistant d’IA',
+    'audit_assistant.stop': 'Arrêt de la connexion d’un assistant d’IA',
+    audit_detail_domain: 'site :',
+    audit_detail_sign_in: 'connexion sans jeton :',
+    audit_value_used_twice: 'un secret a servi deux fois, il a pu être volé',
+    rejected_assistant_unknown:
+      'Rayonne ne peut pas identifier cet assistant. Réessayez depuis l’assistant, ou demandez de l’aide à son fournisseur.',
+    rejected_assistant_address:
+      'Cet assistant demande une réponse à une adresse qui n’est pas la sienne. Pour votre sécurité, rien ne lui a été envoyé.',
+    rejected_sign_in_off:
+      'Ce serveur ne permet pas de connecter un assistant de cette façon. Demandez à votre administrateur, ou utilisez un jeton d’API.',
     opds: 'Lire avec une application (OPDS)',
     opds_hint:
       'KOReader, Moon+ Reader et d’autres applications peuvent parcourir vos bibliothèques. Ajoutez-y un catalogue OPDS avec :',
@@ -2385,13 +2435,61 @@ export const messages: Record<Locale, Dict> = {
       'Clear what this token must no longer allow. To give it more rights, create another.',
     token_ending: 'An API token stops working soon: {names}. See the preferences.',
     mcp: 'AI assistants (MCP)',
-    mcp_hint:
-      'Claude, ChatGPT and other assistants can search and read in your documents. Give this address to the assistant, with a token created above.',
+    mcp_hint: 'Claude, ChatGPT and other assistants can search and read in your documents.',
     mcp_address: 'Address of the MCP server',
     mcp_privacy: 'What the assistant reads is sent to the company that provides it.',
     mcp_enable: 'Let AI assistants connect',
     mcp_settings_hint:
-      'Each person connects their assistant with an API token, and chooses its rights. What the assistant reads is sent to the company that provides it.',
+      'Each person connects their assistant and chooses what it can do. What the assistant reads is sent to the company that provides it.',
+    mcp_how_sign_in:
+      'Give this address to the assistant: a page of Rayonne opens and asks you what it can do. If it wants a token, create one above.',
+    mcp_how_token: 'Give this address to the assistant, with a token created above.',
+    mcp_no_address:
+      'Assistants that take no token, such as ChatGPT, cannot connect: the administrator has not given the public address of this server.',
+    sign_in_enable: 'Let people connect an assistant without copying a token',
+    sign_in_hint:
+      'The person gives the address of Rayonne to the assistant, then signs in and chooses what it can do. If you clear this box, assistants connected that way stop. Those with a token go on.',
+    sign_in_no_address:
+      'Not available for now: give the public address of the server, in HTTPS, in the variable RAYONNE_PUBLIC_URL.',
+    assistants_connected: 'Connected assistants',
+    tokens_created: 'Tokens',
+    assistant_since: 'connected',
+    assistant_disconnect: 'Disconnect',
+    assistant_disconnect_confirm: 'Disconnect now',
+    connect_title: 'Connect an assistant',
+    connect_sign_in: 'An assistant asks to use your libraries. Sign in to answer it.',
+    connect_who: '“{name}” asks to use your libraries.',
+    connect_domain: 'Site that presents this assistant',
+    connect_destination: 'The answer will be sent to',
+    connect_here: 'an app on this computer',
+    connect_account: 'Your account',
+    connect_other_account: 'Use another account',
+    connect_unverified:
+      'Rayonne does not verify this name: its author chooses it freely. Look at the site, and only accept if you have just asked for this connection.',
+    connect_here_hint: 'Another app on this computer could pretend to be this assistant.',
+    connect_risky: 'To give with care',
+    connect_risky_hint:
+      'A document can contain instructions made to deceive an assistant. Only give what you need.',
+    connect_asked: 'asked by the assistant',
+    connect_accept: 'Connect',
+    connect_refuse: 'Refuse',
+    connect_invalid: 'The request of this assistant is not correct:',
+    connect_return: 'Back to the assistant',
+    audit_family_assistant: 'AI assistants',
+    'audit_assistant.connect': 'AI assistant connected',
+    'audit_assistant.refuse': 'AI assistant refused',
+    'audit_assistant.change': 'AI assistant reduced',
+    'audit_assistant.disconnect': 'AI assistant disconnected',
+    'audit_assistant.stop': 'Connection of an AI assistant ended',
+    audit_detail_domain: 'site:',
+    audit_detail_sign_in: 'connection without a token:',
+    audit_value_used_twice: 'a secret was used twice, it may have been stolen',
+    rejected_assistant_unknown:
+      'Rayonne cannot identify this assistant. Try again from the assistant, or ask its provider for help.',
+    rejected_assistant_address:
+      'This assistant wants the answer at an address that is not its own. For your safety, nothing was sent to it.',
+    rejected_sign_in_off:
+      'This server does not let you connect an assistant that way. Ask your administrator, or use an API token.',
     opds: 'Read with an app (OPDS)',
     opds_hint:
       'KOReader, Moon+ Reader and other apps can browse your libraries. Add an OPDS catalogue there with:',

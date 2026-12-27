@@ -202,14 +202,7 @@ async fn api_token_user(
     if parts.extensions.insert(Counted).is_none() {
         state.token_rate.spend(&hash).map_err(AppError::TooFast)?;
     }
-    // To the minute: programs send many requests at once.
-    let _ = sqlx::query(
-        "UPDATE api_tokens SET last_used_at = now() WHERE token_hash = $1 \
-         AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
-    )
-    .bind(&hash)
-    .execute(pool)
-    .await;
+    used(pool, row.token).await;
     let user = row.limited();
     let path = parts.extensions.get::<MatchedPath>();
     let access = path.and_then(|path| {
@@ -227,6 +220,25 @@ async fn api_token_user(
         return Err(AppError::MissingRight(right));
     }
     Ok(Some(user))
+}
+
+/// Remembers when a token was used, to the minute: programs send many requests at once.
+async fn used(pool: &sqlx::PgPool, token: uuid::Uuid) {
+    let _ = sqlx::query(
+        "UPDATE api_tokens SET last_used_at = now() WHERE id = $1 \
+         AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
+    )
+    .bind(token)
+    .execute(pool)
+    .await;
+}
+
+/// Counts a request of an assistant that someone connected, as those of the other tokens.
+pub async fn count(state: &AppState, connection: uuid::Uuid) -> Result<(), AppError> {
+    let rate = state.token_rate.spend(&connection.to_string());
+    rate.map_err(AppError::TooFast)?;
+    used(&state.pool, connection).await;
+    Ok(())
 }
 
 /// The token that has this hash or this identifier, unless it is over.
@@ -283,7 +295,7 @@ impl AuthRow {
 }
 
 /// What follows the scheme in the `Authorization` header.
-fn authorization<'a>(parts: &'a Parts, scheme: &str) -> Option<&'a str> {
+pub fn authorization<'a>(parts: &'a Parts, scheme: &str) -> Option<&'a str> {
     let header = parts.headers.get(axum::http::header::AUTHORIZATION)?;
     let (found, value) = header.to_str().ok()?.split_once(' ')?;
     found.eq_ignore_ascii_case(scheme).then_some(value.trim())

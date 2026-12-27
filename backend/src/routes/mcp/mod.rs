@@ -11,11 +11,11 @@ mod tests;
 mod tools;
 
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::{header, request::Parts, HeaderMap, HeaderName, HeaderValue, Method};
+use axum::http::{header, request::Parts, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
@@ -29,8 +29,8 @@ use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use tower_http::cors::{AllowHeaders, AllowOrigin, CorsLayer};
 
-use super::AppState;
-use crate::auth::AuthUser;
+use super::{oauth, AppState};
+use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 use crate::settings;
 
@@ -80,15 +80,28 @@ async fn serve(State(state): State<AppState>, service: Service, request: Request
     let (mut parts, body) = request.into_parts();
     match check(&state, &mut parts).await {
         Ok(caller) => {
-            parts.extensions.insert(caller);
+            parts.extensions.insert(caller.clone());
             let request = Request::from_parts(parts, body);
-            service.handle(request).await.map(Body::new).into_response()
+            let answer = service.handle(request).await.map(Body::new);
+            let mut response = answer.into_response();
+            // The assistant can ask the person for this right, with another connection.
+            let missing = *caller.missing.lock().unwrap();
+            if let Some(right) = missing.filter(|right| caller.connected && oauth::can_give(right))
+            {
+                let missing = Some((&caller.user, right));
+                if let Some(ask) = oauth::challenge_header(&state, missing).await {
+                    *response.status_mut() = StatusCode::FORBIDDEN;
+                    response.headers_mut().insert(header::WWW_AUTHENTICATE, ask);
+                }
+            }
+            response
         }
         Err(e) => {
             let is_unknown = matches!(e, AppError::Unauthorized);
             let mut response = e.into_response();
             if is_unknown {
-                let ask = HeaderValue::from_static("Bearer realm=\"Rayonne\"");
+                let ask = oauth::challenge_header(&state, None).await;
+                let ask = ask.unwrap_or(HeaderValue::from_static("Bearer realm=\"Rayonne\""));
                 response.headers_mut().insert(header::WWW_AUTHENTICATE, ask);
             }
             response
@@ -105,7 +118,16 @@ async fn check(state: &AppState, parts: &mut Parts) -> Result<Caller, AppError> 
             return Err(AppError::Forbidden);
         }
     }
-    let user = AuthUser::from_request_parts(parts, state).await?;
+    let access = auth::authorization(parts, "Bearer").map(str::to_string);
+    let connected = match access {
+        Some(access) => oauth::connected(state, &access).await?,
+        None => None,
+    };
+    let is_connected = connected.is_some();
+    let user = match connected {
+        Some(user) => user,
+        None => AuthUser::from_request_parts(parts, state).await?,
+    };
     // The session of someone who signed in is for the interface.
     if user.limits.is_none() {
         return Err(AppError::Forbidden);
@@ -116,7 +138,12 @@ async fn check(state: &AppState, parts: &mut Parts) -> Result<Caller, AppError> 
             "the administrator of this server has turned AI assistants off",
         ));
     }
-    Ok(Caller { user, address })
+    Ok(Caller {
+        user,
+        address,
+        connected: is_connected,
+        missing: Arc::default(),
+    })
 }
 
 /// On by default: nobody reaches anything without a token that someone made for it, and the
@@ -142,6 +169,10 @@ fn address(state: &AppState, headers: &HeaderMap) -> String {
 struct Caller {
     user: AuthUser,
     address: String,
+    /// By signing in: the assistant can ask for more rights.
+    connected: bool,
+    /// The right that a tool needed and did not have.
+    missing: Arc<Mutex<Option<&'static str>>>,
 }
 
 #[derive(Clone)]
@@ -170,14 +201,15 @@ impl ServerHandler for Assistant {
         Cow::Borrowed(ProtocolVersion::KNOWN_VERSIONS)
     }
 
-    /// Only those that the token can use.
+    /// Only those that the token can use, or that the assistant can ask for.
     async fn list_tools(
         &self,
         _: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let Caller { user, .. } = Self::caller(&context)?;
-        let tools = tools::all().iter().filter(|tool| tool.suits(&user));
+        let caller = Self::caller(&context)?;
+        let tools = tools::all().iter();
+        let tools = tools.filter(|tool| caller.connected || tool.suits(&caller.user));
         let tools = tools.map(|tool| tool.described.clone()).collect();
         Ok(ListToolsResult::with_all_items(tools))
     }
@@ -196,6 +228,9 @@ impl ServerHandler for Assistant {
         let answer = match tools::call(&self.state, &caller, tool, arguments).await {
             Ok(answer) => CallToolResult::structured(answer),
             Err(e) => {
+                if let AppError::MissingRight(right) = e {
+                    *caller.missing.lock().unwrap() = Some(right);
+                }
                 let error = tools::advise(e.describe());
                 CallToolResult::structured_error(error)
             }

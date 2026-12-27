@@ -4,12 +4,14 @@
   import { explain, fill, locale, t } from '../lib/i18n';
   import { ENDS, endOf, PRESETS, presetOf } from '../lib/tokens';
   import type { ApiToken, End, Preset, Right } from '../lib/tokens';
+  import type { SignIn } from '../lib/connect';
   import CopyButton from './CopyButton.svelte';
   import TokenRights from './TokenRights.svelte';
 
   let { email }: { email: string } = $props();
 
   let tokens = $state<ApiToken[]>([]);
+  let signIn = $state<SignIn>();
   let libraries = $state<Library[]>([]);
   let name = $state('');
   let rights = $state<Right[]>([...PRESETS.reader]);
@@ -34,7 +36,9 @@
     error = '';
     try {
       await action();
-      tokens = (await api.tokens()).tokens.filter((token) => !token.revoked);
+      const known = await api.tokens();
+      tokens = known.tokens.filter((token) => !token.revoked);
+      signIn = known.sign_in;
     } catch (e) {
       error = $explain(e);
     }
@@ -95,14 +99,17 @@
   <h3 id="api-tokens">{$t('tokens')}</h3>
   <p class="muted">{$t('tokens_hint')}</p>
 
-  {#if tokens.length}
+  {#snippet list(shown: ApiToken[])}
     <ul>
-      {#each tokens as token (token.id)}
+      {#each shown as token (token.id)}
         <li>
           <div class="what">
-            <span class="name">{token.name}</span>
+            <span class="name">
+              {token.name}
+              {#if token.assistant}<span class="muted small">({token.assistant})</span>{/if}
+            </span>
             <span class="muted small">
-              {$t('token_created')}
+              {$t(token.assistant ? 'assistant_since' : 'token_created')}
               {day.format(new Date(token.created_at))} ·
               {#if token.last_used_at}
                 {$t('token_used')} {day.format(new Date(token.last_used_at))}
@@ -122,7 +129,7 @@
           </div>
           {#if revoking === token.id}
             <button type="button" class="danger" disabled={busy} onclick={() => revoke(token.id)}>
-              {$t('token_revoke_confirm')}
+              {$t(token.assistant ? 'assistant_disconnect_confirm' : 'token_revoke_confirm')}
             </button>
             <button type="button" onclick={() => (revoking = '')}>{$t('cancel')}</button>
           {:else}
@@ -137,10 +144,10 @@
             {/if}
             <button
               type="button"
-              aria-label={`${$t('token_revoke')} ${token.name}`}
+              aria-label={`${$t(token.assistant ? 'assistant_disconnect' : 'token_revoke')} ${token.name}`}
               onclick={() => (revoking = token.id)}
             >
-              {$t('token_revoke')}
+              {$t(token.assistant ? 'assistant_disconnect' : 'token_revoke')}
             </button>
           {/if}
           {#if reducing === token.id}
@@ -161,6 +168,14 @@
         </li>
       {/each}
     </ul>
+  {/snippet}
+  {#if tokens.some((token) => token.assistant)}
+    <h4>{$t('assistants_connected')}</h4>
+    {@render list(tokens.filter((token) => token.assistant))}
+    <h4>{$t('tokens_created')}</h4>
+  {/if}
+  {#if tokens.some((token) => !token.assistant)}
+    {@render list(tokens.filter((token) => !token.assistant))}
   {/if}
 
   {#if created}
@@ -214,6 +229,8 @@
   <details>
     <summary>{$t('mcp')}</summary>
     <p>{$t('mcp_hint')}</p>
+    {#if signIn}<p>{$t(signIn === 'on' ? 'mcp_how_sign_in' : 'mcp_how_token')}</p>{/if}
+    {#if signIn === 'no_address'}<p class="muted">{$t('mcp_no_address')}</p>{/if}
     <dl>
       <dt>{$t('mcp_address')}</dt>
       <dd><code>{server}</code> <CopyButton text={server} /></dd>
@@ -245,6 +262,10 @@
   h3 {
     margin: 0 0 var(--space-2);
     font-size: var(--text-base);
+  }
+  h4 {
+    margin: var(--space-2) 0 0;
+    font-size: var(--text-sm);
   }
   p {
     margin: 0 0 var(--space-2);
