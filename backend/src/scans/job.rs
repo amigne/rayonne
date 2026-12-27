@@ -14,6 +14,7 @@ use super::paddle::Paddle;
 use super::second::{self, straightened, Known};
 use super::tesseract::{self, Engine, Reading};
 use super::{pages, straight};
+use crate::content::Content;
 use crate::passages;
 use crate::poppler::PdfError;
 use crate::storage::EncryptedStore;
@@ -202,8 +203,8 @@ impl Reader {
         // Before they are read, in case the process does not survive them.
         self.count_try(&job, &numbers, 1).await?;
         let (store, key) = (self.store.clone(), job.object_key.clone());
-        let file = match tokio::task::spawn_blocking(move || store.load(&key)).await? {
-            Ok(file) => Arc::new(file),
+        let file = match tokio::task::spawn_blocking(move || store.whole(&key)).await? {
+            Ok(file) => file,
             Err(e) => {
                 tracing::warn!(book = %job.book_id, error = %format!("{e:#}"), "file unavailable");
                 self.unavailable.push(job.object_key.clone());
@@ -280,7 +281,7 @@ impl Reader {
         &self,
         engine: &Engine,
         job: &Job,
-        file: Arc<Vec<u8>>,
+        file: Content,
         pages: &[Page],
         language: &str,
     ) -> Result<Vec<Outcome>> {

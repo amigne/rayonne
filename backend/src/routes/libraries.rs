@@ -600,7 +600,7 @@ mod tests {
             assert_eq!(answer["report"]["new_books"], 2, "{name}");
             let answer = app.post_json(&admin, &path, import(true)).await;
             assert_eq!(answer["import"]["state"], "running", "{name}");
-            let setup = Setup::new(Some(CalibreDir::new(&calibre).unwrap()), 1_000_000);
+            let setup = Setup::new(Some(CalibreDir::new(&calibre).unwrap()));
             let importer = Importer::new(app.pool.clone(), app.store.clone(), setup);
             importer.once().await;
             let answer = app.get_json(&admin, &path).await;

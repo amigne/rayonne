@@ -16,7 +16,8 @@ use uuid::Uuid;
 use super::layer::{self, Page};
 use super::tesseract::Reading;
 use super::{second, MIN_CONFIDENCE};
-use crate::poppler::{self, PdfError};
+use crate::content::Content;
+use crate::poppler::{self, Input, PdfError};
 use crate::storage::EncryptedStore;
 
 pub const TOOL: &str = "qpdf";
@@ -24,6 +25,8 @@ const POLL: Duration = Duration::from_secs(5);
 const LOOK_AGAIN: Duration = Duration::from_secs(600);
 const TIMEOUT: Duration = Duration::from_secs(900);
 const MAX_TRIES: i16 = 3;
+/// Largest original.
+const MAX_BYTES: usize = 512 << 20;
 /// Kilobytes and seconds of processor.
 const LIMITS: &str = "ulimit -v 4000000 2>/dev/null; ulimit -t 600; exec nice -n 10 \"$@\"";
 /// Pages that are compared, and the longest side of their images.
@@ -41,6 +44,7 @@ enum Problem {
     /// Its signature would no longer be valid.
     Signed,
     Protected,
+    TooLarge,
     Failed(anyhow::Error),
 }
 
@@ -167,6 +171,7 @@ impl Copier {
                 let reason = match problem {
                     Problem::Signed => "signed",
                     Problem::Protected => "protected",
+                    Problem::TooLarge => "too_large",
                     Problem::Failed(e) => {
                         #[cfg(test)]
                         eprintln!("{e:#}");
@@ -193,7 +198,7 @@ impl Copier {
 
     async fn make(&self, job: &Job) -> Result<Vec<u8>, Problem> {
         let (store, key) = (self.store.clone(), job.source.clone());
-        let original = tokio::task::spawn_blocking(move || store.load(&key))
+        let original = tokio::task::spawn_blocking(move || store.whole(&key))
             .await
             .map_err(|e| anyhow!(e))??;
         let readings: Vec<(i32, Json<Reading>)> = sqlx::query_as(
@@ -244,9 +249,13 @@ fn is_recent(version: &str) -> bool {
 
 /// The same PDF with these words over its pages, once it was checked.
 async fn add_text(
-    original: &[u8],
+    original: &Content,
     readings: impl Iterator<Item = (i32, Reading)>,
 ) -> Result<Vec<u8>, Problem> {
+    // The new file is held in memory.
+    if original.len() > MAX_BYTES {
+        return Err(Problem::TooLarge);
+    }
     // What a signature covers is always written as it is.
     if is_signed(original) {
         return Err(Problem::Signed);
@@ -303,14 +312,19 @@ fn is_signed(file: &[u8]) -> bool {
     })
 }
 
-async fn info(file: &[u8]) -> Result<String, PdfError> {
+async fn info(file: impl Into<Input<'_>>) -> Result<String, PdfError> {
     let arguments = ["-box", "-f", "1", "-l", "20000", "-"];
     let output = poppler::run("pdfinfo", &arguments, file, 64 << 20, TIMEOUT).await?;
     Ok(String::from_utf8_lossy(&output).into_owned())
 }
 
 /// Whether the new file has the same pages, that look the same, and their text.
-async fn check(original: &[u8], made: &[u8], pages: &[Page], read: &[i32]) -> Result<(), Problem> {
+async fn check(
+    original: &Content,
+    made: &[u8],
+    pages: &[Page],
+    read: &[i32],
+) -> Result<(), Problem> {
     if Page::all(&info(made).await?) != pages {
         return Err(anyhow!("the pages are not the same").into());
     }
@@ -339,7 +353,7 @@ async fn check(original: &[u8], made: &[u8], pages: &[Page], read: &[i32]) -> Re
     Ok(())
 }
 
-/// A file that is only in memory: books are never written unencrypted on a disk.
+/// A file in memory, for the programs that open one by its name.
 struct Memory {
     path: String,
     _file: std::fs::File,
@@ -358,9 +372,9 @@ fn memory(content: &[u8]) -> Result<Memory> {
 /// Runs qpdf, with limits. Returns its status and what it writes.
 async fn qpdf(arguments: &[&str]) -> Result<(Option<i32>, Vec<u8>), PdfError> {
     let arguments = [&["-c", LIMITS, "sh", TOOL], arguments].concat();
-    // More than any file that is accepted.
+    // Far more than for the largest original.
     let max = 4 << 30;
-    let (output, status) = poppler::execute("sh", &arguments, &[], max, TIMEOUT).await?;
+    let (output, status) = poppler::execute("sh", &arguments, &[][..], max, TIMEOUT).await?;
     Ok((status.code(), output))
 }
 

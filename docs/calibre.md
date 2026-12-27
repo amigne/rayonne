@@ -58,8 +58,8 @@ duration have no limit.
    administrators of the library can have these tried again later.
 
 The temporary folder only holds `metadata.db` and one file at a time. The import waits when
-less than 1 GiB would be left there, or in a local storage. Files larger than an upload can be
-(`RAYONNE_MAX_UPLOAD_BYTES`) are left out, and listed.
+less than 1 GiB would be left there, or in a local storage. Files have no size limit, and a large
+one does not need more memory than a small one.
 
 Each library has one import at a time, and so does each user. The server works on three at
 once, and the others wait for their turn.
@@ -103,8 +103,8 @@ the books, the covers and a `metadata.db`. Unpack it, then in Calibre choose
 The archive is made while it is sent. It needs no room on the server, except for
 `metadata.db`, and has no size limit. Its size is not known beforehand.
 
-Files are decrypted piece by piece, except those stored before a recovery key was
-set up, which are read whole into memory: see [encryption.md](encryption.md).
+Files are decrypted piece by piece, except those in the first version of the format, which
+are read whole into memory: see [encryption.md](encryption.md#version-1).
 
 - A file that cannot be read is left out. The dialog lists these files, and so
   does `missing-files.txt` in the archive.

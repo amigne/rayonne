@@ -778,11 +778,11 @@ pub fn spec() -> Value {
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
                         { "name": "format", "in": "path", "required": true, "schema": { "type": "string", "enum": ["PDF"] } }
                     ],
-                    "responses": { "200": obj("{ state: waiting|ready|refused, reason: signed|protected|failed or null, size }"), "400": obj("Code scan_copy_missing: not a scan, or not read yet"), "403": obj("Downloading is not allowed") } }
+                    "responses": { "200": obj("{ state: waiting|ready|refused, reason: signed|protected|too_large|failed or null, size }"), "400": obj("Code scan_copy_missing: not a scan, or not read yet"), "403": obj("Downloading is not allowed") } }
             },
             "/books/{id}/formats/{format}/read": {
                 "get": { "summary": "Read a format online (no download right needed)", "security": secured(),
-                    "description": "Accepts `Range: bytes=first-last`. Files encrypted in one piece, stored without a recovery key, are always sent whole with status 200. `If-Match` with the `ETag` of a former answer makes sure that the file is still the same.",
+                    "description": "Accepts `Range: bytes=first-last`. Files encrypted in one piece, stored without a recovery key before version 3 of the format, are always sent whole with status 200. `If-Match` with the `ETag` of a former answer makes sure that the file is still the same.",
                     "parameters": [
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
                         { "name": "format", "in": "path", "required": true, "schema": { "type": "string" } }
@@ -934,7 +934,7 @@ pub fn spec() -> Value {
             },
             "/admin/settings": {
                 "get": { "summary": "Settings of registration (global administrators)", "security": secured(),
-                    "responses": { "200": obj("{ registration_mode, captcha_enabled, captcha_site_key, captcha_verify_url, captcha_secret_set }"), "403": obj("Only for global administrators") } }
+                    "responses": { "200": obj("{ registration_mode, captcha_enabled, captcha_site_key, captcha_verify_url, captcha_secret_set, recovery_key_set }. Without a recovery key, all the files are lost with the master key"), "403": obj("Only for global administrators") } }
             },
             "/admin/settings/registration": {
                 "put": {

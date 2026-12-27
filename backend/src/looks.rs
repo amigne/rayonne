@@ -11,6 +11,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::comic::Comic;
+use crate::content::Content;
 use crate::cover;
 use crate::poppler::{self, PdfError};
 use crate::storage::EncryptedStore;
@@ -160,9 +161,9 @@ impl Looks {
     }
 
     /// A file, or `None` if it is left for later.
-    async fn load(&mut self, book: Uuid, key: &str) -> Result<Option<Vec<u8>>> {
+    async fn load(&mut self, book: Uuid, key: &str) -> Result<Option<Content>> {
         let (store, wanted) = (self.store.clone(), key.to_string());
-        match tokio::task::spawn_blocking(move || store.load(&wanted)).await? {
+        match tokio::task::spawn_blocking(move || store.whole(&wanted)).await? {
             Ok(bytes) => Ok(Some(bytes)),
             Err(e) => {
                 tracing::warn!(%book, error = %format!("{e:#}"), "file unavailable");
@@ -177,7 +178,7 @@ fn paged_formats() -> Vec<String> {
     ["PDF", "CBZ", "CBR"].map(String::from).to_vec()
 }
 
-async fn pdf_pages(file: &[u8]) -> Result<Option<i32>, PdfError> {
+async fn pdf_pages(file: &Content) -> Result<Option<i32>, PdfError> {
     let info = poppler::run("pdfinfo", &["-"], file, 1 << 20, PDF_TIMEOUT).await?;
     let info = String::from_utf8_lossy(&info);
     let pages = info.lines().find_map(|line| line.strip_prefix("Pages:"));

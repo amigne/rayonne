@@ -14,6 +14,7 @@ use super::paddle::{self, Paddle};
 use super::pages;
 use super::straight::{self, Grey};
 use super::tesseract::Reading;
+use crate::content::Content;
 use crate::passages;
 use crate::poppler::PdfError;
 
@@ -160,8 +161,8 @@ impl Reader {
         // Before they are read, in case the process does not survive them.
         self.count_second(&job, &numbers, 1).await?;
         let (store, key) = (self.store.clone(), job.object_key.clone());
-        let file = match tokio::task::spawn_blocking(move || store.load(&key)).await? {
-            Ok(file) => Arc::new(file),
+        let file = match tokio::task::spawn_blocking(move || store.whole(&key)).await? {
+            Ok(file) => file,
             Err(e) => {
                 tracing::warn!(book = %job.book_id, error = %format!("{e:#}"), "file unavailable");
                 self.unavailable.push(job.object_key.clone());
@@ -311,7 +312,7 @@ impl Reader {
 async fn read(
     paddle: &Paddle,
     job: &Job,
-    file: &Arc<Vec<u8>>,
+    file: &Content,
     page: &Page,
 ) -> Result<Reading, PdfError> {
     let image = if job.format == "EPUB" {

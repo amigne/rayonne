@@ -12,10 +12,13 @@ which is not encrypted: protect the disk and the backups.
 
 | Key | Where it is | If it is lost |
 |---|---|---|
-| Master key | In `.env`, with a copy elsewhere | The recovery key can read everything again |
+| Master key | In `.env`, with a copy elsewhere | The recovery key can read everything again. Without a recovery key, all your books are lost |
 | Recovery key, private part | Offline, never on the server | Nothing, as long as you have the master key |
 
 If you lose both, your books are lost.
+
+The recovery key is optional, and strongly advised. As long as there is none, the
+administration page and the log of the server say so.
 
 ## Creating a recovery key
 
@@ -46,5 +49,7 @@ RAYONNE_S3_SECRET_ACCESS_KEY=
 ```
 
 The keys of the provider must allow reading, writing and deleting the objects of this
-bucket, and nothing else. To move books that are already stored, see
+bucket, and nothing else. Large files are sent in parts: the keys must also allow listing
+and stopping these transfers, so that those which were interrupted leave nothing behind. See
+[Large files in S3](../../encryption.md#large-files-in-s3). To move books that are already stored, see
 [Move the files to S3](../../encryption.md#move-the-files-to-s3).

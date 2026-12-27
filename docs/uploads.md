@@ -26,7 +26,8 @@ The API answers `400` with a message and a code, which the interface translates.
 | `volumes` | one part of a RAR archive cut in several |
 | `archive_limits` | more than 20,000 files, or more than 4 GiB once unpacked |
 
-Files larger than `RAYONNE_MAX_UPLOAD_BYTES` (200 MiB by default) get a `413`.
+Files larger than `RAYONNE_MAX_UPLOAD_BYTES` (200 MiB by default) get a `413`: see
+[Large files](#large-files).
 
 These checks tell what a file is, not that it is harmless: Rayonne is not an
 antivirus.
@@ -34,6 +35,27 @@ antivirus.
 A PDF that asks for a password, and an archive that is encrypted or uses a RAR
 feature Rayonne does not know, are accepted without metadata. Other programs can
 open them once downloaded.
+
+## Large files
+
+`RAYONNE_MAX_UPLOAD_BYTES` limits the files sent from the browser or with the API, in bytes.
+It can be raised without giving more memory to the server, which only needs room in its
+temporary folder: a file of more than 64 MiB is received there. A proxy in front of Rayonne
+often has a limit of its own. [Imports from Calibre](calibre.md) have no limit.
+
+Whatever their size, files can be stored, read online and downloaded. What the server does with
+them in the background has limits, beyond which a file is left as it is and the others go on:
+
+| Step | Limit |
+| --- | --- |
+| Making it smaller | 512 MiB |
+| PDF with text, made from a scan | 512 MiB; the page of the book says so |
+| Reading a comic online | archives of 20,000 files and 4 GiB once unpacked, 64 MiB for a page |
+| Text, chapters and pages of a PDF | the time that its tools may take |
+
+Each of these steps has one file at a time, in a temporary file if it is larger than 64 MiB.
+When less than 256 MiB would be left in the temporary folder, the step waits and is tried again
+later. See [the room and the memory needed](deployment.md#memory-and-temporary-files).
 
 ## Making files smaller
 

@@ -78,6 +78,18 @@ impl TestApp {
         )
     }
 
+    /// Replaces the file of a book by the same, in the format of the first versions.
+    pub async fn store_in_one_piece(&self, book: Uuid, content: &[u8]) {
+        let key: String =
+            sqlx::query_scalar("SELECT object_key FROM book_formats WHERE book_id = $1")
+                .bind(book)
+                .fetch_one(&self.pool)
+                .await
+                .unwrap();
+        let object = crate::sealed::seal_v1(&MASTER_KEY, content).unwrap();
+        std::fs::write(self.dir.join(key), object).unwrap();
+    }
+
     /// With a folder of the server for the imports from Calibre.
     pub fn with_calibre_dir(pool: PgPool, calibre: &std::path::Path) -> Self {
         let dir = std::env::temp_dir().join(format!("rayonne-test-{}", Uuid::new_v4()));

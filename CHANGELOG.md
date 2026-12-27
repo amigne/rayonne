@@ -29,7 +29,7 @@ What 0.0.0, the first release, will contain.
   at the right place, and the search finds articles.
 - Import from and export to Calibre, from the browser, from Nextcloud without giving
   its password, over WebDAV or from a folder of the server. Libraries of Calibre 9 are
-  read too. Imports of any size go on in the background, one file at a time, with their
+  read too. Imports of any size, with files of any size, go on in the background, with their
   progress on screen, and by themselves after a failure or a restart.
 - Reading EPUB, PDF, CBZ and CBR in the browser, resuming where the reader stopped,
   with annotations.
@@ -78,7 +78,8 @@ What 0.0.0, the first release, will contain.
   cleaned in the background after the update. Owners of a library can clean its files
   again, and read what was decided for each one.
 - Encrypted storage of files, on the local disk or in an S3-compatible bucket, with
-  an offline recovery key.
+  an offline recovery key. Without this key, the administration page warns that losing the
+  master key loses all the files.
 - Interface in French and English, in the language of the browser or the one that was
   chosen, with a light and a dark theme.
 - Docker images for amd64 and arm64.

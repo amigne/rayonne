@@ -58,6 +58,31 @@ docker compose up -d
 A folder of the server used instead of a volume, and that of `RAYONNE_CALIBRE_DIR`,
 must be open to this user too: to read, and also to write for the stored files.
 
+## Memory and temporary files
+
+Files are received, encrypted, stored and sent in pieces: the memory needed does not depend on
+their size. Measured with a PDF of 1 GiB, imported from a folder and then read, for the server
+alone, without the database or the models for the search and the scans:
+
+| | Memory of the server |
+|---|---|
+| Doing nothing | 21 MiB |
+| Importing the file, on the local disk | 23 MiB |
+| Importing the file, in S3 | 55 MiB |
+| Reading its text, pages and chapters in the background | 23 MiB, or 58 MiB from S3 |
+| Receiving the file from a browser | 108 MiB |
+
+Files up to 64 MiB can be held whole in memory, by each of the tasks that work in the
+background and by each person who sends one or reads a comic: count 1 GiB for the server, and
+more if many people do so at once. Making a file smaller, or adding text to a scanned PDF, can
+take more than twice the size of the file, up to 512 MiB.
+
+Beyond 64 MiB, files are in the temporary folder while they are used: `/tmp`, or that of
+`TMPDIR`. **Give it room for several times your largest file**: an import, each task in the
+background, each upload and each comic that is open can have one. It should be on a disk: when it
+is in memory (`tmpfs`), files are too. They are not encrypted there, see
+[encryption.md](encryption.md#limits).
+
 ## Scanned pages
 
 The server, or the `worker` of `docker-compose.yml`, reads the pages that are only images with

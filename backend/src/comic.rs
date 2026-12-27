@@ -311,7 +311,7 @@ impl ComicCache {
                     Some(comic) => comic,
                     None => {
                         let (store, key) = (store.clone(), object_key.to_string());
-                        let comic = blocking(move || Comic::open(store.load(&key)?)).await?;
+                        let comic = blocking(move || Comic::open(store.whole(&key)?)).await?;
                         self.insert(object_key, Arc::new(comic))
                     }
                 }

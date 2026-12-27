@@ -346,6 +346,7 @@ async fn get_settings(
         "captcha_site_key": s.get_text(settings::CAPTCHA_SITE_KEY).await?,
         "captcha_verify_url": s.get_text(settings::CAPTCHA_VERIFY_URL).await?,
         "captcha_secret_set": s.is_secret_set(settings::CAPTCHA_SECRET).await?,
+        "recovery_key_set": state.store.is_recoverable(),
     })))
 }
 
@@ -800,6 +801,7 @@ mod tests {
         // A refused change is not applied in part.
         let current = settings().await;
         assert_eq!(current["registration_mode"], "locked");
+        assert_eq!(current["recovery_key_set"], false);
         assert_eq!(current["captcha_site_key"], json!(null));
 
         let complete =

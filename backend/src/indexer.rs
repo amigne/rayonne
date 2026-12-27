@@ -11,6 +11,7 @@ use anyhow::Result;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::content::Content;
 use crate::contents;
 use crate::isbn;
 use crate::passages;
@@ -76,9 +77,9 @@ impl Indexer {
     }
 
     /// The content of a file, unless it cannot be read from storage for now.
-    async fn load(&mut self, book: Uuid, object_key: &str) -> Result<Option<Vec<u8>>> {
+    async fn load(&mut self, book: Uuid, object_key: &str) -> Result<Option<Content>> {
         let (store, key) = (self.store.clone(), object_key.to_string());
-        match tokio::task::spawn_blocking(move || store.load(&key)).await? {
+        match tokio::task::spawn_blocking(move || store.whole(&key)).await? {
             Ok(bytes) => Ok(Some(bytes)),
             Err(e) => {
                 tracing::warn!(%book, error = %format!("{e:#}"), "file unavailable");

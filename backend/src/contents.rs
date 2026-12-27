@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::archive::open_zip;
+use crate::content::Content;
 use crate::metadata::{open_package, zip_entry, Zip};
 use crate::poppler::{self, PdfError};
 use crate::text::{percent_decode, resolve};
@@ -328,7 +329,7 @@ fn epub_table(
 
 /// Chapters of a PDF, if it has an outline. `pdftohtml` writes it after the pages:
 /// only the first one is asked for.
-pub async fn pdf(bytes: &[u8]) -> Result<Vec<Chapter>, PdfError> {
+pub async fn pdf(bytes: &Content) -> Result<Vec<Chapter>, PdfError> {
     let arguments = [
         "-xml", "-i", "-q", "-stdout", "-f", "1", "-l", "1", "-", "outline",
     ];

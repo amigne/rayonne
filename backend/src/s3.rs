@@ -18,7 +18,7 @@ use std::future::Future;
 use std::io::Read;
 use std::ops::Range;
 use std::sync::{mpsc, LazyLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{anyhow, Context, Result};
 use axum::body::Bytes;
@@ -27,7 +27,7 @@ use reqwest::{Method, Response, StatusCode};
 use sha2::{Digest, Sha256};
 use tokio::runtime::Runtime;
 
-use crate::storage::{Object, ObjectStore};
+use crate::storage::{self, Object, ObjectStore};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -146,6 +146,7 @@ impl S3Store {
         &self,
         method: &str,
         key: &str,
+        query: &str,
         payload: &[u8],
     ) -> Result<reqwest::header::HeaderMap> {
         let (host, canonical_uri) = self.host_and_uri(key);
@@ -160,7 +161,7 @@ impl S3Store {
         let authorization = sign_v4(
             method,
             &canonical_uri,
-            "",
+            query,
             &headers,
             &payload_hash,
             &self.cfg.access_key,
@@ -233,23 +234,34 @@ impl Read for Body {
 }
 
 impl S3Store {
-    /// Sends a request, and gives its answer if it succeeds.
+    /// Sends a request, and gives its answer if it succeeds. Without a key, it is about the
+    /// bucket. `query` is in alphabetical order.
     fn send(
         &self,
         method: Method,
         key: &str,
-        payload: &[u8],
+        query: &[(&str, &str)],
+        payload: Bytes,
         range: Option<String>,
     ) -> Result<Answer> {
-        let mut headers = self.signed_headers(method.as_str(), key, payload)?;
+        let query: Vec<String> = query
+            .iter()
+            .map(|(name, value)| format!("{name}={}", uri_encode(value, false)))
+            .collect();
+        let query = query.join("&");
+        let mut headers = self.signed_headers(method.as_str(), key, &query, &payload)?;
         if let Some(range) = range {
             headers.insert(reqwest::header::RANGE, range.parse()?);
         }
+        let mut url = self.url(key);
+        if !query.is_empty() {
+            url = format!("{url}?{query}");
+        }
         let request = self
             .client
-            .request(method.clone(), self.url(key))
+            .request(method.clone(), url)
             .headers(headers)
-            .body(payload.to_vec());
+            .body(payload);
         let answer = wait(async move {
             let response = request.send().await?;
             let status = response.status();
@@ -266,11 +278,132 @@ impl S3Store {
     }
 
     fn fetch(&self, key: &str, range: Option<String>) -> Result<Response> {
-        match self.send(Method::GET, key, b"", range)? {
+        match self.send(Method::GET, key, &[], Bytes::new(), range)? {
             Answer::Found(response) => Ok(response),
             Answer::Missing => Err(anyhow!("GET S3 {key}: there is no such object")),
         }
     }
+}
+
+/// Size of the parts of a large object. A service takes 10,000 of them at most, so 160 GB,
+/// and 5 GB in one request.
+const PART: usize = 16 << 20;
+/// Times that a part is sent, before the whole transfer fails.
+const TRIES: u32 = 3;
+
+/// Large objects are sent in parts, so that only one is in memory.
+impl S3Store {
+    fn put_whole(&self, key: &str, content: Bytes) -> Result<()> {
+        match self.send(Method::PUT, key, &[], content, None)? {
+            Answer::Found(_) => Ok(()),
+            Answer::Missing => Err(anyhow!("PUT S3 {key}: there is no such bucket")),
+        }
+    }
+
+    fn put_parts(&self, key: &str, first: Bytes, rest: &mut dyn Read) -> Result<()> {
+        let started = self.ask(Method::POST, key, &[("uploads", "")], Bytes::new())?;
+        let upload = value_of(&started, "UploadId")
+            .with_context(|| format!("POST S3 {key}: no identifier of the transfer"))?;
+        let sent = self.send_parts(key, &upload, first, rest);
+        if sent.is_err() {
+            if let Err(e) = self.abort(key, &upload) {
+                tracing::warn!(key, error = %format!("{e:#}"), "unfinished transfer left in S3");
+            }
+        }
+        sent
+    }
+
+    fn send_parts(&self, key: &str, upload: &str, first: Bytes, rest: &mut dyn Read) -> Result<()> {
+        let mut parts = String::new();
+        let mut part = first;
+        for number in 1.. {
+            let tag = self.send_part(key, upload, number, &part)?;
+            let tag = tag.replace('&', "&amp;").replace('<', "&lt;");
+            parts.push_str(&format!(
+                "<Part><PartNumber>{number}</PartNumber><ETag>{tag}</ETag></Part>"
+            ));
+            part = read_part(rest)?;
+            if part.is_empty() {
+                break;
+            }
+        }
+        let list = format!("<CompleteMultipartUpload>{parts}</CompleteMultipartUpload>");
+        let answer = self.ask(Method::POST, key, &[("uploadId", upload)], list.into())?;
+        // It can fail after it began to answer that all is well.
+        anyhow::ensure!(
+            answer.contains("<CompleteMultipartUploadResult"),
+            "POST S3 {key}: {answer}"
+        );
+        Ok(())
+    }
+
+    /// Returns the tag that the service gives to this part.
+    fn send_part(&self, key: &str, upload: &str, number: u32, part: &Bytes) -> Result<String> {
+        let query = [("partNumber", &*number.to_string()), ("uploadId", upload)];
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            match self.send(Method::PUT, key, &query, part.clone(), None) {
+                Ok(Answer::Found(response)) => {
+                    let tag = response.headers().get(reqwest::header::ETAG);
+                    let tag = tag.and_then(|tag| tag.to_str().ok());
+                    return tag
+                        .map(str::to_string)
+                        .with_context(|| format!("PUT S3 {key}: part {number} has no tag"));
+                }
+                Ok(Answer::Missing) => {
+                    return Err(anyhow!("PUT S3 {key}: the transfer was stopped"));
+                }
+                Err(e) if tries >= TRIES => return Err(e),
+                Err(_) => std::thread::sleep(Duration::from_secs(tries.into())),
+            }
+        }
+    }
+
+    fn abort(&self, key: &str, upload: &str) -> Result<()> {
+        let query = [("uploadId", upload)];
+        self.send(Method::DELETE, key, &query, Bytes::new(), None)
+            .map(|_| ())
+    }
+
+    /// Sends a request, and reads its answer as a text.
+    fn ask(
+        &self,
+        method: Method,
+        key: &str,
+        query: &[(&str, &str)],
+        payload: Bytes,
+    ) -> Result<String> {
+        match self.send(method.clone(), key, query, payload, None)? {
+            Answer::Found(response) => {
+                let mut text = String::new();
+                body(response)
+                    .read_to_string(&mut text)
+                    .with_context(|| format!("{method} S3 {key}"))?;
+                Ok(text)
+            }
+            Answer::Missing => Err(anyhow!("{method} S3 {key}: not found")),
+        }
+    }
+}
+
+/// The next part of a content, empty at its end.
+fn read_part(content: &mut dyn Read) -> Result<Bytes> {
+    let mut part = Vec::with_capacity(PART);
+    content.take(PART as u64).read_to_end(&mut part)?;
+    Ok(part.into())
+}
+
+/// The text of the first element with this name.
+fn value_of(xml: &str, name: &str) -> Option<String> {
+    let document = crate::xml::parse(xml).ok()?;
+    text_of(document.root(), name)
+}
+
+fn text_of(node: roxmltree::Node, name: &str) -> Option<String> {
+    let mut nodes = node.descendants();
+    let found = nodes.find(|node| node.is_element() && node.tag_name().name() == name)?;
+    found.text().map(str::to_string)
 }
 
 enum Answer {
@@ -286,10 +419,11 @@ fn body(response: Response) -> Box<dyn Read + Send> {
 }
 
 impl ObjectStore for S3Store {
-    fn put(&self, key: &str, bytes: &[u8]) -> Result<()> {
-        match self.send(Method::PUT, key, bytes, None)? {
-            Answer::Found(_) => Ok(()),
-            Answer::Missing => Err(anyhow!("PUT S3 {key}: there is no such bucket")),
+    fn put(&self, key: &str, content: &mut dyn Read) -> Result<()> {
+        let first = read_part(content)?;
+        match first.len() < PART {
+            true => self.put_whole(key, first),
+            false => self.put_parts(key, first, content),
         }
     }
 
@@ -312,7 +446,44 @@ impl ObjectStore for S3Store {
 
     fn delete(&self, key: &str) -> Result<()> {
         // One that is already gone is not an error.
-        self.send(Method::DELETE, key, b"", None).map(|_| ())
+        self.send(Method::DELETE, key, &[], Bytes::new(), None)
+            .map(|_| ())
+    }
+
+    fn clean(&self, before: SystemTime) -> Result<usize> {
+        let before = before.duration_since(SystemTime::UNIX_EPOCH)?.as_secs() as i64;
+        let before = format_iso(before);
+        let mut removed = 0;
+        let mut after = (String::new(), String::new());
+        loop {
+            let query = [
+                ("key-marker", &*after.0),
+                ("upload-id-marker", &*after.1),
+                ("uploads", ""),
+            ];
+            let from = if after.0.is_empty() { 2 } else { 0 };
+            let list = self.ask(Method::GET, "", &query[from..], Bytes::new())?;
+            let list = crate::xml::parse(&list).context("unfinished transfers")?;
+            let uploads = list
+                .descendants()
+                .filter(|node| node.tag_name().name() == "Upload");
+            for upload in uploads {
+                let get = |name| text_of(upload, name).unwrap_or_default();
+                let (key, since) = (get("Key"), get("Initiated"));
+                // As `2026-12-27T10:00:00.000Z`: in the order of time.
+                let is_old = since.get(..19).is_some_and(|since| since < &*before);
+                if is_old && storage::is_name(&key) {
+                    self.abort(&key, &get("UploadId"))?;
+                    removed += 1;
+                }
+            }
+            let get = |name| text_of(list.root(), name).unwrap_or_default();
+            let next = (get("NextKeyMarker"), get("NextUploadIdMarker"));
+            if get("IsTruncated") != "true" || next.0.is_empty() || next == after {
+                return Ok(removed);
+            }
+            after = next;
+        }
     }
 }
 
@@ -406,6 +577,14 @@ fn format_amz(secs: i64) -> (String, String) {
     )
 }
 
+/// `YYYY-MM-DDTHH:MM:SS`
+fn format_iso(secs: i64) -> String {
+    let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
+    let s = secs.rem_euclid(86_400);
+    let (h, mi, s) = (s / 3600, s % 3600 / 60, s % 60);
+    format!("{y:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}")
+}
+
 /// Days since the epoch → civil date (algorithm of Howard Hinnant).
 fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
@@ -433,8 +612,12 @@ mod tests {
     struct Shared(Arc<S3Store>);
 
     impl ObjectStore for Shared {
-        fn put(&self, key: &str, bytes: &[u8]) -> Result<()> {
-            self.0.put(key, bytes)
+        fn put(&self, key: &str, content: &mut dyn Read) -> Result<()> {
+            self.0.put(key, content)
+        }
+
+        fn clean(&self, before: SystemTime) -> Result<usize> {
+            self.0.clean(before)
         }
 
         fn get(&self, key: &str) -> Result<Object> {
@@ -457,6 +640,7 @@ mod tests {
             format_amz(1_440_938_160),
             ("20150830T123600Z".to_string(), "20150830".to_string())
         );
+        assert_eq!(format_iso(1_440_938_160), "2015-08-30T12:36:00");
     }
 
     #[test]
@@ -589,7 +773,10 @@ mod tests {
             path_style: true,
         };
         // Written without a name, it is the bucket itself.
-        S3Store::new(config.clone()).unwrap().put("", b"").unwrap();
+        S3Store::new(config.clone())
+            .unwrap()
+            .put("", &mut &b""[..])
+            .unwrap();
         Some(config)
     }
 
@@ -604,7 +791,7 @@ mod tests {
         let Some(config) = test_server() else { return };
         let store = S3Store::new(config.clone()).unwrap();
         let content: Vec<u8> = (0..100_000u32).map(|i| i as u8).collect();
-        store.put("0123abcd", &content).unwrap();
+        store.put("0123abcd", &mut &content[..]).unwrap();
         let (object, size) = store.get("0123abcd").unwrap();
         assert_eq!(size, Some(100_000));
         assert_eq!(all(object), content);
@@ -622,7 +809,118 @@ mod tests {
             ..config
         })
         .unwrap();
-        assert!(stranger.put("0123abcd", b"x").is_err());
+        assert!(stranger.put("0123abcd", &mut &b"x"[..]).is_err());
+    }
+
+    /// Names of the transfers that are not finished.
+    fn unfinished(store: &S3Store) -> String {
+        store
+            .ask(Method::GET, "", &[("uploads", "")], Bytes::new())
+            .unwrap()
+    }
+
+    /// Fails once these bytes were read.
+    struct Cut<'a>(&'a [u8]);
+
+    impl Read for Cut<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.is_empty() {
+                true => Err(std::io::Error::other("the source is gone")),
+                false => self.0.read(buf),
+            }
+        }
+    }
+
+    #[test]
+    fn large_objects_are_sent_in_parts() {
+        let Some(config) = test_server() else { return };
+        let store = S3Store::new(config).unwrap();
+        let name = crate::storage::EncryptedStore::new_name();
+        let content: Vec<u8> = (0..2 * PART as u32 + 1000)
+            .map(|i| (i / 251) as u8)
+            .collect();
+        for size in [PART - 1, PART, PART + 1, 2 * PART, content.len()] {
+            store.put(&name, &mut &content[..size]).unwrap();
+            let (object, len) = store.get(&name).unwrap();
+            assert_eq!(len, Some(size as u64));
+            assert!(all(object) == content[..size], "{size}");
+        }
+        // Across two parts.
+        let near = PART as u64 - 5..PART as u64 + 5;
+        let (part, _) = store.get_range(&name, near).unwrap();
+        assert_eq!(all(part), content[PART - 5..PART + 5]);
+
+        // What is there does not change if the source fails, and nothing is left.
+        assert!(store.put(&name, &mut Cut(&content[..PART + 9])).is_err());
+        assert_eq!(store.get(&name).unwrap().1, Some(content.len() as u64));
+        assert!(!unfinished(&store).contains(&name));
+    }
+
+    #[test]
+    fn transfers_that_a_stop_left_are_removed() {
+        let Some(config) = test_server() else { return };
+        let store = S3Store::new(config).unwrap();
+        let names = [
+            crate::storage::EncryptedStore::new_name(),
+            crate::storage::EncryptedStore::new_name(),
+            "of-someone-else".to_string(),
+        ];
+        for name in &names {
+            let started = store.ask(Method::POST, name, &[("uploads", "")], Bytes::new());
+            let upload = value_of(&started.unwrap(), "UploadId").unwrap();
+            store.send_part(name, &upload, 1, &"x".into()).unwrap();
+        }
+        let hour = Duration::from_secs(3600);
+        assert_eq!(store.clean(SystemTime::now() - hour).unwrap(), 0);
+        assert!(names.iter().all(|name| unfinished(&store).contains(name)));
+        assert_eq!(store.clean(SystemTime::now() + hour).unwrap(), 2);
+        let left = names.map(|name| unfinished(&store).contains(&name));
+        assert_eq!(left, [false, false, true]);
+    }
+
+    /// Bytes that are not the same twice, and take no memory.
+    struct Endless(u64);
+
+    impl Read for Endless {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            for part in buf.chunks_mut(8) {
+                self.0 = self
+                    .0
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
+                part.copy_from_slice(&self.0.to_le_bytes()[..part.len()]);
+            }
+            Ok(buf.len())
+        }
+    }
+
+    /// More than a service takes in one request. Uses the settings `RAYONNE_S3_*`, and
+    /// removes the object. The memory of the process is measured on Linux.
+    #[test]
+    #[ignore = "sends 5.5 GB to a real bucket, and reads them back"]
+    fn an_object_of_more_than_5_gb_goes_and_comes_back() {
+        let size = std::env::var("RAYONNE_TEST_SIZE").map_or(5_500_000_000, |s| s.parse().unwrap());
+        let config = S3Config::from_env().unwrap().expect("RAYONNE_S3_BUCKET");
+        let store = crate::storage::EncryptedStore::new(
+            Box::new(S3Store::new(config).unwrap()),
+            [7; 32],
+            None,
+        );
+        let memory = || {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            let most = status.lines().find(|line| line.starts_with("VmHWM"));
+            most.unwrap_or_default().to_string()
+        };
+        let name = crate::storage::EncryptedStore::new_name();
+        let start = std::time::Instant::now();
+        let stored = store.store_from(&name, Endless(1).take(size));
+        eprintln!("sent {name}: {:?}, {}", start.elapsed(), memory());
+        let read = store.digest(&name);
+        eprintln!("read: {:?}, {}", start.elapsed(), memory());
+        store.delete(&name).unwrap();
+        assert_eq!(stored.unwrap(), read.unwrap());
+        // The server also has the right to look for what was interrupted.
+        assert_eq!(store.clean(SystemTime::UNIX_EPOCH).unwrap(), 0);
     }
 
     #[sqlx::test]

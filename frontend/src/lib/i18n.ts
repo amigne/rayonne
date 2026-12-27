@@ -807,6 +807,7 @@ export const messages: Record<Locale, Dict> = {
       'Pas de PDF avec texte : ce document est signé, et sa signature serait perdue.',
     scan_copy_protected:
       'Pas de PDF avec texte : ce document est protégé contre les modifications.',
+    scan_copy_too_large: 'Pas de PDF avec texte : ce document est trop volumineux.',
     scan_copy_failed: 'Le PDF avec texte n’a pas pu être fait à partir de ce fichier.',
     rejected_scan_copy_missing: 'Il n’y a pas de PDF avec texte de ce document.',
     rejected_scans_empty: 'Aucun document numérisé à lire, ou ils attendent déjà.',
@@ -1192,6 +1193,8 @@ export const messages: Record<Locale, Dict> = {
     rejected_encrypted: 'Archive protégée par un mot de passe.',
     rejected_unsupported_archive: 'Type de compression non pris en charge.',
     admin: 'Administration',
+    no_recovery_key:
+      'Ce serveur n’a pas de clé de récupération : si sa clé maîtresse est perdue, tous les documents le sont aussi. La page « Stockage et clés » de la documentation explique comment en créer une.',
     section_users: 'Utilisateurs',
     section_books: 'Documents et IA',
     section_system: 'Système',
@@ -2125,6 +2128,7 @@ export const messages: Record<Locale, Dict> = {
     scan_copy_waiting: 'The PDF with text is being prepared.',
     scan_copy_signed: 'No PDF with text: this document is signed, and its signature would be lost.',
     scan_copy_protected: 'No PDF with text: this document is protected against changes.',
+    scan_copy_too_large: 'No PDF with text: this document is too large.',
     scan_copy_failed: 'The PDF with text could not be made from this file.',
     rejected_scan_copy_missing: 'This document has no PDF with text.',
     rejected_scans_empty: 'No scanned document to read, or they already wait.',
@@ -2503,6 +2507,8 @@ export const messages: Record<Locale, Dict> = {
     rejected_encrypted: 'Archive protected by a password.',
     rejected_unsupported_archive: 'Unsupported kind of compression.',
     admin: 'Administration',
+    no_recovery_key:
+      'This server has no recovery key: if its master key is lost, so are all the documents. The page “Storage and keys” of the documentation tells how to create one.',
     section_users: 'Users',
     section_books: 'Documents and AI',
     section_system: 'System',

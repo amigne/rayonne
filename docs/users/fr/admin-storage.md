@@ -13,10 +13,13 @@ sauvegardes.
 
 | Clé | Où elle se trouve | Si elle est perdue |
 |---|---|---|
-| Clé maîtresse | Dans `.env`, avec une copie ailleurs | La clé de récupération permet de tout relire |
+| Clé maîtresse | Dans `.env`, avec une copie ailleurs | La clé de récupération permet de tout relire. Sans clé de récupération, tous vos livres sont perdus |
 | Clé de récupération, partie privée | Hors ligne, jamais sur le serveur | Rien, tant que vous avez la clé maîtresse |
 
 Si vous perdez les deux, vos livres sont perdus.
+
+La clé de récupération est facultative, et vivement conseillée. Tant qu'il n'y en a pas,
+la page d'administration et le journal du serveur le rappellent.
 
 ## Créer une clé de récupération
 
@@ -48,5 +51,8 @@ RAYONNE_S3_SECRET_ACCESS_KEY=
 ```
 
 Les clés du fournisseur doivent permettre de lire, d'écrire et de supprimer les objets de
-ce bucket, et rien d'autre. Pour déplacer des livres déjà enregistrés, voir
+ce bucket, et rien d'autre. Les gros fichiers sont envoyés en plusieurs parties : les clés
+doivent aussi permettre de lister et d'arrêter ces envois, pour que ceux qui ont été
+interrompus ne laissent rien. Voir
+[Large files in S3](../../encryption.md#large-files-in-s3) (en anglais). Pour déplacer des livres déjà enregistrés, voir
 [Move the files to S3](../../encryption.md#move-the-files-to-s3) (en anglais).

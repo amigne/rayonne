@@ -1,9 +1,10 @@
 //! Lists books, gives their details, cover and files.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::ops::Range;
 
-use axum::body::{Body, Bytes};
+use axum::body::Body;
+use axum::extract::multipart::{Field, MultipartError};
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -22,6 +23,7 @@ use crate::audit;
 use crate::auth::{self, rights::Right, AuthUser, ReaderUser};
 use crate::comic::blocking;
 use crate::complete::{self, TO_CHECK};
+use crate::content::{Builder, Content};
 use crate::error::AppError;
 use crate::filters::{self, Order, Scope, Sort, Status};
 use crate::form::Form;
@@ -61,7 +63,7 @@ fn ext_format(filename: &str) -> Option<String> {
 }
 
 struct Received {
-    data: Bytes,
+    data: Content,
     filename: String,
     /// The format that it claims to have.
     claimed: String,
@@ -82,7 +84,7 @@ async fn receive(
         }
     };
 
-    let mut data: Option<Bytes> = None;
+    let mut data: Option<Content> = None;
     let mut filename = String::new();
     let mut fmt_hint: Option<String> = None;
 
@@ -93,7 +95,7 @@ async fn receive(
                     filename = fname.to_string();
                     name_known(&filename);
                 }
-                data = Some(field.bytes().await.map_err(map_mp)?);
+                data = Some(content_of(field, map_mp).await?);
             }
             Some("format") => {
                 fmt_hint = Some(field.text().await.map_err(AppError::malformed)?);
@@ -116,9 +118,41 @@ async fn receive(
     })
 }
 
+/// Receives a file. A large one is not held in memory.
+async fn content_of(
+    mut field: Field<'_>,
+    refused: impl Fn(MultipartError) -> AppError,
+) -> Result<Content, AppError> {
+    /// Written at a time, on a thread that can wait for the disk.
+    const BLOCK: usize = 1 << 20;
+
+    let mut content = Builder::new(0);
+    let mut is_end = false;
+    while !is_end {
+        let mut block = Vec::new();
+        while block.len() < BLOCK && !is_end {
+            match field.chunk().await.map_err(&refused)? {
+                Some(chunk) => block.extend_from_slice(&chunk),
+                None => is_end = true,
+            }
+        }
+        let write = move || -> std::io::Result<Builder> {
+            content.write_all(&block)?;
+            Ok(content)
+        };
+        content = blocking(move || Ok(write().map_err(anyhow::Error::from)?)).await?;
+    }
+    Ok(content.finish().map_err(anyhow::Error::from)?)
+}
+
 /// Name of a file without its extension.
 fn stem(filename: &str) -> &str {
     filename.rsplit_once('.').map_or(filename, |(stem, _)| stem)
+}
+
+async fn sha256(content: &Content) -> Result<String, AppError> {
+    let content = content.clone();
+    blocking(move || Ok(hex::encode(Sha256::digest(&content[..])))).await
 }
 
 /// Uploads a file (EPUB, PDF, CBZ…) as a new book.
@@ -141,7 +175,7 @@ async fn upload_book(
 
     audit::detail("format", format);
 
-    let sha = hex::encode(Sha256::digest(&data));
+    let sha = sha256(&data).await?;
 
     // The same content is already in the library.
     let existing: Option<(Uuid, String, bool)> = sqlx::query_as(
@@ -180,7 +214,6 @@ async fn upload_book(
         format,
         stem(&filename),
         &data,
-        &sha,
     )
     .await?;
     audit::target("book", Some(book_id), &title);
@@ -227,7 +260,7 @@ async fn put_format(
     let (format, _) = metadata::inspect(claimed, &filename, data.clone()).await?;
     audit::detail("format", format);
 
-    let sha = hex::encode(Sha256::digest(&data));
+    let sha = sha256(&data).await?;
     let same: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT b.id, b.title FROM book_formats f JOIN books b ON b.id = f.book_id \
          WHERE b.library_id = $1 AND $2 IN (f.sha256, f.original_sha256) \
@@ -250,11 +283,11 @@ async fn put_format(
         ));
     }
 
-    let key = state.store.store(&data)?;
+    let (key, size, _) = crate::discarded::store(&state.pool, &state.store, &data).await?;
     let file = import::NewFile {
         format,
         original_name: stem(&filename),
-        size: data.len() as i64,
+        size,
         object_key: &key,
         sha256: &sha,
     };
@@ -1183,11 +1216,14 @@ mod tests {
     async fn parts_of_a_file_can_be_read(pool: PgPool) {
         let content: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         let recovery = crate::sealed::RecoveryPrivateKey::generate().public();
-        // Without a recovery key, files are encrypted in one piece.
-        for (recovery, in_parts) in [(Some(recovery), true), (None, false)] {
+        // Files that were stored in one piece can only be read whole.
+        for (recovery, in_parts) in [(Some(recovery), true), (None, true), (None, false)] {
             let app = TestApp::with_recovery(pool.clone(), recovery);
             let library = app.library().await;
             let book = app.book(library, "PDF", &content).await;
+            if !in_parts {
+                app.store_in_one_piece(book, &content).await;
+            }
             let reader = app.member(library, "read", false).await;
             let stranger = app.user().await;
             let path = format!("/books/{book}/formats/PDF/read");

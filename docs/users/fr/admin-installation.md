@@ -45,7 +45,8 @@
 
 **Gardez une copie de `RAYONNE_MASTER_KEY` ailleurs que sur le serveur.** Sans elle, les
 livres sont illisibles. Créez aussi une [clé de récupération](admin-storage.md#créer-une-clé-de-récupération)
-avant d'ajouter vos livres.
+avant d'ajouter vos livres : sans elle, tous vos livres sont perdus si la clé maîtresse est
+perdue.
 
 ## Servir en HTTPS
 
@@ -59,7 +60,7 @@ books.example.org {
 ```
 
 Si votre proxy limite la taille des envois ou la durée des réponses, relevez ces limites :
-un livre peut peser 200 Mo, et l'export d'une bibliothèque peut durer longtemps.
+un livre envoyé depuis le navigateur peut peser 200 Mo, et l'export d'une bibliothèque peut durer longtemps.
 
 Rayonne envoie ses propres en-têtes de sécurité : le proxy ne doit pas les remplacer.
 
