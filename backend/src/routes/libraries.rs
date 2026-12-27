@@ -7,8 +7,11 @@ use serde_json::{json, Value};
 use super::AppState;
 use crate::audit;
 use crate::auth::{self, AuthUser, SessionUser};
+use crate::calibre::CalibreLibrary;
 use crate::calibre_dir::CalibreDir;
 use crate::error::AppError;
+use crate::imports::{self, Origin};
+use crate::webdav::WebDavSource;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -18,7 +21,13 @@ pub fn routes() -> Router<AppState> {
             post(upsert_member).get(list_members),
         )
         .route("/libraries/:id/members/:user_id", delete(remove_member))
-        .route("/libraries/:id/import", post(import_library))
+        .route(
+            "/libraries/:id/import",
+            get(last_import).post(import_library),
+        )
+        .route("/libraries/:id/import/resume", post(resume_import))
+        .route("/libraries/:id/import/stop", post(stop_import))
+        .route("/imports", get(my_imports))
         .route("/libraries/:id/import/nextcloud", post(start_nextcloud))
         .route(
             "/libraries/:id/import/nextcloud/:ticket",
@@ -315,11 +324,8 @@ async fn start_nextcloud(
     Json(req): Json<NextcloudAddress>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
-    let limits = crate::webdav::Limits::from_env(0)?;
-    let started = state
-        .nextcloud
-        .start(user.id, &req.url, &limits.local_hosts)
-        .await?;
+    let hosts = crate::webdav::local_hosts();
+    let started = state.nextcloud.start(user.id, &req.url, &hosts).await?;
     Ok(Json(
         json!({ "ticket": started.ticket, "login": started.login }),
     ))
@@ -345,32 +351,28 @@ async fn end_nextcloud(
     Ok(Json(json!({ "deleted": deleted })))
 }
 
-/// Imports a library over WebDAV, or reports what this would do.
-async fn import_webdav(
+/// What an import would do, for a library on a WebDAV server.
+async fn report_webdav(
     state: &AppState,
     user: &AuthUser,
     library_id: uuid::Uuid,
-    source: &crate::webdav::WebDavSource,
-    commit: bool,
+    source: &WebDavSource,
 ) -> Result<Json<Value>, AppError> {
-    let limits = crate::webdav::Limits::from_env(state.max_upload_bytes as u64)?;
-    // Downloaded to a temporary folder, then imported like any other.
-    let fetched = crate::webdav::fetch(source, &limits, user.id, commit).await?;
-    let lib = &fetched.library;
-    if !commit {
-        let report = crate::import::report(&state.pool, library_id, lib).await?;
-        return Ok(Json(
-            json!({ "dry_run": true, "report": serde_json::to_value(report).unwrap() }),
-        ));
-    }
-    let outcome = crate::import::import(&state.pool, &state.store, library_id, lib).await?;
-    audit::detail("books", outcome.imported);
-    Ok(Json(
-        json!({ "dry_run": false, "outcome": serde_json::to_value(outcome).unwrap() }),
-    ))
+    let hosts = crate::webdav::local_hosts();
+    let fetched = crate::webdav::fetch(source, &hosts, user.id).await?;
+    report(state, library_id, &fetched.library).await
 }
 
-/// Imports a Calibre library, or reports what this would do.
+async fn report(
+    state: &AppState,
+    library_id: uuid::Uuid,
+    lib: &CalibreLibrary,
+) -> Result<Json<Value>, AppError> {
+    let report = crate::import::report(&state.pool, library_id, lib).await?;
+    Ok(Json(json!({ "dry_run": true, "report": report })))
+}
+
+/// Starts the import of a Calibre library, or reports what it would do.
 /// From a folder of the server, from a Nextcloud or from a WebDAV server.
 async fn import_library(
     State(state): State<AppState>,
@@ -392,12 +394,21 @@ async fn import_library(
     };
     audit::detail("source", source);
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    let start = async |origin| {
+        imports::start(&state.pool, &state.store, library_id, user.id, origin, None).await
+    };
 
-    if let Some(from) = &req.nextcloud {
+    if let Some(from) = req.nextcloud {
         let agreements = &state.nextcloud;
-        let open = agreements.open(from.ticket, user.id, &from.remote_path, req.commit);
-        let (source, using) = open.await?;
-        let done = import_webdav(&state, &user, library_id, &source, req.commit).await;
+        let folder = &from.remote_path;
+        if req.commit {
+            let keep = async |source, base| start(Origin::web_dav(source, Some(base))).await;
+            let started = agreements.hand_over(from.ticket, user.id, folder, keep);
+            started.await?;
+            return last_view(&state, &user, library_id).await;
+        }
+        let (source, using) = agreements.open(from.ticket, user.id, folder).await?;
+        let done = report_webdav(&state, &user, library_id, &source).await;
         let refused = matches!(done, Err(AppError::Rejected("webdav_refused", _)));
         using.finish(refused).await;
         if refused {
@@ -406,38 +417,153 @@ async fn import_library(
         }
         return done;
     }
-    match (req.path.as_deref(), req.webdav.as_ref()) {
-        (_, Some(source)) => import_webdav(&state, &user, library_id, source, req.commit).await,
+    match (req.path, req.webdav) {
+        (_, Some(source)) if req.commit => {
+            crate::webdav::https_url(&source.url)?;
+            start(Origin::web_dav(source, None)).await?;
+        }
+        (_, Some(source)) => return report_webdav(&state, &user, library_id, &source).await,
         // A folder of the server.
         (Some(path), None) => {
             let folder = calibre_dir(&state)?
-                .existing(path)
+                .existing(&path)
                 .map_err(|e| AppError::Rejected("folder_not_found", e.to_string()))?;
             if !folder.join("metadata.db").exists() {
                 let message = "there is no metadata.db in this folder";
                 return Err(AppError::rejected("folder_no_library", message));
             }
-            let lib = crate::calibre::CalibreLibrary::open_chosen(folder)?;
-
             if !req.commit {
-                let report = crate::import::report(&state.pool, library_id, &lib).await?;
-                return Ok(Json(
-                    json!({ "dry_run": true, "report": serde_json::to_value(report).unwrap() }),
-                ));
+                let lib = CalibreLibrary::open_chosen(folder)?;
+                return report(&state, library_id, &lib).await;
             }
-
-            let outcome =
-                crate::import::import(&state.pool, &state.store, library_id, &lib).await?;
-            audit::detail("books", outcome.imported);
-            Ok(Json(
-                json!({ "dry_run": false, "outcome": serde_json::to_value(outcome).unwrap() }),
+            start(Origin::folder(&path)).await?;
+        }
+        (None, None) => {
+            return Err(AppError::rejected(
+                "import_source_needed",
+                "give `path`, `nextcloud` or `webdav`",
             ))
         }
-        (None, None) => Err(AppError::rejected(
-            "import_source_needed",
-            "give `path`, `nextcloud` or `webdav`",
-        )),
     }
+    last_view(&state, &user, library_id).await
+}
+
+/// The last import of a library, with its progress.
+async fn last_import(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(library_id): Path<uuid::Uuid>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    last_view(&state, &user, library_id).await
+}
+
+async fn last_view(
+    state: &AppState,
+    user: &AuthUser,
+    library_id: uuid::Uuid,
+) -> Result<Json<Value>, AppError> {
+    let views = imports::views(&state.pool, user.id, Some(library_id)).await?;
+    Ok(Json(json!({ "import": views.first() })))
+}
+
+/// Imports in progress in the libraries that the user manages.
+async fn my_imports(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Value>, AppError> {
+    let views = imports::views(&state.pool, user.id, None).await?;
+    Ok(Json(json!({ "imports": views })))
+}
+
+async fn stop_import(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(library_id): Path<uuid::Uuid>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    if !imports::stop(&state.pool, library_id).await? {
+        return Err(no_import());
+    }
+    last_view(&state, &user, library_id).await
+}
+
+fn no_import() -> AppError {
+    AppError::rejected("import_none", "there is no import to act on")
+}
+
+/// A new access to the same source.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ResumeRequest {
+    ticket: Option<uuid::Uuid>,
+    username: Option<String>,
+    password: Option<String>,
+}
+
+/// Tries again at once, gives a new access to an import whose source refuses the first
+/// one, or asks again for the files that a finished import could not have.
+async fn resume_import(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(library_id): Path<uuid::Uuid>,
+    Json(req): Json<ResumeRequest>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    let (pool, store) = (&state.pool, &state.store);
+    let last = imports::last(pool, library_id).await?;
+    let last = last.ok_or_else(no_import)?;
+    let id = last.id;
+    if last.state == "running" {
+        imports::hurry(pool, id).await?;
+        return last_view(&state, &user, library_id).await;
+    }
+    let is_over = last.state != "needs_access";
+    if is_over && last.problems == 0 {
+        return Err(no_import());
+    }
+    // An import only uses the access of the person whose import it is.
+    if !is_over && last.user_id != Some(user.id) {
+        return Err(AppError::Forbidden);
+    }
+    let go_on = async |origin: Origin| match (is_over, &origin.access) {
+        (false, Some(access)) => match imports::give_access(pool, store, id, access).await? {
+            true => Ok(()),
+            false => Err(no_import()),
+        },
+        _ => {
+            let started = imports::start(pool, store, library_id, user.id, origin, Some(id));
+            started.await.map(drop)
+        }
+    };
+    let elsewhere = || AppError::rejected("import_other_source", "this is not the same source");
+    let needed = || AppError::rejected("import_access_needed", "an access to the source is needed");
+    match last.source.as_str() {
+        "nextcloud" => {
+            let ticket = req.ticket.ok_or_else(needed)?;
+            let keep = async |source, base| {
+                let origin = Origin::web_dav(source, Some(base));
+                if origin.address != last.address {
+                    return Err(elsewhere());
+                }
+                go_on(origin).await
+            };
+            let agreements = &state.nextcloud;
+            let given = agreements.hand_over(ticket, user.id, &last.folder, keep);
+            given.await?;
+        }
+        "webdav" => {
+            let source = WebDavSource {
+                url: last.address.unwrap_or_default(),
+                username: req.username.ok_or_else(needed)?,
+                password: req.password.ok_or_else(needed)?,
+                remote_path: last.folder,
+            };
+            go_on(Origin::web_dav(source, None)).await?;
+        }
+        _ => go_on(Origin::folder(&last.folder)).await?,
+    }
+    last_view(&state, &user, library_id).await
 }
 
 #[cfg(test)]
@@ -446,7 +572,9 @@ mod tests {
     use serde_json::json;
     use sqlx::PgPool;
 
+    use crate::calibre_dir::CalibreDir;
     use crate::export::tests::{calibre_library, upgrade_to_calibre_9};
+    use crate::imports::job::{Importer, Setup};
     use crate::test_support::{Log, TestApp, Token};
 
     #[sqlx::test]
@@ -470,8 +598,13 @@ mod tests {
             let answer = app.post_json(&admin, &path, import(false)).await;
             assert_eq!(answer["report"]["new_books"], 2, "{name}");
             let answer = app.post_json(&admin, &path, import(true)).await;
-            assert_eq!(answer["outcome"]["imported"], 2, "{name}");
-            assert_eq!(answer["outcome"]["covers_stored"], 1, "{name}");
+            assert_eq!(answer["import"]["state"], "running", "{name}");
+            let setup = Setup::new(Some(CalibreDir::new(&calibre).unwrap()), 1_000_000);
+            let importer = Importer::new(app.pool.clone(), app.store.clone(), setup);
+            importer.once().await;
+            let answer = app.get_json(&admin, &path).await;
+            assert_eq!(answer["import"]["outcome"]["imported"], 2, "{answer}");
+            assert_eq!(answer["import"]["outcome"]["covers_stored"], 1, "{name}");
             let isbns: Vec<Option<String>> = sqlx::query_scalar(
                 "SELECT nullif(isbn, '') FROM books WHERE library_id = $1 ORDER BY title",
             )

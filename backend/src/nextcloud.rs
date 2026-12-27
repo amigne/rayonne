@@ -1,9 +1,9 @@
 //! Agreement of a user on the page of their own Nextcloud, with its Login Flow v2:
 //! <https://docs.nextcloud.com/server/latest/developer_manual/client_apis/LoginFlow/>.
 //!
-//! Nextcloud gives an app password, which opens its WebDAV server. It is kept here
-//! only, in memory, for the analysis and the import. Then Nextcloud is asked to
-//! delete it, whatever happened: import, failure, cancellation or nothing at all.
+//! Nextcloud gives an app password, which opens its WebDAV server. It is kept here, in
+//! memory, for the analysis. An import then takes it (see [`crate::imports`]). Otherwise,
+//! Nextcloud is asked to delete it: failure, cancellation or nothing at all.
 //!
 //! An agreement can still come after a cancellation, since the page of Nextcloud stays
 //! open. So it is waited for until the end, to delete the password it would create.
@@ -226,13 +226,12 @@ impl Agreements {
         Ok(agreement.end(End::Over).await)
     }
 
-    /// How to download from Nextcloud. With `last`, the agreement ends with `Use`.
+    /// How to download from Nextcloud, for an analysis.
     pub async fn open(
         &self,
         ticket: Uuid,
         user: Uuid,
         remote_path: &str,
-        last: bool,
     ) -> Result<(WebDavSource, Use), AppError> {
         let agreement = self.find(ticket, user).ok_or_else(over)?;
         let state = agreement.state.lock().await;
@@ -245,7 +244,44 @@ impl Agreements {
             return Err(webdav::busy());
         }
         drop(state);
-        Ok((source, Use { agreement, last }))
+        Ok((source, Use { agreement }))
+    }
+
+    /// Gives the access to an import, once `keep` has saved it. From then on, the import
+    /// has to have the app password deleted. If `keep` fails, nothing changes.
+    pub async fn hand_over<T>(
+        &self,
+        ticket: Uuid,
+        user: Uuid,
+        remote_path: &str,
+        keep: impl AsyncFnOnce(WebDavSource, String) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        let agreement = self.find(ticket, user).ok_or_else(over)?;
+        let mut state = agreement.state.lock().await;
+        let State::Granted(login) = &*state else {
+            return Err(over());
+        };
+        if agreement.busy() {
+            return Err(webdav::busy());
+        }
+        let source = agreement.server.source(login, remote_path);
+        let kept = keep(source, agreement.server.base.to_string()).await?;
+        *state = State::Ended(End::Over, true);
+        Ok(kept)
+    }
+}
+
+/// Asks a Nextcloud to delete an app password, and tells whether it does not work any
+/// more.
+pub async fn delete_password(
+    base: &Url,
+    name: &str,
+    password: &str,
+    local_hosts: &[String],
+) -> bool {
+    match webdav::connect(base, local_hosts).await {
+        Ok(client) => delete(&client, base, name, password).await,
+        Err(_) => false,
     }
 }
 
@@ -253,15 +289,13 @@ impl Agreements {
 /// half-way, when the browser goes away.
 pub struct Use {
     agreement: Arc<Agreement>,
-    last: bool,
 }
 
 impl Use {
-    /// Deletes the app password now if this was its last use, or if it does not work.
+    /// Deletes the app password if it does not work.
     pub async fn finish(self, refused: bool) {
-        if self.last || refused {
-            let end = if refused { End::Refused } else { End::Over };
-            self.agreement.end(end).await;
+        if refused {
+            self.agreement.end(End::Refused).await;
         }
     }
 }
@@ -270,11 +304,6 @@ impl Drop for Use {
     fn drop(&mut self) {
         self.agreement.touch();
         self.agreement.in_use.store(false, Ordering::SeqCst);
-        if self.last {
-            // Does nothing if this is done already.
-            let agreement = self.agreement.clone();
-            tokio::spawn(async move { agreement.end(End::Over).await });
-        }
     }
 }
 
@@ -483,24 +512,29 @@ impl Server {
         }
     }
 
-    /// Whether the app password does not work any more.
     async fn delete(&self, login: &Login) -> bool {
-        let url = page(&self.base, &["ocs", "v2.php", "core", "apppassword"]);
-        let request = self.client.delete(url).timeout(TIMEOUT);
-        let answer = request
-            .basic_auth(&login.name, Some(&login.password))
-            .header("OCS-APIRequest", "true")
-            .send()
-            .await;
-        // 401: the user deleted it already.
-        let deleted = answer.is_ok_and(|answer| {
-            answer.status().is_success() || answer.status() == StatusCode::UNAUTHORIZED
-        });
-        if !deleted {
-            tracing::warn!("Nextcloud did not delete the app password of an import");
-        }
-        deleted
+        delete(&self.client, &self.base, &login.name, &login.password).await
     }
+}
+
+/// Whether the app password does not work any more.
+async fn delete(client: &Client, base: &Url, name: &str, password: &str) -> bool {
+    let url = page(base, &["ocs", "v2.php", "core", "apppassword"]);
+    let answer = client
+        .delete(url)
+        .timeout(TIMEOUT)
+        .basic_auth(name, Some(password))
+        .header("OCS-APIRequest", "true")
+        .send()
+        .await;
+    // 401: the user deleted it already.
+    let deleted = answer.is_ok_and(|answer| {
+        answer.status().is_success() || answer.status() == StatusCode::UNAUTHORIZED
+    });
+    if !deleted {
+        tracing::warn!("Nextcloud did not delete the app password of an import");
+    }
+    deleted
 }
 
 #[cfg(test)]
@@ -652,7 +686,7 @@ mod tests {
         let ticket = started.ticket;
         assert!(!all.granted(ticket, user).await.unwrap());
         assert_eq!(
-            code(all.open(ticket, user, "/Books", false).await),
+            code(all.open(ticket, user, "/Books").await),
             "nextcloud_over"
         );
 
@@ -661,31 +695,40 @@ mod tests {
         let other = Uuid::new_v4();
         assert_eq!(code(all.granted(ticket, other).await), "nextcloud_over");
         assert_eq!(
-            code(all.open(ticket, other, "/Books", false).await),
+            code(all.open(ticket, other, "/Books").await),
             "nextcloud_over"
         );
         assert!(!all.cancel(ticket, other).await.unwrap());
 
-        for last in [false, true] {
-            let (source, using) = all.open(ticket, user, "/Books", last).await.unwrap();
+        for _ in 0..2 {
+            let (source, using) = all.open(ticket, user, "/Books").await.unwrap();
             // The identifier of the account, not the name used to sign in.
             assert_eq!(source.url, format!("{base}/remote.php/dav/files/id%201"));
             assert_eq!(source.username, "me@example.org");
             assert_eq!(code(all.cancel(ticket, user).await), "webdav_busy");
-            assert_eq!(
-                code(all.open(ticket, user, "/Books", last).await),
-                "webdav_busy"
-            );
-            assert_eq!(seen.lock().unwrap().deleted, 0);
+            assert_eq!(code(all.open(ticket, user, "/Books").await), "webdav_busy");
+            let taken = all.hand_over(ticket, user, "/Books", async |_, _| Ok(()));
+            assert_eq!(code(taken.await), "webdav_busy");
             using.finish(false).await;
         }
-        assert_eq!(seen.lock().unwrap().deleted, 1);
+
+        // The import could not start: the access can still be used.
+        let refuse = async |_, _| Err::<(), _>(webdav::busy());
+        let taken = all.hand_over(ticket, user, "/Books", refuse).await;
+        assert_eq!(code(taken), "webdav_busy");
+        let keep = async |source: WebDavSource, base: String| Ok((source.password, base));
+        let taken = all.hand_over(ticket, user, "/Books", keep).await.unwrap();
+        assert_eq!(taken, ("app-secret".to_string(), base.to_string()));
+        // From then on, the import deletes it.
         assert!(all.cancel(ticket, user).await.unwrap());
+        assert_eq!(seen.lock().unwrap().deleted, 0);
         assert_eq!(
-            code(all.open(ticket, user, "/Books", true).await),
+            code(all.open(ticket, user, "/Books").await),
             "nextcloud_over"
         );
+        assert!(delete_password(&base, "me@example.org", "app-secret", &local()).await);
         assert_eq!(seen.lock().unwrap().deleted, 1);
+        assert!(!delete_password(&base, "me@example.org", "app-secret", &[]).await);
     }
 
     #[tokio::test]
@@ -695,15 +738,10 @@ mod tests {
         seen.lock().unwrap().polled = Some(StatusCode::OK);
         let started = all.start_at(user, base, &local()).await.unwrap();
         assert_eq!(outcome(&all, started.ticket, user).await, "");
-        let open = all.open(started.ticket, user, "/My books", false);
+        let open = all.open(started.ticket, user, "/My books");
         let (source, _using) = open.await.unwrap();
-        let limits = webdav::Limits {
-            local_hosts: local(),
-            total: 1000,
-            file: 100,
-        };
         let url = Url::parse(&source.url).unwrap();
-        let answer = webdav::fetch_from(&url, &source, &limits, false).await;
+        let answer = webdav::fetch_from(&url, &source, &local(), 1000).await;
         assert_eq!(code(answer), "webdav_no_library");
         assert_eq!(
             seen.lock().unwrap().downloads,
@@ -752,19 +790,6 @@ mod tests {
             .ticket;
         assert_eq!(outcome(&all, ticket, user).await, "");
         all.start_at(user, base.clone(), &local()).await.unwrap();
-        until(|| deleted(&seen) == 1).await;
-
-        // The browser goes away during the import.
-        let (seen, base) = nextcloud().await;
-        let all = agreements(LONG, LONG);
-        grant(&seen);
-        let ticket = all
-            .start_at(user, base.clone(), &local())
-            .await
-            .unwrap()
-            .ticket;
-        assert_eq!(outcome(&all, ticket, user).await, "");
-        drop(all.open(ticket, user, "/Books", true).await.unwrap());
         until(|| deleted(&seen) == 1).await;
 
         // Nothing happens, and it is then forgotten.

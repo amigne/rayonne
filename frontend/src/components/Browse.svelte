@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { api, type User } from '../lib/api';
+  import { api, type ImportView, type User } from '../lib/api';
   import {
     browse,
     choosePublications,
@@ -40,6 +40,8 @@
   import ConfirmDialog from './ConfirmDialog.svelte';
   import ExportCalibreDialog from './ExportCalibreDialog.svelte';
   import ImportCalibreDialog from './ImportCalibreDialog.svelte';
+  import ImportReminder from './ImportReminder.svelte';
+  import ImportStatus from './ImportStatus.svelte';
   import AddBookDialog from './AddBookDialog.svelte';
   import AuditLog from './AuditLog.svelte';
   import ChooseLibraryDialog from './ChooseLibraryDialog.svelte';
@@ -87,6 +89,9 @@
   let error = $state('');
   let showNewLibrary = $state(false);
   let showImport = $state(false);
+  /** The import that needs a new access. */
+  let resuming = $state.raw<ImportView | null>(null);
+  let importStatus = $state<ImportStatus>();
   let accessLeft = $state(false);
   let showExport = $state(false);
   let serverPaths = $state(false);
@@ -231,6 +236,18 @@
     browse.catalogue = catalogue;
     const chosen = libraries.map((l) => l.id).filter((id) => ids.includes(id));
     if (chosen.join() !== browse.libraries.join()) browse.libraries = chosen;
+  }
+
+  function startImport(): void {
+    resuming = null;
+    showImport = true;
+  }
+
+  /** Shows a library whose import goes on. */
+  export function showLibrary(id: string): void {
+    clearTimeout(searchTimer);
+    q = browse.query = '';
+    pick([id], '');
   }
 
   /** Picks from the sidebar, and closes it when it is slid over. */
@@ -605,7 +622,7 @@
       <div class="spacer"></div>
 
       {#if currentRole === 'admin'}
-        <button class="pill" onclick={() => (showImport = true)} title={$t('import_calibre')}>
+        <button class="pill" onclick={startImport} title={$t('import_calibre')}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 3v11M8 10l4 4 4-4M5 16v3a2 2 0 002 2h10a2 2 0 002-2v-3" />
           </svg>
@@ -618,6 +635,7 @@
           <span class="txt">{$t('add')}</span>
         </button>
       {/if}
+      <ImportReminder except={currentRole === 'admin' ? library : ''} onShow={showLibrary} />
       <ThemeToggle />
       <AccountMenu {user} {onAdmin} {onLogout} {onPreferences} />
     </header>
@@ -703,6 +721,18 @@
 
       {#if browse.filters.publication.length === 1 && !q.trim()}
         <Periods bind:this={periods} libraries={browse.libraries} />
+      {/if}
+
+      {#if currentRole === 'admin'}
+        <ImportStatus
+          bind:this={importStatus}
+          libraryId={library}
+          onBooks={() => void refresh()}
+          onAccess={(view) => {
+            resuming = view;
+            showImport = true;
+          }}
+        />
       {/if}
 
       {#if error}<p class="error">{error}</p>{/if}
@@ -800,7 +830,8 @@
     libraryId={library}
     {serverPaths}
     onClose={() => (showImport = false)}
-    onImported={refresh}
+    resume={resuming}
+    onStarted={() => void importStatus?.load()}
     onAccessLeft={() => (accessLeft = true)}
   />
 {/if}

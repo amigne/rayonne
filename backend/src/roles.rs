@@ -166,7 +166,7 @@ pub async fn store(
     book: Uuid,
     authors: &[String],
     roles: &Roles,
-) -> anyhow::Result<()> {
+) -> sqlx::Result<()> {
     sqlx::query("DELETE FROM book_authors WHERE book_id = $1")
         .bind(book)
         .execute(&mut *db)

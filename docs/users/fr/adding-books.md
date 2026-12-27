@@ -78,13 +78,27 @@ Il faut être administrateur de la bibliothèque.
      onglet : connectez-vous et autorisez l'accès, dans les 20 minutes. Revenez ensuite à
      Rayonne, qui continue de lui-même et ne voit jamais votre mot de passe.
    - **WebDAV**, pour les autres serveurs de fichiers : donnez l'adresse, votre nom
-     d'utilisateur, votre mot de passe et le dossier qui contient `metadata.db`. Le mot de
-     passe n'est pas enregistré. Utilisez de préférence un mot de passe d'application, si
-     votre serveur en propose.
+     d'utilisateur, votre mot de passe et le dossier qui contient `metadata.db`. Rayonne
+     garde ce mot de passe, chiffré, jusqu'à la fin de l'import, puis l'efface. Utilisez de
+     préférence un mot de passe d'application, si votre serveur en propose.
 3. L'analyse indique ce que l'import ferait, sans rien écrire. Elle cite les langues qui
    n'existent pas, que l'import laisse de côté.
 4. **Confirmer l’import** le lance. Les livres déjà présents sont laissés de côté : un import
    peut être recommencé.
+
+L'import se fait sur le serveur : vous pouvez fermer la page, ou éteindre votre ordinateur. La
+bibliothèque montre où il en est, et les livres y apparaissent un par un. Ailleurs, un petit
+bouton en haut de la page rappelle l'import en cours et y ramène.
+
+- Si la source ne répond plus, l'import attend et recommence de lui-même, aussi longtemps qu'il
+  le faut. **Réessayer maintenant** évite d'attendre.
+- Si la source refuse l'accès, par exemple parce que votre mot de passe a changé, choisissez
+  **Donner un nouvel accès** : l'import continue où il en était.
+- **Arrêter l’import** garde les livres déjà importés. Un nouvel import ajoute les autres.
+- À la fin, les fichiers qui n'ont pas pu être importés sont cités, avec la raison. **Réessayer
+  ces fichiers** les demande de nouveau.
+
+Vous ne pouvez avoir qu'un import en cours à la fois, et une bibliothèque aussi.
 
 Après un import depuis Nextcloud, ou si vous renoncez, Rayonne fait supprimer son accès. Si
 Nextcloud ne le confirme pas, un message vous demande de supprimer vous-même _Rayonne_

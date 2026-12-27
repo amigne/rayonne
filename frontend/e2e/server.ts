@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, open, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, rm } from 'node:fs/promises';
 import { createServer as createSite } from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -87,6 +87,8 @@ export default async function start(): Promise<() => Promise<void>> {
 
   await query(server, `CREATE DATABASE ${database}`);
   const folder = await mkdtemp(join(tmpdir(), 'rayonne-e2e-'));
+  const calibre = join(folder, 'calibre');
+  await mkdir(calibre);
   const logFile = join(folder, 'server.log');
   const log = await open(logFile, 'w');
   // Only what is given here, so that the settings of the developer do not matter.
@@ -98,6 +100,7 @@ export default async function start(): Promise<() => Promise<void>> {
       RAYONNE_ADMIN_EMAIL: email,
       RAYONNE_ADMIN_PASSWORD: password,
       RAYONNE_BIND: new URL(url).host,
+      RAYONNE_CALIBRE_DIR: calibre,
       RAYONNE_MASTER_KEY: randomBytes(32).toString('hex'),
       RAYONNE_STATIC_DIR: site,
       RAYONNE_STORAGE_DIR: join(folder, 'objects'),
@@ -133,7 +136,12 @@ export default async function start(): Promise<() => Promise<void>> {
     await stop();
     throw error;
   }
-  Object.assign(process.env, { E2E_URL: url, E2E_EMAIL: email, E2E_PASSWORD: password });
+  Object.assign(process.env, {
+    E2E_URL: url,
+    E2E_EMAIL: email,
+    E2E_PASSWORD: password,
+    E2E_CALIBRE_DIR: calibre,
+  });
   return stop;
 }
 

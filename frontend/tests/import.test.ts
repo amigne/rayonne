@@ -2,13 +2,12 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import ImportCalibreDialog from '../src/components/ImportCalibreDialog.svelte';
-import { api, ApiError, type ImportAnswer } from '../src/lib/api';
+import { api, ApiError, type ImportAnswer, type ImportView } from '../src/lib/api';
 
 const report = {
-  dry_run: true,
   report: { books: 12, new_books: 12, duplicate_books: 0, duplicates: [] },
 } as unknown as ImportAnswer;
-const done = { dry_run: false, outcome: { imported: 12 } } as unknown as ImportAnswer;
+const started = { import: { state: 'running' } } as unknown as ImportAnswer;
 
 const tab = { opener: window as unknown, location: { href: '' }, close: vi.fn() };
 let granted: boolean;
@@ -29,7 +28,7 @@ beforeEach(() => {
   });
   vi.spyOn(api, 'nextcloudState').mockImplementation(async () => ({ granted }));
   vi.spyOn(api, 'endNextcloud').mockImplementation(async () => ({ deleted }));
-  imports.mockReset().mockImplementation(async (_, __, commit) => (commit ? done : report));
+  imports.mockReset().mockImplementation(async (_, __, commit) => (commit ? started : report));
   vi.spyOn(api, 'importCalibreNextcloud').mockImplementation((_, from, commit = false) =>
     imports(from.ticket, from.remote_path, commit),
   );
@@ -44,23 +43,24 @@ const pause = () => vi.advanceTimersByTimeAsync(2100);
 
 async function open() {
   const onAccessLeft = vi.fn();
+  const onStarted = vi.fn();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   const { unmount } = render(ImportCalibreDialog, {
     libraryId: 'l1',
     serverPaths: false,
     onClose: vi.fn(),
-    onImported: vi.fn(),
+    onStarted,
     onAccessLeft,
   });
   await user.type(screen.getByLabelText(/Adresse de votre Nextcloud/), 'https://cloud.example.org');
   await user.type(screen.getByLabelText(/Dossier de la bibliothèque/), '/Books');
   await user.click(await button('Se connecter à Nextcloud'));
   await button('Renoncer');
-  return { user, unmount, onAccessLeft };
+  return { user, unmount, onAccessLeft, onStarted };
 }
 
 it('imports from Nextcloud with one agreement, and no password', async () => {
-  const { user } = await open();
+  const { user, unmount, onStarted } = await open();
   expect(document.querySelector('input[type=password]')).toBeNull();
   expect(tab.location.href).toBe('https://cloud.example.org/login/v2/flow/abc');
   expect(tab.opener).toBeNull();
@@ -70,14 +70,15 @@ it('imports from Nextcloud with one agreement, and no password', async () => {
   granted = true;
   await pause();
   await user.click(await button('Confirmer l’import'));
-  await screen.findByText('Import terminé.');
+  await waitFor(() => expect(onStarted).toHaveBeenCalled());
   expect(imports.mock.calls).toEqual([
     ['t1', '/Books', false],
     ['t1', '/Books', true],
   ]);
   expect(api.startNextcloud).toHaveBeenCalledTimes(1);
-  expect(api.endNextcloud).toHaveBeenCalledTimes(1);
-  expect(screen.queryByRole('alert')).toBeNull();
+  // The import has the access now.
+  unmount();
+  expect(api.endNextcloud).not.toHaveBeenCalled();
 });
 
 it('keeps the access while the folder is corrected', async () => {
@@ -118,9 +119,7 @@ it('gives the access up when this is cancelled or closed', async () => {
 it('tells when the access is left in Nextcloud', async () => {
   deleted = false;
   const { user, unmount, onAccessLeft } = await open();
-  granted = true;
-  await pause();
-  await user.click(await button('Confirmer l’import'));
+  await user.click(await button('Renoncer'));
   expect((await screen.findByRole('alert')).textContent).toContain('Appareils et sessions');
   unmount();
   expect(onAccessLeft).not.toHaveBeenCalled();
@@ -129,4 +128,31 @@ it('tells when the access is left in Nextcloud', async () => {
   const second = await open();
   second.unmount();
   await waitFor(() => expect(second.onAccessLeft).toHaveBeenCalled());
+});
+
+it('gives a new access to an import that waits for it', async () => {
+  const resumes = vi.spyOn(api, 'resumeImport').mockResolvedValue({ import: null });
+  const resume = {
+    source: 'webdav',
+    address: 'https://nas.example.org/dav',
+    folder: '/Books',
+  } as unknown as ImportView;
+  const onStarted = vi.fn();
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  render(ImportCalibreDialog, {
+    libraryId: 'l1',
+    serverPaths: true,
+    resume,
+    onClose: vi.fn(),
+    onStarted,
+    onAccessLeft: vi.fn(),
+  });
+  expect(screen.queryByRole('tab')).toBeNull();
+  const address = screen.getByLabelText<HTMLInputElement>(/URL du serveur WebDAV/);
+  expect([address.value, address.disabled]).toEqual(['https://nas.example.org/dav', true]);
+  await user.type(screen.getByLabelText(/Nom d'utilisateur/), 'me');
+  await user.type(screen.getByLabelText(/^Mot de passe/), 'new');
+  await user.click(await button('Continuer l’import'));
+  expect(resumes).toHaveBeenCalledWith('l1', { username: 'me', password: 'new' });
+  await waitFor(() => expect(onStarted).toHaveBeenCalled());
 });

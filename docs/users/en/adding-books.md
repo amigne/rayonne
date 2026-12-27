@@ -77,12 +77,27 @@ You need to be an administrator of the library.
      and grant the access, within 20 minutes. Then come back to Rayonne, which goes on by
      itself and never sees your password.
    - **WebDAV**, for other file servers: give the address, your username, your password
-     and the folder that holds `metadata.db`. The password is not stored. Prefer an app
-     password, if your server offers them.
+     and the folder that holds `metadata.db`. Rayonne keeps this
+     password, encrypted, until the import is over, then erases it. Prefer an app password, if
+     your server offers them.
 3. The analysis tells what the import would do, without writing anything. It lists the
    languages that do not exist, which the import leaves out.
 4. **Confirm import** starts it. Books that are already there are left out: an import can
    be done again.
+
+The import goes on in the server: you can close the page, or turn your computer off. The library
+shows how far it is, and books appear there one by one. Elsewhere, a small button at the top of
+the page reminds you of the import in progress, and leads to it.
+
+- If the source no longer answers, the import waits and starts again by itself, for as long as it
+  takes. **Try again now** saves waiting.
+- If the source refuses the access, for instance because your password changed, choose
+  **Give a new access**: the import goes on from where it was.
+- **Stop the import** keeps the books that are already there. A new import adds the others.
+- At the end, the files that could not be imported are listed, with the reason. **Try these files
+  again** asks for them once more.
+
+You can only have one import in progress at a time, and so can a library.
 
 After an import from Nextcloud, or if you give up, Rayonne has its access deleted. If
 Nextcloud does not confirm it, a message asks you to delete _Rayonne_ yourself, in the

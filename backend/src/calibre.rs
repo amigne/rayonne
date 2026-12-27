@@ -84,18 +84,43 @@ pub struct CalibreBook {
     pub custom: Vec<CalibreCustomValue>,
 }
 
+/// A file of a book, in the folder of this book.
+#[derive(Debug, Clone)]
+pub struct CalibreFile {
+    /// None for the cover.
+    pub format: Option<String>,
+    /// Without its extension.
+    pub name: String,
+    pub size: i64,
+}
+
+impl CalibreFile {
+    pub fn file_name(&self) -> String {
+        match &self.format {
+            Some(format) => format!("{}.{}", self.name, format.to_lowercase()),
+            None => format!("{}.jpg", self.name),
+        }
+    }
+}
+
 impl CalibreBook {
-    /// Absolute path of a format in the folder of the library.
-    pub fn format_path(&self, library_root: &Path, fmt: &CalibreFormat) -> PathBuf {
-        library_root
-            .join(&self.path)
-            .join(format!("{}.{}", fmt.name, fmt.format.to_lowercase()))
+    /// Its formats, then its cover, whose size is not known.
+    pub fn files(&self) -> Vec<CalibreFile> {
+        let formats = self.formats.iter().map(|format| CalibreFile {
+            format: Some(format.format.clone()),
+            name: format.name.clone(),
+            size: format.size,
+        });
+        let cover = self.has_cover.then(|| CalibreFile {
+            format: None,
+            name: "cover".to_string(),
+            size: 0,
+        });
+        formats.chain(cover).collect()
     }
 
-    /// Absolute path of the cover, if there is one.
-    pub fn cover_path(&self, library_root: &Path) -> Option<PathBuf> {
-        self.has_cover
-            .then(|| library_root.join(&self.path).join("cover.jpg"))
+    pub fn size(&self) -> i64 {
+        self.formats.iter().map(|format| format.size.max(0)).sum()
     }
 }
 

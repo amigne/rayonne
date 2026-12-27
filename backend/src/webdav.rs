@@ -1,14 +1,8 @@
-//! Import of Calibre libraries over WebDAV, such as from Nextcloud.
+//! Calibre libraries on a WebDAV server, such as a Nextcloud.
 //!
-//! Users have no access to the files of the server, so what is needed is downloaded to a
-//! temporary folder, then imported like any folder (`CalibreLibrary::open`).
-//!
-//! How it works:
-//! - credentials are given at each call, and never stored nor logged;
-//! - HTTPS is required;
-//! - only metadata.db, then the files and covers it mentions, are downloaded, and not
-//!   the whole remote folder;
-//! - remote files that are missing are skipped.
+//! - HTTPS is required, and each connection checks the address again;
+//! - credentials are never logged. Only an import keeps them (see [`crate::imports`]);
+//! - an analysis only downloads `metadata.db`, to a temporary folder.
 
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -25,35 +19,14 @@ use crate::calibre::CalibreLibrary;
 use crate::error::AppError;
 
 /// Largest `metadata.db`: about ten times that of 50,000 books.
-const MAX_DATABASE_BYTES: u64 = 1 << 30;
-/// Limit for all the files of an import, unless the server has another one.
-const DEFAULT_MAX_BYTES: u64 = 20 << 30;
-const MAX_DURATION: Duration = Duration::from_secs(6 * 60 * 60);
+pub const MAX_DATABASE_BYTES: u64 = 1 << 30;
+/// Of an analysis.
+const MAX_DURATION: Duration = Duration::from_secs(60 * 60);
 
-/// What the operator of the server decides, from the environment.
-pub struct Limits {
-    /// Hosts that may have an address of the local network.
-    pub local_hosts: Vec<String>,
-    /// Size of all files together, and of each book or cover.
-    pub total: u64,
-    pub file: u64,
-}
-
-impl Limits {
-    pub fn from_env(file: u64) -> anyhow::Result<Self> {
-        let read = |name| std::env::var(name).unwrap_or_default();
-        let total = match read("RAYONNE_WEBDAV_MAX_BYTES").trim() {
-            "" => DEFAULT_MAX_BYTES,
-            text => text
-                .parse()
-                .context("RAYONNE_WEBDAV_MAX_BYTES is not a number of bytes")?,
-        };
-        Ok(Self {
-            local_hosts: hosts(&read("RAYONNE_WEBDAV_LOCAL_HOSTS")),
-            total,
-            file,
-        })
-    }
+/// Hosts that may have an address of the local network, which the operator of the
+/// server decides.
+pub fn local_hosts() -> Vec<String> {
+    hosts(&std::env::var("RAYONNE_WEBDAV_LOCAL_HOSTS").unwrap_or_default())
 }
 
 fn hosts(list: &str) -> Vec<String> {
@@ -61,8 +34,8 @@ fn hosts(list: &str) -> Vec<String> {
     names.filter(|host| !host.is_empty()).collect()
 }
 
-/// How to connect, given by the user and never stored.
-#[derive(Deserialize)]
+/// How to connect, given by the user.
+#[derive(Clone, Deserialize)]
 pub struct WebDavSource {
     /// Base address of the WebDAV server (HTTPS), such as
     /// `https://cloud.example.org/remote.php/dav/files/alice`.
@@ -119,7 +92,7 @@ pub fn https_url(address: &str) -> Result<Url, AppError> {
 }
 
 /// Address of a file, with each part of its path encoded.
-fn file_url(base: &Url, remote_path: &str, rel: &str) -> Url {
+pub fn file_url(base: &Url, remote_path: &str, rel: &str) -> Url {
     let mut url = base.clone();
     if let Ok(mut segments) = url.path_segments_mut() {
         let parts = remote_path.split('/').chain(rel.split('/'));
@@ -212,63 +185,53 @@ pub async fn connect(url: &Url, local_hosts: &[String]) -> Result<reqwest::Clien
     Ok(client(url, &addresses(url, local_hosts).await?)?)
 }
 
-#[derive(Debug, PartialEq)]
-enum Got {
-    File,
-    Missing,
-    TooLarge,
-}
-
-/// Writes a remote file to `path`, up to `limit` bytes.
+/// Downloads `metadata.db` to `path`.
 async fn download(
     client: &reqwest::Client,
     url: Url,
     source: &WebDavSource,
     path: &Path,
     limit: u64,
-    left: &mut u64,
-) -> Result<Got, AppError> {
+) -> Result<(), AppError> {
     // Never log the whole address, which tells the names of folders, nor the credentials.
     let request = client
         .get(url)
         .basic_auth(&source.username, Some(&source.password));
     let mut answer = request.send().await.map_err(|_| unreachable())?;
     match answer.status() {
-        StatusCode::NOT_FOUND => return Ok(Got::Missing),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-            let message = "the server refuses this user name or password";
-            return Err(AppError::Rejected("webdav_refused", message.to_string()));
-        }
+        StatusCode::NOT_FOUND => return Err(no_library()),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(refused()),
         status if !status.is_success() => return Err(unreachable()),
         _ => {}
     }
     if answer.content_length().is_some_and(|size| size > limit) {
-        return Ok(Got::TooLarge);
+        return Err(too_large());
     }
-
     let mut file = tokio::fs::File::create(path).await.context("temp file")?;
     let mut size = 0;
     // The announced size may be missing or wrong.
     while let Some(piece) = answer.chunk().await.map_err(|_| unreachable())? {
         size += piece.len() as u64;
-        *left = left.checked_sub(piece.len() as u64).ok_or_else(too_large)?;
         if size > limit {
-            drop(file);
-            tokio::fs::remove_file(path).await.context("temp file")?;
-            return Ok(Got::TooLarge);
+            return Err(too_large());
         }
         file.write_all(&piece).await.context("temp file")?;
     }
     file.flush().await.context("temp file")?;
-    Ok(Got::File)
+    Ok(())
+}
+
+fn refused() -> AppError {
+    let message = "the server refuses this user name or password";
+    AppError::Rejected("webdav_refused", message.to_string())
 }
 
 pub fn busy() -> AppError {
-    let message = "another import of yours is in progress";
+    let message = "another analysis of yours is in progress";
     AppError::Rejected("webdav_busy", message.to_string())
 }
 
-/// Users with an import in progress: several at once would add their limits up.
+/// Users with an analysis in progress.
 static IMPORTING: Mutex<Option<HashSet<uuid::Uuid>>> = Mutex::new(None);
 
 struct Turn(uuid::Uuid);
@@ -298,16 +261,15 @@ pub struct Fetched {
     _turn: Turn,
 }
 
-/// Downloads what a report needs, or with `files`, what an import needs. Files
-/// that are missing or too large are left out, and the import tells so.
+/// Downloads what a report needs.
 pub async fn fetch(
     source: &WebDavSource,
-    limits: &Limits,
+    local_hosts: &[String],
     user: uuid::Uuid,
-    files: bool,
 ) -> Result<Fetched, AppError> {
     let turn = Turn::take(user)?;
-    let download = fetch_within(source, limits, files);
+    let base = https_url(&source.url)?;
+    let download = fetch_from(&base, source, local_hosts, MAX_DATABASE_BYTES);
     let (library, folder) = tokio::time::timeout(MAX_DURATION, download)
         .await
         .map_err(|_| too_large())??;
@@ -318,52 +280,18 @@ pub async fn fetch(
     })
 }
 
-async fn fetch_within(
-    source: &WebDavSource,
-    limits: &Limits,
-    files: bool,
-) -> Result<(CalibreLibrary, TempDir), AppError> {
-    fetch_from(&https_url(&source.url)?, source, limits, files).await
-}
-
 pub async fn fetch_from(
     base: &Url,
     source: &WebDavSource,
-    limits: &Limits,
-    files: bool,
+    local_hosts: &[String],
+    limit: u64,
 ) -> Result<(CalibreLibrary, TempDir), AppError> {
-    let client = connect(base, &limits.local_hosts).await?;
+    let client = connect(base, local_hosts).await?;
     let folder = TempDir::new()?;
-    let mut left = limits.total;
-
     let url = file_url(base, &source.remote_path, "metadata.db");
     let path = folder.path().join("metadata.db");
-    match download(&client, url, source, &path, MAX_DATABASE_BYTES, &mut left).await? {
-        Got::File => {}
-        Got::TooLarge => return Err(too_large()),
-        Got::Missing => return Err(no_library()),
-    }
+    download(&client, url, source, &path, limit).await?;
     let library = CalibreLibrary::open_chosen(folder.path())?;
-    if !files {
-        return Ok((library, folder));
-    }
-
-    for book in &library.books {
-        let names = book.formats.iter();
-        let mut names: Vec<_> = names
-            .map(|f| format!("{}.{}", f.name, f.format.to_lowercase()))
-            .collect();
-        if book.has_cover {
-            names.push("cover.jpg".to_string());
-        }
-        let book_folder = folder.path().join(&book.path);
-        std::fs::create_dir_all(&book_folder).context("temp folder")?;
-        for name in names {
-            let url = file_url(base, &source.remote_path, &format!("{}/{name}", book.path));
-            let path = book_folder.join(&name);
-            download(&client, url, source, &path, limits.file, &mut left).await?;
-        }
-    }
     Ok((library, folder))
 }
 
@@ -396,12 +324,6 @@ mod tests {
             Ok(_) => "",
         }
     }
-
-    const LIMITS: Limits = Limits {
-        local_hosts: Vec::new(),
-        total: 1000,
-        file: 100,
-    };
 
     #[test]
     fn only_addresses_of_the_internet_are_public() {
@@ -483,44 +405,22 @@ mod tests {
     async fn a_refused_address_is_like_a_closed_one() {
         let user = uuid::Uuid::new_v4();
         // Nothing listens on this port, and the address is allowed.
-        let allowed = Limits {
-            local_hosts: hosts("127.0.0.1"),
-            ..LIMITS
-        };
-        for limits in [&LIMITS, &allowed] {
-            let answer = fetch(&source("https://127.0.0.1:1/"), limits, user, true).await;
+        for local in ["", "127.0.0.1"] {
+            let answer = fetch(&source("https://127.0.0.1:1/"), &hosts(local), user).await;
             assert_eq!(code(answer), "webdav_unreachable");
         }
-        let plain = fetch(&source("http://example.org/"), &LIMITS, user, true).await;
+        let plain = fetch(&source("http://example.org/"), &[], user).await;
         assert_eq!(code(plain), "webdav_address");
 
         let turn = Turn::take(user).unwrap();
-        let second = fetch(&source("https://127.0.0.1:1/"), &LIMITS, user, true).await;
+        let second = fetch(&source("https://127.0.0.1:1/"), &[], user).await;
         assert_eq!(code(second), "webdav_busy");
         drop(turn);
         assert!(Turn::take(user).is_ok());
     }
 
-    /// Files below a folder, with their content.
-    fn tree(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
-        let mut files = std::collections::BTreeMap::new();
-        let mut folders = vec![root.to_path_buf()];
-        while let Some(folder) = folders.pop() {
-            for entry in std::fs::read_dir(folder).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    folders.push(path);
-                } else {
-                    let name = path.strip_prefix(root).unwrap().to_path_buf();
-                    files.insert(name, std::fs::read(path).unwrap());
-                }
-            }
-        }
-        files
-    }
-
     #[tokio::test]
-    async fn a_remote_library_arrives_whole() {
+    async fn an_analysis_only_downloads_the_catalogue() {
         let remote = TempDir::new().unwrap();
         let root = remote.path().join("Calibre");
         crate::export::tests::calibre_library(&root);
@@ -533,38 +433,21 @@ mod tests {
         // By name, so that the checked address is really the one in use.
         let base = Url::parse(&format!("http://localhost:{port}")).unwrap();
         let source = source("https://example.org");
-        let limits = Limits {
-            local_hosts: hosts("localhost"),
-            total: 10_000_000,
-            file: 1_000_000,
-        };
-        let (library, folder) = fetch_from(&base, &source, &limits, true).await.unwrap();
-        assert!(!library.books.is_empty());
-        let (sent, received) = (tree(&root), tree(folder.path()));
-        assert!(sent.len() > 1);
-        assert_eq!(sent, received);
-
+        let allowed = hosts("localhost");
+        let get = |local, limit| fetch_from(&base, &source, local, limit);
         // As Calibre 9 leaves it.
         crate::export::tests::upgrade_to_calibre_9(&root);
-        let (library, folder) = fetch_from(&base, &source, &limits, false).await.unwrap();
+        let (library, folder) = get(&allowed, 1_000_000).await.unwrap();
         assert_eq!(library.books[0].isbn.as_deref(), Some("9782070000000"));
-        assert_eq!(tree(folder.path()).len(), 1);
-        let refused = fetch_from(&base, &source, &LIMITS, true).await;
-        assert_eq!(code(refused), "webdav_unreachable");
-        let short = Limits {
-            total: 1000,
-            ..limits
-        };
-        let refused = fetch_from(&base, &source, &short, true).await;
-        assert_eq!(code(refused), "webdav_too_large");
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+        assert_eq!(code(get(&[], 1_000_000).await), "webdav_unreachable");
+        assert_eq!(code(get(&allowed, 1000).await), "webdav_too_large");
 
         // Missing is not the same as unreadable.
         std::fs::write(root.join("metadata.db"), "not a database").unwrap();
-        let refused = fetch_from(&base, &source, &short, true).await;
-        assert_eq!(code(refused), "import_failed");
+        assert_eq!(code(get(&allowed, 1000).await), "import_failed");
         std::fs::remove_file(root.join("metadata.db")).unwrap();
-        let refused = fetch_from(&base, &source, &short, true).await;
-        assert_eq!(code(refused), "webdav_no_library");
+        assert_eq!(code(get(&allowed, 1000).await), "webdav_no_library");
     }
 
     #[tokio::test]
@@ -588,22 +471,17 @@ mod tests {
         let path = folder.path().join("file");
         let client = reqwest::Client::new();
         let source = source("https://example.org");
-        let mut left = 1000;
-        let get = async |name: &str, left: &mut u64| {
+        let get = async |name: &str| {
             let url = file_url(&base, "", name);
-            let got = download(&client, url, &source, &path, 100, left).await;
-            (got, path.exists())
+            code(download(&client, url, &source, &path, 100).await)
         };
 
-        let (got, _) = get("small", &mut left).await;
-        assert_eq!((got.unwrap(), left), (Got::File, 990));
+        assert_eq!(get("small").await, "");
         assert_eq!(std::fs::read(&path).unwrap(), b"0123456789");
-        assert_eq!(get("missing", &mut left).await.0.unwrap(), Got::Missing);
-        assert_eq!(get("large", &mut left).await.0.unwrap(), Got::TooLarge);
-        let (got, exists) = get("endless", &mut left).await;
-        assert_eq!((got.unwrap(), exists), (Got::TooLarge, false));
-        assert_eq!(code(get("endless", &mut 50).await.0), "webdav_too_large");
-        assert_eq!(code(get("refused", &mut left).await.0), "webdav_refused");
-        assert_eq!(code(get("broken", &mut left).await.0), "webdav_unreachable");
+        assert_eq!(get("missing").await, "webdav_no_library");
+        assert_eq!(get("large").await, "webdav_too_large");
+        assert_eq!(get("endless").await, "webdav_too_large");
+        assert_eq!(get("refused").await, "webdav_refused");
+        assert_eq!(get("broken").await, "webdav_unreachable");
     }
 }

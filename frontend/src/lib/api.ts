@@ -476,10 +476,41 @@ export interface ImportOutcome {
   unknown_languages?: string[];
 }
 
+/** The report of an import, or the import that has started. */
 export interface ImportAnswer {
-  dry_run: boolean;
   report?: ImportReport;
-  outcome?: ImportOutcome;
+  import?: ImportView;
+}
+
+/** An import that goes on in the server, or the last one of a library. */
+export interface ImportView {
+  id: string;
+  library_id: string;
+  library: string;
+  /** Of this user. */
+  mine: boolean;
+  source: 'server' | 'webdav' | 'nextcloud';
+  address: string | null;
+  folder: string;
+  state: 'running' | 'needs_access' | 'done' | 'cancelled' | 'failed';
+  stopping: boolean;
+  /** Only asks again for the files that failed. */
+  only_problems: boolean;
+  /** Why it waits, or why it ended. */
+  problem: string | null;
+  resume_at: string | null;
+  title: string | null;
+  /** Totals are not known at first. */
+  books: { done: number; total: number | null };
+  bytes: { done: number; total: number | null };
+  /** Once this can be told. */
+  left_seconds: number | null;
+  outcome: ImportOutcome;
+  problems: number;
+  /** The first ones, once it is over. A cover has no format. */
+  files: { title: string; format: string | null; book_id: string | null; reason: string }[];
+  /** Whether Nextcloud still has to delete its app password, or did not. */
+  access: 'leaving' | 'left' | null;
 }
 
 /** A column that a library brought from Calibre. */
@@ -864,6 +895,26 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ nextcloud, commit }),
     });
+  },
+  lastImport(libraryId: string): Promise<{ import: ImportView | null }> {
+    return request(`/libraries/${libraryId}/import`);
+  },
+  /** Those in progress, in all the libraries where the user can import. */
+  imports(): Promise<{ imports: ImportView[] }> {
+    return request('/imports');
+  },
+  /** Tries again at once, with a new access if the source needs it. */
+  resumeImport(
+    libraryId: string,
+    access: { ticket?: string; username?: string; password?: string } = {},
+  ): Promise<{ import: ImportView | null }> {
+    return request(`/libraries/${libraryId}/import/resume`, {
+      method: 'POST',
+      body: JSON.stringify(access),
+    });
+  },
+  stopImport(libraryId: string): Promise<{ import: ImportView | null }> {
+    return request(`/libraries/${libraryId}/import/stop`, { method: 'POST', body: '{}' });
   },
   /** Gives the page of Nextcloud where the user agrees. */
   startNextcloud(libraryId: string, url: string): Promise<{ ticket: string; login: string }> {

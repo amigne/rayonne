@@ -6,7 +6,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use anyhow::Result;
-use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
@@ -236,7 +235,8 @@ async fn insert_upload(
     Ok(book_id)
 }
 
-#[derive(Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ImportOutcome {
     pub imported: usize,
     pub skipped_duplicates: usize,
@@ -250,7 +250,7 @@ pub struct ImportOutcome {
 }
 
 /// Calibre identifiers of the library's books, as an export gives them, and whether each is in the trash.
-async fn existing_uuids(pool: &PgPool, library_id: Uuid) -> Result<HashMap<String, bool>> {
+pub async fn existing_uuids(pool: &PgPool, library_id: Uuid) -> Result<HashMap<String, bool>> {
     let rows: Vec<(String, bool)> = sqlx::query_as(
         "SELECT COALESCE(calibre_uuid, id::text), deleted_at IS NOT NULL FROM books \
          WHERE library_id = $1",
@@ -273,14 +273,13 @@ pub async fn report(pool: &PgPool, library_id: Uuid, lib: &CalibreLibrary) -> Re
     Ok(report)
 }
 
-/// Imports into a library of Rayonne.
-pub async fn import(
+/// Prepares a library of Rayonne for the books of this one: names and custom columns.
+/// Gives the columns by label. It can be done again.
+pub async fn prepare(
     pool: &PgPool,
-    store: &EncryptedStore,
     library_id: Uuid,
     lib: &CalibreLibrary,
-) -> Result<ImportOutcome> {
-    let existing = existing_uuids(pool, library_id).await?;
+) -> Result<HashMap<String, Uuid>> {
     let columns = upsert_custom_columns(pool, library_id, lib).await?;
 
     // Before the books, so that nothing has to be compared with what they add.
@@ -322,29 +321,82 @@ pub async fn import(
     }
     tx.commit().await?;
 
+    Ok(columns)
+}
+
+/// A file of a book that is in storage.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Stored {
+    /// Its format, or none for the cover.
+    pub format: Option<String>,
+    /// Without its extension.
+    pub name: String,
+    pub key: String,
+    pub size: i64,
+    pub sha256: String,
+}
+
+/// Imports a whole folder at once.
+#[cfg(test)]
+pub async fn import(
+    pool: &PgPool,
+    store: &EncryptedStore,
+    library_id: Uuid,
+    lib: &CalibreLibrary,
+) -> Result<ImportOutcome> {
+    let existing = existing_uuids(pool, library_id).await?;
+    let columns = prepare(pool, library_id, lib).await?;
+    let run = complete::new_run(pool, library_id, "import", None).await?;
     let mut out = ImportOutcome::default();
-    let mut run = None;
     for book in &lib.books {
-        match existing.get(&book.uuid) {
-            Some(true) => out.skipped_trashed += 1,
-            Some(false) => out.skipped_duplicates += 1,
-            None => {}
-        }
-        if existing.contains_key(&book.uuid) {
+        if let Some(trashed) = existing.get(&book.uuid) {
+            out.skip(*trashed);
             continue;
         }
-        let id = import_book(pool, store, library_id, lib, book, &columns, &mut out).await?;
-        // What Calibre has is kept: only what is missing is looked for.
-        let run = match run {
-            Some(run) => run,
-            None => *run.insert(complete::new_run(pool, library_id, "import", None).await?),
-        };
-        complete::enqueue_new(&mut *pool.acquire().await?, id, Some(run)).await?;
-        out.unknown_languages
-            .extend(book.unknown_languages.iter().cloned());
-        out.imported += 1;
+        let mut files = Vec::new();
+        for file in book.files() {
+            let path = lib.root.join(&book.path).join(file.file_name());
+            if let Ok(bytes) = std::fs::read(path) {
+                files.push(Stored {
+                    format: file.format,
+                    name: file.name,
+                    key: store.store(&bytes)?,
+                    size: bytes.len() as i64,
+                    sha256: hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&bytes)),
+                });
+            }
+        }
+        let mut tx = pool.begin().await?;
+        let id = import_book(&mut tx, library_id, book, &columns, &files).await?;
+        complete::enqueue_new(&mut tx, id, Some(run)).await?;
+        tx.commit().await?;
+        out.add(book, &files);
     }
     Ok(out)
+}
+
+impl ImportOutcome {
+    /// Counts a book that is there already.
+    pub fn skip(&mut self, trashed: bool) {
+        match trashed {
+            true => self.skipped_trashed += 1,
+            false => self.skipped_duplicates += 1,
+        }
+    }
+
+    pub fn add(&mut self, book: &CalibreBook, files: &[Stored]) {
+        self.imported += 1;
+        files.iter().for_each(|file| self.add_file(file));
+        self.unknown_languages
+            .extend(book.unknown_languages.iter().cloned());
+    }
+
+    pub fn add_file(&mut self, file: &Stored) {
+        match file.format {
+            Some(_) => self.formats_stored += 1,
+            None => self.covers_stored += 1,
+        }
+    }
 }
 
 pub async fn upsert_named(
@@ -352,32 +404,32 @@ pub async fn upsert_named(
     table: &str,
     library_id: Uuid,
     name: &str,
-) -> Result<Uuid> {
+) -> sqlx::Result<Uuid> {
     // `table` comes from a fixed list, never from a user.
     let sql = format!(
         "INSERT INTO {table} (library_id, name) VALUES ($1, $2) \
          ON CONFLICT (library_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id"
     );
-    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(library_id)
         .bind(name)
         .fetch_one(db)
-        .await?)
+        .await
 }
 
 pub async fn upsert_language(
     db: impl PgExecutor<'_>,
     library_id: Uuid,
     code: &str,
-) -> Result<Uuid> {
-    Ok(sqlx::query_scalar(
+) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar(
         "INSERT INTO languages (library_id, code) VALUES ($1, $2) \
          ON CONFLICT (library_id, code) DO UPDATE SET code = EXCLUDED.code RETURNING id",
     )
     .bind(library_id)
     .bind(code)
     .fetch_one(db)
-    .await?)
+    .await
 }
 
 async fn upsert_custom_columns(
@@ -410,22 +462,20 @@ async fn upsert_custom_columns(
     Ok(map)
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn import_book(
-    pool: &PgPool,
-    store: &EncryptedStore,
+/// Adds a book with its files, which are in storage.
+pub async fn import_book(
+    db: &mut PgConnection,
     library_id: Uuid,
-    lib: &CalibreLibrary,
     book: &CalibreBook,
     columns: &HashMap<String, Uuid>,
-    out: &mut ImportOutcome,
-) -> Result<Uuid> {
+    files: &[Stored],
+) -> Result<Uuid, sqlx::Error> {
     let series_id = match &book.series {
-        Some(s) => Some(upsert_named(pool, "series", library_id, s).await?),
+        Some(s) => Some(upsert_named(&mut *db, "series", library_id, s).await?),
         None => None,
     };
     let publisher_id = match &book.publisher {
-        Some(p) => Some(upsert_named(pool, "publishers", library_id, p).await?),
+        Some(p) => Some(upsert_named(&mut *db, "publishers", library_id, p).await?),
         None => None,
     };
     let formats = book.formats.iter().map(|f| f.format.as_str());
@@ -456,36 +506,34 @@ async fn import_book(
     .bind(book.comments.as_deref())
     .bind(book.rating.map(|rating| rating as i16))
     .bind(kind)
-    .fetch_one(pool)
+    .fetch_one(&mut *db)
     .await?;
 
-    let mut tx = pool.begin().await?;
     if kind.is_periodical() {
         // Calibre needs authors: those that it has are not real.
         let (name, issue) = (book.series.as_deref(), &book.issue);
-        issues::import(&mut tx, book_id, kind, name, &book.title, issue).await?;
-        articles::store(&mut tx, book_id, &book.articles).await?;
+        issues::import(&mut *db, book_id, kind, name, &book.title, issue).await?;
+        articles::store(&mut *db, book_id, &book.articles).await?;
     } else {
         let mut seen = HashSet::new();
         let authors = book.authors.iter().filter(|name| seen.insert(*name));
         let authors = roles::with_main(authors.cloned().collect(), &book.roles);
-        roles::store(&mut tx, library_id, book_id, &authors, &book.roles).await?;
+        roles::store(&mut *db, library_id, book_id, &authors, &book.roles).await?;
     }
-    tx.commit().await?;
 
     for name in &book.tags {
-        let tag_id = upsert_named(pool, "tags", library_id, name).await?;
+        let tag_id = upsert_named(&mut *db, "tags", library_id, name).await?;
         sqlx::query(
             "INSERT INTO book_tags (book_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
         )
         .bind(book_id)
         .bind(tag_id)
-        .execute(pool)
+        .execute(&mut *db)
         .await?;
     }
 
     for (pos, code) in book.languages.iter().enumerate() {
-        let lang_id = upsert_language(pool, library_id, code).await?;
+        let lang_id = upsert_language(&mut *db, library_id, code).await?;
         sqlx::query(
             "INSERT INTO book_languages (book_id, language_id, position) VALUES ($1, $2, $3) \
              ON CONFLICT (book_id, language_id) DO NOTHING",
@@ -493,7 +541,7 @@ async fn import_book(
         .bind(book_id)
         .bind(lang_id)
         .bind(pos as i32)
-        .execute(pool)
+        .execute(&mut *db)
         .await?;
     }
 
@@ -505,7 +553,7 @@ async fn import_book(
         .bind(book_id)
         .bind(typ)
         .bind(val)
-        .execute(pool)
+        .execute(&mut *db)
         .await?;
     }
 
@@ -520,50 +568,45 @@ async fn import_book(
             .bind(&cv.value)
             .bind(position as i32)
             .bind(cv.extra)
-            .execute(pool)
+            .execute(&mut *db)
             .await?;
         }
     }
 
-    for fmt in &book.formats {
-        let path = book.format_path(&lib.root, fmt);
-        let bytes = match std::fs::read(&path) {
-            Ok(b) => b,
-            Err(e) => {
-                // A missing file, for instance one that WebDAV did not give, does not
-                // stop the import.
-                tracing::warn!(path = %path.display(), error = %e, "file of a format not found, left out");
-                continue;
-            }
-        };
-        let sha = hex::encode(Sha256::digest(&bytes));
-        let object_key = store.store(&bytes)?;
-        sqlx::query(
-            "INSERT INTO book_formats (book_id, format, original_name, file_size, object_key, \
-             sha256) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (book_id, format) DO NOTHING",
-        )
-        .bind(book_id)
-        .bind(&fmt.format)
-        .bind(&fmt.name)
-        .bind(fmt.size)
-        .bind(&object_key)
-        .bind(&sha)
-        .execute(pool)
-        .await?;
-        out.formats_stored += 1;
+    for file in files {
+        add_file(&mut *db, book_id, file).await?;
     }
-
-    if let Some(cover) = book.cover_path(&lib.root) {
-        if let Ok(bytes) = std::fs::read(&cover) {
-            let object_key = store.store(&bytes)?;
-            sqlx::query("UPDATE books SET cover_object_key = $1, has_cover = true WHERE id = $2")
-                .bind(&object_key)
-                .bind(book_id)
-                .execute(pool)
-                .await?;
-            out.covers_stored += 1;
-        }
-    }
-
     Ok(book_id)
+}
+
+/// Gives a book a file that it does not have.
+pub async fn add_file(db: &mut PgConnection, book: Uuid, file: &Stored) -> sqlx::Result<bool> {
+    let added = match &file.format {
+        Some(format) => {
+            sqlx::query(
+                "INSERT INTO book_formats (book_id, format, original_name, file_size, \
+                 object_key, sha256) VALUES ($1, $2, $3, $4, $5, $6) \
+                 ON CONFLICT (book_id, format) DO NOTHING",
+            )
+            .bind(book)
+            .bind(format)
+            .bind(&file.name)
+            .bind(file.size)
+            .bind(&file.key)
+            .bind(&file.sha256)
+            .execute(db)
+            .await?
+        }
+        None => {
+            sqlx::query(
+                "UPDATE books SET cover_object_key = $2, has_cover = true \
+                 WHERE id = $1 AND cover_object_key IS NULL",
+            )
+            .bind(book)
+            .bind(&file.key)
+            .execute(db)
+            .await?
+        }
+    };
+    Ok(added.rows_affected() > 0)
 }
