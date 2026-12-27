@@ -112,7 +112,8 @@ test('illustrations', async ({ browser, page, language }) => {
     .getByLabel(person.t('catalogue_name'))
     .fill(language === 'fr' ? 'À la maison' : 'At home');
   await save('catalogue');
-  await page.keyboard.press('Escape');
+  // Escape would ask first, since it is filled in.
+  await catalogue.getByRole('button', { name: person.t('cancel') }).click();
 
   await person.administer('invitations');
   await save('administration');
