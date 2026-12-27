@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from '../lib/api';
-  import { countBooks, explain, fill, t } from '../lib/i18n';
+  import { countBooks, explain, fileSize, fill, t } from '../lib/i18n';
   import { languageName } from '../lib/languages';
   import type { ScansState } from '../lib/scans';
   import Modal from './Modal.svelte';
@@ -122,6 +122,15 @@
       </button>
     {:else}
       <p role="status">{$t('completion_idle')}</p>
+    {/if}
+
+    {#if scans.copies.files}
+      <p class="muted">
+        {$fill($t('scans_copies'), {
+          count: scans.copies.files,
+          size: $fileSize(scans.copies.size),
+        })}
+      </p>
     {/if}
 
     {#if scans.problems.length}

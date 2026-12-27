@@ -35,6 +35,8 @@ struct Counts {
     pages: i64,
     pages_done: i64,
     again: i64,
+    copies: i64,
+    copies_size: i64,
 }
 
 #[derive(sqlx::FromRow)]
@@ -72,9 +74,11 @@ async fn progress(
          count(*) FILTER (WHERE s.state = 'left') AS left_out, \
          COALESCE(sum(p.pages) FILTER (WHERE s.state = 'waiting'), 0)::bigint AS pages, \
          COALESCE(sum(p.done) FILTER (WHERE s.state = 'waiting'), 0)::bigint AS pages_done, \
-         COALESCE(sum(p.again) FILTER (WHERE s.state = 'done'), 0)::bigint AS again \
-         FROM scans s JOIN books b ON b.id = s.book_id, \
-         LATERAL (SELECT count(*) AS pages, count(*) FILTER (WHERE state <> 'waiting') AS done, \
+         COALESCE(sum(p.again) FILTER (WHERE s.state = 'done'), 0)::bigint AS again, \
+         count(c.object_key) AS copies, COALESCE(sum(c.size), 0)::bigint AS copies_size \
+         FROM scans s JOIN books b ON b.id = s.book_id \
+         LEFT JOIN scan_copies c ON c.book_id = s.book_id AND c.format = s.format \
+         CROSS JOIN LATERAL (SELECT count(*) AS pages, count(*) FILTER (WHERE state <> 'waiting') AS done, \
            count(*) FILTER (WHERE {AWAITED}) AS again \
            FROM scan_pages p WHERE book_id = s.book_id AND format = s.format) p \
          WHERE b.library_id = $1 AND b.deleted_at IS NULL AND b.kind <> 'comic'"
@@ -118,6 +122,8 @@ async fn progress(
         })),
         // The engine that reads difficult pages again and how many wait for it, or null.
         "second": second.map(|version| json!({ "version": version, "pages": counts.again })),
+        // PDFs with text made from them, and their size in storage.
+        "copies": { "files": counts.copies, "size": counts.copies_size },
         // Files with pages that are only images.
         "files": counts.files,
         "waiting": counts.waiting,

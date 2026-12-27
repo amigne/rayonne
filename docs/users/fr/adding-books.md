@@ -245,6 +245,10 @@ et plus lentement. Rayonne garde le meilleur des deux textes de chaque page. Les
 bibliothèque peuvent le demander pour n'importe quel livre avec **Tenter une meilleure lecture**. La
 page du livre indique aussi combien de pages n'ont pas pu être bien lues.
 
+Pour sélectionner ou copier ce texte dans un autre programme, choisissez **PDF avec texte** sur la page
+du livre, si vous avez le droit de le télécharger. C'est un autre fichier, fait en un instant, avec les
+mêmes pages : l'original reste. Les documents signés ou protégés n'en ont pas.
+
 Les administrateurs d'une bibliothèque trouvent **Documents numérisés** dans **Gérer**. Ils peuvent
 désactiver cette lecture, lire les documents déjà présents, arrêter, et voir les problèmes. Pour
 choisir certains documents, utilisez d'abord **Choisir des documents**.

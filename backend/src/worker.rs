@@ -15,6 +15,7 @@ use crate::complete::job::Completer;
 use crate::imports::job::{Importer, Setup};
 use crate::indexer::Indexer;
 use crate::looks::Looks;
+use crate::scans::copies::Copier;
 use crate::scans::job::Reader;
 use crate::settings::Settings;
 use crate::sources::Pace;
@@ -50,6 +51,7 @@ pub async fn run(
         Indexer::new(pool.clone(), store.clone()).run(),
         Looks::new(pool.clone(), store.clone()).run(),
         Reader::new(pool.clone(), store.clone()).run(),
+        Copier::new(pool.clone(), store.clone()).run(),
         Cleaner::new(pool.clone(), store.clone()).run(),
         VectorIndexer::new(pool.clone(), settings.clone()).run(),
         Batches::new(pool.clone(), settings.clone(), pace.clone()).run(),

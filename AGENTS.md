@@ -28,7 +28,7 @@ GitHub Actions workflow needs `GIT_DEFAULT_HASH: sha256`, or its checkout fails.
 Needed: [rustup](https://rustup.rs), which installs the version of Rust given by
 `rust-toolchain.toml`; Node 22 with Corepack, which provides the version of pnpm
 given by `frontend/package.json`; Docker; the tools of `poppler-utils`; `jpegtran`, from
-`libjpeg-turbo-progs`; `tesseract-ocr` with `tesseract-ocr-fra` and `tesseract-ocr-deu`; and
+`libjpeg-turbo-progs`; `qpdf`; `tesseract-ocr` with `tesseract-ocr-fra` and `tesseract-ocr-deu`; and
 `unzip`.
 
 Get the models that read difficult scans, 31 MB, which the tests need too:

@@ -139,7 +139,7 @@ async fn only_the_scans_of_a_pdf_are_read(pool: PgPool) {
     }
     let scan = app.get_json(&admin, &path).await["scan"].clone();
     let expected = json!({ "format": "PDF", "state": "done", "missing": null, "pages": 2,
-        "read": 2, "failed": 0, "poor": 0, "again": 0, "can_again": true, "has_text": true, "languages": ["fra"] });
+        "read": 2, "failed": 0, "poor": 0, "again": 0, "can_again": true, "copy": null, "has_text": true, "languages": ["fra"] });
     assert_eq!(scan, expected);
     // Its number is right, but one digit can be taken for another.
     let isbns: sqlx::types::Json<Value> =

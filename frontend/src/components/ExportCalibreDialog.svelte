@@ -8,6 +8,9 @@
 
   let ticket = $state('');
   let progress = $state<ExportState | null>(null);
+  let withText = $state(false);
+  /** Some of its scanned PDFs have a version with text. */
+  let copies = $state(0);
   let busy = $state(false);
   let error = $state('');
 
@@ -21,7 +24,7 @@
     progress = null;
     ticket = '';
     try {
-      const ready = await api.exportCalibre(libraryId);
+      const ready = await api.exportCalibre(libraryId, withText);
       const link = document.createElement('a');
       link.href = ready.url;
       // Without this, an error would replace the application.
@@ -33,6 +36,14 @@
     }
     busy = false;
   }
+
+  $effect(() => {
+    // Without an answer, the originals are exported.
+    api.scans(libraryId).then(
+      (scans) => (copies = scans.copies.files),
+      () => {},
+    );
+  });
 
   $effect(() => {
     if (!running) return;
@@ -53,6 +64,12 @@
 
 <Modal title={$t('export_calibre')} {onClose}>
   <p>{$t('export_calibre_hint')}</p>
+  {#if copies}
+    <label class="choice">
+      <input type="checkbox" bind:checked={withText} disabled={busy || running} />
+      {$t('export_with_text')} ({copies.toLocaleString()})
+    </label>
+  {/if}
 
   {#if progress && progress.state !== 'ready'}
     <label class="bar">
@@ -98,6 +115,15 @@
 </Modal>
 
 <style>
+  .choice {
+    display: flex;
+    gap: var(--space-2);
+    align-items: baseline;
+    margin-bottom: var(--space-3);
+  }
+  .choice input {
+    width: auto;
+  }
   .bar {
     display: grid;
     grid-template-columns: 1fr auto;

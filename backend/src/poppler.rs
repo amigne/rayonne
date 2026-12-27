@@ -53,7 +53,7 @@ pub async fn run_whole(
     Ok(output)
 }
 
-async fn execute(
+pub async fn execute(
     tool: &str,
     arguments: &[&str],
     file: &[u8],

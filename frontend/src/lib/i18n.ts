@@ -677,6 +677,7 @@ export const messages: Record<Locale, Dict> = {
     export_calibre: 'Exporter la bibliothèque',
     export_calibre_hint:
       'Télécharge une archive ZIP avec les documents, les couvertures et les métadonnées. Une fois décompressée, elle s’ouvre dans Calibre.',
+    export_with_text: 'Exporter les PDF avec texte à la place des originaux numérisés',
     export_download: 'Télécharger',
     export_books: 'Documents',
     export_running: 'Téléchargement en cours. Vous pouvez fermer cette fenêtre.',
@@ -742,6 +743,7 @@ export const messages: Record<Locale, Dict> = {
     scans_pages: '{done} / {all} pages',
     scans_stop: 'Arrêter la lecture des pages',
     scans_problems: 'Problèmes',
+    scans_copies: 'PDF avec texte : {count} ({size} dans le stockage).',
     scan_waiting:
       'Des pages de ce document sont des images. Leur texte est en cours de lecture : {done} / {all}.',
     scan_left:
@@ -761,6 +763,18 @@ export const messages: Record<Locale, Dict> = {
       'Un second moteur, plus lent, relit chaque page. Le meilleur texte est gardé.',
     scan_start: 'Lire ces pages',
     scan_again: 'Relire ces pages',
+    scan_copy: 'PDF avec texte',
+    scan_copy_download: 'Télécharger le PDF avec texte',
+    scan_copy_name: 'avec texte',
+    scan_copy_about:
+      'Un autre fichier, dont le texte reconnu peut être sélectionné, copié et cherché. Il peut contenir des erreurs.',
+    scan_copy_waiting: 'Le PDF avec texte est en préparation.',
+    scan_copy_signed:
+      'Pas de PDF avec texte : ce document est signé, et sa signature serait perdue.',
+    scan_copy_protected:
+      'Pas de PDF avec texte : ce document est protégé contre les modifications.',
+    scan_copy_failed: 'Le PDF avec texte n’a pas pu être fait à partir de ce fichier.',
+    rejected_scan_copy_missing: 'Il n’y a pas de PDF avec texte de ce document.',
     rejected_scans_empty: 'Aucun document numérisé à lire, ou ils attendent déjà.',
     rejected_scans_unavailable:
       'Ce serveur ne sait pas lire ces images : le programme nécessaire n’est pas installé.',
@@ -1918,6 +1932,7 @@ export const messages: Record<Locale, Dict> = {
     export_calibre: 'Export the library',
     export_calibre_hint:
       'Downloads a ZIP archive with the documents, covers and metadata. Once unpacked, it opens in Calibre.',
+    export_with_text: 'Export the PDFs with text instead of the scanned originals',
     export_download: 'Download',
     export_books: 'Documents',
     export_running: 'Downloading. You can close this window.',
@@ -1983,6 +1998,7 @@ export const messages: Record<Locale, Dict> = {
     scans_pages: '{done} / {all} pages',
     scans_stop: 'Stop reading the pages',
     scans_problems: 'Problems',
+    scans_copies: 'PDFs with text: {count} ({size} in storage).',
     scan_waiting: 'Pages of this document are images. Their text is being read: {done} / {all}.',
     scan_left: 'Pages of this document are images ({all}). The search does not find their text.',
     scan_unavailable: 'Pages of this document are images ({all}), which this server cannot read.',
@@ -1997,6 +2013,16 @@ export const messages: Record<Locale, Dict> = {
     scan_second_about: 'A second, slower engine reads each page again. The better text is kept.',
     scan_start: 'Read these pages',
     scan_again: 'Read these pages again',
+    scan_copy: 'PDF with text',
+    scan_copy_download: 'Download the PDF with text',
+    scan_copy_name: 'with text',
+    scan_copy_about:
+      'Another file, whose recognised text can be selected, copied and searched. It may contain mistakes.',
+    scan_copy_waiting: 'The PDF with text is being prepared.',
+    scan_copy_signed: 'No PDF with text: this document is signed, and its signature would be lost.',
+    scan_copy_protected: 'No PDF with text: this document is protected against changes.',
+    scan_copy_failed: 'The PDF with text could not be made from this file.',
+    rejected_scan_copy_missing: 'This document has no PDF with text.',
     rejected_scans_empty: 'No scanned document to read, or they already wait.',
     rejected_scans_unavailable:
       'This server cannot read these images: the program that it needs is not installed.',

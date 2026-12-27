@@ -95,6 +95,18 @@ The first lines are 40 pages made for this, one in each of French, English, Germ
 
 The real pages and their text come from data sets under the licence CC BY: [FoNDUE](https://github.com/FoNDUE-HTR) (`FONDUE-FR-PRINT-20`, `FONDUE-EN-PRINT-20`, `FONDUE-ES-PRINT-19`, `FONDUE-MLT-ART`), [Gallicorpora](https://github.com/Gallicorpora/HTR-imprime-18e-siecle), [Desenrollando el cordel](https://github.com/DesenrollandoElCordel/FoNDUE-Spanish-chapbooks-Dataset), and [Kovalewsky 1893](https://github.com/PSL-Chartes-HTR-Students/HN2021-Kovalewsky-1893) and [Expositions universelles](https://github.com/PSL-Chartes-HTR-Students/TNAH-2021-Expositions_Universelles) of the students of the École des chartes; and from [OCR-D](https://github.com/OCR-D/gt_structure_text), under CC BY-SA. To measure again, put pages in a folder as `fr-name.png` and run `RAYONNE_TEST_PAGES=folder cargo test --release measure_pages -- --ignored`: it writes what each engine read.
 
+#### PDF with text
+
+Whoever may download a scanned PDF can also get a version whose recognised text can be selected, copied and searched in any reader. The original never changes: this is another file, made when someone asks for it, then kept.
+
+- **How.** [qpdf](https://qpdf.readthedocs.io), 11 or later, adds the words to the pages, without drawing them, with a font of 572 bytes that comes from Tesseract. Images are not compressed again. Pages that have a text of their own do not change.
+- **What is checked.** The pages have the same sizes, look the same (four of them are compared, and one that has no new text) and give the new words. Otherwise, there is no such file.
+- **What is refused.** A PDF that is signed, because its signature would be lost, or protected by encryption.
+- **When the text changes**, after a second reading for example, the file is made again. It is deleted with the original, or when it is replaced.
+- **What it takes.** About the size of the original. "Scanned documents" shows the number and the size of these files in the library. An export of the library has the originals, unless the box is ticked.
+
+The Docker image has `qpdf`. Elsewhere, install it; without it, this version is not offered.
+
 ### Decisions
 
 - **The extracted text, recognised or not, is stored unencrypted in the database**, unlike the files. PostgreSQL cannot search encrypted text. Whoever can read the database can read the books, so protect it and its backups accordingly, for example with disk encryption.

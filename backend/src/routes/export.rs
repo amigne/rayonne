@@ -11,12 +11,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, Method};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::stream;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
@@ -54,6 +55,7 @@ enum Step {
 
 pub struct Export {
     library: Uuid,
+    with_text: bool,
     books: i64,
     step: Mutex<(Step, Instant)>,
     progress: Progress,
@@ -74,7 +76,7 @@ impl Export {
 pub struct Exports(Mutex<HashMap<String, Arc<Export>>>);
 
 impl Exports {
-    fn add(&self, library: Uuid, books: i64) -> Result<String, AppError> {
+    fn add(&self, library: Uuid, with_text: bool, books: i64) -> Result<String, AppError> {
         let mut exports = self.0.lock().unwrap();
         exports.retain(|_, export| {
             let (step, since) = *export.step.lock().unwrap();
@@ -92,6 +94,7 @@ impl Exports {
         let ticket = auth::generate_token();
         let export = Export {
             library,
+            with_text,
             books,
             step: Mutex::new((Step::Ready, Instant::now())),
             progress: Progress::default(),
@@ -122,10 +125,18 @@ fn expired() -> AppError {
     AppError::rejected("export_expired", "the export link has expired or was used")
 }
 
+#[derive(Deserialize)]
+struct Options {
+    /// Of scanned PDFs, the versions whose text can be selected, if they were made.
+    #[serde(default)]
+    with_text: bool,
+}
+
 async fn prepare(
     State(state): State<AppState>,
     user: AuthUser,
     Path(library_id): Path<Uuid>,
+    Query(options): Query<Options>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
     let (books, bytes): (i64, i64) = sqlx::query_as(
@@ -136,7 +147,7 @@ async fn prepare(
     .bind(library_id)
     .fetch_one(&state.pool)
     .await?;
-    let ticket = state.exports.add(library_id, books)?;
+    let ticket = state.exports.add(library_id, options.with_text, books)?;
     audit::detail("books", books);
     Ok(Json(json!({
         "ticket": ticket,
@@ -187,7 +198,7 @@ async fn download(
     }
     let export = state.exports.start(&ticket)?;
     let keep = crate::discarded::Keep::new();
-    let library = match Library::read(&state.pool, export.library).await {
+    let library = match Library::read(&state.pool, export.library, export.with_text).await {
         Ok(library) => library,
         Err(e) => {
             export.set(Step::Failed);
@@ -382,20 +393,20 @@ mod tests {
     fn tickets_are_few_and_expire() {
         let exports = Exports::default();
         let tickets: Vec<String> = (0..MAX_RUNNING)
-            .map(|_| exports.add(Uuid::nil(), 0).unwrap())
+            .map(|_| exports.add(Uuid::nil(), false, 0).unwrap())
             .collect();
-        assert!(exports.add(Uuid::nil(), 0).is_err());
+        assert!(exports.add(Uuid::nil(), false, 0).is_err());
         let started = exports.start(&tickets[0]).unwrap();
         assert!(exports.start(&tickets[0]).is_err());
-        assert!(exports.add(Uuid::nil(), 0).is_err());
+        assert!(exports.add(Uuid::nil(), false, 0).is_err());
         started.set(Step::Failed);
-        assert!(exports.add(Uuid::nil(), 0).is_ok());
+        assert!(exports.add(Uuid::nil(), false, 0).is_ok());
         let Some(before) = Instant::now().checked_sub(TICKET) else {
             return;
         };
         exports.find(&tickets[1]).unwrap().step.lock().unwrap().1 = before;
         assert!(exports.start(&tickets[1]).is_err());
-        assert!(exports.add(Uuid::nil(), 0).is_ok());
+        assert!(exports.add(Uuid::nil(), false, 0).is_ok());
         assert!(exports.find(&tickets[1]).is_err());
     }
 

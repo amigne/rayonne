@@ -4,8 +4,10 @@
 //! `book_formats.scan_key` works as `text_key` (see `indexer.rs`). A file with such pages
 //! has a row in `scans`, and one in `scan_pages` for each of them.
 
+pub mod copies;
 pub mod job;
 pub mod judge;
+pub mod layer;
 pub mod paddle;
 pub mod pages;
 pub mod second;
@@ -253,6 +255,10 @@ pub async fn describe(pool: &PgPool, book: Uuid) -> sqlx::Result<Value> {
         sqlx::query_scalar("SELECT EXISTS (SELECT FROM ocr_engines WHERE name = 'tesseract')")
             .fetch_one(pool)
             .await?;
+    let copy = match &scan {
+        Some(_) => copies::describe(pool, book).await?,
+        None => Value::Null,
+    };
     Ok(scan.map_or(Value::Null, |scan| {
         json!({
             "format": scan.format,
@@ -270,6 +276,8 @@ pub async fn describe(pool: &PgPool, book: Uuid) -> sqlx::Result<Value> {
             "poor": scan.poor,
             "again": scan.again,
             "can_again": scan.can_again,
+            // The same PDF with text that can be selected.
+            "copy": copy,
             "has_text": scan.has_text,
             "languages": scan.languages,
         })
@@ -288,5 +296,7 @@ pub async fn stop(pool: &PgPool, library: Uuid) -> sqlx::Result<u64> {
     Ok(stopped.rows_affected() + second::stop(pool, library).await?)
 }
 
+#[cfg(test)]
+mod copies_tests;
 #[cfg(test)]
 mod tests;

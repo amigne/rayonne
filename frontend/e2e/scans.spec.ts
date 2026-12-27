@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { scan } from './books';
 import { expect, test } from './fixtures';
 
@@ -25,6 +26,20 @@ test('a scanned book is read by the server', async ({ person, page }) => {
   await expect(record.getByText(waiting!)).toBeVisible();
   await expect(record.getByText(waiting!)).toBeHidden({ timeout: 60_000 });
   await expect(record.getByText(warning!)).toBeVisible();
+
+  // Its text can be selected in another file.
+  await record.getByRole('button', { name: person.t('scan_copy'), exact: true }).click();
+  const ready = record.getByRole('button', { name: person.t('scan_copy_download') });
+  await expect(ready).toBeVisible({ timeout: 60_000 });
+  const started = page.waitForEvent('download');
+  await ready.click();
+  const file = await started;
+  expect(file.suggestedFilename()).toContain(person.t('scan_copy_name'));
+  expect(readFileSync(await file.path(), 'latin1')).toContain('RayonneInvisible');
+  await page.keyboard.press('Escape');
+  await person.menu('manage', 'export');
+  const exporting = person.dialog(person.t('export_calibre'));
+  await expect(exporting.getByLabel(person.t('export_with_text'))).not.toBeChecked();
   await page.keyboard.press('Escape');
 
   // It can be turned off, then asked for.

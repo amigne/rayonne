@@ -11,6 +11,7 @@ const scan: Scan = {
   poor: 0,
   again: 0,
   can_again: true,
+  copy: null,
   has_text: true,
   languages: ['fra'],
 };

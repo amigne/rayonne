@@ -24,7 +24,7 @@ echo "Programs of the image"
 # The loader complains here if the C library is older than expected.
 errors=$(compose run --rm --no-deps app rayonne generate-recovery-key 2>&1 >/dev/null | grep "required by" || true)
 if [ -n "$errors" ]; then echo "$errors"; exit 1; fi
-compose run --rm --no-deps app sh -c 'pdftotext -v 2>&1 | head -1; uname -m'
+compose run --rm --no-deps app sh -c 'pdftotext -v 2>&1 | head -1; qpdf --version | head -1; uname -m'
 for language in deu eng fra ita osd spa; do
   grep -qx $language <<<"$(compose run --rm --no-deps app tesseract --list-langs)"
 done

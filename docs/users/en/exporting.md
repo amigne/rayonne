@@ -26,6 +26,9 @@ describe the issues of the latter and their articles: keep them for Rayonne to f
 folder lists it. Calibre does not take languages that it does not know: they are left out, and
 the dialog tells which ones.
 
+Scanned PDFs are exported as they were added. If some have a version with text, the dialog offers
+to **Export the PDFs with text instead of the scanned originals**.
+
 ## Your annotations and ratings
 
 - For one book: **Export my annotations and ratings for this book**, on its page.
