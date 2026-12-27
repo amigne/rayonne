@@ -497,6 +497,97 @@ async fn books_brought_together_only_get_what_they_lack(pool: PgPool) {
     assert_eq!(app.get_json(&admin, &start).await["runs"][0]["undoable"], 0);
 }
 
+#[sqlx::test]
+async fn what_was_said_of_the_former_isbn_is_forgotten(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    let right = Entry {
+        isbn: OTHER,
+        publisher: "Denoël",
+        year: "2012",
+        ..FOLIO
+    };
+    let shelves = shelves(&app, &[FOLIO, right]).await;
+    // One library answers, and the book waits for the other.
+    *shelves.busy.lock().unwrap() = true;
+    let path = add(&app, &writer, library, &epub("L'étranger", &with_isbn())).await;
+    work(&app).await;
+    let known = "SELECT answers LIKE '%Folio%' FROM completions WHERE state = 'waiting'";
+    let known: bool = sqlx::query_scalar(known)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(known);
+
+    let isbn = json!({ "identifiers": [{ "type": "isbn", "val": OTHER }] });
+    assert_eq!(app.patch(&writer, &path, isbn).await, StatusCode::OK);
+    *shelves.busy.lock().unwrap() = false;
+    // At once: the delay was that of the former question.
+    work(&app).await;
+    let book = app.get_json(&writer, &path).await;
+    assert_eq!(book["completion"]["state"], "done");
+    assert_eq!(book["publisher"], "Denoël");
+    assert!(book["pubdate"].as_str().unwrap().starts_with("2012"));
+    let asked = shelves.asked.lock().unwrap().join("\n");
+    assert!(asked.contains(OTHER), "{asked}");
+}
+
+#[sqlx::test]
+async fn a_new_type_asks_again(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    let shelves = shelves(&app, &[FOLIO]).await;
+    *shelves.busy.lock().unwrap() = true;
+    let path = add(&app, &writer, library, &epub("L'étranger", &with_isbn())).await;
+    work(&app).await;
+    let waits = "SELECT tries, answers <> '{}' FROM completions WHERE state = 'waiting'";
+    let waits = || sqlx::query_as::<_, (i32, bool)>(waits).fetch_one(&app.pool);
+    assert_eq!(waits().await.unwrap(), (1, true));
+    let comic = json!({ "type": "comic" });
+    assert_eq!(app.patch(&writer, &path, comic).await, StatusCode::OK);
+    assert_eq!(waits().await.unwrap(), (0, false));
+}
+
+#[sqlx::test]
+async fn a_harmonised_name_stays(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    shelves(&app, &[STRANGER]).await;
+    let path = add(&app, &admin, library, &epub("L'étranger", &with_isbn())).await;
+    work(&app).await;
+    assert_eq!(app.get_json(&admin, &path).await["publisher"], "Gallimard");
+
+    let merge = format!("/libraries/{library}/names/merge");
+    for (field, name, into) in [
+        ("publishers", "Gallimard", "NRF"),
+        ("authors", "Albert Camus", "A. Camus"),
+    ] {
+        let names = json!({ "field": field, "names": [name], "into": into });
+        assert_eq!(app.post_json(&admin, &merge, names).await["books"], 1);
+    }
+    let start = format!("/libraries/{library}/completion");
+    app.post_json(&admin, &start, json!({})).await;
+    work(&app).await;
+    let stays = async || {
+        let book = app.get_json(&admin, &path).await;
+        assert_eq!(book["publisher"], "NRF");
+        assert_eq!(book["authors"], json!(["A. Camus"]));
+        book
+    };
+    let book = stays().await;
+    assert_eq!(
+        book["completion"]["origins"]["publisher"]["origin"],
+        "person"
+    );
+    // Undoing only takes back what the completion wrote.
+    let undo = format!("{path}/completion/undo");
+    assert_eq!(app.post(&admin, &undo, json!({})).await, StatusCode::OK);
+    assert_eq!(stays().await["pubdate"], Value::Null);
+}
+
 /// Stands in for a model, which gives this answer. Returns the questions that it gets.
 async fn model(app: &TestApp, answer: Value) -> Arc<Mutex<Vec<Value>>> {
     type Asked = Arc<Mutex<Vec<Value>>>;

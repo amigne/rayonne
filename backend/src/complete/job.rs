@@ -62,6 +62,9 @@ struct Job {
     title: String,
     kind: Kind,
     answers: String,
+    /// When it was asked for. It changes when someone corrects what the sources are asked
+    /// about: what is known by then is about another document.
+    asked_at: String,
     tries: i32,
     /// What the other sources say was already written.
     draft: bool,
@@ -117,7 +120,8 @@ impl Completer {
         // Books added alone go before those of large imports. A file that cannot be read
         // does not hold its book back forever.
         let jobs: Vec<Job> = sqlx::query_as(
-            "SELECT c.book_id, b.library_id, b.title, b.kind, c.answers, c.tries, c.draft, \
+            "SELECT c.book_id, b.library_id, b.title, b.kind, c.answers, \
+             c.queued_at::text AS asked_at, c.tries, c.draft, \
              l.completes_with_ai AS with_ai, r.started_by AS user_id \
              FROM completions c JOIN books b ON b.id = c.book_id \
              JOIN libraries l ON l.id = b.library_id \
@@ -288,10 +292,11 @@ impl Completer {
         let is_news = answers != known;
         sqlx::query(
             "UPDATE completions SET limited = true, answers = $2 \
-             WHERE book_id = $1 AND state = 'waiting'",
+             WHERE book_id = $1 AND state = 'waiting' AND queued_at = $3::timestamptz",
         )
         .bind(job.book_id)
         .bind(Value::Object(answers.clone()).to_string())
+        .bind(&job.asked_at)
         .execute(&self.pool)
         .await?;
         let mut said = Answers::read(record, sources, &answers);
@@ -362,9 +367,11 @@ impl Completer {
         .fetch_optional(&mut *tx)
         .await?;
         let waits: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM completions WHERE book_id = $1 AND state = 'waiting')",
+            "SELECT EXISTS (SELECT FROM completions WHERE book_id = $1 AND state = 'waiting' \
+             AND queued_at = $2::timestamptz)",
         )
         .bind(job.book_id)
+        .bind(&job.asked_at)
         .fetch_one(&mut *tx)
         .await?;
         let Some(isbn) = isbn.filter(|_| waits) else {
@@ -493,13 +500,14 @@ impl Completer {
         };
         sqlx::query(
             "UPDATE completions SET verdict = $2, model = $3, input_tokens = $4, \
-             output_tokens = $5 WHERE book_id = $1",
+             output_tokens = $5 WHERE book_id = $1 AND queued_at = $6::timestamptz",
         )
         .bind(job.book_id)
         .bind(Json(&verdict))
         .bind(&model.name)
         .bind(usage.input)
         .bind(usage.output)
+        .bind(&job.asked_at)
         .execute(&self.pool)
         .await?;
         Ok(Some(verdict))
@@ -543,10 +551,11 @@ impl Completer {
     async fn end(&self, job: &Job, state: &str) -> Result<(), AppError> {
         sqlx::query(
             "UPDATE completions SET state = $2, answers = '{}', ended_at = now() \
-             WHERE book_id = $1 AND state = 'waiting'",
+             WHERE book_id = $1 AND state = 'waiting' AND queued_at = $3::timestamptz",
         )
         .bind(job.book_id)
         .bind(state)
+        .bind(&job.asked_at)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -560,11 +569,12 @@ impl Completer {
         sqlx::query(
             "UPDATE completions SET tries = tries + 1, limited = false, answers = COALESCE($2, answers), \
              resume_at = now() + make_interval(mins => $3) \
-             WHERE book_id = $1 AND state = 'waiting'",
+             WHERE book_id = $1 AND state = 'waiting' AND queued_at = $4::timestamptz",
         )
         .bind(job.book_id)
         .bind(answers.map(|answers| Value::Object(answers.clone()).to_string()))
         .bind(delay)
+        .bind(&job.asked_at)
         .execute(&self.pool)
         .await?;
         Ok(())

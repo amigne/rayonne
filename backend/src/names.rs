@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use sqlx::{PgConnection, PgExecutor, Postgres, Transaction};
 use uuid::Uuid;
 
+use crate::complete::{self, decide::Field as Written};
 use crate::import::upsert_named;
 use crate::issues::{self, Among};
 use crate::routes::edit::author_sort;
@@ -319,6 +320,14 @@ pub async fn merge(
     if field == Field::Authors {
         sort_by_authors(tx, &books).await?;
     }
+    let written: &[Written] = match field {
+        Field::Authors => &[Written::Authors, Written::Roles],
+        Field::Series => &[Written::Series],
+        Field::Publishers => &[Written::Publisher],
+        Field::Tags => &[Written::Tags],
+    };
+    // Or a completion would bring the former name back.
+    complete::named_by_person(tx, &books, written).await?;
     if field == Field::Series {
         issues::rebuild_titles(tx, Among::Series(new)).await?;
     }

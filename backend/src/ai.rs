@@ -112,7 +112,7 @@ impl From<Failure> for AppError {
     }
 }
 
-/// Why there is no answer, and whether the question may be paid for anyway.
+/// Why there is no answer, and whether it may be paid for anyway.
 struct Unanswered {
     failure: Failure,
     paid: bool,
@@ -231,6 +231,19 @@ impl Model {
         host.unwrap_or(&self.url).to_string()
     }
 
+    /// What services call the limit of an answer. Only OpenAI has its own name for it, that
+    /// its recent models require and that others may refuse.
+    fn limit(&self) -> &'static str {
+        let host = self.recipient();
+        let is_openai = ["openai.com", "openai.azure.com"]
+            .iter()
+            .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")));
+        match is_openai {
+            true => "max_completion_tokens",
+            false => "max_tokens",
+        }
+    }
+
     /// Asks for an answer in the shape of a JSON schema. Every object in it must
     /// list all its properties as required and allow no others.
     pub async fn ask(
@@ -256,9 +269,10 @@ impl Model {
             Provider::OpenAi => ("prompt_tokens", "completion_tokens"),
         };
         let count = |name: &str| answer["usage"][name].as_i64().unwrap_or(0).max(0);
+        // Some servers only count in the total what the model thinks before it answers.
         Usage {
             input: count(input),
-            output: count(output),
+            output: count(output).max(count("total_tokens") - count(input)),
         }
     }
 
@@ -277,8 +291,10 @@ impl Model {
         let answer = match self.send(instructions, question, schema).await {
             Ok(answer) => answer,
             Err(Unanswered { failure, paid }) => {
-                let input = if paid { input } else { 0 };
-                reserved.settle(Usage { input, output: 0 }).await?;
+                // The model may have written all that it could.
+                if !paid {
+                    reserved.settle(Usage::default()).await?;
+                }
                 return Err(failure);
             }
         };
@@ -329,6 +345,7 @@ impl Model {
                 };
                 request.json(&json!({
                     "model": self.name,
+                    self.limit(): MAX_TOKENS,
                     "messages": [
                         { "role": "system", "content": instructions },
                         { "role": "user", "content": question },
@@ -355,7 +372,8 @@ impl Model {
                 // Asking the same again would not help.
                 _ => Failure::Refused(reason),
             };
-            let paid = false;
+            // Something in between gave up, not the service itself.
+            let paid = matches!(status.as_u16(), 502 | 504 | 524);
             return Err(Unanswered { failure, paid });
         }
         Ok(response.json().await?)
@@ -426,6 +444,47 @@ mod tests {
             Err(Failure::Other(_))
         ));
         assert!(openai_text(&json!({})).is_err());
+    }
+
+    fn model(provider: Provider, url: &str) -> Model {
+        Model {
+            provider,
+            url: url.to_string(),
+            key: None,
+            name: "small".to_string(),
+            limits: Limits::default(),
+        }
+    }
+
+    #[test]
+    fn the_limit_of_an_answer_has_the_name_that_the_service_wants() {
+        for (url, name) in [
+            (OPENAI_URL, "max_completion_tokens"),
+            (
+                "https://mine.openai.azure.com/openai/v1",
+                "max_completion_tokens",
+            ),
+            ("https://api.mistral.ai/v1", "max_tokens"),
+            ("http://localhost:8080/v1", "max_tokens"),
+            ("https://notopenai.com/v1", "max_tokens"),
+        ] {
+            assert_eq!(model(Provider::OpenAi, url).limit(), name, "{url}");
+        }
+    }
+
+    #[test]
+    fn what_a_model_thinks_is_counted() {
+        let usage = |usage: Value| {
+            let model = model(Provider::OpenAi, OPENAI_URL);
+            let usage = model.usage(&json!({ "usage": usage }));
+            (usage.input, usage.output)
+        };
+        let whole = json!({ "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15 });
+        assert_eq!(usage(whole), (10, 5));
+        let hidden = json!({ "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 95 });
+        assert_eq!(usage(hidden), (10, 85));
+        assert_eq!(usage(json!({ "prompt_tokens": 10 })), (10, 0));
+        assert_eq!(usage(Value::Null), (0, 0));
     }
 
     #[test]
