@@ -8,6 +8,7 @@ afterEach(() => locale.set('fr'));
 const issue: Issue = {
   publication: 'Le Temps',
   frequency: null,
+  issn: null,
   number: '12-13',
   date: '2026-03-12',
   edition: 'Lausanne',

@@ -147,7 +147,7 @@ fn date(text: &str) -> Option<String> {
         .find(|d| is_date(d))
 }
 
-fn node_text(n: Node) -> String {
+pub fn node_text(n: Node) -> String {
     // Only text nodes: `text()` of roxmltree also gives the text of an element (its
     // first child), which would double the content.
     n.descendants()
@@ -290,11 +290,14 @@ fn package_isbns(package: &roxmltree::Document) -> Vec<String> {
         .collect()
 }
 
+/// The package document of an EPUB, which describes it.
+pub fn package(data: &[u8]) -> Option<String> {
+    let mut zip = open_zip(data).ok()?;
+    open_package(&mut zip).ok().map(|(_, package)| package)
+}
+
 pub fn epub_isbns(data: &[u8]) -> Vec<String> {
-    let package = open_zip(data)
-        .ok()
-        .and_then(|mut zip| open_package(&mut zip).ok());
-    let Some((_, package)) = package else {
+    let Some(package) = package(data) else {
         return Vec::new();
     };
     xml::parse(&package)

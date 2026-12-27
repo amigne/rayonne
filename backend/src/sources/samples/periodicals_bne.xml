@@ -1,0 +1,91 @@
+<searchRetrieveResponse><records>
+<record><leader>07875nas a2201153 c 4500</leader>
+<controlfield tag="001">991054347429708606</controlfield>
+<controlfield tag="003">SpMaBN</controlfield>
+<controlfield tag="008">941108c19769999sp dr ne   _  0uuub0spa^^</controlfield>
+<datafield tag="022" ind1="0" ind2=" "><subfield code="a">1134-6582</subfield></datafield>
+<datafield tag="210" ind1="0" ind2=" "><subfield code="a">País</subfield><subfield code="b">Madr., Ed. impr.</subfield></datafield>
+<datafield tag="245" ind1="1" ind2="3"><subfield code="a">El País :</subfield><subfield code="b">diario independiente de la mañana</subfield></datafield>
+<datafield tag="260" ind1=" " ind2=" "><subfield code="a">Madrid</subfield><subfield code="b">PRISA</subfield><subfield code="c">1976-</subfield></datafield>
+<datafield tag="260" ind1="3" ind2=" "><subfield code="3">2013-</subfield><subfield code="a">Madrid</subfield><subfield code="b">Ediciones EL PAIS, S.L.</subfield></datafield>
+<datafield tag="310" ind1=" " ind2=" "><subfield code="a">Diario</subfield></datafield>
+<datafield tag="776" ind1="1" ind2=" "><subfield code="t">País (Madrid. CD-ROM)</subfield><subfield code="x">1576-7132</subfield></datafield>
+<datafield tag="776" ind1="1" ind2=" "><subfield code="t">País (Microficha)</subfield><subfield code="x">1576-3749</subfield></datafield>
+<datafield tag="776" ind1="1" ind2=" "><subfield code="t">País (Madrid. Microfilme)</subfield><subfield code="x">2171-5041</subfield></datafield>
+<datafield tag="776" ind1="1" ind2=" "><subfield code="t">País digital</subfield><subfield code="x">1576-3757</subfield></datafield>
+</record>
+<record><leader>01344nai a2200409 c 4500</leader>
+<controlfield tag="001">991021102239708606</controlfield>
+<controlfield tag="003">SpMaBN</controlfield>
+<controlfield tag="008">010206c19989999sp kx|wso  ||  |||b2spa^^</controlfield>
+<datafield tag="022" ind1="0" ind2=" "><subfield code="a">1576-3757</subfield><subfield code="l">1134-6582</subfield></datafield>
+<datafield tag="210" ind1="0" ind2=" "><subfield code="a">País digit.</subfield></datafield>
+<datafield tag="245" ind1="0" ind2="3"><subfield code="a">El País.com</subfield></datafield>
+<datafield tag="260" ind1=" " ind2=" "><subfield code="a">Madrid</subfield><subfield code="b">Diario El País</subfield></datafield>
+<datafield tag="310" ind1=" " ind2=" "><subfield code="a">Actualización continua</subfield></datafield>
+<datafield tag="776" ind1="0" ind2=" "><subfield code="t">El País (Madrid. Ed. impresa)</subfield><subfield code="x">1134-6582</subfield></datafield>
+</record>
+<record><leader>01392nas a2200337   4500</leader>
+<controlfield tag="001">991053509469708606</controlfield>
+<controlfield tag="003">SpMaBN</controlfield>
+<controlfield tag="008">051017d2001200usp uu p       0uuub0spa^^</controlfield>
+<datafield tag="245" ind1="1" ind2="0"><subfield code="a">Documentos</subfield><subfield code="h">[Texto impreso]</subfield><subfield code="c">El País</subfield></datafield>
+<datafield tag="260" ind1=" " ind2=" "><subfield code="a">[Madrid]</subfield><subfield code="b">Diario El País</subfield><subfield code="c">D.L. 2001-</subfield></datafield>
+</record>
+<record><leader>02041nas a2200457   4500</leader>
+<controlfield tag="001">991054057149708606</controlfield>
+<controlfield tag="003">SpMaBN</controlfield>
+<controlfield tag="008">000728d2000200usp fr nsq  _  0uuub0spa^^</controlfield>
+<datafield tag="022" ind1="0" ind2=" "><subfield code="a">1576-7132</subfield></datafield>
+<datafield tag="210" ind1="0" ind2=" "><subfield code="a">País</subfield><subfield code="b">Madr., CD-ROM</subfield></datafield>
+<datafield tag="245" ind1="1" ind2="3"><subfield code="a">El País</subfield></datafield>
+<datafield tag="260" ind1=" " ind2=" "><subfield code="a">Madrid</subfield><subfield code="b">Diario El País</subfield><subfield code="c">D.L. 2000-</subfield></datafield>
+<datafield tag="776" ind1="1" ind2=" "><subfield code="t">El País (Madrid. Ed. impresa)</subfield><subfield code="x">1134-6582</subfield></datafield>
+</record>
+<record><leader>02214nas a2200397   4500</leader>
+<controlfield tag="001">991030074509708606</controlfield>
+<controlfield tag="003">SpMaBN</controlfield>
+<controlfield tag="008">960418d18491850sp dn n    _  0uuub0spa^^</controlfield>
+<datafield tag="022" ind1="0" ind2=" "><subfield code="a">2487-8286</subfield><subfield code="y">9970-5036</subfield></datafield>
+<datafield tag="245" ind1="1" ind2="3"><subfield code="a">El País</subfield><subfield code="h">[Texto impreso]</subfield></datafield>
+<datafield tag="260" ind1=" " ind2=" "><subfield code="a">Madrid</subfield><subfield code="b">Gabriel Gimenez</subfield><subfield code="c">1849-1850</subfield><subfield code="f">Imp. de L. García</subfield></datafield>
+<datafield tag="310" ind1=" " ind2=" "><subfield code="a">Diaria, excepto lunes</subfield></datafield>
+</record>
+<record><leader>02109nas a2200397   4500</leader>
+<controlfield tag="001">991030086529708606</controlfield>
+<controlfield tag="003">SpMaBN</controlfield>
+<controlfield tag="008">960604c1918    uy dr ne   _  0uuub0spa^^</controlfield>
+<datafield tag="022" ind1="0" ind2=" "><subfield code="a">9967-9647</subfield></datafield>
+<datafield tag="245" ind1="1" ind2="3"><subfield code="a">El País</subfield><subfield code="h">[Texto impreso]</subfield></datafield>
+<datafield tag="260" ind1=" " ind2=" "><subfield code="a">Montevideo</subfield><subfield code="b">[El País]</subfield></datafield>
+<datafield tag="310" ind1=" " ind2=" "><subfield code="a">Diaria</subfield></datafield>
+</record>
+<record><leader>01116nas a2200337   4500</leader>
+<controlfield tag="001">991032863759708606</controlfield>
+<controlfield tag="003">SpMaBN</controlfield>
+<controlfield tag="008">070215d193519uupy dn ne      0uuub0spa^^</controlfield>
+<datafield tag="022" ind1="0" ind2=" "><subfield code="a">9974-9718</subfield></datafield>
+<datafield tag="245" ind1="1" ind2="3"><subfield code="a">El País</subfield><subfield code="h">[Texto impreso]</subfield></datafield>
+<datafield tag="260" ind1=" " ind2=" "><subfield code="a">Asunción (Paraguay)</subfield><subfield code="b">[El País]</subfield></datafield>
+<datafield tag="310" ind1=" " ind2=" "><subfield code="a">Diaria, excepto domingos</subfield></datafield>
+</record>
+<record><leader>01512nas a22003971i 4500</leader>
+<controlfield tag="001">991053968609708606</controlfield>
+<controlfield tag="003">SpMaBN</controlfield>
+<controlfield tag="008">961205d18951902pr dn n       0uuub0mul^^</controlfield>
+<datafield tag="022" ind1="0" ind2=" "><subfield code="a">9970-4420</subfield></datafield>
+<datafield tag="041" ind1="0" ind2=" "><subfield code="a">eng</subfield><subfield code="a">spa</subfield></datafield>
+<datafield tag="245" ind1="1" ind2="3"><subfield code="a">El País</subfield><subfield code="h">[Texto impreso]</subfield></datafield>
+<datafield tag="260" ind1=" " ind2=" "><subfield code="a">San Juan de Puerto Rico</subfield><subfield code="b">El País</subfield></datafield>
+<datafield tag="310" ind1=" " ind2=" "><subfield code="a">Diaria, excepto domingos</subfield></datafield>
+</record>
+<record><leader>02938nas a2200493   4500</leader>
+<controlfield tag="001">991059203479708606</controlfield>
+<controlfield tag="003">SpMaBN</controlfield>
+<controlfield tag="008">950519d18561856sp dr ne   _  0uuub0spa^^</controlfield>
+<datafield tag="022" ind1="0" ind2=" "><subfield code="a">2487-6291</subfield><subfield code="y">9969-4530</subfield></datafield>
+<datafield tag="245" ind1="1" ind2="3"><subfield code="a">El País</subfield><subfield code="h">[Texto impreso]</subfield></datafield>
+<datafield tag="260" ind1=" " ind2=" "><subfield code="a">Barcelona</subfield><subfield code="b">Iimprenta del País</subfield></datafield>
+<datafield tag="310" ind1=" " ind2=" "><subfield code="a">Diaria</subfield></datafield>
+</record>
+</records></searchRetrieveResponse>

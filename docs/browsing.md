@@ -6,7 +6,9 @@ Each document has a `type`: `book`, `comic` (manga included), `newspaper` or `ma
 API and the database call all of them books.
 
 - A new document whose file is a CBZ or a CBR is a comic, and any other one a book.
-  Nothing in a PDF or an EPUB reliably tells a newspaper or a magazine.
+  The background work can then find that a book is
+  [an issue of a newspaper or a magazine](metadata.md#newspapers-and-magazines), if the library
+  completes its new documents.
 - After that, only people who can write to the library change it, with
   `PATCH /books/{id}`, or `PUT /libraries/{id}/books/type` for several. Files that are
   added or replaced never do. Nothing else in the record changes.
@@ -67,12 +69,13 @@ The name of a publication is the `series` of its issues. The rest is in `issue`,
 | --- | --- |
 | `publication` | The same as `series` |
 | `frequency` | `daily`, `weekly`, `monthly` or `other`, or null. That of all the issues |
+| `issn` | That of the publication, such as `0395-2037`, or null |
 | `number` | A text, such as `12-13` |
 | `date` | Only what is known: `2026-03-12`, `2026-W11` (weeks of ISO 8601), `2026-03` or `2026` |
 | `edition` | Such as `Lausanne` |
 | `title_built` | The issue has no title of its own: `title` is made from the rest, in no particular language |
 
-`PATCH /books/{id}` takes `issue` with `number`, `date`, `edition` and `frequency`: those that are
+`PATCH /books/{id}` takes `issue` with `number`, `date`, `edition`, `frequency` and `issn`: those that are
 absent stay, and an empty text removes one. An empty `title` makes one from the rest.
 
 - The frequency decides which dates are accepted: a day for a daily, a week or a day for a weekly,

@@ -284,13 +284,18 @@ impl Library {
         .bind(id)
         .fetch_all(&mut *tx)
         .await?;
-        let identifiers: Vec<(Uuid, String, String)> = sqlx::query_as(
-            "SELECT i.book_id, i.type, i.val FROM book_identifiers i \
-             JOIN books b ON b.id = i.book_id WHERE b.library_id = $1 ORDER BY i.type",
-        )
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await?;
+        let identifiers: Vec<(Uuid, String, String)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT i.book_id, i.type, i.val FROM book_identifiers i \
+             JOIN books b ON b.id = i.book_id WHERE b.library_id = $1 \
+             UNION SELECT b.id, 'issn', s.issn FROM books b JOIN series s ON s.id = b.series_id \
+             WHERE b.library_id = $1 AND s.issn IS NOT NULL AND {PERIODICAL} \
+             AND NOT EXISTS (SELECT FROM book_identifiers i \
+               WHERE i.book_id = b.id AND i.type = 'issn') ORDER BY 2, 1"
+            )))
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
         let custom: Vec<(Uuid, Uuid, String, Option<f64>)> = sqlx::query_as(
             "SELECT v.book_id, v.column_id, v.value, v.extra FROM custom_column_values v \
              JOIN custom_columns c ON c.id = v.column_id WHERE c.library_id = $1 \

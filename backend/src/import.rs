@@ -19,6 +19,7 @@ use crate::kind::Kind;
 use crate::languages;
 use crate::metadata::ExtractedMeta;
 use crate::names::{Field, Spellings};
+use crate::periodicals::reading;
 use crate::roles::{self, Roles};
 use crate::storage::EncryptedStore;
 use crate::style::title_sort;
@@ -545,7 +546,21 @@ pub async fn import_book(
         .await?;
     }
 
+    if book.kind.is_some() {
+        complete::told_type(&mut *db, book_id).await?;
+    }
     for (typ, val) in &book.identifiers {
+        if let (true, "issn", Some(series), Some(issn)) =
+            (kind.is_periodical(), &**typ, series_id, reading::issn(val))
+        {
+            // That of the publication. What is already known is kept.
+            sqlx::query("UPDATE series SET issn = $2 WHERE id = $1 AND issn IS NULL")
+                .bind(series)
+                .bind(issn)
+                .execute(&mut *db)
+                .await?;
+            continue;
+        }
         sqlx::query(
             "INSERT INTO book_identifiers (book_id, type, val) VALUES ($1, $2, $3) \
              ON CONFLICT (book_id, type) DO UPDATE SET val = EXCLUDED.val",

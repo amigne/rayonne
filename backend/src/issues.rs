@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::error::AppError;
 use crate::kind::Kind;
 use crate::metadata::is_date;
+use crate::periodicals::reading;
 use crate::style::title_sort;
 
 /// SQL that is true of a newspaper or a magazine `b`.
@@ -17,6 +18,7 @@ pub const PERIODICAL: &str = "b.kind IN ('newspaper', 'magazine')";
 pub const ISSUE: &str = "jsonb_build_object( \
      'publication', (SELECT s.name FROM series s WHERE s.id = b.series_id), \
      'frequency', (SELECT s.frequency FROM series s WHERE s.id = b.series_id), \
+     'issn', (SELECT s.issn FROM series s WHERE s.id = b.series_id), \
      'number', b.issue_number, 'date', issue_date(b.pubdate, b.date_precision), \
      'edition', b.issue_edition, 'title_built', b.title_built AND b.series_id IS NOT NULL)";
 
@@ -47,7 +49,7 @@ impl Frequency {
         Self::ALL.into_iter().find(|f| f.name() == name)
     }
 
-    fn suits(self, precision: Precision) -> bool {
+    pub fn suits(self, precision: Precision) -> bool {
         match self {
             Self::Daily => precision == Precision::Day,
             Self::Weekly => matches!(precision, Precision::Day | Precision::Week),
@@ -132,6 +134,22 @@ pub fn read_date(text: &str) -> Option<(String, Precision)> {
     }
     let month = digits(rest.strip_prefix('-')?, 2).filter(|month| (1..=12).contains(month))?;
     Some((date(days(year, month, 1)), Precision::Month))
+}
+
+/// The first day that a date stands for, and the last one, from 1970-01-01.
+pub fn span(text: &str) -> Option<(i64, i64)> {
+    let (first, precision) = read_date(text)?;
+    let part = |range: std::ops::Range<usize>| first.get(range)?.parse::<i64>().ok();
+    let (year, month, day) = (part(0..4)?, part(5..7)?, part(8..10)?);
+    let start = days(year, month, day);
+    let end = match precision {
+        Precision::Day => start,
+        Precision::Week => start + 6,
+        Precision::Month if month == 12 => days(year + 1, 1, 1) - 1,
+        Precision::Month => days(year, month + 1, 1) - 1,
+        Precision::Year => days(year + 1, 1, 1) - 1,
+    };
+    Some((start, end))
 }
 
 /// What makes the title of an issue that has none of its own.
@@ -230,6 +248,8 @@ pub struct IssueEdit {
     pub edition: Option<String>,
     /// Applies to all the issues of the publication.
     pub frequency: Option<String>,
+    /// That of the publication.
+    pub issn: Option<String>,
 }
 
 impl IssueEdit {
@@ -276,6 +296,27 @@ impl IssueEdit {
                     rebuild_titles(&mut *db, Among::Series(series)).await?;
                 }
             }
+        }
+        if let Some(text) = &self.issn {
+            let issn = match text.trim() {
+                "" => None,
+                text => Some(reading::issn(text).ok_or_else(|| {
+                    AppError::rejected("issn_invalid", "not an ISSN (1234-567X)")
+                })?),
+            };
+            if series.is_none() && issn.is_some() {
+                let why = "an ISSN needs the name of a publication";
+                return Err(AppError::rejected("publication_needed", why));
+            }
+            // Those of its other forms were about the former one.
+            sqlx::query(
+                "UPDATE series SET issn = $2, other_issns = '{}' \
+                 WHERE id = $1 AND issn IS DISTINCT FROM $2",
+            )
+            .bind(series)
+            .bind(issn)
+            .execute(&mut *db)
+            .await?;
         }
         let date = self.date.as_ref().map(|date| date.trim());
         // One that was there before the frequency changed can stay.
@@ -412,6 +453,21 @@ mod tests {
         ] {
             assert_eq!(read_date(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn dates_stand_for_whole_periods() {
+        let length = |text| span(text).map(|(first, last)| last - first + 1);
+        for (text, expected) in [
+            ("2026-03-12", 1),
+            ("2026-W11", 7),
+            ("2026-12", 31),
+            ("2028-02", 29),
+            ("2026", 365),
+        ] {
+            assert_eq!(length(text), Some(expected), "{text}");
+        }
+        assert_eq!(length("soon"), None);
     }
 
     #[test]

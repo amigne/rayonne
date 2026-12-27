@@ -40,6 +40,7 @@ mod metadata;
 mod migrations;
 mod names;
 mod nextcloud;
+mod periodicals;
 mod poppler;
 mod proposals;
 mod ratelimit;

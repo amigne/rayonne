@@ -205,6 +205,10 @@ mod tests {
             let books = kind == "book" || kind == "comic";
             assert_eq!(now["sources"].as_array().unwrap().is_empty(), !books);
             now["sources"] = before["sources"].clone();
+            // It is completed again, as what it is.
+            assert_eq!(now["completion"]["state"], "waiting");
+            assert_eq!(now["completion"]["origins"]["type"]["origin"], "person");
+            now["completion"] = before["completion"].clone();
             now["type"] = json!("book");
             assert_eq!(now, before);
         }

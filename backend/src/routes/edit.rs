@@ -70,7 +70,7 @@ pub struct BookEdit {
     custom: Option<BTreeMap<String, Vec<String>>>,
     /// For newspapers and magazines, whose name is that of the series. With an empty
     /// title, theirs is made from all this.
-    issue: Option<IssueEdit>,
+    pub issue: Option<IssueEdit>,
     /// The sources that gave these values, to name them.
     #[serde(default)]
     pub taken: Vec<Taken>,
@@ -88,6 +88,14 @@ pub struct Taken {
 }
 
 impl BookEdit {
+    pub fn kind(&self) -> Option<Kind> {
+        self.kind
+    }
+
+    pub fn set_kind(&mut self, kind: Option<Kind>) {
+        self.kind = kind;
+    }
+
     /// The names of the fields to change. As in Calibre, custom columns start
     /// with `#`.
     pub fn fields(&self) -> Vec<String> {
@@ -109,6 +117,7 @@ impl BookEdit {
             ("issue_date", issue(|i| i.date.is_some())),
             ("issue_edition", issue(|i| i.edition.is_some())),
             ("frequency", issue(|i| i.frequency.is_some())),
+            ("issn", issue(|i| i.issn.is_some())),
         ];
         let custom = self.custom.iter().flat_map(|custom| custom.keys());
         let named = fields
@@ -191,6 +200,9 @@ async fn change_types(
     let changed: Vec<Uuid> = query.build_query_scalar().fetch_all(&mut *tx).await?;
     // The number or the date comes first according to the type.
     issues::rebuild_titles(&mut tx, Among::Books(&changed)).await?;
+    if !changed.is_empty() {
+        complete::chosen_types(&mut tx, scope.libraries[0], &changed, Some(user.id)).await?;
+    }
     tx.commit().await?;
     let changed = changed.len();
     if changed == 0 {

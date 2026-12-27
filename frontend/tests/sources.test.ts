@@ -26,6 +26,8 @@ it('turns each free source on or off', async () => {
     dnb: false,
     bne: true,
     grand_comics: true,
+    zdb: true,
+    wikidata: false,
     grand_comics_token_set: false,
     grand_comics_quota: { most: 30, hours: 1, left: 12 },
     google_books: false,
@@ -44,8 +46,15 @@ it('turns each free source on or off', async () => {
     'abc',
   );
   await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
-  const on = { open_library: true, bnf: true, dnb: true, bne: false, grand_comics: true };
-  expect(save).toHaveBeenCalledWith({ ...on, grand_comics_token: 'abc' });
+  const on = {
+    open_library: true,
+    bnf: true,
+    dnb: true,
+    bne: false,
+    grand_comics: true,
+    zdb: true,
+  };
+  expect(save).toHaveBeenCalledWith({ ...on, wikidata: false, grand_comics_token: 'abc' });
 });
 
 it('names a source with its page and its licence', () => {

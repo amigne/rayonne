@@ -7,13 +7,14 @@ mod google_books;
 pub mod grand_comics;
 mod model;
 mod open_library;
+pub mod periodicals;
 pub mod quota;
 mod sru;
 
 #[cfg(test)]
 pub use sru::tests::SAMPLES;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 use std::time::Duration;
 

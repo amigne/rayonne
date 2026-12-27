@@ -11,10 +11,11 @@ use futures_util::future::join_all;
 use serde_json::{json, Map, Value};
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool};
+use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use super::covers::{self, Better, Poor, Proposed};
-use super::decide::{Case, Change, Decision, Field, Origin, Said, Values};
+use super::decide::{Case, Change, Decision, Doubt, Field, Origin, Said, Values};
 use super::judge::{Question, Verdict};
 use super::{
     before, current, origins, put_origin, set_pages, undo, write, write_cover, Provenance,
@@ -27,6 +28,8 @@ use crate::isbn::{self, Edition};
 use crate::kind::Kind;
 use crate::languages;
 use crate::names::{self, Spellings};
+use crate::periodicals::decide::{suspicion, Found as Publications};
+use crate::periodicals::{self, clues, Clues, Seen};
 use crate::proposals::{self, Extent};
 use crate::settings::Settings;
 use crate::sources::{self, isbn13, Found, Lookup, Pace, Record, Source};
@@ -47,6 +50,9 @@ pub struct Completer {
     store: Arc<EncryptedStore>,
     settings: Arc<Settings>,
     pace: Arc<Pace>,
+    /// Issues are completed one after the other: the first one of a publication tells
+    /// the others what it is.
+    issues: Mutex<()>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -76,6 +82,7 @@ impl Completer {
             store,
             settings,
             pace,
+            issues: Mutex::new(()),
         }
     }
 
@@ -116,7 +123,7 @@ impl Completer {
              AND (c.resume_at IS NULL OR c.resume_at <= now()) AND (NOT c.limited OR $2) \
              AND (c.queued_at < now() - interval '1 day' OR NOT EXISTS ( \
                SELECT FROM book_formats f WHERE f.book_id = b.id AND f.object_key IS NOT NULL \
-               AND (f.clean_key IS DISTINCT FROM f.object_key \
+               AND (f.format IN ('EPUB', 'CBZ') AND f.clean_key IS DISTINCT FROM f.object_key \
                  OR f.format IN ('EPUB', 'PDF', 'CBZ', 'CBR') \
                  AND f.isbn_key IS DISTINCT FROM f.object_key))) \
              ORDER BY c.run_id IS NOT NULL, c.queued_at, c.book_id LIMIT $1",
@@ -156,7 +163,24 @@ impl Completer {
     }
 
     async fn complete(&self, job: &Job, sources: &[Source]) -> Result<(), AppError> {
-        if job.kind.is_periodical() || sources.is_empty() {
+        let mut suspicion = None;
+        if self.can_be_issue(job).await? {
+            let clues = clues::gather(&self.pool, &self.store, job.book_id).await?;
+            let turn = self.issues.lock().await;
+            match periodicals::look(&self.pool, job.library_id, job.book_id, job.kind, clues)
+                .await?
+            {
+                Seen::Issue(clues, known, attached) => {
+                    if self.complete_issue(job, &clues, &known, attached).await? {
+                        return Ok(());
+                    }
+                }
+                Seen::Maybe(clues) => suspicion = Some(self::suspicion(&clues)),
+                Seen::Book => {}
+            }
+            drop(turn);
+        }
+        if sources.is_empty() && suspicion.is_none() {
             return self.end(job, "left").await;
         }
         let record = proposals::record(&self.pool, job.book_id).await?;
@@ -173,16 +197,64 @@ impl Completer {
             serde_json::from_str(&job.answers).unwrap_or_default();
         let (_, problem) = ask_all(sources, &lookup, &mut answers).await?;
         if problem == Some("source_limit") {
-            return self.wait(job, &record, sources, answers).await;
+            return self.wait(job, &record, sources, answers, suspicion).await;
         }
         let last = job.tries as usize >= DELAYS.len();
         if problem.is_some() && !last {
             return self.later(job, Some(&answers)).await;
         }
         let failed = answers.values().any(|answer| answer["error"].is_string());
-        let answers = Answers::read(&record, sources, &answers);
+        let mut answers = Answers::read(&record, sources, &answers);
+        answers.suspicion = suspicion;
+        answers.is_asked = !sources.is_empty();
         self.save(job, &record, sources, answers, problem.is_some() || failed)
             .await
+    }
+
+    /// Whether a document is an issue, or a book whose type nobody told.
+    async fn can_be_issue(&self, job: &Job) -> Result<bool, AppError> {
+        if job.kind != Kind::Book {
+            return Ok(job.kind.is_periodical());
+        }
+        let mut connection = self.pool.acquire().await?;
+        let origins = origins(&mut connection, job.book_id).await?;
+        let told = origins.get(&Field::Type);
+        Ok(!told.is_some_and(|o| o.confirmed || o.origin == Origin::Person))
+    }
+
+    /// Returns false if it is a book after all, of a collection that has an ISSN.
+    async fn complete_issue(
+        &self,
+        job: &Job,
+        clues: &Clues,
+        known: &[periodicals::decide::Known],
+        attached: Option<periodicals::decide::Match>,
+    ) -> Result<bool, AppError> {
+        let record = proposals::record(&self.pool, job.book_id).await?;
+        let language = record.languages.first().map(String::as_str);
+        let found = periodicals::identify(
+            &self.pool,
+            &self.pace,
+            &self.settings,
+            clues,
+            (known, attached),
+            language,
+        )
+        .await?;
+        if found.answer.failed && (job.tries as usize) < DELAYS.len() {
+            self.later(job, None).await?;
+            return Ok(true);
+        }
+        let is_collection = found.answer.found.iter().any(|p| p.is_collection);
+        if is_collection && job.kind == Kind::Book {
+            return Ok(false);
+        }
+        let answers = Answers {
+            issue: Some((clues, &found)),
+            ..Answers::default()
+        };
+        self.save(job, &record, &[], answers, false).await?;
+        Ok(true)
     }
 
     /// A source with a limit cannot be asked more for now, and it can take days. What the
@@ -193,6 +265,7 @@ impl Completer {
         record: &Record,
         sources: &[Source],
         answers: Map<String, Value>,
+        suspicion: Option<Doubt>,
     ) -> Result<(), AppError> {
         let known: Map<String, Value> = serde_json::from_str(&job.answers).unwrap_or_default();
         let is_news = answers != known;
@@ -209,6 +282,7 @@ impl Completer {
             return Ok(());
         }
         said.is_draft = true;
+        said.suspicion = suspicion;
         self.save(job, record, sources, said, true).await
     }
 
@@ -217,7 +291,7 @@ impl Completer {
         job: &Job,
         asked: &Record,
         sources: &[Source],
-        mut answers: Answers,
+        mut answers: Answers<'_>,
         unanswered: bool,
     ) -> Result<(), AppError> {
         for said in &mut answers.said {
@@ -225,13 +299,17 @@ impl Completer {
         }
         // Not while the book is locked: it takes a while.
         let mut connection = self.pool.acquire().await?;
-        let case = case(&mut connection, job, answers.said.clone(), unanswered).await?;
-        drop(connection);
+        let mut case = case(&mut connection, job, answers.said.clone(), unanswered).await?;
+        case.about = answers.issue.map(|(clues, _)| clues.about.clone());
         // It is asked once, when all is known.
         let verdict = match answers.is_draft {
             true => None,
-            false => self.judge(job, &case).await?,
+            false => {
+                let decision = decide(&mut connection, job, &case, &answers).await?;
+                self.judge(job, &case, &decision).await?
+            }
         };
+        drop(connection);
         let poor = covers::poor(&self.pool, &self.store, job.book_id).await?;
         let better = match &poor {
             Some(_) => covers::better(&self.store, sources, &case.decide().covers).await?,
@@ -252,7 +330,7 @@ impl Completer {
         &self,
         job: &Job,
         asked: &Record,
-        answers: Answers,
+        answers: Answers<'_>,
         unanswered: bool,
         verdict: Option<Verdict>,
         (poor, better): (Option<&Poor>, Option<&Better>),
@@ -284,8 +362,9 @@ impl Completer {
             tx.commit().await?;
             return Ok(false);
         }
-        let case = self::case(&mut tx, job, answers.said, unanswered).await?;
-        let mut decision: Decision = case.decide();
+        let mut case = self::case(&mut tx, job, answers.said.clone(), unanswered).await?;
+        case.about = answers.issue.map(|(clues, _)| clues.about.clone());
+        let mut decision = decide(&mut tx, job, &case, &answers).await?;
         if let Some(verdict) = &verdict {
             verdict.apply(&case, &mut decision);
         }
@@ -316,6 +395,11 @@ impl Completer {
             });
         }
         let mut fields = write(&mut tx, job.library_id, job.book_id, &decision).await?;
+        if let Some((_, found)) = answers.issue.filter(|(_, found)| found.known.is_none()) {
+            if let [publication] = &found.answer.found[..] {
+                periodicals::remember(&mut tx, job.book_id, publication).await?;
+            }
+        }
         for (field, origin) in taken_back {
             put_origin(&mut tx, job.book_id, field, origin.as_ref()).await?;
         }
@@ -357,7 +441,12 @@ impl Completer {
 
     /// What the AI says of a book: what it already said, or an answer to what the fixed
     /// rules leave open. Without one, these rules are enough.
-    async fn judge(&self, job: &Job, case: &Case) -> Result<Option<Verdict>, AppError> {
+    async fn judge(
+        &self,
+        job: &Job,
+        case: &Case,
+        decision: &Decision,
+    ) -> Result<Option<Verdict>, AppError> {
         if !job.with_ai {
             return Ok(None);
         }
@@ -369,7 +458,7 @@ impl Completer {
         if let Some(verdict) = known.flatten() {
             return Ok(Some(verdict.0));
         }
-        let Some(question) = Question::of(case, &case.decide()) else {
+        let Some(question) = Question::of(case, decision) else {
             return Ok(None);
         };
         let Some(model) = Model::resolve(&self.settings).await? else {
@@ -465,16 +554,42 @@ impl Completer {
     }
 }
 
+/// What to write in a book, before the AI says anything.
+async fn decide(
+    db: &mut PgConnection,
+    job: &Job,
+    case: &Case,
+    answers: &Answers<'_>,
+) -> Result<Decision, AppError> {
+    if let Some((clues, found)) = answers.issue {
+        let what = (job.library_id, job.book_id, job.kind);
+        return Ok(periodicals::decide(db, what, case, clues, found).await?);
+    }
+    let mut decision = match answers.is_asked {
+        true => case.decide(),
+        false => Decision::default(),
+    };
+    decision.doubts.extend(answers.suspicion.clone());
+    Ok(decision)
+}
+
 /// What the sources say of a book.
-struct Answers {
+#[derive(Default)]
+struct Answers<'a> {
     said: Vec<Said>,
     /// Its page in each of them.
     pages: Vec<(String, String)>,
     /// One of them has to be asked later.
     is_draft: bool,
+    /// Whether there are sources.
+    is_asked: bool,
+    /// It can be an issue.
+    suspicion: Option<Doubt>,
+    /// What an issue says of itself, and its publication.
+    issue: Option<(&'a Clues, &'a Publications<'a>)>,
 }
 
-impl Answers {
+impl Answers<'_> {
     fn read(record: &Record, sources: &[Source], answers: &Map<String, Value>) -> Self {
         let (mut said, mut pages) = (Vec::new(), Vec::new());
         for source in sources {
@@ -491,7 +606,8 @@ impl Answers {
         Self {
             said,
             pages,
-            is_draft: false,
+            is_asked: true,
+            ..Self::default()
         }
     }
 }
@@ -558,6 +674,10 @@ async fn case(
             None => origins.remove(&field),
         };
     }
+    let title_built = sqlx::query_scalar("SELECT title_built FROM books WHERE id = $1")
+        .bind(book)
+        .fetch_one(&mut *db)
+        .await?;
     let origins = origins
         .into_iter()
         .map(|(f, o)| (f, (o.origin, o.confirmed)));
@@ -567,6 +687,8 @@ async fn case(
         said,
         candidates,
         unanswered,
+        title_built,
+        about: None,
     })
 }
 

@@ -2,12 +2,14 @@
   import { api, type BookRecord } from '../lib/api';
   import {
     FIELD_LABELS,
+    fieldLabel,
     LICENSES,
     valueText,
     type CheckedField,
     type Provenance,
   } from '../lib/completion';
   import { explain, locale, t } from '../lib/i18n';
+  import { isPeriodical } from '../lib/issues';
   import SourceNames from './SourceNames.svelte';
 
   // Where the values of a book come from, and the way back.
@@ -20,7 +22,9 @@
   const known = $derived(
     (Object.keys(FIELD_LABELS) as CheckedField[]).flatMap((field) => {
       const origin = book.completion.origins[field];
-      return origin && field !== 'record' ? [{ field, origin }] : [];
+      // The type of a book is that of its file.
+      const isPlain = field === 'record' || (field === 'type' && !isPeriodical(book.type));
+      return origin && !isPlain ? [{ field, origin }] : [];
     }),
   );
 
@@ -61,7 +65,7 @@
       <dl>
         {#each known as { field, origin } (field)}
           <div>
-            <dt>{$t(FIELD_LABELS[field])}</dt>
+            <dt>{$fieldLabel(book, field)}</dt>
             <dd>
               {#if origin.sources.length}
                 <SourceNames sources={origin.sources} {pages} />,

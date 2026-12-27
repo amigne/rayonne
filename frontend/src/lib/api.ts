@@ -445,6 +445,8 @@ export interface SourceSettings {
   dnb: boolean;
   bne: boolean;
   grand_comics: boolean;
+  zdb: boolean;
+  wikidata: boolean;
   grand_comics_token_set: boolean;
   /** Requests that it accepts, null if it is off. */
   grand_comics_quota: { most: number; hours: number; left: number } | null;
@@ -582,6 +584,7 @@ export interface BookRecord {
 export interface Publication {
   name: string;
   frequency: Frequency | null;
+  issn: string | null;
   issues: number;
 }
 

@@ -19,6 +19,7 @@ use crate::auth::{self, AuthUser};
 use crate::complete;
 use crate::error::AppError;
 use crate::filters::Scope;
+use crate::sources::periodicals::Catalogue;
 use crate::sources::Source;
 
 pub fn routes() -> Router<AppState> {
@@ -83,6 +84,7 @@ async fn progress(
     .fetch_all(&state.pool)
     .await?;
     let sources = usable(&state).await?;
+    let catalogues = Catalogue::all(&state.settings).await?;
     let runs = runs.iter().map(|run| {
         json!({
             "id": run.id,
@@ -119,6 +121,8 @@ async fn progress(
         "waiting": waiting,
         // Who would receive the ISBN, or the title and the author.
         "sources": sources.iter().map(Source::describe).collect::<Vec<_>>(),
+        // Who would receive the ISSN and the name of a newspaper or a magazine.
+        "periodical_sources": catalogues.iter().map(Catalogue::describe).collect::<Vec<_>>(),
         // For a source with a limit, or null.
         "comics_in_a_day": sources.iter().find_map(Source::in_a_day),
         "runs": runs.collect::<Vec<_>>(),
@@ -207,7 +211,6 @@ async fn start(
         ));
     }
     let mut query = chosen.select(&scope)?;
-    query.push(" AND b.kind IN ('book', 'comic')");
     let mut tx = state.pool.begin().await?;
     let books: Vec<Uuid> = query.build_query_scalar().fetch_all(&mut *tx).await?;
     let run = complete::new_run(&mut *tx, library, "books", Some(user.id)).await?;

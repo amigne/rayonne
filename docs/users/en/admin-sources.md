@@ -17,17 +17,19 @@ Under **Metadata sources**:
   **Biblioteca Nacional de España** too: they know best the books in French, in German and
   in Spanish;
 - **Grand Comics Database** too, for comics only, with the role of each person;
+- **Zeitschriftendatenbank** and **Wikidata** too, for newspapers and magazines only;
 - **Google Books** needs an API key, created in the Google Cloud console.
 
 They receive the ISBN of a book, or its title, author and language, and for a comic its series and
-number.
+number. For a newspaper or a magazine that is new in a library, they receive its ISSN, or its name and
+its language.
 
 The Grand Comics Database limits the requests: about 120 new comics a day are completed. With the
 token of an account there, about 450 are. The others wait for their turn, and nothing has to be done.
 [How to get a token](../../metadata.md#public-sources): never give the password. Its data are under a
 licence, CC BY-SA 4.0, that asks to name it when you share them.
 
-Except Google Books, they are also asked by themselves about each new book, unless the administrators
+Except Google Books, they are also asked by themselves about each new document, unless the administrators
 of its library turn off **Automatic completion**, in **Manage**. Without any source, nothing is asked.
 
 ## AI
