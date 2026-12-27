@@ -16,6 +16,7 @@ use super::books::book_library;
 use super::AppState;
 use crate::audit;
 use crate::auth::{self, AuthUser};
+use crate::complete::decide::Field;
 use crate::complete::{self, covers};
 use crate::error::AppError;
 use crate::filters::Scope;
@@ -70,6 +71,20 @@ pub struct BookEdit {
     /// For newspapers and magazines, whose name is that of the series. With an empty
     /// title, theirs is made from all this.
     issue: Option<IssueEdit>,
+    /// The sources that gave these values, to name them.
+    #[serde(default)]
+    pub taken: Vec<Taken>,
+}
+
+/// Values taken from a source as they are.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Taken {
+    pub source: String,
+    /// The page of the book there.
+    #[serde(default)]
+    pub url: Option<String>,
+    pub fields: Vec<Field>,
 }
 
 impl BookEdit {

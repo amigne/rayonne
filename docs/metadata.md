@@ -6,15 +6,17 @@ found: the current value and those of each source are shown side by side, with a
 link to where they come from. What is chosen can be corrected, and only that is
 saved, as an ordinary edit that appears as such in the audit log.
 
-| Field | Open Library | National libraries | Google Books | AI |
-| --- | --- | --- | --- | --- |
-| Cover | yes | no | no | no |
-| Authors, if there are none | yes | yes | yes | yes |
-| Roles of the people of a comic, if it has none | no | yes | no | no |
-| Description | yes | when there is one | no | written for the occasion |
-| Tags to add | yes | no | yes | yes |
-| Series and number | yes | when it is sure | no | yes |
-| Publisher, date, language, ISBN | yes | yes | yes | yes |
+| Field | Open Library | National libraries | Grand Comics Database | Google Books | AI |
+| --- | --- | --- | --- | --- | --- |
+| Cover | yes | no | no | no | no |
+| Authors, if there are none | yes | yes | yes | yes | yes |
+| Roles of the people of a comic, if it has none | no | yes | yes | no | no |
+| Description | yes | when there is one | no | no | written for the occasion |
+| Tags to add | yes | no | no | yes | yes |
+| Series and number | yes | when it is sure | yes | no | yes |
+| Publisher, date, language, ISBN | yes | yes | yes | yes | yes |
+
+The Grand Comics Database is only asked about comics.
 
 A value that several sources agree on is shown once, with all of them. One that
 only the AI gives is marked as such. Models make mistakes, above all about dates,
@@ -275,6 +277,8 @@ issue.
 ## What is sent
 
 - To public sources: the ISBN, or the title, the first author and the language.
+  The Grand Comics Database gets the ISBN, or the series, the number and the language, or the
+  title.
   Recommendations also ask Open Library about authors and tags, see
   [recommendations.md](recommendations.md#what-is-sent).
 - To the AI: the type, title, authors, series, publisher, date, languages, tags, ISBN
@@ -290,6 +294,7 @@ The global administrator chooses them in the administration screen, or with thes
 variables:
 
 ```
+RAYONNE_GRAND_COMICS_TOKEN=
 RAYONNE_GOOGLE_BOOKS_KEY=
 ```
 
@@ -323,6 +328,48 @@ publisher and the series.
 - A collection of a publisher, such as "Folio", is not a series. In doubt, no series is
   proposed for a book. Comics get the first one that the record has.
 - Their ISBNs are always given with 13 digits.
+
+**The [Grand Comics Database](https://www.comics.org)** (GCD) describes comics of many countries,
+with the role of each person. It is on by default, only for comics, through
+[version 2 of its API](https://github.com/GrandComicsDatabase/gcd-django/wiki/API).
+
+- A comic is looked for by its ISBN, with 13 then 10 digits; then by its series, its language and
+  its number; then by the title of its story and one of its authors. The first sure match is taken.
+  By number alone, a comic whose language is not known would be taken for a translation: nothing is
+  then proposed. It is asked after the others, whose series and number help.
+- It counts translators as writers, without telling. When a story has several writers, those that
+  the original story does not have are taken for translators, if the GCD knows the original.
+- Only facts are taken: neither summaries, nor notes, nor covers, whose rights are not the same or
+  not clear.
+- Its data are under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Rayonne names
+  it with a link to the record and to the licence next to its values, and keeps their origin. If you
+  share records that hold them, such as a public catalogue, you have to name the GCD and the licence
+  too, tell what you changed, and share this data under the same licence. Exports to Calibre do not
+  have the origins.
+- It accepts 30 requests an hour for an address without an account, and 2,000 a day with a token
+  (December 2026). A comic takes three to six. The requests of the whole server are counted, one at
+  a time, and a restart does not forget them. Automatic work leaves a third of them, or a tenth with
+  a token, for people who ask about one comic: it completes about 120 comics a day without a token,
+  and 450 with one. Then it waits, and goes on by itself. In the meantime, what the other sources
+  say is written, and the comic is not said to be unknown.
+- Answers are kept as those of Open Library. Once they are too old, they are only sent again if they
+  have changed (`ETag`). When it answers `429`, it is left alone for as long as it asks.
+
+To get a token, create an account on [comics.org](https://www.comics.org), then run this on your own
+machine. Only give Rayonne the token, never the password:
+
+```bash
+read -rp 'User name: ' name && read -rsp 'Password: ' password && echo &&
+  jq -n --arg username "$name" --arg password "$password" '$ARGS.named' |
+  curl -sS https://www.comics.org/api/v2/auth/token/ -H 'Content-Type: application/json' --data @-
+```
+
+It is encrypted in the database, and never shown again.
+
+In December 2026, the search was tried on 11 known albums in French, German and Spanish. It found
+the album and its authors for 8 of them, the album without its authors for one, and nothing for two
+older German series. Each new album takes several requests, so without a token the limit of 30 an
+hour is soon reached: a large library needs one.
 
 **Google Books** needs an API key, created in the Google Cloud console. Its terms
 [forbid permanent copies](https://developers.google.com/terms) of its content and

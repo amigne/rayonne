@@ -119,6 +119,8 @@ async fn progress(
         "waiting": waiting,
         // Who would receive the ISBN, or the title and the author.
         "sources": sources.iter().map(Source::describe).collect::<Vec<_>>(),
+        // For a source with a limit, or null.
+        "comics_in_a_day": sources.iter().find_map(Source::in_a_day),
         "runs": runs.collect::<Vec<_>>(),
     })))
 }

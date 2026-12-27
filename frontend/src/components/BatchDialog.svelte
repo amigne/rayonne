@@ -134,6 +134,13 @@
     return `${number.format(tokens)} ${$t('batch_tokens')}, ${price}`;
   }
 
+  function comicsTime(books: number, inADay: number): string {
+    const hours = Math.ceil((books * 24) / inADay);
+    return hours <= 48
+      ? $fill($t('comics_time_hours'), { count: hours })
+      : $fill($t('comics_time_days'), { count: Math.ceil(hours / 24) });
+  }
+
   function counts(b: Batch): string {
     const reviewed = b.books - b.waiting - b.ready - b.failed - b.nothing;
     const parts: [string, number][] = [
@@ -259,6 +266,12 @@
               {/if}
             {:else if estimate.books}
               <p>{$t('batch_free')}</p>
+            {/if}
+            {#if estimate.comics?.books}
+              <p>
+                {comicsTime(estimate.comics.books, estimate.comics.in_a_day)}
+                <span class="muted">{$t('comics_wait')}</span>
+              </p>
             {/if}
           {/if}
         </div>

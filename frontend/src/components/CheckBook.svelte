@@ -7,7 +7,7 @@
     editFor,
     FIELD_LABELS,
     sameValue,
-    sourceNames,
+    takenFrom,
     valueText,
     type CheckedField,
     type Doubt,
@@ -16,6 +16,7 @@
   import { explain, t } from '../lib/i18n';
   import LanguagesInput from './LanguagesInput.svelte';
   import ListInput from './ListInput.svelte';
+  import SourceNames from './SourceNames.svelte';
 
   // The values of a book that are not sure: each one is chosen among those that were
   // found, or written, then all are confirmed at once.
@@ -99,7 +100,15 @@
         a.chosen < 0 ? written(a) : a.options[a.chosen].value,
       ]);
       const following = next ? await another() : undefined;
-      await api.confirmBook(book.id, editFor(book, new Map(values)));
+      const changes = editFor(book, new Map(values));
+      // The first option is what the book has.
+      const taken = takenFrom(
+        answers
+          .filter((a) => a.chosen > 0)
+          .map((a) => ({ field: a.doubt.field, sources: a.options[a.chosen].sources })),
+      );
+      if (taken.length) changes.taken = taken;
+      await api.confirmBook(book.id, changes);
       onDone();
       if (following) onOpen(following);
     } catch (e) {
@@ -134,7 +143,11 @@
             <input type="radio" name="{id}-{field}" value={n} bind:group={answer.chosen} />
             <span>
               {$valueText(field, value)}
-              {#if sources.length}<small class="muted">{$sourceNames(sources)}</small>{/if}
+              {#if sources.length}
+                <small class="muted">
+                  <SourceNames {sources} pages={book.completion.pages} />
+                </small>
+              {/if}
               {#if n === 0 && answer.options.length > 1}
                 <small class="now">{$t('check_now')}</small>
               {/if}

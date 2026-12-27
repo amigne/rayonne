@@ -56,6 +56,7 @@ async fn propose(
     let lookup = Lookup {
         pool: &state.pool,
         user: Some(user.id),
+        by_hand: true,
         pace: &state.pace,
         record: &record,
         language: code,
@@ -719,6 +720,27 @@ mod tests {
         );
         let (_, answer) = app.post_any(&writer, &proposals, ask("bnf")).await;
         assert_eq!(answer["code"], "source_not_configured");
+
+        // A token gives more requests, and is never shown again.
+        let quota = &saved["grand_comics_quota"];
+        assert_eq!(*quota, json!({ "most": 30, "hours": 1, "left": 30 }));
+        let token = json!({ "grand_comics_token": "s3cret-t0ken" });
+        assert_eq!(app.put_json(&admin, settings, token).await, StatusCode::OK);
+        let saved = app.get_json(&admin, settings).await;
+        assert_eq!(saved["grand_comics_token_set"], true);
+        assert_eq!(saved["grand_comics_quota"]["most"], 2000);
+        assert!(!saved.to_string().contains("s3cret"));
+        let kept: Vec<String> = sqlx::query_scalar("SELECT s::text FROM app_settings s")
+            .fetch_all(&app.pool)
+            .await
+            .unwrap();
+        assert!(kept.iter().any(|row| row.contains("grand_comics_token")));
+        assert!(!kept.iter().any(|row| row.contains("s3cret")));
+        let off = json!({ "grand_comics": false, "grand_comics_token": "" });
+        assert_eq!(app.put_json(&admin, settings, off).await, StatusCode::OK);
+        let saved = app.get_json(&admin, settings).await;
+        assert_eq!(saved["grand_comics_token_set"], false);
+        assert_eq!(saved["grand_comics_quota"], Value::Null);
     }
 
     #[sqlx::test]

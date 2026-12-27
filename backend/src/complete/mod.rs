@@ -21,7 +21,8 @@ use uuid::Uuid;
 use crate::ai::Usage;
 use crate::error::AppError;
 use crate::roles;
-use crate::routes::edit::{self, BookEdit};
+use crate::routes::edit::{self, BookEdit, Taken};
+use crate::sources;
 use decide::{Choice, Decision, Field, Origin, Reason, Values};
 
 /// Whether the book `b` has something to check.
@@ -195,6 +196,11 @@ pub async fn edit_by_person(
         .collect();
     if !changed.is_empty() {
         set_origin(&mut *db, book, &changed, Origin::Person, &[]).await?;
+        for taken in &change.taken {
+            let taken_as_is = taken.fields.iter().copied();
+            let fields: Vec<Field> = taken_as_is.filter(|f| changed.contains(f)).collect();
+            add_source(&mut *db, book, &fields, taken).await?;
+        }
         let names: Vec<&str> = changed.iter().map(|field| field.name()).collect();
         sqlx::query("DELETE FROM book_doubts WHERE book_id = $1 AND field = ANY($2)")
             .bind(book)
@@ -213,6 +219,39 @@ pub async fn edit_by_person(
         .bind(book)
         .execute(db)
         .await?;
+    }
+    Ok(())
+}
+
+/// Tells which source someone took values from: they are theirs, but the source is named.
+async fn add_source(
+    db: &mut PgConnection,
+    book: Uuid,
+    fields: &[Field],
+    taken: &Taken,
+) -> Result<(), AppError> {
+    if !sources::is_known(&taken.source) {
+        return Err(AppError::rejected(
+            "source_not_configured",
+            "not a known source",
+        ));
+    }
+    if fields.is_empty() {
+        return Ok(());
+    }
+    let fields: Vec<&str> = fields.iter().map(|field| field.name()).collect();
+    sqlx::query(
+        "UPDATE book_origins SET sources = array_append(sources, $3) \
+         WHERE book_id = $1 AND field = ANY($2) AND NOT $3 = ANY(sources)",
+    )
+    .bind(book)
+    .bind(fields)
+    .bind(&taken.source)
+    .execute(&mut *db)
+    .await?;
+    let page = taken.url.as_deref().filter(|url| url.len() <= 500);
+    if let Some(page) = page.and_then(sources::link) {
+        set_pages(db, book, &[(taken.source.clone(), page)]).await?;
     }
     Ok(())
 }
@@ -257,6 +296,65 @@ pub async fn doubts(db: &mut PgConnection, book: Uuid) -> sqlx::Result<Vec<Marke
     .await?;
     doubts.sort_by_key(|doubt| doubt.field);
     Ok(doubts)
+}
+
+/// Remembers the page of a book in each source.
+async fn set_pages(
+    db: &mut PgConnection,
+    book: Uuid,
+    pages: &[(String, String)],
+) -> sqlx::Result<()> {
+    for (source, url) in pages {
+        sqlx::query(
+            "INSERT INTO book_pages (book_id, source, url) VALUES ($1, $2, $3) \
+             ON CONFLICT (book_id, source) DO UPDATE SET url = EXCLUDED.url",
+        )
+        .bind(book)
+        .bind(source)
+        .bind(url)
+        .execute(&mut *db)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Puts back where a value came from. Nobody knows without an origin.
+async fn put_origin(
+    db: &mut PgConnection,
+    book: Uuid,
+    field: Field,
+    origin: Option<&Provenance>,
+) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM book_origins WHERE book_id = $1 AND field = $2")
+        .bind(book)
+        .bind(field)
+        .execute(&mut *db)
+        .await?;
+    if let Some(origin) = origin {
+        sqlx::query(
+            "INSERT INTO book_origins (book_id, field, origin, sources, at, confirmed, among) \
+             VALUES ($1, $2, $3, $4, $5::timestamptz, $6, $7)",
+        )
+        .bind(book)
+        .bind(field)
+        .bind(origin.origin)
+        .bind(&origin.sources)
+        .bind(&origin.at)
+        .bind(origin.confirmed)
+        .bind(&origin.among)
+        .execute(db)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn before(db: &mut PgConnection, book: Uuid) -> sqlx::Result<Before> {
+    let before: Option<Option<Json<Before>>> =
+        sqlx::query_scalar("SELECT before FROM completions WHERE book_id = $1")
+            .bind(book)
+            .fetch_optional(db)
+            .await?;
+    Ok(before.flatten().map(|before| before.0).unwrap_or_default())
 }
 
 /// What the procedure changed, as it was.
@@ -440,7 +538,8 @@ pub async fn undo(
         .await?
         .rows_affected();
     sqlx::query(
-        "UPDATE completions SET state = 'undone', before = NULL, answers = '{}' WHERE book_id = $1",
+        "UPDATE completions SET state = 'undone', before = NULL, draft = false, \
+         answers = '{}' WHERE book_id = $1",
     )
     .bind(book)
     .execute(&mut **tx)
@@ -504,26 +603,8 @@ pub async fn undo(
         fields.insert(Field::Cover);
     }
     for field in &fields {
-        sqlx::query("DELETE FROM book_origins WHERE book_id = $1 AND field = $2")
-            .bind(book)
-            .bind(field)
-            .execute(&mut **tx)
-            .await?;
-        if let Some(Some(origin)) = before.origins.get(field) {
-            sqlx::query(
-                "INSERT INTO book_origins (book_id, field, origin, sources, at, confirmed, among) \
-                 VALUES ($1, $2, $3, $4, $5::timestamptz, $6, $7)",
-            )
-            .bind(book)
-            .bind(field)
-            .bind(origin.origin)
-            .bind(&origin.sources)
-            .bind(&origin.at)
-            .bind(origin.confirmed)
-            .bind(&origin.among)
-            .execute(&mut **tx)
-            .await?;
-        }
+        let origin = before.origins.get(field).and_then(Option::as_ref);
+        put_origin(&mut *tx, book, *field, origin).await?;
     }
     sqlx::query("UPDATE books SET last_modified = now() WHERE id = $1")
         .bind(book)
@@ -560,10 +641,18 @@ pub async fn describe(db: &mut PgConnection, book: Uuid) -> sqlx::Result<Value> 
             .fetch_optional(&mut *db)
             .await?;
     let origins = origins(&mut *db, book).await?;
+    let pages: Vec<(String, String)> =
+        sqlx::query_as("SELECT source, url FROM book_pages WHERE book_id = $1")
+            .bind(book)
+            .fetch_all(&mut *db)
+            .await?;
+    let pages: BTreeMap<String, String> = pages.into_iter().collect();
     Ok(json!({
         "state": state.as_ref().map(|(state, _)| state),
         "can_undo": state.is_some_and(|(_, can)| can),
         "doubts": doubts(db, book).await?,
         "origins": origins,
+        // Of the book in the sources that know it.
+        "pages": pages,
     }))
 }

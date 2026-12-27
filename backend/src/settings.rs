@@ -37,6 +37,10 @@ pub const BNE: &str = "bne";
 pub const OPEN_LIBRARY_URL: &str = "open_library_url";
 pub const GOOGLE_BOOKS_KEY: &str = "google_books_key";
 pub const GOOGLE_BOOKS_URL: &str = "google_books_url";
+/// Whether the Grand Comics Database can be asked: "true" (default) or "false".
+pub const GRAND_COMICS: &str = "grand_comics";
+pub const GRAND_COMICS_TOKEN: &str = "grand_comics_token";
+pub const GRAND_COMICS_URL: &str = "grand_comics_url";
 /// Most recommended books that no library has, as a percentage.
 pub const ABSENT_SHARE: &str = "absent_share";
 /// Where they can be found, as JSON.

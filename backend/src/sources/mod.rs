@@ -4,8 +4,10 @@
 //! To add one: a variant of [`Source`], and a module that finds a book.
 
 mod google_books;
+pub mod grand_comics;
 mod model;
 mod open_library;
+pub mod quota;
 mod sru;
 
 #[cfg(test)]
@@ -15,7 +17,9 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use reqwest::header::{HeaderMap, RETRY_AFTER};
+use reqwest::header::{
+    HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, ETAG, IF_NONE_MATCH, RETRY_AFTER,
+};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -31,7 +35,7 @@ use crate::kind::Kind;
 use crate::languages;
 use crate::metadata::is_date;
 use crate::proposals::Extent;
-use crate::roles::Roles;
+use crate::roles::{Role, Roles};
 use crate::settings::{self, Settings};
 use crate::style;
 
@@ -69,17 +73,25 @@ pub enum Source {
         library: &'static sru::Library,
         url: String,
     },
+    /// For comics. It accepts more requests with the token of an account.
+    GrandComics {
+        url: String,
+        token: Option<String>,
+    },
     Ai(Model),
 }
 
 /// What is known of a book. Its text is not part of it: it is never sent.
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Clone, Serialize, sqlx::FromRow)]
 pub struct Record {
     #[serde(rename = "type")]
     pub kind: Kind,
     pub title: String,
     pub authors: Vec<String>,
     pub series: Option<String>,
+    /// In its series.
+    #[serde(skip)]
+    pub number: Option<f64>,
     pub publisher: Option<String>,
     pub published: Option<String>,
     pub languages: Vec<String>,
@@ -134,10 +146,45 @@ pub struct Matched {
     pub url: Option<String>,
 }
 
+impl Record {
+    /// With what other sources found, where it says nothing.
+    pub fn with_hints<'a>(&self, found: impl Iterator<Item = &'a Found>) -> Self {
+        let mut record = self.clone();
+        // Those that have its ISBN know it best.
+        let mut found: Vec<&Found> = found.filter(|found| found.matched.is_some()).collect();
+        found.sort_by_key(|found| !found.matched.as_ref().is_some_and(|m| m.by_isbn));
+        for Found { matched, facts, .. } in found {
+            if record.series.is_none() && facts.series_number.is_some() {
+                record.series.clone_from(&facts.series);
+                record.number = facts.series_number;
+            }
+            if let Some(names) = facts.roles.get(&Role::Translator) {
+                let known = record.roles.entry(Role::Translator);
+                known.or_insert_with(|| names.clone());
+            }
+            if record.publisher.is_none() {
+                record.publisher.clone_from(&facts.publisher);
+            }
+            if record.published.is_none() {
+                record.published.clone_from(&facts.published);
+            }
+            if record.languages.is_empty() {
+                record.languages.extend(facts.language.clone());
+            }
+            if author(&record).is_none() {
+                record.authors = matched.iter().flat_map(|m| m.authors.clone()).collect();
+            }
+        }
+        record
+    }
+}
+
 pub struct Lookup<'a> {
     pub pool: &'a PgPool,
     /// Who asks, if the account still exists.
     pub user: Option<Uuid>,
+    /// Someone waits for the answer, about this document only.
+    pub by_hand: bool,
     pub pace: &'a Pace,
     pub record: &'a Record,
     /// Language of what a model writes.
@@ -219,6 +266,10 @@ impl Source {
         let (code, reason) = match failure {
             Failure::Busy(reason) => ("source_busy", reason),
             Failure::Key(reason) => ("source_key", reason),
+            Failure::Limit => {
+                let message = format!("{} cannot be asked more for now", self.name());
+                return AppError::Rejected("source_limit", message);
+            }
             Failure::Other(reason) => ("source_failed", reason),
         };
         tracing::warn!(reason, source = self.name(), "no answer from a source");
@@ -244,6 +295,16 @@ impl Source {
                 all.push(Self::Library { library, url });
             }
         }
+        if s.get_bool(settings::GRAND_COMICS, true).await? {
+            let url = s
+                .text_or_env(settings::GRAND_COMICS_URL, "RAYONNE_GRAND_COMICS_URL")
+                .await?
+                .unwrap_or_else(|| grand_comics::URL.to_string());
+            let token = s
+                .secret_or_env(settings::GRAND_COMICS_TOKEN, "RAYONNE_GRAND_COMICS_TOKEN")
+                .await?;
+            all.push(Self::GrandComics { url, token });
+        }
         let key = s
             .secret_or_env(settings::GOOGLE_BOOKS_KEY, "RAYONNE_GOOGLE_BOOKS_KEY")
             .await?;
@@ -263,6 +324,7 @@ impl Source {
             Self::OpenLibrary { .. } => "open_library",
             Self::GoogleBooks { .. } => "google_books",
             Self::Library { library, .. } => library.id,
+            Self::GrandComics { .. } => "grand_comics",
             Self::Ai(_) => "ai",
         }
     }
@@ -282,6 +344,7 @@ impl Source {
             Self::OpenLibrary { .. } => "Open Library",
             Self::GoogleBooks { .. } => "Google Books",
             Self::Library { library, .. } => library.name,
+            Self::GrandComics { .. } => "Grand Comics Database",
             Self::Ai(model) => &model.name,
         }
     }
@@ -313,6 +376,7 @@ impl Source {
         match self {
             Self::OpenLibrary { url }
             | Self::GoogleBooks { url, .. }
+            | Self::GrandComics { url, .. }
             | Self::Library { url, .. } => {
                 let parsed = reqwest::Url::parse(url).ok();
                 let host = parsed.as_ref().and_then(|url| url.host_str());
@@ -325,7 +389,31 @@ impl Source {
     /// Whether it can be asked about such a document. Catalogues of books have no
     /// issues of newspapers and magazines, and would give a book with the same title.
     pub fn knows(&self, kind: Kind) -> bool {
-        matches!(self, Self::Ai(_)) || !kind.is_periodical()
+        match self {
+            Self::Ai(_) => true,
+            Self::GrandComics { .. } => kind == Kind::Comic,
+            _ => !kind.is_periodical(),
+        }
+    }
+
+    /// Whether it is asked once the others have answered: what they say helps to find
+    /// the document with few requests.
+    pub fn is_last(&self) -> bool {
+        matches!(self, Self::GrandComics { .. })
+    }
+
+    /// Documents about which automatic work can ask it in a day, if it has a limit.
+    pub fn in_a_day(&self) -> Option<i64> {
+        let requests = self.quota()?.automatic_in_a_day();
+        Some(requests / grand_comics::REQUESTS)
+    }
+
+    /// How much it can be asked, if it has a limit.
+    pub fn quota(&self) -> Option<quota::Quota> {
+        match self {
+            Self::GrandComics { token, .. } => Some(grand_comics::quota(token.as_deref())),
+            _ => None,
+        }
     }
 
     pub async fn find(&self, lookup: &Lookup<'_>) -> Result<Option<Found>, AppError> {
@@ -339,6 +427,9 @@ impl Source {
                 google_books::find(url, key, lookup).await.map_err(failed)
             }
             Self::Library { library, url } => sru::find(library, url, lookup).await.map_err(failed),
+            Self::GrandComics { url, token } => grand_comics::find(url, token.as_deref(), lookup)
+                .await
+                .map_err(failed),
             Self::Ai(model) => model::ask(model, lookup).await.map(Some),
         };
         found.map(|mut found| {
@@ -361,6 +452,8 @@ pub enum Failure {
     /// Too many requests, or the server is out of order.
     Busy(String),
     Key(String),
+    /// It would be asked more than it accepts.
+    Limit,
     Other(String),
 }
 
@@ -378,7 +471,11 @@ impl From<sqlx::Error> for Failure {
 
 /// Spaces the requests to each source out, for the whole server.
 #[derive(Default)]
-pub struct Pace(Mutex<HashMap<&'static str, Instant>>);
+pub struct Pace {
+    next: Mutex<HashMap<&'static str, Instant>>,
+    /// Held while a source with a limit is asked: one request at a time.
+    alone: Mutex<()>,
+}
 
 impl Pace {
     const INTERVAL: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 1000 });
@@ -386,7 +483,7 @@ impl Pace {
 
     async fn turn(&self, source: &'static str) -> Result<(), Failure> {
         let turn = {
-            let mut all = self.0.lock().await;
+            let mut all = self.next.lock().await;
             let next = all.entry(source).or_insert_with(Instant::now);
             let turn = (*next).max(Instant::now());
             if turn - Instant::now() > Self::PATIENCE {
@@ -404,7 +501,7 @@ impl Pace {
         let asked = headers.get(RETRY_AFTER).and_then(|v| v.to_str().ok());
         let seconds = asked.and_then(|v| v.parse().ok()).unwrap_or(60);
         let until = Instant::now() + Duration::from_secs(seconds.clamp(20, 3600));
-        self.0.lock().await.insert(source, until);
+        self.next.lock().await.insert(source, until);
     }
 }
 
@@ -413,6 +510,14 @@ struct Request<'a> {
     source: &'static str,
     address: &'a str,
     timeout: Duration,
+    gate: Option<Gate<'a>>,
+}
+
+/// For a source that counts the requests.
+struct Gate<'a> {
+    quota: quota::Quota,
+    token: Option<&'a str>,
+    by_hand: bool,
 }
 
 impl Request<'_> {
@@ -438,43 +543,108 @@ impl Request<'_> {
             return parse(&kept).map(|(value, _)| value);
         }
 
+        // The same answer may have come while this one waited for its turn.
+        let _alone = match &self.gate {
+            Some(_) => {
+                let alone = pace.alone.lock().await;
+                if let Some(kept) = self.kept(pool).await? {
+                    return parse(&kept).map(|(value, _)| value);
+                }
+                Some(alone)
+            }
+            None => None,
+        };
+        let old: Option<(String, String)> = sqlx::query_as(
+            "SELECT answer, etag FROM source_answers WHERE url = $1 AND etag IS NOT NULL",
+        )
+        .bind(self.address)
+        .fetch_optional(pool)
+        .await?;
+
         pace.turn(self.source).await?;
-        let request = CLIENT.get(self.address).timeout(self.timeout);
+        let mut request = CLIENT.get(self.address).timeout(self.timeout);
+        if let Some((_, etag)) = &old {
+            request = request.header(IF_NONE_MATCH, etag);
+        }
+        if let Some(gate) = &self.gate {
+            gate.quota.take(pool, gate.by_hand).await?;
+            request = request.header(ACCEPT, "application/json");
+            if let Some(token) = gate.token {
+                let mut token = HeaderValue::from_str(&format!("Token {token}"))
+                    .map_err(|_| Failure::Key("not a token".to_string()))?;
+                token.set_sensitive(true);
+                request = request.header(AUTHORIZATION, token);
+            }
+        }
         let response = request.send().await?;
         let status = response.status();
-        if !status.is_success() {
-            let reason = status.to_string();
-            // They block those who ask too much.
-            if status == StatusCode::TOO_MANY_REQUESTS || status == StatusCode::FORBIDDEN {
-                pace.pause(self.source, response.headers()).await;
-                return Err(Failure::Busy(reason));
+        let etag = response.headers().get(ETAG).and_then(|v| v.to_str().ok());
+        let etag = etag.filter(|etag| etag.len() <= 200).map(str::to_string);
+        let (answer, etag) = match old {
+            Some((answer, old)) if status == StatusCode::NOT_MODIFIED => (answer, Some(old)),
+            _ if !status.is_success() => return Err(self.refused(pool, pace, &response).await?),
+            _ => {
+                let answer = read(response, MAX_ANSWER_BYTES).await?;
+                let answer =
+                    String::from_utf8(answer).map_err(|e| Failure::Other(e.to_string()))?;
+                (answer, etag)
             }
-            return Err(match is_busy(status) {
-                true => Failure::Busy(reason),
-                false => Failure::Other(reason),
-            });
-        }
-        let answer = read(response, MAX_ANSWER_BYTES).await?;
-        let answer = String::from_utf8(answer).map_err(|e| Failure::Other(e.to_string()))?;
+        };
         let (value, is_empty) = parse(&answer)?;
 
         // A book that is not there may be added soon.
         let days = if is_empty { 2 } else { 30 };
-        sqlx::query("DELETE FROM source_answers WHERE expires_at <= now()")
-            .execute(pool)
-            .await?;
         sqlx::query(
-            "INSERT INTO source_answers (url, answer, expires_at) \
-             VALUES ($1, $2, now() + make_interval(days => $3)) \
-             ON CONFLICT (url) DO UPDATE \
-             SET answer = EXCLUDED.answer, expires_at = EXCLUDED.expires_at",
+            "DELETE FROM source_answers WHERE expires_at <= now() \
+             AND (etag IS NULL OR expires_at <= now() - interval '180 days')",
+        )
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO source_answers (url, answer, expires_at, etag) \
+             VALUES ($1, $2, now() + make_interval(days => $3), $4) \
+             ON CONFLICT (url) DO UPDATE SET answer = EXCLUDED.answer, \
+             expires_at = EXCLUDED.expires_at, etag = EXCLUDED.etag",
         )
         .bind(self.address)
         .bind(answer)
         .bind(days)
+        .bind(etag)
         .execute(pool)
         .await?;
         Ok(value)
+    }
+
+    /// Why there is no answer. The source is left alone if it wants to be.
+    async fn refused(
+        &self,
+        pool: &PgPool,
+        pace: &Pace,
+        response: &reqwest::Response,
+    ) -> sqlx::Result<Failure> {
+        let status = response.status();
+        let reason = status.to_string();
+        if let Some(gate) = &self.gate {
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                let asked = response.headers().get(RETRY_AFTER);
+                let asked = asked.and_then(|v| v.to_str().ok()?.trim().parse().ok());
+                gate.quota.pause(pool, asked).await?;
+                return Ok(Failure::Limit);
+            }
+            let is_key = matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN);
+            if is_key && gate.token.is_some() {
+                return Ok(Failure::Key(reason));
+            }
+        }
+        // They block those who ask too much.
+        if status == StatusCode::TOO_MANY_REQUESTS || status == StatusCode::FORBIDDEN {
+            pace.pause(self.source, response.headers()).await;
+            return Ok(Failure::Busy(reason));
+        }
+        Ok(match is_busy(status) {
+            true => Failure::Busy(reason),
+            false => Failure::Other(reason),
+        })
     }
 }
 
@@ -493,8 +663,14 @@ fn parse(answer: &[u8]) -> Result<Value, Failure> {
     serde_json::from_slice(answer).map_err(|e| Failure::Other(e.to_string()))
 }
 
+/// Whether it names a source, even one that is off.
+pub fn is_known(id: &str) -> bool {
+    let others = ["open_library", "google_books", "grand_comics", "ai"];
+    others.contains(&id) || sru::LIBRARIES.iter().any(|library| library.id == id)
+}
+
 /// A web address that a page can safely link to.
-fn link(url: &str) -> Option<String> {
+pub fn link(url: &str) -> Option<String> {
     let safe = url.starts_with("https://") || url.starts_with("http://");
     safe.then(|| url.to_string())
 }

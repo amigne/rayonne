@@ -307,6 +307,8 @@ export interface BatchEstimate {
     /** What the monthly limits still allow, if there are any. */
     left: number | null;
   } | null;
+  /** For a source with a limit: comics that it can be asked about, and how many a day. */
+  comics: { books: number; in_a_day: number } | null;
 }
 
 export type NameField = 'authors' | 'series' | 'publishers' | 'tags';
@@ -442,6 +444,10 @@ export interface SourceSettings {
   bnf: boolean;
   dnb: boolean;
   bne: boolean;
+  grand_comics: boolean;
+  grand_comics_token_set: boolean;
+  /** Requests that it accepts, null if it is off. */
+  grand_comics_quota: { most: number; hours: number; left: number } | null;
   google_books: boolean;
   google_books_key_set: boolean;
 }

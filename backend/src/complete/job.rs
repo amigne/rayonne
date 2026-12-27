@@ -3,6 +3,7 @@
 //! What waits is in `completions`, so that nothing is lost when the server stops. A
 //! book waits for its file to be cleaned and read first: its ISBN can be there.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,9 +14,11 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::covers::{self, Better, Poor, Proposed};
-use super::decide::{Case, Decision, Field, Said, Values};
+use super::decide::{Case, Change, Decision, Field, Origin, Said, Values};
 use super::judge::{Question, Verdict};
-use super::{current, origins, undo, write, write_cover};
+use super::{
+    before, current, origins, put_origin, set_pages, undo, write, write_cover, Provenance,
+};
 use crate::ai::Model;
 use crate::audit;
 use crate::batches::ask_all;
@@ -54,6 +57,8 @@ struct Job {
     kind: Kind,
     answers: String,
     tries: i32,
+    /// What the other sources say was already written.
+    draft: bool,
     with_ai: bool,
     /// Who asked for it, if someone did.
     user_id: Option<Uuid>,
@@ -91,16 +96,24 @@ impl Completer {
         if self.undo_next().await? {
             return Ok(true);
         }
+        let mut sources = Source::all(&self.settings).await?;
+        sources.retain(Source::completes);
+        // Many documents can wait for a source with a limit: they are left alone until
+        // it can be asked about one more.
+        let mut has_room = true;
+        for quota in sources.iter().filter_map(Source::quota) {
+            has_room &= quota.has_room(&self.pool).await?;
+        }
         // Books added alone go before those of large imports. A file that cannot be read
         // does not hold its book back forever.
         let jobs: Vec<Job> = sqlx::query_as(
-            "SELECT c.book_id, b.library_id, b.title, b.kind, c.answers, c.tries, \
+            "SELECT c.book_id, b.library_id, b.title, b.kind, c.answers, c.tries, c.draft, \
              l.completes_with_ai AS with_ai, r.started_by AS user_id \
              FROM completions c JOIN books b ON b.id = c.book_id \
              JOIN libraries l ON l.id = b.library_id \
              LEFT JOIN completion_runs r ON r.id = c.run_id \
              WHERE c.state = 'waiting' AND b.deleted_at IS NULL \
-             AND (c.resume_at IS NULL OR c.resume_at <= now()) \
+             AND (c.resume_at IS NULL OR c.resume_at <= now()) AND (NOT c.limited OR $2) \
              AND (c.queued_at < now() - interval '1 day' OR NOT EXISTS ( \
                SELECT FROM book_formats f WHERE f.book_id = b.id AND f.object_key IS NOT NULL \
                AND (f.clean_key IS DISTINCT FROM f.object_key \
@@ -109,13 +122,12 @@ impl Completer {
              ORDER BY c.run_id IS NOT NULL, c.queued_at, c.book_id LIMIT $1",
         )
         .bind(AT_ONCE)
+        .bind(has_room)
         .fetch_all(&self.pool)
         .await?;
         if jobs.is_empty() {
             return Ok(false);
         }
-        let mut sources = Source::all(&self.settings).await?;
-        sources.retain(Source::completes);
         let done = join_all(jobs.iter().map(|job| self.complete(job, &sources))).await;
         for (job, done) in jobs.iter().zip(done) {
             if let Err(e) = done {
@@ -151,6 +163,7 @@ impl Completer {
         let lookup = Lookup {
             pool: &self.pool,
             user: None,
+            by_hand: false,
             pace: &self.pace,
             record: &record,
             language: "",
@@ -159,20 +172,44 @@ impl Completer {
         let mut answers: Map<String, Value> =
             serde_json::from_str(&job.answers).unwrap_or_default();
         let (_, problem) = ask_all(sources, &lookup, &mut answers).await?;
+        if problem == Some("source_limit") {
+            return self.wait(job, &record, sources, answers).await;
+        }
         let last = job.tries as usize >= DELAYS.len();
         if problem.is_some() && !last {
             return self.later(job, Some(&answers)).await;
         }
         let failed = answers.values().any(|answer| answer["error"].is_string());
-        let mut said = Vec::new();
-        for source in sources {
-            let found = answers.get(source.id()).cloned().unwrap_or_default();
-            // Those that failed or were not asked have no such form.
-            let found: Option<Found> = serde_json::from_value(found).unwrap_or_default();
-            said.extend(found.and_then(|found| read(source.id(), &record, found)));
-        }
-        self.save(job, &record, sources, said, problem.is_some() || failed)
+        let answers = Answers::read(&record, sources, &answers);
+        self.save(job, &record, sources, answers, problem.is_some() || failed)
             .await
+    }
+
+    /// A source with a limit cannot be asked more for now, and it can take days. What the
+    /// others say is written in the meantime.
+    async fn wait(
+        &self,
+        job: &Job,
+        record: &Record,
+        sources: &[Source],
+        answers: Map<String, Value>,
+    ) -> Result<(), AppError> {
+        let known: Map<String, Value> = serde_json::from_str(&job.answers).unwrap_or_default();
+        let is_news = answers != known;
+        sqlx::query(
+            "UPDATE completions SET limited = true, answers = $2 \
+             WHERE book_id = $1 AND state = 'waiting'",
+        )
+        .bind(job.book_id)
+        .bind(Value::Object(answers.clone()).to_string())
+        .execute(&self.pool)
+        .await?;
+        let mut said = Answers::read(record, sources, &answers);
+        if !is_news || said.said.is_empty() {
+            return Ok(());
+        }
+        said.is_draft = true;
+        self.save(job, record, sources, said, true).await
     }
 
     async fn save(
@@ -180,17 +217,21 @@ impl Completer {
         job: &Job,
         asked: &Record,
         sources: &[Source],
-        mut said: Vec<Said>,
+        mut answers: Answers,
         unanswered: bool,
     ) -> Result<(), AppError> {
-        for said in &mut said {
+        for said in &mut answers.said {
             self.spell(job.library_id, &mut said.values).await?;
         }
         // Not while the book is locked: it takes a while.
         let mut connection = self.pool.acquire().await?;
-        let case = case(&mut connection, job.book_id, said.clone(), unanswered).await?;
+        let case = case(&mut connection, job, answers.said.clone(), unanswered).await?;
         drop(connection);
-        let verdict = self.judge(job, &case).await?;
+        // It is asked once, when all is known.
+        let verdict = match answers.is_draft {
+            true => None,
+            false => self.judge(job, &case).await?,
+        };
         let poor = covers::poor(&self.pool, &self.store, job.book_id).await?;
         let better = match &poor {
             Some(_) => covers::better(&self.store, sources, &case.decide().covers).await?,
@@ -198,7 +239,7 @@ impl Completer {
         };
         let cover = (poor.as_ref(), better.as_ref());
         let is_used = self
-            .write(job, asked, said, unanswered, verdict, cover)
+            .write(job, asked, answers, unanswered, verdict, cover)
             .await;
         if let Some(better) = better.filter(|_| !matches!(is_used, Ok(true))) {
             self.store.delete(&better.key)?;
@@ -211,7 +252,7 @@ impl Completer {
         &self,
         job: &Job,
         asked: &Record,
-        said: Vec<Said>,
+        answers: Answers,
         unanswered: bool,
         verdict: Option<Verdict>,
         (poor, better): (Option<&Poor>, Option<&Better>),
@@ -243,12 +284,41 @@ impl Completer {
             tx.commit().await?;
             return Ok(false);
         }
-        let case = self::case(&mut tx, job.book_id, said, unanswered).await?;
+        let case = self::case(&mut tx, job, answers.said, unanswered).await?;
         let mut decision: Decision = case.decide();
         if let Some(verdict) = &verdict {
             verdict.apply(&case, &mut decision);
         }
+        if answers.is_draft {
+            // It may be the one that knows it.
+            decision.doubts.retain(|doubt| doubt.field != Field::Record);
+        }
+        set_pages(&mut tx, job.book_id, &answers.pages).await?;
+        let before = drafted(&mut tx, job).await?;
+        let mut taken_back = Vec::new();
+        let with_roles = decision.changes.iter().find(|c| c.field == Field::Roles);
+        let with_roles = with_roles.map(|c| (c.sources.clone(), c.origin));
+        for (field, (value, origin)) in before {
+            if decision.changes.iter().any(|change| change.field == field) {
+                continue;
+            }
+            // The roles bring the authors.
+            let roles = with_roles.clone().filter(|_| field == Field::Authors);
+            if roles.is_none() {
+                taken_back.push((field, origin));
+            }
+            let (sources, origin) = roles.unwrap_or((Vec::new(), Origin::File));
+            decision.changes.push(Change {
+                field,
+                value: value.unwrap_or_default(),
+                sources,
+                origin,
+            });
+        }
         let mut fields = write(&mut tx, job.library_id, job.book_id, &decision).await?;
+        for (field, origin) in taken_back {
+            put_origin(&mut tx, job.book_id, field, origin.as_ref()).await?;
+        }
         let mut is_used = false;
         if let Some(poor) = poor {
             let origin = origins(&mut tx, job.book_id).await?.remove(&Field::Cover);
@@ -259,11 +329,14 @@ impl Completer {
             }
         }
         sqlx::query(
-            "UPDATE completions SET state = 'done', answers = '{}', resume_at = NULL, \
-             ended_at = now(), changed = $2 WHERE book_id = $1",
+            "UPDATE completions SET changed = changed AND draft OR $2, draft = $3, \
+             limited = $3, resume_at = NULL, state = CASE WHEN $3 THEN state ELSE 'done' END, \
+             answers = CASE WHEN $3 THEN answers ELSE '{}' END, \
+             ended_at = CASE WHEN $3 THEN NULL ELSE now() END WHERE book_id = $1",
         )
         .bind(job.book_id)
         .bind(!fields.is_empty())
+        .bind(answers.is_draft)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -379,7 +452,7 @@ impl Completer {
             return self.end(job, "failed").await;
         };
         sqlx::query(
-            "UPDATE completions SET tries = tries + 1, answers = COALESCE($2, answers), \
+            "UPDATE completions SET tries = tries + 1, limited = false, answers = COALESCE($2, answers), \
              resume_at = now() + make_interval(mins => $3) \
              WHERE book_id = $1 AND state = 'waiting'",
         )
@@ -392,13 +465,75 @@ impl Completer {
     }
 }
 
-/// All that is known of a book.
+/// What the sources say of a book.
+struct Answers {
+    said: Vec<Said>,
+    /// Its page in each of them.
+    pages: Vec<(String, String)>,
+    /// One of them has to be asked later.
+    is_draft: bool,
+}
+
+impl Answers {
+    fn read(record: &Record, sources: &[Source], answers: &Map<String, Value>) -> Self {
+        let (mut said, mut pages) = (Vec::new(), Vec::new());
+        for source in sources {
+            let found = answers.get(source.id()).cloned().unwrap_or_default();
+            // Those that failed or were not asked have no such form.
+            let found: Option<Found> = serde_json::from_value(found).unwrap_or_default();
+            let Some(found) = found else {
+                continue;
+            };
+            let page = found.matched.as_ref().and_then(|m| m.url.clone());
+            pages.extend(page.map(|page| (source.id().to_string(), page)));
+            said.extend(read(source.id(), record, found));
+        }
+        Self {
+            said,
+            pages,
+            is_draft: false,
+        }
+    }
+}
+
+/// What a value was before a draft, and where it came from.
+type Drafted = BTreeMap<Field, (Option<Value>, Option<Provenance>)>;
+
+/// The fields that a draft wrote, unless someone changed or confirmed them since.
+async fn drafted(db: &mut PgConnection, job: &Job) -> Result<Drafted, AppError> {
+    if !job.draft {
+        return Ok(Drafted::new());
+    }
+    let before = before(&mut *db, job.book_id).await?;
+    let origins = origins(&mut *db, job.book_id).await?;
+    let is_ours = |field: &Field| {
+        let origin = origins.get(field);
+        origin.is_some_and(|o| matches!(o.origin, Origin::Source | Origin::Ai) && !o.confirmed)
+    };
+    let values = before
+        .values
+        .into_iter()
+        .filter(|(field, _)| is_ours(field));
+    Ok(values
+        .map(|(field, value)| {
+            let origin = before.origins.get(&field).cloned().flatten();
+            (
+                field,
+                (Some(value).filter(|value| !value.is_null()), origin),
+            )
+        })
+        .collect())
+}
+
+/// All that is known of a book. What a draft wrote does not count: the decision is made
+/// again with all the answers.
 async fn case(
     db: &mut PgConnection,
-    book: Uuid,
+    job: &Job,
     said: Vec<Said>,
     unanswered: bool,
 ) -> Result<Case, AppError> {
+    let book = job.book_id;
     let found: Vec<Json<isbn::Found>> = sqlx::query_scalar(
         "SELECT isbns FROM book_formats WHERE book_id = $1 AND isbns IS NOT NULL",
     )
@@ -411,12 +546,23 @@ async fn case(
             candidates.push(candidate.isbn);
         }
     }
-    let origins = origins(&mut *db, book).await?;
+    let mut origins = origins(&mut *db, book).await?;
+    let mut current = current(&mut *db, book).await?;
+    for (field, (value, origin)) in drafted(&mut *db, job).await? {
+        match value {
+            Some(value) => current.insert(field, value),
+            None => current.remove(&field),
+        };
+        match origin {
+            Some(origin) => origins.insert(field, origin),
+            None => origins.remove(&field),
+        };
+    }
     let origins = origins
         .into_iter()
         .map(|(f, o)| (f, (o.origin, o.confirmed)));
     Ok(Case {
-        current: current(&mut *db, book).await?,
+        current,
         origins: origins.collect(),
         said,
         candidates,

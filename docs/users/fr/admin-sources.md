@@ -16,9 +16,17 @@ Sous **Sources de métadonnées** :
 - **Bibliothèque nationale de France**, **Deutsche Nationalbibliothek** et
   **Biblioteca Nacional de España** aussi : elles connaissent le mieux les livres en
   français, en allemand et en espagnol ;
+- **Grand Comics Database** aussi, pour les bandes dessinées seulement, avec le rôle de chacun ;
 - **Google Books** demande une clé d'API, à créer dans la console Google Cloud.
 
-Elles reçoivent l'ISBN d'un livre, ou son titre, son auteur et sa langue.
+Elles reçoivent l'ISBN d'un livre, ou son titre, son auteur et sa langue, et pour une bande dessinée
+sa série et son numéro.
+
+La Grand Comics Database limite les demandes : environ 120 nouvelles bandes dessinées sont complétées
+par jour. Avec le jeton d'un compte chez elle, environ 450 le sont. Les autres attendent leur tour,
+sans rien avoir à faire. [Comment obtenir un jeton](../../metadata.md#public-sources) : ne donnez
+jamais le mot de passe. Ses données sont sous une licence, CC BY-SA 4.0, qui demande de la nommer
+quand vous les partagez.
 
 Sauf Google Books, elles sont aussi interrogées toutes seules pour chaque nouveau livre, à moins que
 les administrateurs de sa bibliothèque ne désactivent **Complétion automatique**, dans **Gérer**. Sans

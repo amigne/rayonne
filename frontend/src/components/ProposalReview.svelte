@@ -10,6 +10,7 @@
   import type { Snippet } from 'svelte';
   import googleLogo from '../assets/powered-by-google.png';
   import { api, authBlob, type BookRecord, type Proposals } from '../lib/api';
+  import { LICENSES, takenFrom } from '../lib/completion';
   import { explain, t, tFor } from '../lib/i18n';
   import { languageName } from '../lib/languages';
   import { roles, type Roles } from '../lib/people';
@@ -229,6 +230,25 @@
       const isbn = now.isbn.trim();
       out.identifiers = isbn ? [...others, { type: 'isbn', val: isbn }] : others;
     }
+    // Even if they were corrected: they come from there.
+    const fields = FIELDS.filter((name) => name !== 'cover' && taken[name]);
+    const from = takenFrom(
+      [
+        ...fields.map((name) => ({
+          field: name,
+          origins: found[name].find(({ key }) => key === taken[name])?.origins ?? [],
+        })),
+        ...found.tags
+          .filter(({ text }) => hasTag(text))
+          .map(({ origins }) => ({ field: 'tags' as const, origins })),
+      ].map(({ field, origins }) => ({ field, sources: origins.map(({ id }) => id) })),
+    );
+    if (from.length) {
+      out.taken = from.map((what) => ({
+        ...what,
+        url: states[what.source]?.answer?.matched?.url ?? undefined,
+      }));
+    }
     return out;
   }
 
@@ -289,6 +309,10 @@
         <a href={page} target="_blank" rel="noreferrer">{source.name} ↗</a>
       {:else}
         <span>{source.name}</span>
+      {/if}
+      {const license = $derived(LICENSES[source.id])}
+      {#if license}
+        <a href={license.url} target="_blank" rel="noreferrer">{license.name}</a>
       {/if}
     {/each}
   </span>
@@ -362,7 +386,7 @@
         {:else if s.answer?.matched}
           {const m = $derived(s.answer.matched)}
           {$t(m.by_isbn ? 'src_by_isbn' : 'src_by_title')}
-          {#if m.url}<a href={m.url} target="_blank" rel="noreferrer">{m.title} ↗</a>
+          {#if m.url}<a href={m.url} target="_blank" rel="noreferrer">{m.title || source.name} ↗</a>
           {:else}<em>{m.title}</em>{/if}{m.authors.length
             ? `, ${m.authors.slice(0, 3).join(', ')}`
             : ''}.

@@ -1,0 +1,22 @@
+[
+  { "language": "fra", "series": "Astérix", "number": 4, "title": "Astérix gladiateur", "author": "René Goscinny", "writer": "Goscinny", "artist": "Uderzo" },
+  { "language": "fra", "series": "Blacksad", "number": 2, "title": "Arctic-Nation", "author": "Juan Díaz Canales", "writer": "Canales", "artist": "Guarnido" },
+  { "language": "fra", "series": "Les Aventures de Tintin", "number": 20, "title": "Tintin au Tibet", "author": "Hergé", "writer": "Hergé", "artist": "Hergé" },
+  { "language": "fra", "series": "Largo Winch", "number": 1, "title": "L'Héritier", "author": "Jean Van Hamme", "writer": "Van Hamme", "artist": "Francq" },
+  { "language": "fra", "series": "Persepolis", "number": 1, "title": "Persepolis 1", "author": "Marjane Satrapi", "writer": "Satrapi", "artist": "Satrapi" },
+  { "language": "deu", "series": "Asterix", "number": 1, "title": "Asterix der Gallier", "author": "René Goscinny", "writer": "Goscinny", "artist": "Uderzo" },
+  { "language": "deu", "series": "Blacksad", "number": 1, "title": "Irgendwo zwischen den Schatten", "author": "Juan Díaz Canales", "writer": "Canales", "artist": "Guarnido" },
+  { "language": "deu", "series": "Nick Knatterton", "number": 1, "title": "Nick Knatterton", "author": "Manfred Schmidt", "writer": "Schmidt", "artist": "Schmidt" },
+  { "language": "deu", "series": "Werner", "number": 1, "title": "Werner - Oder was?", "author": "Brösel", "writer": "Feldmann", "artist": "Feldmann" },
+  { "language": "deu", "series": "XIII", "number": 1, "title": "Der Tag der schwarzen Sonne", "author": "Jean Van Hamme", "writer": "Van Hamme", "artist": "Vance" },
+  { "language": "spa", "series": "Blacksad", "number": 1, "title": "Un lugar entre las sombras", "author": "Juan Díaz Canales", "writer": "Canales", "artist": "Guarnido" },
+  { "language": "spa", "series": "Mortadelo y Filemón", "number": null, "title": "El sulfato atómico", "author": "Francisco Ibáñez", "writer": "Ibáñez", "artist": "Ibáñez" },
+  { "language": "spa", "series": "Asterix", "number": 4, "title": "Asterix gladiador", "author": "René Goscinny", "writer": "Goscinny", "artist": "Uderzo" },
+  { "language": "spa", "series": null, "number": null, "title": "Arrugas", "author": "Paco Roca", "writer": "Roca", "artist": "Roca" },
+  { "language": "spa", "series": "Mafalda", "number": 1, "title": "Mafalda 1", "author": "Quino", "writer": "Quino", "artist": "Quino" },
+  { "language": "eng", "series": null, "number": null, "title": "Watchmen", "author": "Alan Moore", "isbn": "9780930289232", "writer": "Moore", "artist": "Gibbons" },
+  { "language": "eng", "series": "Batman", "number": 404, "title": "Chapter One: Who I Am and How I Come To Be", "author": "Frank Miller", "published": "1987-02-01", "writer": "Miller", "artist": "Mazzucchelli" },
+  { "language": "eng", "series": "Saga", "number": 1, "title": "Saga #1", "author": "Brian K. Vaughan", "publisher": "Image", "published": "2012-03-14", "writer": "Vaughan", "artist": "Staples" },
+  { "language": "eng", "series": "The Walking Dead", "number": 1, "title": "The Walking Dead #1", "author": "Robert Kirkman", "publisher": "Image", "published": "2003-10-01", "writer": "Kirkman", "artist": "Moore" },
+  { "language": "eng", "series": "The Sandman", "number": 8, "title": "The Sound of Her Wings", "author": "Neil Gaiman", "publisher": "DC", "published": "1989-08-01", "writer": "Gaiman", "artist": "Dringenberg" }
+]

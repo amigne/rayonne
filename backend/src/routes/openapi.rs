@@ -454,7 +454,7 @@ pub fn spec() -> Value {
             "/books/{id}": {
                 "get": { "summary": "Details of a book", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("All its metadata. authors has the main people; roles has the names by role: writer, artist, inker, colorist, letterer, cover_artist, translator. issue tells an issue of a newspaper or a magazine: {publication,frequency,number,date,edition,title_built}. completion: {state, can_undo, doubts: [{field,reason,choices}], origins}, see docs/metadata.md"), "403": obj("No access") } },
+                    "responses": { "200": obj("All its metadata. authors has the main people; roles has the names by role: writer, artist, inker, colorist, letterer, cover_artist, translator. issue tells an issue of a newspaper or a magazine: {publication,frequency,number,date,edition,title_built}. completion: {state, can_undo, doubts: [{field,reason,choices}], origins, pages}, see docs/metadata.md"), "403": obj("No access") } },
                 "delete": { "summary": "Permanently delete a trashed book and its files (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Deleted"), "400": obj("Not in the trash"), "403": obj("Library admin required") } },
@@ -478,7 +478,9 @@ pub fn spec() -> Value {
                                 "properties": { "type": { "type": "string" }, "val": { "type": "string" } } } },
                             "comments": { "type": "string" },
                             "custom": { "type": "object", "description": "Values by custom column label",
-                                "additionalProperties": { "type": "array", "items": { "type": "string" } } }
+                                "additionalProperties": { "type": "array", "items": { "type": "string" } } },
+                            "taken": { "type": "array", "description": "The sources that gave these values, to name them", "items": { "type": "object", "required": ["source", "fields"],
+                                "properties": { "source": { "type": "string" }, "url": { "type": "string" }, "fields": { "type": "array", "items": { "type": "string" } } } } }
                         }
                     }}}},
                     "responses": { "200": obj("Saved"), "400": obj("Invalid value"), "403": obj("Write access required") } }
@@ -536,7 +538,7 @@ pub fn spec() -> Value {
                 "post": { "summary": "What a batch would do, and roughly cost (write access)", "security": secured(),
                     "parameters": filtered(json!([ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ])),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": batch() } } },
-                    "responses": { "200": obj("{ books, queued, max, cost: {model, tokens, dollars, measured} or null }"), "400": obj("Code source_not_configured"), "403": obj("Write access required") } }
+                    "responses": { "200": obj("{ books, queued, max, cost: {model, tokens, dollars, measured} or null, comics: {books, in_a_day} or null }"), "400": obj("Code source_not_configured"), "403": obj("Write access required") } }
             },
             "/libraries/{id}/review": {
                 "get": { "summary": "The first books that have proposals to review (write access)", "security": secured(),
@@ -900,7 +902,7 @@ pub fn spec() -> Value {
             },
             "/admin/settings/sources": {
                 "get": { "summary": "Public sources of metadata (global admin)", "security": secured(),
-                    "responses": { "200": obj("{ open_library, bnf, dnb, bne, google_books, google_books_key_set }"), "403": obj("Global admin only") } },
+                    "responses": { "200": obj("{ open_library, bnf, dnb, bne, grand_comics, grand_comics_token_set, grand_comics_quota: {most,hours,left} or null, google_books, google_books_key_set }"), "403": obj("Global admin only") } },
                 "put": { "summary": "Choose the public sources of metadata (global admin)", "security": secured(),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
@@ -909,10 +911,12 @@ pub fn spec() -> Value {
                             "bnf": { "type": "boolean", "description": "National library of France" },
                             "dnb": { "type": "boolean", "description": "National library of Germany" },
                             "bne": { "type": "boolean", "description": "National library of Spain" },
+                            "grand_comics": { "type": "boolean", "description": "Grand Comics Database, for comics" },
+                            "grand_comics_token": { "type": "string", "description": "Of an account there, for more requests. Empty to delete it, absent to leave it" },
                             "google_books_key": { "type": "string", "description": "Empty to delete it, absent to leave it" }
                         }
                     }}}},
-                    "responses": { "200": obj("{ open_library, bnf, dnb, bne, google_books, google_books_key_set }"), "403": obj("Global admin only, and not with an API token") } }
+                    "responses": { "200": obj("{ open_library, bnf, dnb, bne, grand_comics, grand_comics_token_set, grand_comics_quota: {most,hours,left} or null, google_books, google_books_key_set }"), "403": obj("Global admin only, and not with an API token") } }
             },
             "/admin/settings/ai": {
                 "get": { "summary": "Settings of the AI, without the keys (global administrators)", "security": secured(),
@@ -1010,7 +1014,7 @@ pub fn spec() -> Value {
             "/libraries/{id}/completion": {
                 "get": { "summary": "Whether new books are completed by themselves, and the progress (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ enabled, ai: {model,server,enabled,tokens,dollars,measured,left} or null, waiting, sources: [{id,name,server}], runs: [{id,kind,started_at,books,waiting,changed,undoable,undoing}] }. The last 10 runs; kind is import or books. tokens and dollars are for a book, when the AI is asked about it"), "403": obj("Library admin required") } },
+                    "responses": { "200": obj("{ enabled, ai: {model,server,enabled,tokens,dollars,measured,left} or null, waiting, sources: [{id,name,server}], comics_in_a_day, runs: [{id,kind,started_at,books,waiting,changed,undoable,undoing}] }. The last 10 runs; kind is import or books. tokens and dollars are for a book, when the AI is asked about it"), "403": obj("Library admin required") } },
                 "put": { "summary": "Turn it or its AI on or off. Off, books that wait are left as they are (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "ai": { "type": "boolean", "description": "Whether the AI takes part" } } } } } },
@@ -1170,11 +1174,11 @@ pub fn spec() -> Value {
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object", "required": ["source", "language"],
                         "properties": {
-                            "source": { "type": "string", "enum": ["open_library", "bnf", "dnb", "bne", "google_books", "ai"], "description": "One of the `sources` of the book" },
+                            "source": { "type": "string", "enum": ["open_library", "bnf", "dnb", "bne", "grand_comics", "google_books", "ai"], "description": "One of the `sources` of the book" },
                             "language": { "type": "string", "description": "Of the summary and tags that the AI writes, as an ISO 639 code" }
                         }
                     }}}},
-                    "responses": { "200": obj("{ matched: {by_isbn,title,authors,url} or null, cover, proposals: {authors,roles,comments,tags,series,series_index,publisher,pubdate,languages,isbn} }, with only the fields that have a proposal"), "400": obj("Code source_not_configured, source_key, source_busy, source_failed, ai_key, ai_busy, ai_refused or ai_failed"), "403": obj("Write access required") } }
+                    "responses": { "200": obj("{ matched: {by_isbn,title,authors,url} or null, cover, proposals: {authors,roles,comments,tags,series,series_index,publisher,pubdate,languages,isbn} }, with only the fields that have a proposal"), "400": obj("Code source_not_configured, source_key, source_busy, source_limit, source_failed, ai_key, ai_busy, ai_refused or ai_failed"), "403": obj("Write access required") } }
             },
             "/books/{id}/proposals/covers/{source}/{cover}": {
                 "get": { "summary": "A cover that a source proposed, as JPEG (write access)", "security": secured(),

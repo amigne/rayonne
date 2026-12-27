@@ -127,6 +127,7 @@ pub const CODES: &[&str] = &[
     "source_busy",
     "source_failed",
     "source_key",
+    "source_limit",
     "source_not_configured",
     "title_needed",
     "token_name",
