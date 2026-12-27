@@ -276,13 +276,13 @@
   /** The shelf moves under the book, which would no longer be in front of its place. */
   function drop(): void {
     const focused = document.activeElement;
-    const again = taken?.button === focused || next?.button === focused;
-    const book = taken?.book ?? next?.book;
+    // One book may be on its way back while another one waits.
+    const book = [next, taken].find((one) => one?.button === focused)?.book;
     forgetNext();
     taken = null;
     out = back = false;
     // The focus may have moved the page: the book comes once this is over.
-    if (again && book && focused instanceof HTMLElement && focused.matches(':focus-visible')) {
+    if (book && focused instanceof HTMLElement && focused.matches(':focus-visible')) {
       take(book, focused);
     }
   }
