@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { dropped, hasFiles, type Dropped } from '../lib/drop';
   import { t } from '../lib/i18n';
+  import { notices } from '../lib/notices.svelte';
   import { FORMATS, Upload } from '../lib/upload.svelte';
   import Modal from './Modal.svelte';
   import UploadResults from './UploadResults.svelte';
@@ -11,12 +13,17 @@
     onUploaded,
   }: { libraryId: string; onClose: () => void; onUploaded: () => void } = $props();
 
-  const upload = new Upload();
+  // Made when there is something to send: it can last longer than the dialog.
+  let upload = $state.raw<Upload>();
+  onDestroy(() => {
+    if (upload?.busy) notices.add({ text: $t('add_book'), error: false, upload });
+  });
   let dragOver = $state(false);
   let fileInput = $state<HTMLInputElement>();
 
   async function send(what: Dropped): Promise<void> {
-    if (upload.busy) return;
+    if (upload?.busy) return;
+    upload ??= new Upload();
     if (await upload.send(libraryId, what)) onUploaded();
   }
 
@@ -79,10 +86,10 @@
       onchange={onInputChange}
     />
 
-    {#if upload.items.length}<UploadResults items={upload.items} />{/if}
+    {#if upload?.items.length}<UploadResults items={upload.items} />{/if}
 
     <div class="actions">
-      <button type="button" class="primary" onclick={onClose} disabled={upload.busy}>
+      <button type="button" class="primary" onclick={onClose} disabled={upload?.busy}>
         {$t('close')}
       </button>
     </div>

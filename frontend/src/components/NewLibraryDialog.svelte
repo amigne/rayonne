@@ -26,7 +26,7 @@
   }
 </script>
 
-<Modal title={$t('new_library')} {onClose}>
+<Modal title={$t('new_library')} {onClose} changed={!!name.trim()}>
   <form class="form" onsubmit={submit}>
     <label class="field">
       <span>{$t('library_name')}</span>

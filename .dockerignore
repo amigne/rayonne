@@ -2,6 +2,7 @@
 *
 !backend
 !frontend
+!LICENSE
 **/target
 **/node_modules
 **/dist

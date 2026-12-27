@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from '../lib/i18n';
 
-  let { text }: { text: string } = $props();
+  let { text, onCopied }: { text: string; onCopied?: () => void } = $props();
 
   let copied = $state(false);
   // Browsers only allow this over HTTPS.
@@ -9,7 +9,10 @@
 
   async function copy(): Promise<void> {
     await navigator.clipboard.writeText(text).then(
-      () => (copied = true),
+      () => {
+        copied = true;
+        onCopied?.();
+      },
       () => {},
     );
   }

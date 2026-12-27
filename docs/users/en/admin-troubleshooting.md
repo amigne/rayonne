@@ -12,7 +12,7 @@ docker compose logs --tail 100 app worker
 | Problem | What to do |
 |---|---|
 | Rayonne does not start, and asks for `RAYONNE_MASTER_KEY` | Add the key to `.env`. Use **the same one** if books are already stored |
-| Books no longer open after a restoration | The key in `.env` is not that of the backup. Find it, or use the [recovery key](../../encryption.md#recover-files-after-losing-the-master-key) |
+| Rayonne does not start, and says that `RAYONNE_MASTER_KEY` is not the key of this database | Nothing was changed. Put back the key that was used until now; after a restoration, that of the backup. Find it, or use the [recovery key](../../encryption.md#recover-files-after-losing-the-master-key) |
 | Someone who is invited receives nothing | Check **Email server** and the messages of `app`. Meanwhile, pass on the link that is shown |
 | The codes of the second factor are always refused | Set the time of the server and that of the phone |
 | Someone forgot their password | Give them a [password link](admin-accounts.md#managing-accounts) |

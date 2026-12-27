@@ -3,6 +3,7 @@
   import { fly, fade } from 'svelte/transition';
   import { api, authBlob, saveBlob, type BookRecord } from '../lib/api';
   import { coverVersions } from '../lib/books.svelte';
+  import { dialogs } from '../lib/dialogs.svelte';
   import { draggedFormat, dropped, hasFiles } from '../lib/drop';
   import type { Status } from '../lib/browse.svelte';
   import { holdPage, keepFocus } from '../lib/focus';
@@ -72,7 +73,6 @@
   let addFormats = $state<AddFormats>();
   /** Files are being given to the book. */
   let adding = $state(false);
-  let asking = $state(false);
   /** Files are dragged over the drawer. */
   let over = $state(false);
   let overFormat = $state<string>();
@@ -129,7 +129,7 @@
 
   function onKeydown(e: KeyboardEvent): void {
     // The dialog above the drawer comes first, and handles its own keys.
-    if (editing || completing || listing || asking) return;
+    if (e.defaultPrevented || dialogs.any) return;
     if (e.key === 'Escape') onClose();
     else keepFocus(e, panel);
   }
@@ -140,27 +140,34 @@
     book = null;
     allTags = false;
     allText = false;
-    api
-      .book(bookId)
-      .then((b) => (book = b))
-      .catch((e) => (error = $explain(e)));
+    const id = bookId;
+    api.book(id).then(
+      (b) => {
+        if (id === bookId) book = b;
+      },
+      (e) => {
+        if (id === bookId) error = $explain(e);
+      },
+    );
   });
 
-  async function onSaved(): Promise<void> {
+  async function onSaved(id = bookId): Promise<void> {
     editing = false;
     completing = false;
-    coverVersions.set(bookId, (coverVersions.get(bookId) ?? 0) + 1);
+    coverVersions.set(id, (coverVersions.get(id) ?? 0) + 1);
     onChanged();
-    book = await api.book(bookId);
+    const now = await api.book(id);
+    if (id === bookId) book = now;
   }
 
   async function previousCover(): Promise<void> {
+    const id = bookId;
     error = '';
     try {
-      await api.previousCover(bookId);
-      await onSaved();
+      await api.previousCover(id);
+      await onSaved(id);
     } catch (e) {
-      error = $explain(e);
+      if (id === bookId) error = $explain(e);
     }
   }
 
@@ -173,7 +180,7 @@
 
   function onDragOver(e: DragEvent): void {
     // Over a dialog of the drawer, files go nowhere.
-    over = hasFiles(e) && !editing && !completing && !listing && !adding;
+    over = hasFiles(e) && !dialogs.any && !adding;
     if (!over) return;
     overFormat = draggedFormat(e);
     // Also when it is refused, so that dropping tells why.
@@ -193,14 +200,15 @@
   async function setStatus(status: Status): Promise<void> {
     error = '';
     if (!book) return;
-    const before = book.status;
-    book.status = status;
+    const changed = book;
+    const before = changed.status;
+    changed.status = status;
     try {
-      await api.setStatus(bookId, status);
+      await api.setStatus(changed.id, status);
       onChanged();
     } catch (e) {
-      book.status = before;
-      error = $explain(e);
+      changed.status = before;
+      if (changed.id === bookId) error = $explain(e);
     }
   }
 
@@ -209,15 +217,16 @@
   }
 
   async function moveToTrash(): Promise<void> {
+    const id = bookId;
     trashing = true;
     try {
-      await api.trashBook(bookId);
+      await api.trashBook(id);
       onChanged();
-      onClose();
+      if (id === bookId) onClose();
     } catch (e) {
-      error = $explain(e);
-      trashing = false;
+      if (id === bookId) error = $explain(e);
     }
+    trashing = false;
   }
 
   /** Custom columns that have a value, ready to display. */
@@ -566,7 +575,6 @@
             <AddFormats
               bind:this={addFormats}
               bind:busy={adding}
-              bind:asking
               {book}
               onChanged={onFilesChanged}
             />
@@ -590,7 +598,7 @@
 </div>
 
 {#if book && editing}
-  <EditBookDialog {book} onClose={() => (editing = false)} {onSaved} />
+  <EditBookDialog {book} onClose={() => (editing = false)} onSaved={() => onSaved()} />
 {/if}
 {#if book && cleaning}
   <CleaningDialog
@@ -604,7 +612,7 @@
   />
 {/if}
 {#if book && completing}
-  <ProposalsDialog {book} onClose={() => (completing = false)} {onSaved} />
+  <ProposalsDialog {book} onClose={() => (completing = false)} onSaved={() => onSaved()} />
 {/if}
 
 <style>

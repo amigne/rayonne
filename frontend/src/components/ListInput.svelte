@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '../lib/i18n';
+  import { holdDialog } from '../lib/unsaved.svelte';
 
   // A list of short values: Enter or a comma adds one, with optional suggestions.
   let {
@@ -26,6 +27,7 @@
 
   const id = $props.id();
   let text = $state('');
+  holdDialog(() => !!text.trim() && 'changes');
   let options = $state<string[]>([]);
   let refused = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;

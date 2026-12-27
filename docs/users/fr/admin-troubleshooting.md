@@ -12,7 +12,7 @@ docker compose logs --tail 100 app worker
 | Problème | Que faire |
 |---|---|
 | Rayonne ne démarre pas, et demande `RAYONNE_MASTER_KEY` | Ajoutez la clé à `.env`. Remettez **la même** si des livres sont déjà enregistrés |
-| Les livres ne s'ouvrent plus après une restauration | La clé de `.env` n'est pas celle de la sauvegarde. Retrouvez-la, ou utilisez la [clé de récupération](../../encryption.md#recover-files-after-losing-the-master-key) |
+| Rayonne ne démarre pas, et dit que `RAYONNE_MASTER_KEY` n'est pas la clé de cette base (« is not the key of this database ») | Rien n'a été modifié. Remettez la clé utilisée jusqu'ici ; après une restauration, celle de la sauvegarde. Retrouvez-la, ou utilisez la [clé de récupération](../../encryption.md#recover-files-after-losing-the-master-key) |
 | Un invité ne reçoit rien | Vérifiez **Serveur d’e-mail** et les messages de `app`. En attendant, transmettez-lui le lien affiché |
 | Les codes de double authentification sont toujours refusés | Réglez l'heure du serveur et celle du téléphone |
 | Quelqu'un a oublié son mot de passe | Donnez-lui un [lien de mot de passe](admin-accounts.md#gérer-les-comptes) |

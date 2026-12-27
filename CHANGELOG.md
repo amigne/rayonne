@@ -71,6 +71,7 @@ What 0.0.0, the first release, will contain.
 - Changing one's password, and ending the other sessions. Someone who forgot theirs gets a
   link from an administrator, or from the command `rayonne password-link`.
 - Two-factor authentication, an OPDS catalogue and an audit log.
+- The server does not start with a wrong master key, so that no file is encrypted with it.
 - When a page was opened before an update of the server, the PDF reader says so and offers to
   reload it, then comes back to the same document. When it cannot be loaded for another
   reason, it says that too.
@@ -81,6 +82,8 @@ What 0.0.0, the first release, will contain.
   delete them, and follow what changes. It has a guide with examples. Each token can make 600
   requests a minute, and pages of other websites are refused, unless the administrator chooses
   otherwise. The other routes are only for the interface.
+- Dialogs ask before they close with changes that are not saved, or with a token or recovery codes
+  that were not copied. What could not be loaded or saved is said, and can be tried again.
 - AI assistants, such as Claude, can use the libraries through the Model Context Protocol, at
   `/api/mcp`, with an API token: they search, read passages and quote the page, and, only if
   the token allows it, add, change, move, download and move to the trash. What they read is sent
@@ -101,5 +104,6 @@ What 0.0.0, the first release, will contain.
 - Interface in French and English, in the language of the browser or the one that was
   chosen, with a light and a dark theme.
 - Docker images for amd64 and arm64.
+- Licences and copyrights of all that the image contains, from the bottom of each page.
 
 [Unreleased]: https://github.com/amigne/rayonne/commits/dev-0.0.0

@@ -12,6 +12,7 @@ use sqlx::PgPool;
 
 use crate::auth::totp_secret;
 use crate::config::Config;
+use crate::master_key;
 use crate::routes::passwords;
 use crate::sealed::{Key, RecoveryPrivateKey};
 use crate::storage::{self, EncryptedStore};
@@ -128,6 +129,7 @@ async fn upgrade_files() -> Result<()> {
         config.recovery_key.is_some(),
         "RAYONNE_RECOVERY_PUBLIC_KEY is not set"
     );
+    master_key::verify(&pool, &store, &config.master_key, true).await?;
     for_each_file(&pool, store, |store, file| store.upgrade(&file.name))
         .await?
         .print("now recoverable")
@@ -141,19 +143,38 @@ async fn rotate_master_key() -> Result<()> {
         new != config.master_key,
         "the new master key is the old one"
     );
-    let settings = rotate_settings(&pool, &config.master_key, &new).await?;
-    println!("Secret settings protected with the new key: {settings}");
-    let accounts = totp_secret::rotate(&pool, &config.master_key, &new).await?;
-    println!("Second factors protected with the new key: {accounts}");
-    let imports = crate::imports::change_master(&pool, &config.master_key, &new).await?;
-    println!("Imports in progress protected with the new key: {imports}");
-    for_each_file(&pool, store, move |store, file| {
-        store.change_master(&file.name, &new)
-    })
-    .await?
-    .print("protected with the new key")?;
+    ensure!(
+        master_key::is_one_of(&pool, &[&config.master_key, &new]).await?,
+        "RAYONNE_MASTER_KEY is not the key of this database and of its files. Nothing was changed"
+    );
+    let report = rotate(&pool, store, &config.master_key, new).await?;
+    report.print("protected with the new key")?;
     println!("Now set RAYONNE_MASTER_KEY to the new key, then start the server.");
     Ok(())
+}
+
+/// Protects everything with a new key. The server can only start again at the end, with it.
+async fn rotate(pool: &PgPool, store: Arc<EncryptedStore>, old: &Key, new: Key) -> Result<Report> {
+    master_key::begin_change(pool, old).await?;
+    let settings = rotate_settings(pool, old, &new).await?;
+    println!("Secret settings protected with the new key: {settings}");
+    let accounts = totp_secret::rotate(pool, old, &new).await?;
+    println!("Second factors protected with the new key: {accounts}");
+    let imports = crate::imports::change_master(pool, old, &new).await?;
+    println!("Imports in progress protected with the new key: {imports}");
+    let report = for_each_file(pool, store.clone(), move |store, file| {
+        store.change_master(&file.name, &new)
+    })
+    .await?;
+    // Files can be missing for good. Storage that does not answer comes back.
+    let answers = tokio::task::spawn_blocking(move || {
+        let name = store.store(b"rayonne")?;
+        store.delete(&name)
+    });
+    if report.has_done() || answers.await?.is_ok() {
+        master_key::end_change(pool, &new).await?;
+    }
+    Ok(report)
 }
 
 async fn recover_files() -> Result<()> {
@@ -178,11 +199,32 @@ async fn recover_files() -> Result<()> {
             lost.join(", ")
         );
     }
-    for_each_file(&pool, store, move |store, file| {
+    let report = recover(&pool, store, &config.master_key, private).await?;
+    report.print("recovered")
+}
+
+/// Protects the files with the key of this store. The server can only start again with it.
+async fn recover(
+    pool: &PgPool,
+    store: Arc<EncryptedStore>,
+    new: &Key,
+    private: Arc<RecoveryPrivateKey>,
+) -> Result<Report> {
+    let is_known = master_key::is_one_of(pool, &[new]).await?;
+    if !is_known {
+        master_key::begin_change(pool, new).await?;
+    }
+    let report = for_each_file(pool, store, move |store, file| {
         store.recover(&file.name, &private, file.sha256.as_deref())
     })
-    .await?
-    .print("recovered")
+    .await?;
+    if report.has_done() {
+        master_key::end_change(pool, new).await?;
+    } else if !is_known {
+        // Such as with the private key of someone else.
+        master_key::give_up_change(pool).await?;
+    }
+    Ok(report)
 }
 
 struct File {
@@ -198,6 +240,11 @@ struct Report {
 }
 
 impl Report {
+    /// Whether some files are as they should be, or there was nothing to do.
+    fn has_done(&self) -> bool {
+        self.changed + self.skipped > 0 || self.failed.is_empty()
+    }
+
     fn print(self, done: &str) -> Result<()> {
         println!("Files {done}: {}", self.changed);
         println!("Files already done: {}", self.skipped);
@@ -341,7 +388,7 @@ mod tests {
             .unwrap()
     }
 
-    async fn recover(
+    async fn recovered(
         app: &TestApp,
         store: Arc<EncryptedStore>,
         key: &RecoveryPrivateKey,
@@ -363,7 +410,7 @@ mod tests {
         // Before the upgrade, the older file is lost with the master key.
         let rescue = store(&app, NEW_KEY, &recovery);
         let stranger = RecoveryPrivateKey::generate();
-        let report = recover(&app, rescue.clone(), &stranger).await;
+        let report = recovered(&app, rescue.clone(), &stranger).await;
         assert_eq!(counts(&report), (0, 0, 2));
 
         let server = store(&app, MASTER_KEY, &recovery);
@@ -372,11 +419,11 @@ mod tests {
         assert_eq!(server.load(&files[0]).unwrap(), b"old");
 
         assert!(rescue.load(&files[0]).is_err());
-        let report = recover(&app, rescue.clone(), &recovery).await;
+        let report = recovered(&app, rescue.clone(), &recovery).await;
         assert_eq!(counts(&report), (2, 0, 0));
         assert_eq!(rescue.load(&files[0]).unwrap(), b"old");
         assert_eq!(rescue.load(&files[1]).unwrap(), b"new");
-        let report = recover(&app, rescue, &recovery).await;
+        let report = recovered(&app, rescue, &recovery).await;
         assert_eq!(counts(&report), (0, 2, 0));
     }
 
@@ -390,7 +437,7 @@ mod tests {
             .await
             .unwrap();
         let before = std::fs::read(app.dir.join(&files[1])).unwrap();
-        let report = recover(&app, store(&app, NEW_KEY, &recovery), &recovery).await;
+        let report = recovered(&app, store(&app, NEW_KEY, &recovery), &recovery).await;
         assert_eq!(counts(&report), (0, 0, 2));
         assert_eq!(std::fs::read(app.dir.join(&files[1])).unwrap(), before);
     }
@@ -405,9 +452,9 @@ mod tests {
         let server = store(&app, MASTER_KEY, &second);
         assert_eq!(counts(&upgrade(&app, server).await), (2, 0, 0));
         let rescue = store(&app, NEW_KEY, &second);
-        let report = recover(&app, rescue.clone(), &first).await;
+        let report = recovered(&app, rescue.clone(), &first).await;
         assert_eq!(counts(&report), (0, 0, 2));
-        let report = recover(&app, rescue, &second).await;
+        let report = recovered(&app, rescue, &second).await;
         assert_eq!(counts(&report), (2, 0, 0));
     }
 
@@ -444,7 +491,40 @@ mod tests {
         let secret = settings.get_secret("smtp").await.unwrap();
         assert_eq!(secret.as_deref(), Some("hush"));
         // The recovery key still works after the change.
-        let report = recover(&app, store(&app, [1; 32], &recovery), &recovery).await;
+        let report = recovered(&app, store(&app, [1; 32], &recovery), &recovery).await;
         assert_eq!(counts(&report), (1, 0, 2));
+    }
+
+    #[sqlx::test]
+    async fn the_server_starts_with_the_new_key_only(pool: PgPool) {
+        let recovery = RecoveryPrivateKey::generate();
+        let app = two_versions(pool.clone(), &recovery).await;
+        let starts = async |key: Key| {
+            let store = store(&app, key, &recovery);
+            master_key::verify(&pool, &store, &key, true).await.is_ok()
+        };
+        assert!(starts(MASTER_KEY).await);
+
+        // Twice: it can be run again after an interruption.
+        for skipped in [0, 2] {
+            let old = store(&app, MASTER_KEY, &recovery);
+            let report = rotate(&pool, old, &MASTER_KEY, NEW_KEY).await.unwrap();
+            assert_eq!(report.skipped, skipped);
+            assert!(starts(NEW_KEY).await && !starts(MASTER_KEY).await);
+        }
+
+        // This key is lost in turn. Another private key opens nothing.
+        let last: Key = [9; 32];
+        let upgraded = upgrade(&app, store(&app, NEW_KEY, &recovery)).await;
+        assert!(upgraded.failed.is_empty());
+        let wrong = Arc::new(RecoveryPrivateKey::generate());
+        let rescued = store(&app, last, &recovery);
+        let report = recover(&pool, rescued.clone(), &last, wrong).await.unwrap();
+        assert_eq!(counts(&report), (0, 0, 2));
+        assert!(starts(NEW_KEY).await && !starts(last).await);
+        let right = Arc::new(RecoveryPrivateKey::parse(&recovery.encode()).unwrap());
+        let report = recover(&pool, rescued, &last, right).await.unwrap();
+        assert_eq!(counts(&report), (2, 0, 0));
+        assert!(starts(last).await && !starts(NEW_KEY).await);
     }
 }

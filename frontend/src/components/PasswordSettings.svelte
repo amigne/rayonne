@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, ApiError } from '../lib/api';
   import { explain, t } from '../lib/i18n';
+  import { holdDialog } from '../lib/unsaved.svelte';
 
   // Changes the password of the person, and ends their other sessions.
   let { email }: { email: string } = $props();
@@ -9,6 +10,7 @@
   let password = $state('');
   let chosen = $state('');
   let confirm = $state('');
+  holdDialog(() => !!(password || chosen || confirm) && 'changes');
   let busy = $state(false);
   let status = $state('');
   let error = $state('');

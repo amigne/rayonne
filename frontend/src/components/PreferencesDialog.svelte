@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type User } from '../lib/api';
   import { explain, locale, type Locale, setLocale, t } from '../lib/i18n';
+  import { draft } from '../lib/unsaved.svelte';
   import ApiTokens from './ApiTokens.svelte';
   import Modal from './Modal.svelte';
   import PasswordSettings from './PasswordSettings.svelte';
@@ -12,6 +13,7 @@
 
   // svelte-ignore state_referenced_locally
   let name = $state(user.name ?? '');
+  const edited = draft(() => name);
   let status = $state('');
   let error = $state('');
 
@@ -22,6 +24,7 @@
     try {
       const updated = await api.updateMe(name);
       name = updated.name ?? '';
+      edited.saved();
       onUser(updated);
       status = $t('saved');
     } catch (err) {
@@ -34,7 +37,7 @@
   }
 </script>
 
-<Modal title={$t('preferences')} {onClose}>
+<Modal title={$t('preferences')} {onClose} changed={edited.changed}>
   <div class="field">
     <span class="field__label" id="prefs-lang">{$t('language')}</span>
     <div class="segmented" role="group" aria-labelledby="prefs-lang">

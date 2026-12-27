@@ -253,6 +253,12 @@ impl EncryptedStore {
         sealed::open_value(&self.master, purpose.as_bytes(), sealed)
     }
 
+    /// Whether the master key opens an object. An error tells that it could not be read.
+    pub fn opens(&self, name: &str) -> Result<bool> {
+        let (head, _) = self.head(name)?;
+        Ok(sealed::key_from_master(&self.master, name, &head).is_ok())
+    }
+
     /// Decrypts an object while it is read.
     pub fn open(&self, name: &str) -> Result<Plain> {
         let (object, len) = self.backend.get(name)?;
