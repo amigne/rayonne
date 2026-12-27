@@ -66,7 +66,8 @@ pub fn of_source(found: &mut Found) {
             matched.authors.retain(is_someone);
         }
         // A series of one book, which has its name, tells nothing.
-        let same = |name: &String| plain(name) == plain(&matched.title);
+        let own = plain(parts(&matched.title.replace(" :", ":")).0);
+        let same = |name: &String| plain(name) == own;
         if facts.series_number.is_none() && facts.series.as_ref().is_some_and(same) {
             facts.series = None;
         }
@@ -408,12 +409,14 @@ fn parts(text: &str) -> (&str, Option<&str>) {
 fn with_subtitle(text: &str, language: Option<&str>) -> String {
     // They say what kind of book it is, and only some sources write them.
     const KINDS: &str = "roman anovel einroman novela unanovela";
+    // Also behind a subtitle.
+    let text = match text.rsplit_once(':') {
+        Some((rest, last)) if has_letters(rest) && is_in(KINDS, &plain(last)) => rest.trim_end(),
+        _ => text,
+    };
     let (main, Some(subtitle)) = parts(text) else {
         return text.to_string();
     };
-    if is_in(KINDS, &plain(subtitle)) {
-        return main.to_string();
-    }
     let first = subtitle.split(' ').next().unwrap_or_default();
     let subtitle = match first.chars().any(char::is_uppercase) {
         true => subtitle.to_string(),
@@ -1066,6 +1069,11 @@ mod tests {
             ("Herbert, Frank - Dune (texte intégral)", "", "Dune"),
             ("Dune (Frank Herbert)", "", "Dune"),
             ("Dune : roman", "fr", "Dune"),
+            (
+                "Buddenbrooks : Verfall einer Familie : Roman",
+                "de",
+                "Buddenbrooks: Verfall einer Familie",
+            ),
             ("Dune: A Novel", "en", "Dune"),
             ("Dune - Frank Herbert (PDF)", "", "Dune"),
             // Nothing tells what they are.
