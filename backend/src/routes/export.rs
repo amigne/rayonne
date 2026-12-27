@@ -26,6 +26,7 @@ use uuid::Uuid;
 use super::AppState;
 use crate::audit;
 use crate::auth::{self, AuthUser};
+use crate::disposition::Disposition;
 use crate::error::AppError;
 use crate::export::{Library, Progress};
 
@@ -205,7 +206,7 @@ async fn download(
             return Err(e.into());
         }
     };
-    let name = format!("{} - Calibre.zip", library.name);
+    let name = format!("{} - Calibre", library.name);
 
     let (blocks, received) = mpsc::channel::<io::Result<Bytes>>(4);
     let (store, handle) = (state.store.clone(), Handle::current());
@@ -236,7 +237,10 @@ async fn download(
     });
     let headers = [
         (header::CONTENT_TYPE, "application/zip".to_string()),
-        (header::CONTENT_DISPOSITION, attachment(&name)),
+        (
+            header::CONTENT_DISPOSITION,
+            Disposition::Attachment.named(&name, "zip"),
+        ),
         (header::CACHE_CONTROL, "no-store".to_string()),
     ];
     Ok((headers, Body::from_stream(body)).into_response())
@@ -292,26 +296,6 @@ impl Write for Blocks {
     fn flush(&mut self) -> io::Result<()> {
         self.send()
     }
-}
-
-/// Names a download, with a simple name for old programs.
-fn attachment(name: &str) -> String {
-    let simple: String = name
-        .chars()
-        .map(|c| match c {
-            '"' | '\\' | '/' => '_',
-            c if c.is_ascii_graphic() || c == ' ' => c,
-            _ => '_',
-        })
-        .collect();
-    let encoded: String = name
-        .bytes()
-        .map(|b| match b {
-            b if b.is_ascii_alphanumeric() || b"-._".contains(&b) => char::from(b).to_string(),
-            b => format!("%{b:02X}"),
-        })
-        .collect();
-    format!("attachment; filename=\"{simple}\"; filename*=UTF-8''{encoded}")
 }
 
 #[cfg(test)]
@@ -408,13 +392,5 @@ mod tests {
         assert!(exports.start(&tickets[1]).is_err());
         assert!(exports.add(Uuid::nil(), false, 0).is_ok());
         assert!(exports.find(&tickets[1]).is_err());
-    }
-
-    #[test]
-    fn names_of_downloads() {
-        assert_eq!(
-            attachment("Été \"1\""),
-            "attachment; filename=\"_t_ _1_\"; filename*=UTF-8''%C3%89t%C3%A9%20%221%22"
-        );
     }
 }

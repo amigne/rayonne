@@ -22,6 +22,7 @@ mod contents;
 mod cover;
 mod db;
 mod discarded;
+mod disposition;
 mod embed;
 mod error;
 mod excerpt;

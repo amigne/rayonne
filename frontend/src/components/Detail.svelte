@@ -246,11 +246,10 @@
       .map(([role, names]) => ({ role, names: names.join(', ') }));
   }
 
-  async function download(format: string): Promise<void> {
-    if (!book) return;
+  async function download({ format, name }: { format: string; name: string }): Promise<void> {
     try {
       const blob = await authBlob(`/books/${bookId}/formats/${format}`);
-      saveBlob(blob, `${book.title}.${format.toLowerCase()}`);
+      saveBlob(blob, `${name}.${format.toLowerCase()}`);
     } catch (e) {
       error = $explain(e);
     }
@@ -557,9 +556,7 @@
                   </button>
                 {/if}
                 {#if book.can_download}
-                  {@render icon(`${$t('download')} ${f.format}`, DOWNLOAD, () =>
-                    download(f.format),
-                  )}
+                  {@render icon(`${$t('download')} ${f.format}`, DOWNLOAD, () => download(f))}
                 {/if}
               </li>
             {/each}
