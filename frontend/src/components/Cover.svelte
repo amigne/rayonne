@@ -1,12 +1,15 @@
 <script lang="ts">
   import { authBlob } from '../lib/api';
   import { coverVersions } from '../lib/books.svelte';
+  import MadeCover from './MadeCover.svelte';
 
   let {
     bookId,
     path = `/books/${bookId}/cover`,
     hasCover,
     alt,
+    title,
+    by,
     wait = false,
     loaded,
   }: {
@@ -15,6 +18,9 @@
     path?: string;
     hasCover: boolean;
     alt: string;
+    /** To make a cover if the book has none. */
+    title?: string;
+    by?: string;
     /** Goes past too fast to be worth asking for. */
     wait?: boolean;
     /** The address of the image, for a cover that is loaded elsewhere: null until then. */
@@ -61,6 +67,8 @@
   <img class="cover" src={loaded} {alt} decoding="sync" />
 {:else if url}
   <img class="cover" src={url} {alt} loading="lazy" />
+{:else if title && bookId && !hasCover}
+  <MadeCover id={bookId} {title} {by} {alt} />
 {:else}
   <div class="cover cover--empty"><span>{alt}</span></div>
 {/if}

@@ -187,6 +187,10 @@ Pour confirmer beaucoup de livres tels quels, choisissez **Confirmer plusieurs d
 **Origine des informations**, sur la page d'un livre, donne la provenance de chaque valeur et sa
 date. **Annuler la complétion** remet les valeurs d'avant, sauf ce que quelqu'un a modifié depuis.
 
+Une couverture absente, vide ou trop petite est aussi recherchée. Si aucune n'est trouvée, Rayonne en
+compose une avec le titre et les auteurs. Sur la page du livre, **Couverture précédente** reprend
+celle d'avant.
+
 Si l'administrateur du serveur a configuré une IA, elle départage les sources qui ne sont pas
 d'accord. Elle ne peut pas écrire de valeur elle-même, sauf un résumé et des étiquettes quand aucune
 source n'en a. L'origine des informations dit ce qu'elle a choisi, et entre quelles valeurs.

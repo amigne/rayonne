@@ -25,7 +25,7 @@ and the outcome: `success`, `refused` (not allowed, or wrong credentials) or
 | `library` | creation, import, export, merged names, cleaning of files started or stopped, automatic completion turned on or off, started, stopped or undone |
 | `batch` | request for metadata about many books: start, stop, new try, discarded proposals |
 | `member` | access given, changed or removed |
-| `book` | upload, edit (including accepted proposals), completion by the server itself, without an account, or undone, confirmation of what was to check, cover, trash, restoration, permanent deletion |
+| `book` | upload, edit (including accepted proposals), completion by the server itself, without an account, or undone, confirmation of what was to check, cover, also when the previous one is brought back, trash, restoration, permanent deletion |
 
 Names are kept as they were at the time, so an entry can still be read once the
 book or the account is gone.

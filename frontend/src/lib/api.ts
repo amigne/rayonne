@@ -517,6 +517,8 @@ export interface BookRecord {
   tags: string[];
   languages: string[];
   has_cover: boolean;
+  /** Another cover can be brought back. */
+  previous_cover: boolean;
   /** From 0 to 5, by halves. */
   calibre_rating: number | null;
   status: Status;
@@ -953,6 +955,9 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ type, ...(chosen && { books: chosen }) }),
     });
+  },
+  previousCover(id: string): Promise<unknown> {
+    return request(`/books/${id}/cover/previous`, { method: 'POST' });
   },
   replaceCover(id: string, jpeg: Blob): Promise<unknown> {
     return request(`/books/${id}/cover`, {

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::covers::Proposed;
 use crate::languages;
 use crate::names;
 use crate::sources::{main_title, plain};
@@ -30,10 +31,12 @@ pub enum Field {
     Isbn,
     Comments,
     Tags,
+    /// Not a value: see `covers`.
+    Cover,
 }
 
 impl Field {
-    /// Those that have a value.
+    /// Those that have a value to compare.
     pub const ALL: [Self; 10] = [
         Self::Title,
         Self::Authors,
@@ -60,6 +63,7 @@ impl Field {
             Self::Isbn => "isbn",
             Self::Comments => "comments",
             Self::Tags => "tags",
+            Self::Cover => "cover",
         }
     }
 
@@ -97,6 +101,7 @@ pub struct Said {
     /// Otherwise by title and author, and it can be another edition.
     pub by_isbn: bool,
     pub values: Values,
+    pub cover: Option<Proposed>,
 }
 
 #[derive(Default)]
@@ -160,6 +165,8 @@ pub struct Decision {
     pub doubts: Vec<Doubt>,
     /// The fields whose value the AI chose, with those between which it did.
     pub chosen: BTreeMap<Field, Vec<Choice>>,
+    /// The best ones first.
+    pub covers: Vec<Proposed>,
 }
 
 /// Values that do not contradict each other.
@@ -216,6 +223,11 @@ impl Case {
                 choices: Vec::new(),
                 can_be_settled: false,
             });
+        }
+        // The cover of another book is worse than none.
+        if !suspect {
+            decision.covers = said.iter().filter_map(|said| said.cover.clone()).collect();
+            decision.covers.sort_by_key(|cover| !cover.is_exact);
         }
         for field in Field::ALL {
             if !self.is_open(field) {
@@ -563,6 +575,7 @@ mod tests {
             source: source.to_string(),
             by_isbn,
             values: values(value),
+            cover: None,
         }
     }
 

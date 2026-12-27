@@ -46,10 +46,10 @@ pub async fn run(
     tokio::join!(
         Indexer::new(pool.clone(), store.clone()).run(),
         Looks::new(pool.clone(), store.clone()).run(),
-        Cleaner::new(pool.clone(), store).run(),
+        Cleaner::new(pool.clone(), store.clone()).run(),
         VectorIndexer::new(pool.clone(), settings.clone()).run(),
         Batches::new(pool.clone(), settings.clone(), pace.clone()).run(),
-        Completer::new(pool, settings, pace).run()
+        Completer::new(pool, store, settings, pace).run()
     );
 }
 

@@ -22,7 +22,13 @@
     <div class="books books--carousel">
       {#each items as b (b.id)}
         <button class="card" onclick={() => onOpen(b.id)}>
-          <Cover bookId={b.id} hasCover={b.has_cover} alt={$shownTitle(b)} />
+          <Cover
+            bookId={b.id}
+            hasCover={b.has_cover}
+            alt={$shownTitle(b)}
+            title={$cardTitle(b)}
+            by={$issueLine(b)}
+          />
           <div class="card__meta">
             <span class="card__title">{$cardTitle(b)}</span>
             <span class="card__authors">{$issueLine(b)}</span>

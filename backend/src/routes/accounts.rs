@@ -244,6 +244,9 @@ async fn delete_account(
          SELECT cover_object_key FROM books \
          WHERE library_id = ANY($1) AND cover_object_key IS NOT NULL \
          UNION \
+         SELECT previous_cover_key FROM books \
+         WHERE library_id = ANY($1) AND previous_cover_key IS NOT NULL \
+         UNION \
          SELECT f.object_key FROM book_formats f JOIN books b ON b.id = f.book_id \
          WHERE b.library_id = ANY($1) AND f.object_key IS NOT NULL \
          ON CONFLICT DO NOTHING",

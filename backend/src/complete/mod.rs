@@ -3,6 +3,7 @@
 //! [`job`] asks the sources, [`decide`] chooses, and this module reads and writes the
 //! records: where each value comes from, what is doubtful, and what was there before.
 
+pub mod covers;
 pub mod decide;
 pub mod job;
 pub mod judge;
@@ -135,7 +136,12 @@ async fn set_origin(
 
 /// Tells that all that is known of a new book comes from its file.
 pub async fn from_file(db: &mut PgConnection, book: Uuid) -> sqlx::Result<()> {
-    let known: Vec<Field> = current(&mut *db, book).await?.into_keys().collect();
+    let mut known: Vec<Field> = current(&mut *db, book).await?.into_keys().collect();
+    let has_cover: bool = sqlx::query_scalar("SELECT has_cover FROM books WHERE id = $1")
+        .bind(book)
+        .fetch_one(&mut *db)
+        .await?;
+    known.extend(has_cover.then_some(Field::Cover));
     set_origin(db, book, &known, Origin::File, &[]).await
 }
 
@@ -193,8 +199,20 @@ pub async fn edit_by_person(
         sqlx::query("DELETE FROM book_doubts WHERE book_id = $1 AND field = ANY($2)")
             .bind(book)
             .bind(names)
-            .execute(db)
+            .execute(&mut *db)
             .await?;
+    }
+    if changed.contains(&Field::Isbn) {
+        // The cover can now be found.
+        sqlx::query(
+            "UPDATE completions c SET state = 'waiting', queued_at = now(), ended_at = NULL, \
+             answers = '{}', tries = 0, resume_at = NULL FROM books b \
+             JOIN libraries l ON l.id = b.library_id WHERE b.id = c.book_id AND b.id = $1 \
+             AND c.state IN ('done', 'failed') AND l.completes AND NOT b.has_cover",
+        )
+        .bind(book)
+        .execute(db)
+        .await?;
     }
     Ok(())
 }
@@ -327,7 +345,8 @@ async fn write(
             .await?;
     }
 
-    sqlx::query("DELETE FROM book_doubts WHERE book_id = $1")
+    // That of the cover lasts as long as this cover.
+    sqlx::query("DELETE FROM book_doubts WHERE book_id = $1 AND field <> 'cover'")
         .bind(book)
         .execute(&mut **tx)
         .await?;
@@ -345,13 +364,43 @@ async fn write(
     Ok(fields)
 }
 
+/// Remembers that the cover was replaced.
+async fn write_cover(
+    db: &mut PgConnection,
+    book: Uuid,
+    origin: Option<Provenance>,
+) -> sqlx::Result<()> {
+    let (before, title_sort, author_sort): (Option<Json<Before>>, _, _) = sqlx::query_as(
+        "SELECT c.before, b.title_sort, b.author_sort FROM completions c \
+         JOIN books b ON b.id = c.book_id WHERE c.book_id = $1",
+    )
+    .bind(book)
+    .fetch_one(&mut *db)
+    .await?;
+    let mut before = before.map_or_else(
+        || Before {
+            title_sort,
+            author_sort,
+            ..Before::default()
+        },
+        |before| before.0,
+    );
+    before.origins.entry(Field::Cover).or_insert(origin);
+    sqlx::query("UPDATE completions SET before = $2 WHERE book_id = $1")
+        .bind(book)
+        .bind(Json(before))
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// Puts a value in an edit. Null empties the field.
 fn fill(edit: &mut BookEdit, field: Field, value: &Value) {
     let text = || Some(value.as_str().unwrap_or_default().to_string());
     let list = || Some(serde_json::from_value(value.clone()).unwrap_or_default());
     match field {
         // The ISBN is never written here.
-        Field::Record | Field::Isbn => {}
+        Field::Record | Field::Isbn | Field::Cover => {}
         Field::Title => edit.title = text(),
         Field::Authors => edit.authors = list(),
         Field::Roles => {
@@ -448,6 +497,11 @@ pub async fn undo(
             .execute(&mut **tx)
             .await?;
         }
+    }
+    let is_chosen = origins.get(&Field::Cover).map(|o| o.origin) == Some(Origin::Person);
+    if before.origins.contains_key(&Field::Cover) && !is_chosen {
+        covers::undo(&mut *tx, book).await?;
+        fields.insert(Field::Cover);
     }
     for field in &fields {
         sqlx::query("DELETE FROM book_origins WHERE book_id = $1 AND field = $2")

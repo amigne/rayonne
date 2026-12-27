@@ -115,6 +115,9 @@ pub struct Found {
     pub facts: Facts,
     /// Path of a cover below `/books/{id}/proposals/covers/`.
     pub cover: Option<String>,
+    /// It is certainly that of the edition found, and not of another one.
+    #[serde(default)]
+    pub cover_is_exact: bool,
     /// What asking a model took.
     #[serde(skip)]
     pub usage: Usage,

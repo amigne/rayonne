@@ -132,7 +132,12 @@ async fn work(app: &TestApp) {
     while cleaner.next().await.unwrap() {}
     index(app).await.unwrap();
     let settings = Arc::new(Settings::new(app.pool.clone(), MASTER_KEY));
-    let completer = Completer::new(app.pool.clone(), settings, Arc::new(Pace::default()));
+    let completer = Completer::new(
+        app.pool.clone(),
+        app.store.clone(),
+        settings,
+        Arc::new(Pace::default()),
+    );
     while completer.next().await.unwrap() {}
 }
 
@@ -757,4 +762,197 @@ async fn measure_with_real_sources(pool: PgPool) {
     .unwrap();
     println!("\nright, wrong, right but marked, wrong but marked: {counts:#?}");
     println!("books asked about, tokens in, tokens out: {used:?}");
+}
+
+/// Stands in for Open Library, which knows one book. Returns the covers it was asked.
+async fn open_library(app: &TestApp, is_exact: bool, cover: Vec<u8>) -> Arc<Mutex<usize>> {
+    let asked = Arc::new(Mutex::new(0));
+    let count = asked.clone();
+    let search = move |Query(query): Query<std::collections::HashMap<String, String>>| async move {
+        let mut edition = json!({ "key": "/books/OL1M", "title": "L'étranger", "isbn": [ISBN],
+            "language": ["fre"], "publisher": ["Gallimard"], "publish_date": ["1971"] });
+        if is_exact {
+            edition["cover_i"] = json!(12);
+        }
+        let known = match query.get("isbn") {
+            Some(isbn) => isbn == ISBN,
+            None => query["title"].contains("tranger"),
+        };
+        let work = json!({ "key": "/works/OL1W", "title": "L'étranger", "cover_i": 34,
+            "author_name": ["Albert Camus"], "editions": { "docs": [edition] } });
+        let docs = if known { vec![work] } else { Vec::new() };
+        axum::Json(json!({ "numFound": docs.len(), "docs": docs }))
+    };
+    let image = move || async move {
+        *count.lock().unwrap() += 1;
+        cover
+    };
+    let router = Router::new()
+        .route("/search.json", get(search))
+        .route("/b/id/:image", get(image))
+        .fallback(|| async { axum::Json(json!({})) });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let s = Settings::new(app.pool.clone(), MASTER_KEY);
+    for off in [settings::BNF, settings::DNB, settings::BNE] {
+        s.set_bool(off, false).await.unwrap();
+    }
+    s.set_bool(settings::OPEN_LIBRARY, true).await.unwrap();
+    s.set_text(settings::OPEN_LIBRARY_URL, Some(&url))
+        .await
+        .unwrap();
+    asked
+}
+
+/// A JPEG image of this size: a drawing, or a blank page.
+fn picture(width: u32, height: u32, is_blank: bool) -> Vec<u8> {
+    let image = image::RgbImage::from_fn(width, height, |x, y| match is_blank {
+        true => image::Rgb([255; 3]),
+        false => image::Rgb([(x / 5) as u8, (y / 7) as u8, 90]),
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
+    out.into_inner()
+}
+
+/// An EPUB with this cover.
+fn covered(more: &str, cover: &[u8]) -> Vec<u8> {
+    let package = format!(
+        "<package xmlns='http://www.idpf.org/2007/opf' \
+         xmlns:dc='http://purl.org/dc/elements/1.1/'><metadata>\
+         <dc:title>L'étranger</dc:title>{more}</metadata><manifest><item id='c' \
+         href='c.jpg' media-type='image/jpeg' properties='cover-image'/></manifest>\
+         <spine/></package>"
+    );
+    let container = b"<container><rootfile full-path='p.opf'/></container>";
+    zip(&[
+        ("META-INF/container.xml", container),
+        ("p.opf", package.as_bytes()),
+        ("c.jpg", cover),
+    ])
+}
+
+async fn cover_of(app: &TestApp, who: &Token, path: &str) -> Option<Vec<u8>> {
+    let (status, image) = app.get(who, &format!("{path}/cover")).await;
+    (status == StatusCode::OK).then_some(image)
+}
+
+#[sqlx::test]
+async fn only_poor_covers_are_replaced(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    let reader = app.member(library, "read", false).await;
+    let better = picture(900, 1300, false);
+    let asked = open_library(&app, true, better.clone()).await;
+    let good = picture(400, 600, false);
+    let blank = picture(400, 600, true);
+
+    let path = add(&app, &writer, library, &covered(&with_isbn(), &good)).await;
+    work(&app).await;
+    assert_eq!(cover_of(&app, &writer, &path).await.unwrap(), good);
+    assert_eq!(*asked.lock().unwrap(), 0);
+    let book = app.get_json(&writer, &path).await;
+    assert_eq!(book["completion"]["origins"]["cover"]["origin"], "file");
+    assert_eq!(book["previous_cover"], false);
+
+    let path = add(&app, &writer, library, &covered(&with_isbn(), &blank)).await;
+    let before = record(&app, &writer, &path).await;
+    work(&app).await;
+    assert_eq!(cover_of(&app, &writer, &path).await.unwrap(), better);
+    let book = app.get_json(&writer, &path).await;
+    let origin = &book["completion"]["origins"]["cover"];
+    assert_eq!(origin["sources"], json!(["open_library"]));
+    assert_eq!(to_check(&app, &writer, &path).await, []);
+
+    // Back and forth.
+    let back = format!("{path}/cover/previous");
+    let refused = app.post(&reader, &back, json!({})).await;
+    assert_eq!(refused, StatusCode::FORBIDDEN);
+    assert_eq!(app.post(&writer, &back, json!({})).await, StatusCode::OK);
+    assert_eq!(cover_of(&app, &writer, &path).await.unwrap(), blank);
+    let book = app.get_json(&writer, &path).await;
+    assert_eq!(book["completion"]["origins"]["cover"]["origin"], "person");
+    assert_eq!(app.post(&writer, &back, json!({})).await, StatusCode::OK);
+    assert_eq!(cover_of(&app, &writer, &path).await.unwrap(), better);
+
+    let other = add(
+        &app,
+        &writer,
+        library,
+        &covered(&format!("{}<!-- -->", with_isbn()), &blank),
+    )
+    .await;
+    work(&app).await;
+    let undo = format!("{other}/completion/undo");
+    assert_eq!(app.post(&writer, &undo, json!({})).await, StatusCode::OK);
+    assert_eq!(cover_of(&app, &writer, &other).await.unwrap(), blank);
+    let stays = |line: &String| !line.starts_with("id: ") && !line.starts_with("completion: ");
+    let after = record(&app, &writer, &other).await;
+    assert_eq!(
+        after.into_iter().filter(stays).collect::<Vec<_>>(),
+        before.into_iter().filter(stays).collect::<Vec<_>>()
+    );
+    let book = app.get_json(&writer, &other).await;
+    assert_eq!(book["completion"]["origins"]["cover"]["origin"], "file");
+    let (status, error) = app
+        .post_any(&writer, &format!("{other}/cover/previous"), json!({}))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["code"], "no_previous_cover");
+}
+
+#[sqlx::test]
+async fn an_unsure_cover_is_to_check_and_a_poor_one_goes(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    let found = picture(900, 1300, false);
+    // It knows no cover of this very edition.
+    open_library(&app, false, found.clone()).await;
+    let blank = picture(400, 600, true);
+    let file = covered(&with_isbn(), &blank);
+    let path = add(&app, &admin, library, &file).await;
+    work(&app).await;
+    assert_eq!(cover_of(&app, &admin, &path).await.unwrap(), found);
+    let own = pairs(&[("cover", "edition")]);
+    assert_eq!(to_check(&app, &admin, &path).await, own);
+    let start = format!("/libraries/{library}/completion");
+    app.post_json(&admin, &start, json!({})).await;
+    work(&app).await;
+    assert_eq!(to_check(&app, &admin, &path).await, own);
+    let confirm = format!("{path}/confirm");
+    let answer = app.post(&admin, &confirm, json!({ "changes": {} })).await;
+    assert_eq!(answer, StatusCode::OK);
+    assert_eq!(to_check(&app, &admin, &path).await, []);
+
+    // Nobody has one: the interface makes it, and nothing is lost.
+    let path = add(&app, &admin, library, &covered("", &blank)).await;
+    open_library(&app, true, blank.clone()).await;
+    work(&app).await;
+    let book = app.get_json(&admin, &path).await;
+    assert_eq!(book["has_cover"], false);
+    assert_eq!(book["previous_cover"], true);
+    assert_eq!(book["completion"]["origins"]["cover"], Value::Null);
+
+    // Once its ISBN is known, a real one is found.
+    open_library(&app, true, found.clone()).await;
+    let isbn = json!({ "identifiers": [{ "type": "isbn", "val": ISBN }] });
+    assert_eq!(app.patch(&admin, &path, isbn).await, StatusCode::OK);
+    work(&app).await;
+    assert_eq!(cover_of(&app, &admin, &path).await.unwrap(), found);
+
+    // Both files leave with the book.
+    let keys: (String, String) = sqlx::query_as(
+        "SELECT cover_object_key, previous_cover_key FROM books WHERE id = $1::uuid",
+    )
+    .bind(path.trim_start_matches("/books/"))
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert!(app.store.load(&keys.0).is_ok() && app.store.load(&keys.1).is_ok());
+    app.post(&admin, &format!("{path}/trash"), json!({})).await;
+    app.delete(&admin, &path).await;
+    assert!(app.store.load(&keys.0).is_err() && app.store.load(&keys.1).is_err());
 }

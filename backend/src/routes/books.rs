@@ -543,6 +543,7 @@ struct BookDetailRow {
     isbn: Option<String>,
     comments: Option<String>,
     has_cover: bool,
+    previous_cover: bool,
     authors: Vec<String>,
     roles: Jsonb<Roles>,
     issue: Jsonb<Value>,
@@ -563,6 +564,7 @@ async fn book_detail(
          (SELECT name FROM libraries l WHERE l.id = b.library_id) AS library, \
          b.kind, b.title, b.title_sort, b.author_sort, b.series_index, \
          b.pubdate::text AS pubdate, b.isbn, b.comments, b.has_cover, \
+         b.previous_cover_key IS NOT NULL AS previous_cover, \
          NULLIF(b.calibre_rating, 0) AS calibre_rating, \
          COALESCE((SELECT r.status FROM reading_status r \
            WHERE r.book_id = b.id AND r.user_id = $2), 'unread') AS status, \
@@ -659,6 +661,8 @@ async fn book_detail(
         "isbn": row.isbn,
         "comments": row.comments,
         "has_cover": row.has_cover,
+        // Whether another one can be brought back.
+        "previous_cover": row.previous_cover,
         "can_download": can_download,
         "authors": row.authors,
         "roles": row.roles,

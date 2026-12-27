@@ -105,3 +105,24 @@ test('the AI can be left out, and its choices are shown', async ({ person, page 
   await expect(origins).toContainText('Folio (');
   expect(person.refused).toEqual([]);
 });
+
+test('a book without a cover has one made from its title', async ({ person, page }) => {
+  await person.createLibrary('Made');
+  const long =
+    'Vingt mille lieues sous les mers et autres voyages extraordinaires racontés aux enfants';
+  await person.addBooks(epub(long, 'Jules Verne'), epub('Жизнь и судьба', 'Василий Гроссман'));
+  const covers = page.locator('.booklist .card .made');
+  await expect(covers).toHaveCount(2);
+  for (const cover of await covers.all()) {
+    // Nothing is cut.
+    const fits = await cover
+      .locator('.name')
+      .evaluate((title) => title.scrollHeight <= title.clientHeight + 2);
+    expect(fits).toBe(true);
+  }
+  const record = await person.open('Жизнь И Судьба');
+  await expect(record.locator('.made')).toContainText('Василий Гроссман');
+  await expect(record.getByText(person.t('cover_made'))).toBeVisible();
+  await expect(record.getByRole('button', { name: person.t('cover_previous') })).toBeHidden();
+  expect(person.refused).toEqual([]);
+});

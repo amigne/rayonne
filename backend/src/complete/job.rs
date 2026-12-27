@@ -12,9 +12,10 @@ use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use super::covers::{self, Better, Poor, Proposed};
 use super::decide::{Case, Decision, Field, Said, Values};
 use super::judge::{Question, Verdict};
-use super::{current, origins, undo, write};
+use super::{current, origins, undo, write, write_cover};
 use crate::ai::Model;
 use crate::audit;
 use crate::batches::ask_all;
@@ -26,6 +27,7 @@ use crate::names::{self, Spellings};
 use crate::proposals::{self, Extent};
 use crate::settings::Settings;
 use crate::sources::{self, isbn13, Found, Lookup, Pace, Record, Source};
+use crate::storage::EncryptedStore;
 
 const POLL: Duration = Duration::from_secs(5);
 /// Books that are asked about at the same time.
@@ -39,6 +41,7 @@ const MAX_NAMES: usize = 10;
 
 pub struct Completer {
     pool: PgPool,
+    store: Arc<EncryptedStore>,
     settings: Arc<Settings>,
     pace: Arc<Pace>,
 }
@@ -57,9 +60,15 @@ struct Job {
 }
 
 impl Completer {
-    pub fn new(pool: PgPool, settings: Arc<Settings>, pace: Arc<Pace>) -> Self {
+    pub fn new(
+        pool: PgPool,
+        store: Arc<EncryptedStore>,
+        settings: Arc<Settings>,
+        pace: Arc<Pace>,
+    ) -> Self {
         Self {
             pool,
+            store,
             settings,
             pace,
         }
@@ -162,7 +171,7 @@ impl Completer {
             let found: Option<Found> = serde_json::from_value(found).unwrap_or_default();
             said.extend(found.and_then(|found| read(source.id(), &record, found)));
         }
-        self.save(job, &record, said, problem.is_some() || failed)
+        self.save(job, &record, sources, said, problem.is_some() || failed)
             .await
     }
 
@@ -170,6 +179,7 @@ impl Completer {
         &self,
         job: &Job,
         asked: &Record,
+        sources: &[Source],
         mut said: Vec<Said>,
         unanswered: bool,
     ) -> Result<(), AppError> {
@@ -181,6 +191,31 @@ impl Completer {
         let case = case(&mut connection, job.book_id, said.clone(), unanswered).await?;
         drop(connection);
         let verdict = self.judge(job, &case).await?;
+        let poor = covers::poor(&self.pool, &self.store, job.book_id).await?;
+        let better = match &poor {
+            Some(_) => covers::better(&self.store, sources, &case.decide().covers).await?,
+            None => None,
+        };
+        let cover = (poor.as_ref(), better.as_ref());
+        let is_used = self
+            .write(job, asked, said, unanswered, verdict, cover)
+            .await;
+        if let Some(better) = better.filter(|_| !matches!(is_used, Ok(true))) {
+            self.store.delete(&better.key)?;
+        }
+        is_used.map(drop)
+    }
+
+    /// Returns whether the new cover is used.
+    async fn write(
+        &self,
+        job: &Job,
+        asked: &Record,
+        said: Vec<Said>,
+        unanswered: bool,
+        verdict: Option<Verdict>,
+        (poor, better): (Option<&Poor>, Option<&Better>),
+    ) -> Result<bool, AppError> {
         let mut tx = self.pool.begin().await?;
         // As every change of a book does, so that they come one after the other.
         let isbn: Option<Option<String>> = sqlx::query_scalar(
@@ -197,7 +232,7 @@ impl Completer {
         .fetch_one(&mut *tx)
         .await?;
         let Some(isbn) = isbn.filter(|_| waits) else {
-            return Ok(());
+            return Ok(false);
         };
         if isbn != asked.isbn.clone().filter(|isbn| !isbn.is_empty()) {
             // Someone corrected it: these answers are about another book.
@@ -206,14 +241,23 @@ impl Completer {
                 .execute(&mut *tx)
                 .await?;
             tx.commit().await?;
-            return Ok(());
+            return Ok(false);
         }
         let case = self::case(&mut tx, job.book_id, said, unanswered).await?;
         let mut decision: Decision = case.decide();
         if let Some(verdict) = &verdict {
             verdict.apply(&case, &mut decision);
         }
-        let fields = write(&mut tx, job.library_id, job.book_id, &decision).await?;
+        let mut fields = write(&mut tx, job.library_id, job.book_id, &decision).await?;
+        let mut is_used = false;
+        if let Some(poor) = poor {
+            let origin = origins(&mut tx, job.book_id).await?.remove(&Field::Cover);
+            if covers::replace(&mut tx, job.book_id, poor, better).await? {
+                write_cover(&mut tx, job.book_id, origin).await?;
+                fields.push(Field::Cover);
+                is_used = better.is_some();
+            }
+        }
         sqlx::query(
             "UPDATE completions SET state = 'done', answers = '{}', resume_at = NULL, \
              ended_at = now(), changed = $2 WHERE book_id = $1",
@@ -235,7 +279,7 @@ impl Completer {
             )
             .await?;
         }
-        Ok(())
+        Ok(is_used)
     }
 
     /// What the AI says of a book: what it already said, or an answer to what the fixed
@@ -382,6 +426,12 @@ async fn case(
 
 /// What a source says, in the form of a record.
 fn read(source: &str, record: &Record, found: Found) -> Option<Said> {
+    let cover = found.cover.as_deref().and_then(|path| path.split_once('/'));
+    let cover = cover.map(|(_, id)| Proposed {
+        source: source.to_string(),
+        id: id.to_string(),
+        is_exact: found.cover_is_exact,
+    });
     let matched = found.matched?;
     let facts = found.facts;
     let text = |text: Option<String>, max: usize| {
@@ -429,5 +479,6 @@ fn read(source: &str, record: &Record, found: Found) -> Option<Said> {
         source: source.to_string(),
         by_isbn: matched.by_isbn,
         values,
+        cover,
     })
 }

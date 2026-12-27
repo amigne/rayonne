@@ -41,6 +41,8 @@ What 0.0.0, the first release, will contain.
   "To check", with a filter and the values to choose from. The record tells where each value comes
   from, and all this can be undone or turned off. An AI, if there is one, chooses between the
   sources that disagree, without writing any fact, and libraries can do without it.
+- Every book and comic has a cover: that of the file if it is good enough, otherwise that of Open
+  Library, otherwise one made from the title and the authors. The previous one can be brought back.
 - Titles, people, publishers and series of new files and of sources are written in one way.
 - The ISBN of a new book is found in its file, in the metadata or on the copyright page,
   when it is certain to be that of this edition.

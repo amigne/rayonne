@@ -16,7 +16,8 @@ export type CheckedField =
   | 'languages'
   | 'isbn'
   | 'comments'
-  | 'tags';
+  | 'tags'
+  | 'cover';
 
 /** A text, names, names by role, or `{ name, index }` for a series. */
 export type FieldValue = unknown;
@@ -105,12 +106,14 @@ export const FIELD_LABELS: Record<CheckedField, string> = {
   isbn: 'isbn',
   comments: 'comments',
   tags: 'tags',
+  cover: 'src_cover',
 };
 
 /** The value that a book has, in the form of the choices. */
 export function currentValue(book: BookRecord, field: CheckedField): FieldValue {
   switch (field) {
     case 'record':
+    case 'cover':
       return null;
     case 'series':
       return book.series ? { name: book.series, index: book.series_index } : null;

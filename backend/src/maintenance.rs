@@ -188,7 +188,9 @@ async fn for_each_file(
     let files: Vec<(String, Option<String>)> = sqlx::query_as(
         "SELECT object_key, sha256 FROM book_formats WHERE object_key IS NOT NULL \
          UNION ALL \
-         SELECT cover_object_key, NULL FROM books WHERE cover_object_key IS NOT NULL",
+         SELECT cover_object_key, NULL FROM books WHERE cover_object_key IS NOT NULL \
+         UNION ALL \
+         SELECT previous_cover_key, NULL FROM books WHERE previous_cover_key IS NOT NULL",
     )
     .fetch_all(pool)
     .await?;

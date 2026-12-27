@@ -537,6 +537,7 @@ impl Entry {
                 url: self.page,
             }),
             cover: None,
+            cover_is_exact: false,
             usage: Usage::default(),
             facts: Facts {
                 roles,

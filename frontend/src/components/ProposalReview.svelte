@@ -309,7 +309,12 @@
           <span class="value">
             {$t('src_keep')}
             <span class="thumb">
-              <Cover bookId={original.id} hasCover={original.has_cover} alt={$t('src_current')} />
+              <Cover
+                bookId={original.id}
+                hasCover={original.has_cover}
+                alt={$t('src_current')}
+                title={original.title}
+              />
             </span>
           </span>
         {:else}

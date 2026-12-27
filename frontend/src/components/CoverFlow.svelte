@@ -270,6 +270,8 @@
                 bookId={item.id}
                 hasCover={item.has_cover}
                 alt={$shownTitle(item)}
+                title={$cardTitle(item)}
+                by={$byline(item)}
                 wait={rushing}
               />
             {:else}
