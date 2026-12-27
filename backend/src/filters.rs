@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
 
-use crate::auth::{self, AuthUser};
+use crate::auth::{self, rights::Right, AuthUser};
 use crate::complete::TO_CHECK;
 use crate::error::AppError;
 use crate::issues::{Frequency, PERIODICAL};
@@ -71,6 +71,8 @@ pub struct Filters {
 pub struct Scope {
     pub libraries: Vec<Uuid>,
     pub user: Uuid,
+    /// Whether what this person reads and thinks can be told.
+    pub is_personal: bool,
     filters: Filters,
 }
 
@@ -103,19 +105,28 @@ impl FromRequestParts<AppState> for Scope {
             // the others can still be browsed.
             sqlx::query_scalar(
                 "SELECT library_id FROM library_members \
-                 WHERE user_id = $1 AND (library_id = ANY($2) OR $2 = '{}')",
+                 WHERE user_id = $1 AND (library_id = ANY($2) OR $2 = '{}') \
+                 AND ($3::uuid[] IS NULL OR library_id = ANY($3))",
             )
             .bind(user.id)
             .bind(library)
+            .bind(user.only_libraries())
             .fetch_all(&state.pool)
             .await?
         };
         let Query(filters) = Query::from_request_parts(parts, state)
             .await
             .map_err(|e| wrong(&e))?;
+        let filters: Filters = filters;
+        let is_personal = user.has(Right::Personal);
+        if !filters.status.is_empty() {
+            user.ensure(Right::Personal)?;
+        }
         Ok(Self {
             libraries,
-            user: user.id,
+            // Nobody has this identifier: nothing personal is found.
+            user: if is_personal { user.id } else { Uuid::nil() },
+            is_personal,
             filters,
         })
     }

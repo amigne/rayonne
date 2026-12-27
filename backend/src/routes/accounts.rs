@@ -319,10 +319,7 @@ mod tests {
         let library = app.library().await;
         let owner = app.member(library, "admin", true).await;
         let other = id(&app, &app.user().await).await;
-        let token = app
-            .post_json(&admin, "/tokens", json!({ "name": "script" }))
-            .await;
-        let program = Token(token["token"].as_str().unwrap().to_string());
+        let program = app.program(&admin, None, None).await;
 
         for who in [&owner, &program] {
             let deletion = format!("/admin/users/{other}/deletion");
@@ -398,10 +395,7 @@ mod tests {
             .execute(&app.pool)
             .await
             .unwrap();
-        let token = app
-            .post_json(&user, "/tokens", json!({ "name": "app" }))
-            .await;
-        let program = Token(token["token"].as_str().unwrap().to_string());
+        let program = app.program(&user, None, None).await;
         let sign_in = |password: &str| json!({ "email": "u@example.org", "password": password });
 
         let off = json!({ "active": false });

@@ -8,6 +8,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use super::AppState;
+use crate::auth::rights::Right;
 use crate::issues::Frequency;
 use crate::kind::Kind;
 use crate::roles::Role;
@@ -237,6 +238,11 @@ fn view() -> Value {
 }
 
 /// Marks an operation that needs a session or a token.
+/// What a token can be allowed to do.
+fn rights() -> Value {
+    json!(Right::ALL)
+}
+
 fn secured() -> Value {
     json!([{ "bearerAuth": [] }])
 }
@@ -801,11 +807,29 @@ pub fn spec() -> Value {
             },
             "/tokens": {
                 "get": { "summary": "Personal API tokens", "security": secured(),
-                    "responses": { "200": obj("The tokens, without their values") } },
+                    "responses": { "200": obj("{ tokens: [{id, name, created_at, last_used_at, revoked, rights, libraries, expires_at, ended, ends_soon}] }. rights is null for full access, libraries for all of them") } },
                 "post": { "summary": "Create a personal API token", "security": secured(),
-                    "responses": { "200": obj("The token, which is only given this once") } }
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["name", "rights"], "properties": {
+                            "name": { "type": "string", "maxLength": 100 },
+                            "rights": { "type": "array", "minItems": 1, "items": { "type": "string", "enum": rights() } },
+                            "libraries": { "type": ["array", "null"], "description": "Null for all those of the owner, later ones included", "items": { "type": "string", "format": "uuid" } },
+                            "expires_at": { "type": ["string", "null"], "format": "date-time", "description": "Null for never" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("{ id, name, token }. The token is only given this once"), "400": obj("Code token_name, token_rights, token_ended or date_invalid"), "403": obj("Not a member of one of the libraries") } }
             },
             "/tokens/{id}": {
+                "patch": { "summary": "Take rights or libraries away from a token, or have it end sooner", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "description": "What is missing does not change", "properties": {
+                            "rights": { "type": "array", "description": "Those to keep", "items": { "type": "string", "enum": rights() } },
+                            "libraries": { "type": "array", "description": "Those to keep", "items": { "type": "string", "format": "uuid" } },
+                            "expires_at": { "type": "string", "format": "date-time" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("Changed"), "400": obj("Code token_limits if it would get more, token_rights, token_ended, date_invalid or token_not_found") } },
                 "delete": { "summary": "Revoke a token", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Revoked") } }

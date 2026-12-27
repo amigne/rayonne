@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::AppState;
 use crate::audit;
-use crate::auth::{self, AuthUser, SessionUser};
+use crate::auth::{self, rights::Right, AuthUser, SessionUser};
 use crate::calibre::CalibreLibrary;
 use crate::calibre_dir::CalibreDir;
 use crate::error::AppError;
@@ -51,15 +51,16 @@ async fn list_my_libraries(
     let rows: Vec<LibRow> = sqlx::query_as(
         "SELECT l.id, l.name, m.role::text AS role, m.can_download \
          FROM libraries l JOIN library_members m ON m.library_id = l.id \
-         WHERE m.user_id = $1 ORDER BY l.name",
+         WHERE m.user_id = $1 AND ($2::uuid[] IS NULL OR l.id = ANY($2)) ORDER BY l.name",
     )
     .bind(user.id)
+    .bind(user.only_libraries())
     .fetch_all(&state.pool)
     .await?;
 
     let libraries: Vec<Value> = rows
         .into_iter()
-        .map(|r| json!({ "id": r.id, "name": r.name, "role": r.role, "can_download": r.can_download }))
+        .map(|r| json!({ "id": r.id, "name": r.name, "role": r.role, "can_download": r.can_download && user.has(Right::Download) }))
         .collect();
     Ok(Json(json!({
         "libraries": libraries,
@@ -713,8 +714,7 @@ mod tests {
         let library = app.library().await;
         let owner = app.member(library, "admin", true).await;
         let guest = app.user().await;
-        let new = app.post_json(&owner, "/tokens", json!({ "name": "Script" }));
-        let token = Token(new.await["token"].as_str().unwrap().to_string());
+        let token = app.program(&owner, None, None).await;
         let members = format!("/libraries/{library}/members");
         let share = json!({ "email": email_of(&app, &guest).await, "role": "admin" });
         let status = app.post(&token, &members, share.clone()).await;

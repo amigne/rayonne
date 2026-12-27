@@ -37,16 +37,50 @@ who has access to the database.
 
 ## API tokens
 
-A token gives a program the same access as its owner. It is shown once, when it is
-created, and works until it is revoked, which takes effect immediately.
+A token lets a program act for its owner, within limits chosen when it is created. It is
+shown once, and works until it ends or is revoked, which takes effect immediately.
 
-Some actions need someone who signed in, and the API answers `403` to a token:
+**What it can do.** Nothing that is not in this list:
 
-- creating, listing or revoking tokens, and changing the second factor;
-- creating accounts and invitations, and changing the settings of the server;
-- sharing a library, or removing someone from it.
+| Right | Allows |
+| --- | --- |
+| `catalogue` | records, covers, search, and the OPDS catalogue |
+| `download` | downloading files |
+| `read_online` | the files as the reader of the interface gets them |
+| `add` | adding documents and files, without replacing any |
+| `edit` | changing records and covers, and replacing files |
+| `trash` | seeing the trash, moving documents there and restoring them |
+| `delete` | deleting for good |
+| `personal` | the reading positions, statuses, annotations and ratings of the owner |
 
-Someone who steals a token therefore loses access for good when it is revoked.
+Without `personal`, records have neither the status nor the ratings of the owner, and
+cannot be filtered or sorted by them. A program with `read_online` receives whole files,
+even those that its owner may read but not download: the interface says so.
+
+**Where.** In all the libraries of the owner, later ones too, or only in some. The others
+do not exist for the program: lists, search, OPDS and counts leave them out.
+
+**Until when.** After some days, after a date, or never. The list of tokens and a message
+at sign-in tell which ones end within a week.
+
+A token never has more rights than its owner has at the time of each request. If the owner
+loses a library, a role or the right to download, so does the program.
+
+The rights of a token can be reduced, never extended: create another one instead. The API
+answers `403` with the code `token_right_missing`, and the name of the right in
+`params.right`, when a program tries something else.
+
+Some actions are not offered for any token: managing libraries (import, export, cleaning,
+scans, completion, requests for many documents), sharing them, the account, tokens
+themselves, the second factor, and the administration of the server.
+
+### Tokens made before rights could be chosen
+
+They keep working with **full access**: everything that their owner can do, except tokens,
+the second factor, sharing, accounts and settings. The preferences show it, and advise to
+replace them. They can also be reduced there.
+
+### Use
 
 Programs send it in a header:
 
@@ -60,5 +94,6 @@ The catalogue is at `/api/opds`. Applications ask for a user name, which can be
 anything, and a password, which is an API token. The password of the account does
 not work there, so two-factor authentication is not bypassed.
 
-Applications see the libraries of the owner of the token, and only offer the books
-that the owner may download. Use HTTPS: they send the token with each request.
+Applications need a token with the rights `catalogue` and `download`: **Reading
+application** in the preferences. They see the libraries that the token reaches, and only
+offer the books that its owner may download. Use HTTPS: they send the token with each request.

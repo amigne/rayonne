@@ -1,6 +1,7 @@
 // Client of the API: keeps the token in localStorage and sends it, also to download
 // covers and files as blobs.
 
+import type { ApiToken, Right } from './tokens';
 import type { Completion, CompletionState } from './completion';
 import type { Book } from './books.svelte';
 import type { Scan, ScansState } from './scans';
@@ -54,14 +55,6 @@ export interface SecondFactorSetup {
   secret: string;
   otpauth_url: string;
   qr_svg: string;
-}
-
-export interface ApiToken {
-  id: string;
-  name: string;
-  created_at: string;
-  last_used_at: string | null;
-  revoked: boolean;
 }
 
 export class ApiError extends Error {
@@ -133,6 +126,8 @@ export interface User {
   /** Shown to other members with what the user shares. */
   name: string | null;
   is_global_admin: boolean;
+  /** Names of the API tokens that stop working in a few days. */
+  tokens_ending: string[];
 }
 
 export interface ReaderSettings {
@@ -708,8 +703,17 @@ export const api = {
   tokens(): Promise<{ tokens: ApiToken[] }> {
     return request('/tokens');
   },
-  createToken(name: string): Promise<{ id: string; name: string; token: string }> {
-    return request('/tokens', { method: 'POST', body: JSON.stringify({ name }) });
+  createToken(choice: {
+    name: string;
+    rights: Right[];
+    libraries: string[] | null;
+    expires_at: string | null;
+  }): Promise<{ id: string; name: string; token: string }> {
+    return request('/tokens', { method: 'POST', body: JSON.stringify(choice) });
+  },
+  /** Keeps only these rights and libraries. */
+  reduceToken(id: string, kept: { rights: Right[]; libraries?: string[] }): Promise<unknown> {
+    return request(`/tokens/${id}`, { method: 'PATCH', body: JSON.stringify(kept) });
   },
   revokeToken(id: string): Promise<unknown> {
     return request(`/tokens/${id}`, { method: 'DELETE' });

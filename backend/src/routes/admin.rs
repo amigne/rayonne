@@ -757,8 +757,7 @@ mod tests {
     async fn an_api_token_does_not_administer(pool: PgPool) {
         let app = TestApp::new(pool);
         let admin = global_admin(&app).await;
-        let new = app.post_json(&admin, "/tokens", json!({ "name": "Script" }));
-        let token = Token(new.await["token"].as_str().unwrap().to_string());
+        let token = app.program(&admin, None, None).await;
         // It still reads what its owner can.
         assert_eq!(app.get(&token, "/admin/users").await.0, StatusCode::OK);
 

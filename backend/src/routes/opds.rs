@@ -71,9 +71,11 @@ async fn root(
 ) -> Result<Response, AppError> {
     let libs: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT l.id, l.name FROM libraries l \
-         JOIN library_members m ON m.library_id = l.id WHERE m.user_id = $1 ORDER BY l.name",
+         JOIN library_members m ON m.library_id = l.id \
+         WHERE m.user_id = $1 AND ($2::uuid[] IS NULL OR l.id = ANY($2)) ORDER BY l.name",
     )
     .bind(user.id)
+    .bind(user.only_libraries())
     .fetch_all(&state.pool)
     .await?;
 

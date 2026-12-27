@@ -1,4 +1,5 @@
 pub mod bootstrap;
+pub mod rights;
 pub mod totp_secret;
 
 use std::sync::LazyLock;
@@ -7,7 +8,7 @@ use argon2::password_hash::{
     rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
 };
 use argon2::Argon2;
-use axum::extract::FromRequestParts;
+use axum::extract::{FromRequestParts, MatchedPath};
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
@@ -18,6 +19,8 @@ use totp_rs::{Algorithm, Secret, TOTP};
 use crate::audit;
 use crate::error::AppError;
 use crate::routes::AppState;
+
+use rights::{Access, Limits, Right};
 
 /// Hashes a password with Argon2id.
 pub fn hash_password(password: &str) -> Result<String, AppError> {
@@ -117,6 +120,29 @@ pub struct AuthUser {
     pub id: uuid::Uuid,
     pub email: String,
     pub is_global_admin: bool,
+    /// Of the API token that a program sent. None for someone who signed in.
+    pub limits: Option<Limits>,
+}
+
+impl AuthUser {
+    pub fn has(&self, right: Right) -> bool {
+        let rights = self.limits.as_ref().and_then(|l| l.rights.as_ref());
+        rights.is_none_or(|rights| rights.contains(&right))
+    }
+
+    /// Requires a right that depends on what is asked, besides that of the route.
+    pub fn ensure(&self, right: Right) -> Result<(), AppError> {
+        match self.has(right) {
+            true => Ok(()),
+            false => Err(AppError::MissingRight(right.name())),
+        }
+    }
+
+    /// The only libraries that the token reaches, or none if it reaches all those of its
+    /// owner. For queries: `$1::uuid[] IS NULL OR library_id = ANY($1)`.
+    pub fn only_libraries(&self) -> Option<&[uuid::Uuid]> {
+        self.limits.as_ref()?.libraries.as_deref()
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -139,19 +165,36 @@ async fn session_user(pool: &sqlx::PgPool, token: &str) -> Result<Option<AuthUse
     Ok(row.map(AuthRow::signed_in))
 }
 
-/// Finds who a personal API token belongs to, unless it is revoked.
-async fn api_token_user(pool: &sqlx::PgPool, token: &str) -> Result<Option<AuthUser>, AppError> {
+#[derive(sqlx::FromRow)]
+struct TokenRow {
+    #[sqlx(flatten)]
+    owner: AuthRow,
+    name: String,
+    rights: Option<Vec<String>>,
+    libraries: Option<Vec<uuid::Uuid>>,
+}
+
+/// Finds who a personal API token belongs to, unless it is over. Refuses what the token
+/// has no right to do.
+async fn api_token_user(
+    pool: &sqlx::PgPool,
+    token: &str,
+    parts: &Parts,
+) -> Result<Option<AuthUser>, AppError> {
     let hash = token_hash(token);
-    let row: Option<AuthRow> = sqlx::query_as(
-        "SELECT u.id, u.email::text AS email, u.is_global_admin \
+    let row: Option<TokenRow> = sqlx::query_as(
+        "SELECT u.id, u.email::text AS email, u.is_global_admin, t.name, t.rights, \
+         CASE WHEN NOT t.all_libraries THEN ARRAY(SELECT l.library_id \
+           FROM api_token_libraries l WHERE l.token_id = t.id) END AS libraries \
          FROM api_tokens t JOIN users u ON u.id = t.user_id \
-         WHERE t.token_hash = $1 AND NOT t.revoked AND u.deactivated_at IS NULL",
+         WHERE t.token_hash = $1 AND NOT t.revoked AND u.deactivated_at IS NULL \
+         AND (t.expires_at IS NULL OR t.expires_at > now())",
     )
     .bind(&hash)
     .fetch_optional(pool)
     .await?;
     let Some(row) = row else { return Ok(None) };
-    audit::detail("api_token", true);
+    audit::detail("api_token", row.name);
     // To the minute: programs send many requests at once.
     let _ = sqlx::query(
         "UPDATE api_tokens SET last_used_at = now() WHERE token_hash = $1 \
@@ -160,7 +203,25 @@ async fn api_token_user(pool: &sqlx::PgPool, token: &str) -> Result<Option<AuthU
     .bind(&hash)
     .execute(pool)
     .await;
-    Ok(Some(row.signed_in()))
+    let mut user = row.owner.signed_in();
+    let rights = row.rights.as_ref();
+    let limits = Limits {
+        rights: rights.map(|names| names.iter().filter_map(|n| Right::from_name(n)).collect()),
+        libraries: row.libraries,
+    };
+    let path = parts.extensions.get::<MatchedPath>();
+    let access = path.and_then(|path| {
+        let path = path.as_str();
+        rights::access(&parts.method, path.strip_prefix("/api").unwrap_or(path))
+    });
+    if access == Some(Access::Person) {
+        return Err(AppError::Forbidden);
+    }
+    if let Some(right) = limits.missing(access) {
+        return Err(AppError::MissingRight(right));
+    }
+    user.limits = Some(limits);
+    Ok(Some(user))
 }
 
 impl AuthRow {
@@ -170,6 +231,7 @@ impl AuthRow {
             id: self.id,
             email: self.email,
             is_global_admin: self.is_global_admin,
+            limits: None,
         }
     }
 }
@@ -190,7 +252,7 @@ impl FromRequestParts<AppState> for AuthUser {
         if let Some(user) = session_user(&state.pool, token).await? {
             return Ok(user);
         }
-        let user = api_token_user(&state.pool, token).await?;
+        let user = api_token_user(&state.pool, token, parts).await?;
         user.ok_or(AppError::Unauthorized)
     }
 }
@@ -208,7 +270,7 @@ impl FromRequestParts<AppState> for SessionUser {
         if let Some(user) = session_user(&state.pool, token).await? {
             return Ok(Self(user));
         }
-        match api_token_user(&state.pool, token).await? {
+        match api_token_user(&state.pool, token, parts).await? {
             Some(_) => Err(AppError::Forbidden),
             None => Err(AppError::Unauthorized),
         }
@@ -229,7 +291,7 @@ impl FromRequestParts<AppState> for ReaderUser {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
         if let Some(basic) = authorization(parts, "Basic") {
             let user = match basic_password(basic) {
-                Some(token) => api_token_user(&state.pool, &token).await,
+                Some(token) => api_token_user(&state.pool, &token, parts).await,
                 None => Ok(None),
             };
             let user = user.map_err(IntoResponse::into_response)?;
@@ -307,12 +369,19 @@ async fn ensure_role(
 
 /// Requires access to a library, and gives the role of the user and whether they can
 /// download. Only the members of a library have rights on it: a global administrator
-/// manages the server, not the libraries of others.
+/// manages the server, not the libraries of others. A token has no more rights than its
+/// owner at this moment.
 pub async fn library_access(
     pool: &sqlx::PgPool,
     user: &AuthUser,
     library_id: uuid::Uuid,
 ) -> Result<(String, bool), AppError> {
+    if !user
+        .only_libraries()
+        .is_none_or(|reached| reached.contains(&library_id))
+    {
+        return Err(AppError::Forbidden);
+    }
     let row: Option<(String, bool)> = sqlx::query_as(
         "SELECT role::text, can_download FROM library_members WHERE user_id = $1 AND library_id = $2",
     )
@@ -320,7 +389,8 @@ pub async fn library_access(
     .bind(library_id)
     .fetch_optional(pool)
     .await?;
-    row.ok_or(AppError::Forbidden)
+    let (role, can_download) = row.ok_or(AppError::Forbidden)?;
+    Ok((role, can_download && user.has(Right::Download)))
 }
 
 #[cfg(test)]
