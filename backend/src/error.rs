@@ -123,6 +123,8 @@ pub const CODES: &[&str] = &[
     "rating_needs_format",
     "rating_without_format",
     "role_unknown",
+    "scans_empty",
+    "scans_unavailable",
     "search_too_wide",
     "second_factor_not_started",
     "second_factor_off",

@@ -33,7 +33,8 @@ WORKDIR /app
 # hadolint ignore=DL3008
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libjpeg-turbo-progs \
-        poppler-utils \
+        poppler-utils tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng tesseract-ocr-fra \
+        tesseract-ocr-ita tesseract-ocr-spa \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=backend /app/backend/target/release/rayonne /usr/local/bin/rayonne
 COPY --from=frontend /app/frontend/dist ./frontend/dist

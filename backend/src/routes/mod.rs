@@ -22,6 +22,7 @@ mod personal;
 mod proposals;
 mod reader;
 mod recommendations;
+mod scans;
 mod search;
 mod second_factor;
 mod tokens;
@@ -108,6 +109,7 @@ pub fn router(
         .merge(batches::routes())
         .merge(cleaning::routes())
         .merge(completion::routes())
+        .merge(scans::routes())
         .merge(names::routes())
         .merge(export::routes())
         .fallback(crate::error::no_route)

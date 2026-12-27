@@ -252,7 +252,7 @@ pub fn of_epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
             _ => {}
         }
     }
-    meta.isbn = isbn::find("EPUB", &package_isbns(&package), "", "").sure;
+    meta.isbn = isbn::find("EPUB", &package_isbns(&package), &isbn::Texts::default()).sure;
     meta.authors = names(meta.authors.iter().map(String::as_str));
     meta.tags = names(subjects.iter().map(String::as_str));
     meta.tags.truncate(MAX_TAGS);
@@ -371,7 +371,7 @@ fn comic_info(xml: &[u8]) -> ExtractedMeta {
         .filter(|(_, names)| !names.is_empty())
         .collect();
     ExtractedMeta {
-        isbn: isbn::find("CBZ", &comic_isbns(xml.as_bytes()), "", "").sure,
+        isbn: isbn::find("CBZ", &comic_isbns(xml.as_bytes()), &isbn::Texts::default()).sure,
         title: title.unwrap_or_default(),
         authors: roles::with_main(Vec::new(), &roles),
         roles,
@@ -422,7 +422,12 @@ async fn pdf(data: &[u8]) -> ExtractedMeta {
     );
     let cover = blocking(move || Ok(cover::from_image(&page))).await;
     ExtractedMeta {
-        isbn: isbn::find("PDF", &xmp_isbns(&String::from_utf8_lossy(&xmp)), "", "").sure,
+        isbn: isbn::find(
+            "PDF",
+            &xmp_isbns(&String::from_utf8_lossy(&xmp)),
+            &isbn::Texts::default(),
+        )
+        .sure,
         title: title.unwrap_or_default(),
         authors,
         cover: cover.ok().flatten(),

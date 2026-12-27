@@ -24,6 +24,7 @@
   import { notices } from '../lib/notices.svelte';
   import type { Destination, SearchResult } from '../lib/search';
   import { Upload } from '../lib/upload.svelte';
+  import ScansDialog from './ScansDialog.svelte';
   import ThemeToggle from './ThemeToggle.svelte';
   import AccountMenu from './AccountMenu.svelte';
   import Footer from './Footer.svelte';
@@ -100,6 +101,7 @@
   let showIndex = $state(false);
   let showCleaning = $state(false);
   let showCompletion = $state(false);
+  let showScans = $state(false);
   let showConfirm = $state(false);
   let showAudit = $state(false);
   let showBatch = $state(false);
@@ -459,6 +461,7 @@
           { label: $t('share_access'), run: () => (showMembers = true) },
           { label: $t('export'), run: () => (showExport = true) },
           { label: $t('index'), run: () => (showIndex = true) },
+          { label: $t('scans'), run: () => (showScans = true) },
           { label: $t('completion'), run: () => (showCompletion = true) },
           { label: $t('cleaning'), run: () => (showCleaning = true) },
           { label: $t('audit'), run: () => (showAudit = true) },
@@ -761,6 +764,9 @@
             <button disabled={!selected.size} onclick={() => (showCompletion = true)}>
               {$t('completion')}
             </button>
+            <button disabled={!selected.size} onclick={() => (showScans = true)}>
+              {$t('scans')}
+            </button>
             <button disabled={!selected.size} onclick={() => (showCleaning = true)}>
               {$t('cleaning')}
             </button>
@@ -913,6 +919,16 @@
     total={books?.total ?? 0}
     onChanged={() => void refresh()}
     onClose={() => (showCompletion = false)}
+  />
+{/if}
+
+{#if showScans && library}
+  <ScansDialog
+    libraryId={library}
+    filters={request.filters}
+    {chosen}
+    total={books?.total ?? 0}
+    onClose={() => (showScans = false)}
   />
 {/if}
 

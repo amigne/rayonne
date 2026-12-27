@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 
 /** What a browser needs to choose a file. */
@@ -168,4 +170,31 @@ export function comic(title: string, pages = 4, info?: string): Sample {
       ...(info ? [['ComicInfo.xml', Buffer.from(info)] as [string, Buffer]] : []),
     ]),
   };
+}
+
+/** A PDF whose only page is an image of this text: `backend/testdata/scan-french.png`. */
+export function scan(title: string): Sample {
+  const png = readFileSync(resolve(import.meta.dirname, '../../backend/testdata/scan-french.png'));
+  const image: Buffer[] = [];
+  for (let at = 8; at < png.length; at += 12 + png.readUInt32BE(at)) {
+    const content = png.subarray(at + 8, at + 8 + png.readUInt32BE(at));
+    if (png.toString('latin1', at + 4, at + 8) === 'IDAT') image.push(content);
+  }
+  const data = Buffer.concat(image);
+  const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+  const draw = 'q 595 0 0 842 0 0 cm /I Do Q';
+  // A PDF compresses images in the same way.
+  const start = `%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</XObject<</I 5 0 R>>>>>>endobj
+4 0 obj<</Length ${draw.length}>>stream
+${draw}
+endstream endobj
+6 0 obj<</Title(${title})>>endobj
+5 0 obj<</Type/XObject/Subtype/Image/Width ${width}/Height ${height}/ColorSpace/DeviceGray/BitsPerComponent 2/Filter/FlateDecode/DecodeParms<</Predictor 15/Columns ${width}/BitsPerComponent 2>>/Length ${data.length}>>stream
+`;
+  const end = '\nendstream endobj\ntrailer<</Root 1 0 R/Info 6 0 R>>\n%%EOF\n';
+  const buffer = Buffer.concat([Buffer.from(start), data, Buffer.from(end)]);
+  return { name: `${title}.pdf`, mimeType: 'application/pdf', buffer };
 }

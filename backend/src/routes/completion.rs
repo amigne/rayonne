@@ -173,15 +173,15 @@ async fn switch(
 
 /// Which books, among those of the filters in the address.
 #[derive(Deserialize)]
-struct Chosen {
+pub(super) struct Chosen {
     /// Only these ones.
     #[serde(default)]
-    books: Option<Vec<Uuid>>,
+    pub(super) books: Option<Vec<Uuid>>,
 }
 
 impl Chosen {
     /// Selects the identifiers of the books.
-    fn select(&self, scope: &Scope) -> Result<QueryBuilder<sqlx::Postgres>, AppError> {
+    pub(super) fn select(&self, scope: &Scope) -> Result<QueryBuilder<sqlx::Postgres>, AppError> {
         if self.books.as_ref().is_some_and(|b| b.len() > MAX_CHOSEN) {
             return Err(AppError::rejected("too_many_chosen", "too many books"));
         }

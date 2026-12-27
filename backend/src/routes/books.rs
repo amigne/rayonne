@@ -28,6 +28,7 @@ use crate::form::Form;
 use crate::issues::{ISSUE, PERIODICAL};
 use crate::kind::Kind;
 use crate::roles::{self, Roles};
+use crate::scans;
 use crate::sealed::Plain;
 use crate::sources::Source;
 use crate::words::{self, Words};
@@ -638,12 +639,15 @@ async fn book_detail(
     let sources = sources.iter().filter(|source| source.knows(row.kind));
     let sources: Vec<Value> = sources.map(Source::describe).collect();
 
+    let scan = scans::describe(&state.pool, book_id).await?;
     let completion = complete::describe(&mut *state.pool.acquire().await?, book_id).await?;
 
     Ok(Json(json!({
         "id": row.id,
         // Where its values come from, and those to check.
         "completion": completion,
+        // Its pages that are only images, or null.
+        "scan": scan,
         "sources": sources,
         "can_write": role != "read",
         "can_manage": role == "admin",

@@ -16,6 +16,7 @@ use crate::metadata::{self, node_text};
 use crate::poppler;
 use crate::sources::plain;
 use crate::storage::EncryptedStore;
+use crate::text::visible_chars;
 use crate::xml;
 
 /// The page with the publisher and the ISSN is one of the first ones.
@@ -123,6 +124,25 @@ pub async fn gather(
             clues.declared = of_xmp(&xmp);
             first = pages.split('\u{c}').next().unwrap_or_default().to_string();
             text = pages;
+            if visible_chars(&first) < 50 {
+                // Its first pages can be scans.
+                let read: Vec<(bool, String)> = sqlx::query_as(
+                    "SELECT (location->>'page')::int = 1, content FROM passages \
+                     WHERE book_id = $1 AND format = 'PDF' AND recognised \
+                     AND (location->>'page')::int <= $2::int ORDER BY position",
+                )
+                .bind(book)
+                .bind(PAGES)
+                .fetch_all(pool)
+                .await?;
+                for (is_first, content) in read {
+                    let page = format!("{content}\n");
+                    text.push_str(&page);
+                    if is_first {
+                        first.push_str(&page);
+                    }
+                }
+            }
         } else {
             let read = move || of_epub(&bytes);
             clues.declared = tokio::task::spawn_blocking(read).await?;

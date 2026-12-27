@@ -1,12 +1,15 @@
-//! Reading PDFs with the tools of Poppler, and JPEG images with `jpegtran`, each in a
-//! process of its own: a damaged file cannot take the server down. Nothing is written
-//! to disk.
+//! Reading PDFs with the tools of Poppler, JPEG images with `jpegtran`, and scans with
+//! Tesseract, each in a process of its own: a damaged file cannot take the server down.
+//! Nothing is written to disk.
 
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use anyhow::anyhow;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// What these tools need to know of the environment.
+const KEPT: [&str; 3] = ["PATH", "LD_LIBRARY_PATH", "TESSDATA_PREFIX"];
 
 /// Why a file could not be read.
 #[derive(Debug)]
@@ -60,7 +63,9 @@ async fn execute(
     let mut child = tokio::process::Command::new(tool)
         .args(arguments)
         .env_clear()
-        .envs(std::env::vars_os().filter(|(name, _)| name == "PATH" || name == "LD_LIBRARY_PATH"))
+        .envs(std::env::vars_os().filter(|(name, _)| KEPT.iter().any(|kept| name == kept)))
+        // Tesseract would use all the processors for one page.
+        .env("OMP_THREAD_LIMIT", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

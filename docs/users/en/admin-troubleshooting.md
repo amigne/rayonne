@@ -18,7 +18,7 @@ docker compose logs --tail 100 app worker
 | Someone lost both their phone and their recovery codes | See [below](#turning-off-someones-two-factor-authentication) |
 | A large file is refused | Check the limit of your proxy. That of Rayonne is 200 MB |
 | The search does not find a new book | Wait for the end of the indexing, shown in **Manage**, then **Indexing** |
-| A PDF has no text | It probably holds pictures of pages: there is nothing to index |
+| A PDF has no text | It probably holds pictures of pages: see **Scanned documents**, in **Manage** |
 
 ## Turning off someone's two-factor authentication
 

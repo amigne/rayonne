@@ -455,7 +455,7 @@ pub fn spec() -> Value {
             "/books/{id}": {
                 "get": { "summary": "Details of a book", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("All its metadata. authors has the main people; roles has the names by role: writer, artist, inker, colorist, letterer, cover_artist, translator. issue tells an issue of a newspaper or a magazine: {publication,frequency,issn,number,date,edition,title_built}. completion: {state, can_undo, doubts: [{field,reason,choices}], origins, pages}, see docs/metadata.md"), "403": obj("No access") } },
+                    "responses": { "200": obj("All its metadata. authors has the main people; roles has the names by role: writer, artist, inker, colorist, letterer, cover_artist, translator. issue tells an issue of a newspaper or a magazine: {publication,frequency,issn,number,date,edition,title_built}. completion: {state, can_undo, doubts: [{field,reason,choices}], origins, pages}, see docs/metadata.md. scan tells its pages that are only images, or null: {format,state,missing,pages,read,failed,has_text,languages}, where state is waiting, done, left, language or unavailable"), "403": obj("No access") } },
                 "delete": { "summary": "Permanently delete a trashed book and its files (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Deleted"), "400": obj("Not in the trash"), "403": obj("Library admin required") } },
@@ -1030,6 +1030,27 @@ pub fn spec() -> Value {
                 "get": { "summary": "Download an export. The ticket is enough, without a session",
                     "parameters": [ { "name": "ticket", "in": "path", "required": true, "schema": { "type": "string" } } ],
                     "responses": { "200": { "description": "ZIP archive", "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } } }, "400": obj("Unknown, expired or used link") } }
+            },
+            "/libraries/{id}/scans": {
+                "get": { "summary": "Whether pages that are only images are read, and the progress (library admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ enabled, engine: {version,languages} or null, files, waiting, left, pages: {done,total} of the files that wait, problems: [{id,title,format,missing,failed}] }"), "403": obj("Library admin required") } },
+                "put": { "summary": "Turn it on or off for new books. Off, those that wait are left as they are (library admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["enabled"], "properties": { "enabled": { "type": "boolean" } } } } } },
+                    "responses": { "200": obj("{ enabled }"), "403": obj("Library admin required") } },
+                "post": { "summary": "Read the scans among books that are already there: those of the filters, or only those of { books: [id] } (library admin)", "security": secured(),
+                    "parameters": filtered(json!([ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ])),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": {
+                        "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } },
+                        "again": { "type": "boolean", "description": "Also the pages that were already read" }
+                    } } } } },
+                    "responses": { "200": obj("{ books }: how many files will be"), "400": obj("Code scans_empty, scans_unavailable or too_many_chosen"), "403": obj("Library admin required") } }
+            },
+            "/libraries/{id}/scans/stop": {
+                "post": { "summary": "Leave the scans that wait. What was read stays (library admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ books }"), "403": obj("Library admin required") } }
             },
             "/libraries/{id}/completion": {
                 "get": { "summary": "Whether new books are completed by themselves, and the progress (library admin)", "security": secured(),

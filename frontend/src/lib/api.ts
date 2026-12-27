@@ -3,6 +3,7 @@
 
 import type { Completion, CompletionState } from './completion';
 import type { Book } from './books.svelte';
+import type { Scan, ScansState } from './scans';
 import type {
   Catalogue,
   Display,
@@ -579,6 +580,8 @@ export interface BookRecord {
   sources: Source[];
   /** Where its values come from, and those to check. */
   completion: Completion;
+  /** Its pages that are only images, if it has some. */
+  scan: Scan | null;
 }
 
 export interface Publication {
@@ -954,6 +957,30 @@ export const api = {
   /** Changes the given fields only; an empty value clears a field. */
   editBook(id: string, fields: Record<string, unknown>): Promise<unknown> {
     return request(`/books/${id}`, { method: 'PATCH', body: JSON.stringify(fields) });
+  },
+  scans(library: string): Promise<ScansState> {
+    return request(`/libraries/${library}/scans`);
+  },
+  setScans(library: string, enabled: boolean): Promise<unknown> {
+    return request(`/libraries/${library}/scans`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    });
+  },
+  /** Reads the scans among documents that are already there, chosen as for a completion. */
+  startScans(
+    library: string,
+    filters: [string, string][],
+    chosen: string[] | null,
+    again: boolean,
+  ): Promise<{ books: number }> {
+    return request(`/libraries/${library}/scans?${new URLSearchParams(filters)}`, {
+      method: 'POST',
+      body: JSON.stringify({ books: chosen, again }),
+    });
+  },
+  stopScans(library: string): Promise<{ books: number }> {
+    return request(`/libraries/${library}/scans/stop`, { method: 'POST' });
   },
   completion(library: string): Promise<CompletionState> {
     return request(`/libraries/${library}/completion`);
