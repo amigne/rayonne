@@ -189,13 +189,15 @@ impl VectorIndexer {
     }
 
     async fn passages(&self, embedder: &Embedder) -> Result<bool> {
-        let file: Option<File> = sqlx::query_as(
+        // The text of a scan changes until all its pages are read.
+        let file: Option<File> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT f.book_id, f.format, f.text_key \
              FROM book_formats f JOIN books b ON b.id = f.book_id \
              WHERE f.text_key = f.object_key AND f.text_error IS NULL \
              AND f.vectors_key IS DISTINCT FROM f.text_key AND b.deleted_at IS NULL \
-             ORDER BY b.added_at DESC, b.id, f.format LIMIT 1",
-        )
+             AND NOT {} ORDER BY b.added_at DESC, b.id, f.format LIMIT 1",
+            crate::scans::AWAITED,
+        )))
         .fetch_optional(&self.pool)
         .await?;
         let Some(file) = file else {

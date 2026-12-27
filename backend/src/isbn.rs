@@ -61,8 +61,21 @@ impl Found {
     }
 }
 
-/// Reads the metadata of a file and the ends of its text.
-pub fn find(format: &str, declared: &[String], start: &str, end: &str) -> Found {
+/// The start and the end of a text, then the same for what was recognised from images.
+#[derive(Default)]
+pub struct Texts([String; 4]);
+
+impl Texts {
+    pub fn add(&mut self, is_start: bool, recognised: bool, text: &str) {
+        let place = 2 * usize::from(recognised) + usize::from(!is_start);
+        self.0[place].push_str(text);
+        self.0[place].push('\n');
+    }
+}
+
+/// Reads the metadata of a file and the ends of its text. What was only recognised from an
+/// image is never sure: a digit can be taken for another one.
+pub fn find(format: &str, declared: &[String], texts: &Texts) -> Found {
     let mut all: Vec<Candidate> = Vec::new();
     let mut add = |found: Candidate| match all.iter_mut().find(|c| c.isbn == found.isbn) {
         // What tells more wins, whether it is this edition or another one.
@@ -76,10 +89,22 @@ pub fn find(format: &str, declared: &[String], start: &str, end: &str) -> Found 
             add(Candidate { isbn, edition });
         }
     }
+    let [start, end, recognised @ ..] = &texts.0;
     for text in [start, end] {
         in_text(text, format).into_iter().for_each(&mut add);
     }
-    Found::of(all)
+    let certain = all.len();
+    for text in recognised {
+        let found = in_text(text, format).into_iter();
+        found.for_each(|found| match all.iter().any(|c| c.isbn == found.isbn) {
+            true => {}
+            false => all.push(found),
+        });
+    }
+    let doubtful: Vec<String> = all[certain..].iter().map(|c| c.isbn.clone()).collect();
+    let mut found = Found::of(all);
+    found.sure = found.sure.filter(|isbn| !doubtful.contains(isbn));
+    found
 }
 
 /// Those of a text, less those of other books.
@@ -471,6 +496,32 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::*;
+
+    fn own(start: &str, end: &str) -> Texts {
+        let mut texts = Texts::default();
+        texts.add(true, false, start);
+        texts.add(false, false, end);
+        texts
+    }
+
+    #[test]
+    fn what_is_recognised_is_never_sure() {
+        let isbn = "9782070612758";
+        let line = "ISBN 978-2-07-061275-8";
+        let mut texts = Texts::default();
+        texts.add(true, true, line);
+        let found = find("PDF", &[], &texts);
+        assert_eq!((found.sure, found.candidates.len()), (None, 1));
+        // A wrong digit.
+        let mut wrong = Texts::default();
+        wrong.add(true, true, "ISBN 978-2-07-061275-3");
+        assert_eq!(find("PDF", &[], &wrong), Found::default());
+        // Something else says the same.
+        let found = find("PDF", &[isbn.to_string()], &texts);
+        assert_eq!(found.sure.as_deref(), Some(isbn));
+        texts.add(false, false, line);
+        assert_eq!(find("PDF", &[], &texts).sure.as_deref(), Some(isbn));
+    }
     use crate::test_support::{index, zip, TestApp};
 
     const PAPER: &str = "9782070360024";
@@ -478,7 +529,7 @@ mod tests {
     const PDF: &str = "9780142437247";
 
     fn sure(format: &str, text: &str) -> Option<String> {
-        find(format, &[], text, "").sure
+        find(format, &[], &own(text, "")).sure
     }
 
     #[test]
@@ -503,7 +554,11 @@ mod tests {
             "12 978",
             "ISBN 97820703600é4",
         ] {
-            assert_eq!(find("EPUB", &[], text, ""), Found::default(), "{text}");
+            assert_eq!(
+                find("EPUB", &[], &own(text, "")),
+                Found::default(),
+                "{text}"
+            );
         }
     }
 
@@ -529,7 +584,7 @@ mod tests {
             (format!("ISBN {PAPER} (broché)"), 1),
             (format!("ISBN ebook {EPUB}\nISBN ebook {PDF}"), 2),
         ] {
-            let found = find("EPUB", &[], &text, "");
+            let found = find("EPUB", &[], &own(&text, ""));
             assert_eq!((found.sure, found.candidates.len()), (None, candidates));
         }
     }
@@ -537,7 +592,7 @@ mod tests {
     #[test]
     fn metadata_and_text_are_compared() {
         let declared = [format!("ISBN urn:isbn:{PAPER}")];
-        let found = |text: &str| find("EPUB", &declared, text, "").sure;
+        let found = |text: &str| find("EPUB", &declared, &own(text, "")).sure;
         assert_eq!(found("").as_deref(), Some(PAPER));
         // It is that of the paper edition.
         assert_eq!(found(&format!("ISBN {PAPER} (broché)")), None);
@@ -545,14 +600,17 @@ mod tests {
         assert_eq!(found(&both).as_deref(), Some(EPUB));
         assert_eq!(found(&format!("ISBN {EPUB}")), None);
         // At the end of the book too.
-        let end = find("EPUB", &[], "", &format!("ISBN {EPUB}"));
+        let end = find("EPUB", &[], &own("", &format!("ISBN {EPUB}")));
         assert_eq!(end.sure.as_deref(), Some(EPUB));
     }
 
     #[test]
     fn long_texts_are_not_read_whole() {
         let digits = "9782070360024 ".repeat(200_000);
-        assert_eq!(find("EPUB", &[], &digits, &digits).candidates.len(), 1);
+        assert_eq!(
+            find("EPUB", &[], &own(&digits, &digits)).candidates.len(),
+            1
+        );
         let far = format!("{}ISBN {EPUB}", "x ".repeat(MAX_CHARS));
         assert_eq!(sure("EPUB", &far), None);
     }

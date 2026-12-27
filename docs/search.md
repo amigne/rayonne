@@ -21,7 +21,7 @@ The search by words ranks them in that order. Quotes search for an exact phrase,
 The server extracts the text of new and replaced files in the background, one at a time. The first start after an upgrade goes through all existing books. Progress can be read in the database: `book_formats.text_key` equals `object_key` once a file is done, and `text_error` tells why a file has no text.
 
 - **EPUB** files are read by Rayonne. Files protected by DRM cannot be read.
-- **PDF** files are read by `pdftotext`, from the `poppler-utils` package, in a separate process. The Docker image includes it. Elsewhere, install it; until then PDFs wait and the rest works. Scanned PDFs have no text to extract.
+- **PDF** files are read by `pdftotext`, from the `poppler-utils` package, in a separate process. The Docker image includes it. Elsewhere, install it; until then PDFs wait and the rest works. The pages that are only images are [read apart](#scanned-pages).
 - **Comics** and other formats are left out.
 
 The text is cut into passages of 2,000 characters at most. Each one keeps its position in `location`:
@@ -35,9 +35,36 @@ The text is cut into passages of 2,000 characters at most. Each one keeps its po
 
 Words are stemmed in the language of the book, then lose their accents, so `cheval` finds "chevaux" and `arreter` finds "arrêtèrent". The language comes from the metadata, or is detected from the text. No word is ignored when indexing, since the usual lists would drop "été" in French.
 
+### Scanned pages
+
+Pages that are only images are read by [Tesseract](https://github.com/tesseract-ocr/tesseract), on the server, once the rest of the text is there. The file does not change.
+
+- **Which pages.** In a PDF, those that an image covers, with little or no text, and those whose fonts do not say which letters they draw. In an EPUB, the large pictures of chapters without text. In a book that has text, a picture that does not look like paper is left out as an illustration. Documents of the type "Comic" are never read.
+- **In which order.** New books before those that someone asked for. In each one, the first 12 and the last 4 pages first: the search for the ISBN and the completion of the record wait for these, for a day at most. The search finds the pages little by little. The vectors are computed at the end.
+- **In which language.** Those of the record, three at most. Without any, the first pages tell it, and are read again if it is not English. If the language is not installed, the book waits and its page says so.
+- **What is kept.** In `scan_pages`, for each page: the words with their position and confidence, the engine, its version and the language. The search takes the pages whose confidence is 50 or more, and marks their passages with `recognised`. A page is not read again after a restart, a cleaning of the file or a new indexing. It is given up after three tries, and the others go on.
+- **An ISBN** that was only recognised is never sure: it is proposed.
+
+Library administrators turn this off, start it for older books, stop it and follow it under "Scanned documents", in "Manage". Books that were there before this was possible are only read when someone asks for it.
+
+Each page is read by a process of its own, with a low priority, one processor, 2 GB of memory and 2 minutes of processor time at most. `RAYONNE_OCR_PAGES` tells how many pages are read at once, 1 by default. Give it to the process that does the background work.
+
+Measured on three made-up, clean pages, with one processor: 0.6 to 1.6 seconds and about 90 MB of memory for each page. A word takes about 30 bytes in the database, so a book of 300 pages with 300 words each takes about 3 MB more. Real scans, above all old ones, were not measured.
+
+**The Docker image** has French, English, German, Spanish and Italian. To add a language, build an image from it, here with Portuguese:
+
+```dockerfile
+FROM ghcr.io/amigne/rayonne:latest
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr-por
+USER rayonne
+```
+
+Use it for `app` and `worker`. `apt-cache search tesseract-ocr-` lists the languages. The books that waited for one are then read by themselves. Outside Docker, install `tesseract-ocr` and its languages; without them, everything else works.
+
 ### Decisions
 
-- **The extracted text is stored unencrypted in the database**, unlike the files. PostgreSQL cannot search encrypted text. Whoever can read the database can read the books, so protect it and its backups accordingly, for example with disk encryption.
+- **The extracted text, recognised or not, is stored unencrypted in the database**, unlike the files. PostgreSQL cannot search encrypted text. Whoever can read the database can read the books, so protect it and its backups accordingly, for example with disk encryption.
 - Only the first 10,000 matching passages are ranked in each language. For words found nearly everywhere, some books may be missing from the results.
 - A search is stopped after 15 seconds.
 

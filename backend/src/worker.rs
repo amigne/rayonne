@@ -1,4 +1,4 @@
-//! Background work: text of the books, then vectors, colours and lengths, smaller
+//! Background work: text of the books and of their scans, then vectors, colours and lengths, smaller
 //! files, questions about many books, completion of new ones, and imports.
 //!
 //! It runs in the server, or in a process of its own (`rayonne worker`) if the
@@ -15,6 +15,7 @@ use crate::complete::job::Completer;
 use crate::imports::job::{Importer, Setup};
 use crate::indexer::Indexer;
 use crate::looks::Looks;
+use crate::scans::job::Reader;
 use crate::settings::Settings;
 use crate::sources::Pace;
 use crate::storage::EncryptedStore;
@@ -48,6 +49,7 @@ pub async fn run(
     tokio::join!(
         Indexer::new(pool.clone(), store.clone()).run(),
         Looks::new(pool.clone(), store.clone()).run(),
+        Reader::new(pool.clone(), store.clone()).run(),
         Cleaner::new(pool.clone(), store.clone()).run(),
         VectorIndexer::new(pool.clone(), settings.clone()).run(),
         Batches::new(pool.clone(), settings.clone(), pace.clone()).run(),

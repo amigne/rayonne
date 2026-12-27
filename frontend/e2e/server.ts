@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, open, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer as createSite } from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -89,6 +89,9 @@ export default async function start(): Promise<() => Promise<void>> {
   const folder = await mkdtemp(join(tmpdir(), 'rayonne-e2e-'));
   const calibre = join(folder, 'calibre');
   await mkdir(calibre);
+  // The server looks for this file in the folders above too: this one keeps it from using
+  // the settings of a developer, such as a real storage.
+  await writeFile(join(folder, '.env'), '');
   const logFile = join(folder, 'server.log');
   const log = await open(logFile, 'w');
   // Only what is given here, so that the settings of the developer do not matter.
@@ -124,6 +127,9 @@ export default async function start(): Promise<() => Promise<void>> {
 
   try {
     await ready(url, () => running.exitCode !== null || running.pid === undefined);
+    if ((await readFile(logFile, 'utf-8')).includes('files are stored in S3')) {
+      throw new Error('the tests would write in a real storage');
+    }
     // Libraries only complete their books if a test asks for it.
     await query(address.href, 'ALTER TABLE libraries ALTER COLUMN completes SET DEFAULT false');
     await query(

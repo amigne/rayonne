@@ -52,15 +52,30 @@ test('the carousel goes on when it is thrown with the mouse', async ({ person })
   };
   const box = (await covers.boundingBox())!;
   const y = box.y + box.height / 2;
-  /** Pulls the covers by 150 pixels to the left, and lets them go at full speed. */
+  const browser = await page.context().newCDPSession(page);
+  /**
+   * Pulls the covers by 150 pixels to the left, and lets them go at full speed. The times
+   * are given: those of `page.mouse` depend on how fast the machine draws.
+   */
   const throwIt = async () => {
-    await page.mouse.move(box.x + box.width / 2 + 75, y);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2 - 75, y, { steps: 6 });
-    await page.mouse.up();
+    const middle = box.x + box.width / 2;
+    await page.mouse.move(middle - 75, y);
+    const start = Date.now() - 80;
+    const send = (type: string, x: number, after: number, buttons: number) =>
+      browser.send('Input.dispatchMouseEvent', {
+        type: type as 'mouseMoved',
+        x,
+        y,
+        button: 'left',
+        buttons,
+        clickCount: type === 'mouseMoved' ? 0 : 1,
+        timestamp: (start + after) / 1000,
+      });
+    await send('mousePressed', middle + 75, 0, 1);
+    for (let i = 1; i <= 6; i++) await send('mouseMoved', middle + 75 - 25 * i, 10 * i, 1);
+    await send('mouseReleased', middle - 75, 70, 0);
   };
 
-  // On a busy machine, the mouse may be too slow for a throw: it is thrown again.
   await expect(async () => {
     await covers.press('Home');
     expect(await stopped()).toBe(0);

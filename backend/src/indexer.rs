@@ -13,6 +13,8 @@ use uuid::Uuid;
 
 use crate::contents;
 use crate::isbn;
+use crate::passages;
+use crate::scans;
 use crate::storage::EncryptedStore;
 use crate::text::{self, Passage, PdfError};
 
@@ -33,8 +35,6 @@ struct Job {
     book_id: Uuid,
     format: String,
     object_key: String,
-    /// Search language of the book, if its metadata gives one.
-    language: Option<String>,
 }
 
 impl Indexer {
@@ -68,7 +68,11 @@ impl Indexer {
     /// Reads one waiting file. Returns false if there is none.
     pub async fn next(&mut self) -> Result<bool> {
         // Much faster to read than the text, and shown at once.
-        Ok(self.next_contents().await? || self.next_isbn().await? || self.next_text().await?)
+        Ok(self.next_contents().await?
+            || self.next_scan(true).await?
+            || self.next_isbn().await?
+            || self.next_text().await?
+            || self.next_scan(false).await?)
     }
 
     /// The content of a file, unless it cannot be read from storage for now.
@@ -142,15 +146,17 @@ impl Indexer {
 
     /// Looks for the ISBN of a book whose text was read, or of a comic.
     async fn next_isbn(&mut self) -> Result<bool> {
-        let job: Option<(Uuid, String, String)> = sqlx::query_as(
+        let job: Option<(Uuid, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT f.book_id, f.format, f.object_key \
              FROM book_formats f JOIN books b ON b.id = f.book_id \
              WHERE f.object_key IS NOT NULL AND f.isbn_key IS DISTINCT FROM f.object_key \
              AND (f.format IN ('CBZ', 'CBR') \
-               OR f.format = ANY($1) AND f.text_key = f.object_key) \
+               OR f.format = ANY($1) AND f.text_key = f.object_key \
+               AND (f.scan_key = f.object_key OR NOT f.scan_new) AND NOT {}) \
              AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
              LIMIT 1",
-        )
+            scans::ENDS_AWAITED,
+        )))
         .bind(&self.formats)
         .bind(&self.unavailable)
         .fetch_optional(&self.pool)
@@ -162,9 +168,10 @@ impl Indexer {
             return Ok(true);
         };
         let declared = isbn::declared(&format, bytes).await;
-        let passages: Vec<(i64, i64, String)> = sqlx::query_as(
+        let passages: Vec<(i64, i64, String, bool)> = sqlx::query_as(
             "SELECT * FROM (SELECT row_number() OVER (ORDER BY position), count(*) OVER (), \
-               content FROM passages WHERE book_id = $1 AND format = $2) p (n, total, content) \
+               content, recognised FROM passages WHERE book_id = $1 AND format = $2) \
+               p (n, total, content, recognised) \
              WHERE n <= $3 OR n > total - $3 ORDER BY n",
         )
         .bind(book)
@@ -172,27 +179,18 @@ impl Indexer {
         .bind(isbn::PASSAGES)
         .fetch_all(&self.pool)
         .await?;
-        let (mut start, mut end) = (String::new(), String::new());
-        for (n, _, content) in passages {
-            let text = if n <= isbn::PASSAGES {
-                &mut start
-            } else {
-                &mut end
-            };
-            text.push_str(&content);
-            text.push('\n');
+        let mut texts = isbn::Texts::default();
+        for (n, _, content, recognised) in passages {
+            texts.add(n <= isbn::PASSAGES, recognised, &content);
         }
-        let found = isbn::find(&format, &declared, &start, &end);
+        let found = isbn::find(&format, &declared, &texts);
         isbn::save(&self.pool, book, &format, &key, found).await?;
         Ok(true)
     }
 
     async fn next_text(&mut self) -> Result<bool> {
         let job: Option<Job> = sqlx::query_as(
-            "SELECT f.book_id, f.format, f.object_key, \
-             (SELECT search_language(l.code) FROM book_languages bl \
-              JOIN languages l ON l.id = bl.language_id WHERE bl.book_id = f.book_id \
-              ORDER BY bl.position LIMIT 1) AS language \
+            "SELECT f.book_id, f.format, f.object_key \
              FROM book_formats f JOIN books b ON b.id = f.book_id \
              WHERE f.object_key IS NOT NULL AND f.text_key IS DISTINCT FROM f.object_key \
              AND f.format = ANY($1) AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
@@ -235,39 +233,15 @@ impl Indexer {
         if let Some(error) = &error {
             tracing::warn!(book = %job.book_id, format = job.format, error, "no text extracted");
         }
-        let language = match &job.language {
-            Some(language) => language.clone(),
-            None => {
-                let code = detect_language(&passages);
-                sqlx::query_scalar("SELECT search_language($1)")
-                    .bind(code)
-                    .fetch_one(&self.pool)
-                    .await?
-            }
-        };
-
         let mut tx = self.pool.begin().await?;
-        let old: Vec<String> = sqlx::query_scalar(
-            "SELECT content FROM passages WHERE book_id = $1 AND format = $2 ORDER BY position",
-        )
-        .bind(job.book_id)
-        .bind(&job.format)
-        .fetch_all(&mut *tx)
-        .await?;
-        // Vectors take long to compute: keep them if only the language changed.
-        let same = old.iter().eq(passages.iter().map(|p| &p.text));
         let current = sqlx::query(
-            "UPDATE book_formats SET text_key = object_key, text_language = $4, text_error = $5, \
-             vectors_key = CASE WHEN $6 THEN vectors_key END, \
-             vectors_error = CASE WHEN $6 THEN vectors_error END \
+            "UPDATE book_formats SET text_key = object_key, text_error = $4 \
              WHERE book_id = $1 AND format = $2 AND object_key = $3",
         )
         .bind(job.book_id)
         .bind(&job.format)
         .bind(&job.object_key)
-        .bind(&language)
         .bind(error)
-        .bind(same)
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -275,58 +249,55 @@ impl Indexer {
             // Replaced or deleted in the meantime.
             return Ok(());
         }
-        if same {
-            sqlx::query(
-                "UPDATE passages SET tsv = search_vector($3, content) \
-                 WHERE book_id = $1 AND format = $2",
-            )
-            .bind(job.book_id)
-            .bind(&job.format)
-            .bind(&language)
-            .execute(&mut *tx)
-            .await?;
-            tx.commit().await?;
-            return Ok(());
-        }
-        sqlx::query("DELETE FROM passages WHERE book_id = $1 AND format = $2")
-            .bind(job.book_id)
-            .bind(&job.format)
-            .execute(&mut *tx)
-            .await?;
-        let locations: Vec<String> = passages.iter().map(|p| p.location.to_string()).collect();
-        let texts: Vec<String> = passages.into_iter().map(|p| p.text).collect();
-        sqlx::query(
-            "INSERT INTO passages (book_id, format, position, location, content, tsv) \
-             SELECT $1, $2, p.position - 1, p.location::jsonb, p.content, \
-             search_vector($3, p.content) \
-             FROM unnest($4::text[], $5::text[]) WITH ORDINALITY AS p (location, content, position)",
-        )
-        .bind(job.book_id)
-        .bind(&job.format)
-        .bind(&language)
-        .bind(locations)
-        .bind(texts)
-        .execute(&mut *tx)
-        .await?;
+        passages::write(&mut tx, job.book_id, &job.format, passages).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Looks for the pages that are only images. Files that were there before this was
+    /// possible come last.
+    async fn next_scan(&mut self, new: bool) -> Result<bool> {
+        let job: Option<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT f.book_id, f.format, f.object_key \
+             FROM book_formats f JOIN books b ON b.id = f.book_id \
+             WHERE f.scan_key IS DISTINCT FROM f.object_key AND f.text_key = f.object_key \
+             AND f.format = ANY($1) AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
+             AND (NOT $3 OR f.scan_new) LIMIT 1",
+        )
+        .bind(&self.formats)
+        .bind(&self.unavailable)
+        .bind(new)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((book, format, key)) = job else {
+            return Ok(false);
+        };
+        let Some(bytes) = self.load(book, &key).await? else {
+            return Ok(true);
+        };
+        let found = if format == "PDF" {
+            match scans::pages::of_pdf(&bytes).await {
+                Ok(found) => Ok(found),
+                Err(PdfError::File(e)) => Err(e),
+                Err(PdfError::NoTool) => {
+                    self.no_poppler();
+                    return Ok(true);
+                }
+            }
+        } else {
+            tokio::task::spawn_blocking(move || scans::pages::of_epub(&bytes))
+                .await
+                .unwrap_or_else(|e| Err(e.into()))
+        };
+        // The search for its text already told what is wrong with it.
+        let found = found.unwrap_or_default();
+        scans::save(&self.pool, book, &format, &key, &found).await?;
+        Ok(true)
     }
 }
 
 fn all_formats() -> Vec<String> {
     vec!["EPUB".to_string(), "PDF".to_string()]
-}
-
-/// Language code of a book whose metadata has none, from the middle of its text.
-fn detect_language(passages: &[Passage]) -> Option<&'static str> {
-    let middle = passages.len() / 2;
-    let sample: String = passages[middle..]
-        .iter()
-        .take(3)
-        .map(|p| p.text.as_str())
-        .collect();
-    let info = whatlang::detect(&sample)?;
-    info.is_reliable().then(|| info.lang().code())
 }
 
 #[cfg(test)]

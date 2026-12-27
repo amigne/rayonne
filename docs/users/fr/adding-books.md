@@ -8,6 +8,7 @@
 - [Décrire un journal ou un magazine](#décrire-un-journal-ou-un-magazine)
 - [Lister les articles d'un numéro](#lister-les-articles-dun-numéro)
 - [Les nouveaux livres complétés tout seuls](#les-nouveaux-livres-complétés-tout-seuls)
+- [Les documents numérisés](#les-documents-numérisés)
 - [Compléter une fiche](#compléter-une-fiche)
 - [Compléter plusieurs livres](#compléter-plusieurs-livres)
 - [Harmoniser les noms](#harmoniser-les-noms)
@@ -228,6 +229,20 @@ dire ce qu'il est.
 
 Le nom d'une nouvelle publication, ou son ISSN, est envoyé à des catalogues de périodiques. Les numéros
 suivants ne demandent plus rien.
+
+## Les documents numérisés
+
+Certains PDF et EPUB ne sont que des images de pages. Rayonne en reconnaît le texte tout seul, sans
+l'envoyer nulle part, pour que la recherche le trouve. Cela prend quelques secondes par page. Le
+fichier reste tel quel, et les bandes dessinées sont laissées de côté.
+
+La page du livre montre l'avancement. Elle dit aussi que le texte a été reconnu, car il peut contenir
+des erreurs : la recherche peut manquer un mot. La langue vient de la fiche : si le résultat est
+mauvais, indiquez la bonne, puis choisissez **Relire ces pages**.
+
+Les administrateurs d'une bibliothèque trouvent **Documents numérisés** dans **Gérer**. Ils peuvent
+désactiver cette lecture, lire les documents déjà présents, arrêter, et voir les problèmes. Pour
+choisir certains documents, utilisez d'abord **Choisir des documents**.
 
 ## Compléter une fiche
 

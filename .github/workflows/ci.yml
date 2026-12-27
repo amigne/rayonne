@@ -78,8 +78,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend
-      - name: Install pdftotext
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libjpeg-turbo-progs poppler-utils
+      - name: Install the tools that read books
+        run: >-
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends
+          libjpeg-turbo-progs poppler-utils tesseract-ocr tesseract-ocr-deu tesseract-ocr-fra
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
@@ -157,8 +159,10 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
-      - name: Install pdftotext
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libjpeg-turbo-progs poppler-utils
+      - name: Install the tools that read books
+        run: >-
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends
+          libjpeg-turbo-progs poppler-utils tesseract-ocr tesseract-ocr-deu tesseract-ocr-fra
       - name: Install
         run: pnpm install --frozen-lockfile
       - name: Install the browsers

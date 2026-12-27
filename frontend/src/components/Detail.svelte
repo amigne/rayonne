@@ -34,6 +34,7 @@
   import EditBookDialog from './EditBookDialog.svelte';
   import Appreciation from './Appreciation.svelte';
   import Origins from './Origins.svelte';
+  import ScanStatus from './Scan.svelte';
   import PersonalExport from './PersonalExport.svelte';
   import ProposalsDialog from './ProposalsDialog.svelte';
   import SimilarBooks from './SimilarBooks.svelte';
@@ -556,6 +557,7 @@
               </li>
             {/each}
           </ul>
+          {#if book.scan}{#key book}<ScanStatus {book} scan={book.scan} />{/key}{/if}
           {#if book.can_write}
             <AddFormats
               bind:this={addFormats}

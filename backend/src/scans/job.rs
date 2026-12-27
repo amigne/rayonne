@@ -1,0 +1,465 @@
+//! Reads the pages that are images, a few at a time, after everything else about a book
+//! that does not need them.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Result;
+use futures_util::{stream, StreamExt};
+use sqlx::types::Json;
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
+
+use super::pages;
+use super::tesseract::{self, Engine, Reading};
+use crate::passages;
+use crate::poppler::PdfError;
+use crate::storage::EncryptedStore;
+use crate::text::visible_chars;
+
+const POLL: Duration = Duration::from_secs(10);
+/// How long to leave files alone after a problem that is not theirs.
+const RETRY: Duration = Duration::from_secs(600);
+/// Pages for one reading of the file, for each page read at once.
+const BATCH: usize = 4;
+const MAX_TRIES: i16 = 3;
+/// Languages used together: each one takes more time.
+const MAX_LANGUAGES: usize = 3;
+/// The search gets the new pages by groups, since it takes the whole text of the file.
+const GROUP: i64 = 40;
+
+pub struct Reader {
+    pool: PgPool,
+    store: Arc<EncryptedStore>,
+    engine: Option<Engine>,
+    at_once: usize,
+    /// Objects that could not be read from storage.
+    unavailable: Vec<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct Job {
+    book_id: Uuid,
+    format: String,
+    object_key: String,
+    language: Option<String>,
+    /// Codes of the languages of the record.
+    codes: Vec<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct Page {
+    page: i32,
+    side: i32,
+    may_be_picture: bool,
+}
+
+enum Outcome {
+    Read(Reading),
+    /// An illustration.
+    Picture,
+    Failed,
+}
+
+/// Which language to read a book in.
+enum Choice {
+    Known(String),
+    /// Nothing tells it yet.
+    Unknown,
+    Missing(String),
+}
+
+impl Reader {
+    pub fn new(pool: PgPool, store: Arc<EncryptedStore>) -> Self {
+        let at_once = std::env::var("RAYONNE_OCR_PAGES").ok();
+        let at_once = at_once.and_then(|n| n.parse().ok()).unwrap_or(1);
+        Self {
+            pool,
+            store,
+            engine: None,
+            at_once: usize::clamp(at_once, 1, 64),
+            unavailable: Vec::new(),
+        }
+    }
+
+    /// Runs for as long as the server.
+    pub async fn run(mut self) {
+        loop {
+            let retry = tokio::time::Instant::now() + RETRY;
+            self.unavailable.clear();
+            if let Err(e) = self.look_for_engine().await {
+                tracing::error!(error = %format!("{e:#}"), "looking for Tesseract");
+            }
+            while tokio::time::Instant::now() < retry {
+                match self.next().await {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(e) => tracing::error!(error = %format!("{e:#}"), "reading scans"),
+                }
+                tokio::time::sleep(POLL).await;
+            }
+        }
+    }
+
+    /// Tells the server what is installed, and takes back the books whose language now is.
+    pub async fn look_for_engine(&mut self) -> Result<()> {
+        let engine = tesseract::installed().await;
+        match (&self.engine, &engine) {
+            (Some(_), None) => tracing::warn!("Tesseract is gone: scans are not read any more"),
+            (None, Some(new)) => {
+                tracing::info!(version = new.version, languages = ?new.languages, "scans are read");
+            }
+            _ => {}
+        }
+        self.engine = engine;
+        let Some(engine) = &self.engine else {
+            sqlx::query("DELETE FROM ocr_engines WHERE name = $1")
+                .bind(tesseract::NAME)
+                .execute(&self.pool)
+                .await?;
+            return Ok(());
+        };
+        let languages: Vec<&str> = engine.reads().collect();
+        sqlx::query(
+            "INSERT INTO ocr_engines (name, version, languages) VALUES ($1, $2, $3) \
+             ON CONFLICT (name) DO UPDATE SET version = $2, languages = $3",
+        )
+        .bind(tesseract::NAME)
+        .bind(&engine.version)
+        .bind(languages)
+        .execute(&self.pool)
+        .await?;
+        // They are left again at once if nothing changed.
+        sqlx::query("UPDATE scans SET state = 'waiting' WHERE state = 'language'")
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Reads a few pages of one file. Returns false if there is none.
+    pub async fn next(&mut self) -> Result<bool> {
+        let Some(engine) = self.engine.clone() else {
+            return Ok(false);
+        };
+        let job: Option<Job> = sqlx::query_as(
+            "SELECT s.book_id, s.format, f.object_key, s.language, \
+             ARRAY(SELECT l.code FROM book_languages bl JOIN languages l ON l.id = bl.language_id \
+               WHERE bl.book_id = b.id ORDER BY bl.position) AS codes \
+             FROM scans s JOIN book_formats f ON f.book_id = s.book_id AND f.format = s.format \
+             JOIN books b ON b.id = s.book_id \
+             WHERE s.state = 'waiting' AND b.deleted_at IS NULL AND b.kind <> 'comic' \
+             AND f.scan_key = f.object_key AND f.object_key <> ALL($1) \
+             AND (f.format <> 'EPUB' OR f.clean_key = f.object_key \
+               OR s.queued_at < now() - interval '1 day') \
+             ORDER BY s.by_hand, s.ends_read, s.queued_at, s.book_id LIMIT 1",
+        )
+        .bind(&self.unavailable)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(job) = job else {
+            return Ok(false);
+        };
+        let language = match choose(&engine, &job) {
+            Choice::Missing(code) => {
+                self.miss(&job, &code).await?;
+                return Ok(true);
+            }
+            Choice::Known(language) => Some(language),
+            Choice::Unknown => None,
+        };
+
+        let pages: Vec<Page> = sqlx::query_as(
+            "SELECT page, side, may_be_picture FROM scan_pages \
+             WHERE book_id = $1 AND format = $2 AND state = 'waiting' AND tries < $4 \
+             ORDER BY is_end DESC, page LIMIT $3",
+        )
+        .bind(job.book_id)
+        .bind(&job.format)
+        .bind((BATCH * self.at_once) as i64)
+        .bind(MAX_TRIES)
+        .fetch_all(&self.pool)
+        .await?;
+        let numbers: Vec<i32> = pages.iter().map(|p| p.page).collect();
+        // Before they are read, in case the process does not survive them.
+        self.count_try(&job, &numbers, 1).await?;
+        let (store, key) = (self.store.clone(), job.object_key.clone());
+        let file = match tokio::task::spawn_blocking(move || store.load(&key)).await? {
+            Ok(file) => Arc::new(file),
+            Err(e) => {
+                tracing::warn!(book = %job.book_id, error = %format!("{e:#}"), "file unavailable");
+                self.unavailable.push(job.object_key.clone());
+                self.count_try(&job, &numbers, -1).await?;
+                return Ok(true);
+            }
+        };
+        let used = language
+            .clone()
+            .unwrap_or_else(|| usual(&engine).to_string());
+        let outcomes = self.read(&engine, &job, file, &pages, &used).await?;
+
+        let mut known = language;
+        if known.is_none() {
+            match guess(&outcomes) {
+                Some(code) if tesseract::names(code) == used => known = Some(used.clone()),
+                Some(code) if engine.has(tesseract::names(code)) => {
+                    // The same pages again, in their language.
+                    let name = tesseract::names(code);
+                    self.count_try(&job, &numbers, -1).await?;
+                    sqlx::query(
+                        "UPDATE scans SET language = $3 WHERE book_id = $1 AND format = $2",
+                    )
+                    .bind(job.book_id)
+                    .bind(&job.format)
+                    .bind(name)
+                    .execute(&self.pool)
+                    .await?;
+                    return Ok(true);
+                }
+                Some(code) => {
+                    self.count_try(&job, &numbers, -1).await?;
+                    self.miss(&job, code).await?;
+                    return Ok(true);
+                }
+                None => {}
+            }
+        }
+        let read: Vec<(i32, Outcome)> = numbers.into_iter().zip(outcomes).collect();
+        self.save(&engine, &job, known.as_deref(), &used, read)
+            .await?;
+        Ok(true)
+    }
+
+    async fn count_try(&self, job: &Job, pages: &[i32], change: i16) -> Result<()> {
+        sqlx::query(
+            "UPDATE scan_pages SET tries = tries + $4 \
+             WHERE book_id = $1 AND format = $2 AND page = ANY($3)",
+        )
+        .bind(job.book_id)
+        .bind(&job.format)
+        .bind(pages)
+        .bind(change)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Leaves a file until its language is installed.
+    async fn miss(&self, job: &Job, code: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE scans SET state = 'language', missing = $3, language = NULL \
+             WHERE book_id = $1 AND format = $2 AND state = 'waiting'",
+        )
+        .bind(job.book_id)
+        .bind(&job.format)
+        .bind(code)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn read(
+        &self,
+        engine: &Engine,
+        job: &Job,
+        file: Arc<Vec<u8>>,
+        pages: &[Page],
+        language: &str,
+    ) -> Result<Vec<Outcome>> {
+        let mut drawn: Vec<Option<Result<Vec<u8>, PdfError>>> = Vec::new();
+        if job.format == "EPUB" {
+            let wanted: Vec<(i32, i32)> = pages.iter().map(|p| (p.page, p.side)).collect();
+            let file = file.clone();
+            let work = tokio::task::spawn_blocking(move || pages::draw_epub(&file, &wanted));
+            // An archive that cannot be read, or that makes the reader panic.
+            let images = work.await.unwrap_or_else(|e| Err(e.into()));
+            match images {
+                Ok(images) => drawn.extend(
+                    images
+                        .into_iter()
+                        .map(|image| Some(image.map_err(PdfError::File))),
+                ),
+                Err(e) => {
+                    tracing::warn!(book = %job.book_id, error = %format!("{e:#}"), "no pictures");
+                    return Ok(pages.iter().map(|_| Outcome::Failed).collect());
+                }
+            }
+        } else {
+            drawn.resize_with(pages.len(), || None);
+        }
+        let work = pages.iter().zip(drawn).map(|(page, image)| {
+            let file = &file;
+            async move {
+                let image = match image {
+                    Some(image) => image?,
+                    None => pages::draw(file, page.page, page.side).await?,
+                };
+                if page.may_be_picture && !pages::looks_like_page(&image) {
+                    return Ok(Outcome::Picture);
+                }
+                Ok::<_, PdfError>(Outcome::Read(engine.read(&image, language).await?))
+            }
+        });
+        let work: Vec<_> = work.collect();
+        let outcomes: Vec<_> = stream::iter(work).buffered(self.at_once).collect().await;
+        let outcomes = outcomes.into_iter().zip(pages).map(|(outcome, page)| {
+            outcome.unwrap_or_else(|e| {
+                tracing::warn!(book = %job.book_id, page = page.page, error = ?e, "page not read");
+                Outcome::Failed
+            })
+        });
+        Ok(outcomes.collect())
+    }
+
+    async fn save(
+        &self,
+        engine: &Engine,
+        job: &Job,
+        known: Option<&str>,
+        used: &str,
+        read: Vec<(i32, Outcome)>,
+    ) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        // Not if the file was replaced or deleted in the meantime.
+        let has_text: Option<bool> = sqlx::query_scalar(
+            "SELECT text_key IS NOT DISTINCT FROM object_key FROM book_formats \
+             WHERE book_id = $1 AND format = $2 AND scan_key = object_key \
+             AND EXISTS (SELECT FROM scans s WHERE s.book_id = $1 AND s.format = $2 \
+               AND s.state = 'waiting') FOR UPDATE",
+        )
+        .bind(job.book_id)
+        .bind(&job.format)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(has_text) = has_text else {
+            return Ok(());
+        };
+        let before = self.done(&mut tx, job).await?;
+        for (page, outcome) in read {
+            let (state, reading) = match outcome {
+                Outcome::Read(reading) => ("read", Some(reading)),
+                Outcome::Picture => ("picture", None),
+                Outcome::Failed => continue,
+            };
+            sqlx::query(
+                "UPDATE scan_pages SET state = $4, engine = $5, engine_version = $6, \
+                 language = $7, confidence = $8, words = $9 \
+                 WHERE book_id = $1 AND format = $2 AND page = $3",
+            )
+            .bind(job.book_id)
+            .bind(&job.format)
+            .bind(page)
+            .bind(state)
+            .bind(tesseract::NAME)
+            .bind(&engine.version)
+            .bind(used)
+            .bind(reading.as_ref().map(Reading::confidence))
+            .bind(reading.map(Json))
+            .execute(&mut *tx)
+            .await?;
+        }
+        sqlx::query(
+            "UPDATE scan_pages SET state = 'failed' WHERE book_id = $1 AND format = $2 \
+             AND state = 'waiting' AND tries >= $3",
+        )
+        .bind(job.book_id)
+        .bind(&job.format)
+        .bind(MAX_TRIES)
+        .execute(&mut *tx)
+        .await?;
+        let after = self.done(&mut tx, job).await?;
+        sqlx::query(
+            "UPDATE scans SET ends_read = $3, state = CASE WHEN $4 THEN 'done' ELSE state END, \
+             missing = NULL, language = COALESCE($5, CASE WHEN $3 THEN $6 END) \
+             WHERE book_id = $1 AND format = $2",
+        )
+        .bind(job.book_id)
+        .bind(&job.format)
+        .bind(after.ends)
+        .bind(after.all)
+        .bind(known)
+        .bind(used)
+        .execute(&mut *tx)
+        .await?;
+        let is_told = after.ends && !before.ends;
+        if has_text && (is_told || after.all || before.count / GROUP != after.count / GROUP) {
+            passages::refresh(&mut tx, job.book_id, &job.format).await?;
+        }
+        sqlx::query(
+            "UPDATE book_formats SET isbn_key = CASE WHEN $3 THEN NULL ELSE isbn_key END, \
+             pages_key = CASE WHEN $4 AND format = 'EPUB' THEN NULL ELSE pages_key END \
+             WHERE book_id = $1 AND format = $2",
+        )
+        .bind(job.book_id)
+        .bind(&job.format)
+        .bind(is_told)
+        .bind(after.all)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn done(&self, db: &mut PgConnection, job: &Job) -> sqlx::Result<Done> {
+        sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE state <> 'waiting') AS count, \
+             count(*) FILTER (WHERE state = 'waiting' AND is_end) = 0 AS ends, \
+             count(*) FILTER (WHERE state = 'waiting') = 0 AS all \
+             FROM scan_pages WHERE book_id = $1 AND format = $2",
+        )
+        .bind(job.book_id)
+        .bind(&job.format)
+        .fetch_one(db)
+        .await
+    }
+}
+
+/// Which pages do not wait any more.
+#[derive(sqlx::FromRow)]
+struct Done {
+    count: i64,
+    ends: bool,
+    all: bool,
+}
+
+/// The languages of the record win over what the pages told.
+fn choose(engine: &Engine, job: &Job) -> Choice {
+    let Some(first) = job.codes.first() else {
+        let known = job.language.clone();
+        return known.map_or(Choice::Unknown, Choice::Known);
+    };
+    let mut names: Vec<&str> = Vec::new();
+    for name in job.codes.iter().map(|code| tesseract::names(code)) {
+        if engine.has(name) && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.truncate(MAX_LANGUAGES);
+    match names.is_empty() {
+        true => Choice::Missing(first.clone()),
+        false => Choice::Known(names.join("+")),
+    }
+}
+
+/// The language to begin with: English has nearly all the letters of the others.
+fn usual(engine: &Engine) -> &str {
+    match engine.has("eng") {
+        true => "eng",
+        false => engine.reads().next().unwrap_or("eng"),
+    }
+}
+
+/// The code of the language of what was read, if it is long and clear enough.
+fn guess(outcomes: &[Outcome]) -> Option<&'static str> {
+    let text: String = outcomes
+        .iter()
+        .filter_map(|outcome| match outcome {
+            Outcome::Read(reading) if reading.confidence() >= 60.0 => Some(reading.text()),
+            _ => None,
+        })
+        .collect();
+    if visible_chars(&text) < 200 {
+        return None;
+    }
+    let found = whatlang::detect(&text)?;
+    found.is_reliable().then(|| found.lang().code())
+}

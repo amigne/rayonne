@@ -727,6 +727,38 @@ export const messages: Record<Locale, Dict> = {
     origin_person: 'saisi par une personne',
     origins_licensed: 'Des informations viennent de cette source :',
     origin_confirmed: 'confirmé',
+    scans: 'Documents numérisés',
+    scans_about:
+      'Certains PDF et EPUB ne contiennent que des images de pages. Rayonne en reconnaît le texte, sur ce serveur, pour que la recherche le trouve et que la fiche puisse être complétée. Le fichier ne change pas. Les bandes dessinées sont laissées de côté.',
+    scans_languages: 'Langues que ce serveur sait lire :',
+    scans_enabled: 'Lire les pages numérisées des nouveaux documents',
+    scans_left: 'Documents numérisés : {all}, dont {count} pas encore lus.',
+    scans_again: 'Relire aussi les pages déjà lues',
+    scans_start_shown: 'Lire les documents affichés',
+    scans_start_chosen: 'Lire les documents choisis',
+    scans_waiting: 'Documents en attente : {count}',
+    scans_pages: '{done} / {all} pages',
+    scans_stop: 'Arrêter la lecture des pages',
+    scans_problems: 'Problèmes',
+    scan_waiting:
+      'Des pages de ce document sont des images. Leur texte est en cours de lecture : {done} / {all}.',
+    scan_left:
+      'Des pages de ce document sont des images ({all}). La recherche ne trouve pas leur texte.',
+    scan_unavailable:
+      'Des pages de ce document sont des images ({all}), que ce serveur ne sait pas lire.',
+    scan_language:
+      'Ses pages sont des images, dans une langue que ce serveur ne sait pas lire : {language}. L’administrateur peut l’ajouter.',
+    scan_recognised:
+      'Une partie du texte a été reconnue à partir d’images ({done} / {all} pages). Il peut contenir des erreurs.',
+    scan_failed: 'Pages qui n’ont pas pu être lues : {count}.',
+    scan_start: 'Lire ces pages',
+    scan_again: 'Relire ces pages',
+    rejected_scans_empty: 'Aucun document numérisé à lire, ou ils attendent déjà.',
+    rejected_scans_unavailable:
+      'Ce serveur ne sait pas lire les images : Tesseract n’est pas installé.',
+    'audit_library.scans': 'Réglage de la lecture des documents numérisés',
+    'audit_library.read_scans': 'Lecture de documents numérisés lancée',
+    'audit_library.read_scans_stop': 'Lecture de documents numérisés arrêtée',
     completion: 'Complétion automatique',
     completion_about:
       'Rayonne cherche dans des sources publiques les informations des nouveaux documents. Il reconnaît les journaux et les magazines, et lit leur numéro et leur date dans le fichier. Ce qu’une personne a écrit n’est jamais remplacé, et ce qui n’est pas sûr est marqué « À vérifier ».',
@@ -1928,6 +1960,34 @@ export const messages: Record<Locale, Dict> = {
     origin_person: 'written by someone',
     origins_licensed: 'Some information comes from this source:',
     origin_confirmed: 'confirmed',
+    scans: 'Scanned documents',
+    scans_about:
+      'Some PDF and EPUB files are only images of pages. Rayonne recognises their text, on this server, so that the search finds it and the record can be completed. The file does not change. Comics are left out.',
+    scans_languages: 'Languages that this server can read:',
+    scans_enabled: 'Read the scanned pages of new documents',
+    scans_left: 'Scanned documents: {all}, of which {count} not read yet.',
+    scans_again: 'Also read again the pages that were read',
+    scans_start_shown: 'Read the documents shown',
+    scans_start_chosen: 'Read the chosen documents',
+    scans_waiting: 'Documents waiting: {count}',
+    scans_pages: '{done} / {all} pages',
+    scans_stop: 'Stop reading the pages',
+    scans_problems: 'Problems',
+    scan_waiting: 'Pages of this document are images. Their text is being read: {done} / {all}.',
+    scan_left: 'Pages of this document are images ({all}). The search does not find their text.',
+    scan_unavailable: 'Pages of this document are images ({all}), which this server cannot read.',
+    scan_language:
+      'Its pages are images, in a language that this server cannot read: {language}. The administrator can add it.',
+    scan_recognised:
+      'Some of the text was recognised from images ({done} / {all} pages). It may contain mistakes.',
+    scan_failed: 'Pages that could not be read: {count}.',
+    scan_start: 'Read these pages',
+    scan_again: 'Read these pages again',
+    rejected_scans_empty: 'No scanned document to read, or they already wait.',
+    rejected_scans_unavailable: 'This server cannot read images: Tesseract is not installed.',
+    'audit_library.scans': 'Reading of scanned documents set',
+    'audit_library.read_scans': 'Reading of scanned documents started',
+    'audit_library.read_scans_stop': 'Reading of scanned documents stopped',
     completion: 'Automatic completion',
     completion_about:
       'Rayonne looks in public sources for the information of new documents. It recognises newspapers and magazines, and reads their number and date in the file. What someone wrote is never replaced, and what is not sure is marked “To check”.',

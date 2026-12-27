@@ -8,6 +8,7 @@
 - [Describing a newspaper or a magazine](#describing-a-newspaper-or-a-magazine)
 - [Listing the articles of an issue](#listing-the-articles-of-an-issue)
 - [New books completed by themselves](#new-books-completed-by-themselves)
+- [Scanned documents](#scanned-documents)
 - [Completing a record](#completing-a-record)
 - [Completing several books](#completing-several-books)
 - [Making names consistent](#making-names-consistent)
@@ -221,6 +222,20 @@ it. If a book only looks like an issue, it stays a book: choose its **Type** to 
 
 The name of a new publication, or its ISSN, is sent to catalogues of periodicals. The next issues need
 no request.
+
+## Scanned documents
+
+Some PDF and EPUB files are only images of pages. Rayonne recognises their text by itself, without
+sending it anywhere, so that the search finds it. This takes a few seconds for each page. The file
+stays as it is, and comics are left out.
+
+The page of the book shows the progress. It also says that the text was recognised, since it may
+contain mistakes: the search can miss a word. The language comes from the record, so give the right
+one if the result is bad, then choose **Read these pages again**.
+
+Administrators of a library find **Scanned documents** in **Manage**. There they can turn this off,
+read the documents that were already there, stop, and see the problems. To choose some documents, use
+**Choose documents** first.
 
 ## Completing a record
 

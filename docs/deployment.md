@@ -58,6 +58,13 @@ docker compose up -d
 A folder of the server used instead of a volume, and that of `RAYONNE_CALIBRE_DIR`,
 must be open to this user too: to read, and also to write for the stored files.
 
+## Scanned pages
+
+The server, or the `worker` of `docker-compose.yml`, reads the pages that are only images with
+Tesseract, one at a time and with a low priority. Set `RAYONNE_OCR_PAGES` in `.env` to read more at
+once, each one with a processor of its own. [search.md](search.md#scanned-pages) tells what this
+needs, and how to add languages.
+
 ## Building from the sources
 
 ```bash

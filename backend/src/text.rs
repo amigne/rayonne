@@ -21,6 +21,8 @@ const PDF_TIMEOUT: Duration = Duration::from_secs(300);
 pub struct Passage {
     pub location: Value,
     pub text: String,
+    /// It comes from an image, and can have mistakes.
+    pub recognised: bool,
 }
 
 /// A paragraph, and the number of characters before it, spaces excluded.
@@ -81,6 +83,7 @@ fn split(blocks: Vec<Block>, locate: impl Fn(usize) -> Value) -> Vec<Passage> {
         .map(|p| Passage {
             location: locate(p.offset),
             text: p.text,
+            recognised: false,
         })
         .collect()
 }
@@ -242,6 +245,43 @@ fn html_blocks(html: &str) -> Vec<Block> {
     out.blocks
 }
 
+/// Values of these attributes, given with their elements, in the order of a page.
+/// Prefixes are left out: `image` and `href` also find `svg:image` and `xlink:href`.
+pub fn attribute_values(html: &str, wanted: &[(&str, &str)]) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut rest = html;
+    while let Some(start) = rest.find('<') {
+        rest = &rest[start..];
+        if rest.starts_with("<!--") {
+            rest = &rest[rest.find("-->").unwrap_or(rest.len())..];
+            continue;
+        }
+        let end = tag_end(rest);
+        let tag = rest[1..end].trim_end_matches(['>', '/']);
+        rest = &rest[end..];
+        let (name, mut attributes) =
+            tag.split_at(tag.find(char::is_whitespace).unwrap_or(tag.len()));
+        let local = |name: &str| name.rsplit(':').next().unwrap_or("").to_ascii_lowercase();
+        let name = local(name);
+        while let Some((key, value)) = attributes.split_once('=') {
+            let value = value.trim_start();
+            let (value, after) = match value.chars().next() {
+                Some(quote @ ('"' | '\'')) => {
+                    value[1..].split_once(quote).unwrap_or((&value[1..], ""))
+                }
+                _ => value.split_once(char::is_whitespace).unwrap_or((value, "")),
+            };
+            // Attributes without a value can be before this one.
+            let key = local(key.split_whitespace().last().unwrap_or(""));
+            if wanted.contains(&(name.as_str(), key.as_str())) {
+                values.push(html_escape::decode_html_entities(value).into_owned());
+            }
+            attributes = after;
+        }
+    }
+    values
+}
+
 /// End of the tag at the start of `text`; `>` may appear in attributes.
 fn tag_end(text: &str) -> usize {
     let mut quote = None;
@@ -320,32 +360,35 @@ pub async fn pdf(bytes: Vec<u8>) -> Result<Vec<Passage>, PdfError> {
 fn pdf_passages(text: &str) -> Vec<Passage> {
     text.split('\u{c}')
         .enumerate()
-        .flat_map(|(page, text)| {
-            let mut out = Blocks::default();
-            // Fonts that do not say which letters they draw give control characters.
-            let text = text.replace(|c: char| c.is_control() && c != '\n', " ");
-            let mut lines = text.lines().map(str::trim).peekable();
-            while let Some(line) = lines.next() {
-                if line.is_empty() {
-                    out.end_block();
-                    continue;
-                }
-                // Put words cut at the end of a line back together.
-                let word = line.trim_end_matches(['-', '\u{2010}', '\u{ad}']);
-                let cut = word.len() < line.len()
-                    && word.ends_with(char::is_alphabetic)
-                    && lines
-                        .peek()
-                        .is_some_and(|next| next.starts_with(char::is_lowercase));
-                out.push(if cut { word } else { line });
-                if !cut {
-                    out.push(" ");
-                }
-            }
-            out.end_block();
-            split(out.blocks, |_| json!({ "page": page + 1 }))
-        })
+        .flat_map(|(page, text)| lines(text, &json!({ "page": page + 1 })))
         .collect()
+}
+
+/// Passages of a page, from its lines. Empty ones are between paragraphs.
+pub fn lines(text: &str, location: &Value) -> Vec<Passage> {
+    let mut out = Blocks::default();
+    // Fonts that do not say which letters they draw give control characters.
+    let text = text.replace(|c: char| c.is_control() && c != '\n', " ");
+    let mut lines = text.lines().map(str::trim).peekable();
+    while let Some(line) = lines.next() {
+        if line.is_empty() {
+            out.end_block();
+            continue;
+        }
+        // Put words cut at the end of a line back together.
+        let word = line.trim_end_matches(['-', '\u{2010}', '\u{ad}']);
+        let cut = word.len() < line.len()
+            && word.ends_with(char::is_alphabetic)
+            && lines
+                .peek()
+                .is_some_and(|next| next.starts_with(char::is_lowercase));
+        out.push(if cut { word } else { line });
+        if !cut {
+            out.push(" ");
+        }
+    }
+    out.end_block();
+    split(out.blocks, |_| location.clone())
 }
 
 #[cfg(test)]
@@ -454,6 +497,16 @@ mod tests {
         ));
         let error = epub(&zip(&files)).unwrap_err().to_string();
         assert!(error.contains("DRM"), "{error}");
+    }
+
+    #[test]
+    fn pictures_of_a_page_are_found() {
+        let html = "<body><!-- <img src='no'/> --><p><img alt=\"a > b\" SRC='a%201.jpg'/></p>\
+            <img hidden src=b.png><svg:svg><svg:image width='1' xlink:href=\"c&amp;d.jpg\"/>\
+            </svg:svg><a href='no'>x</a><img alt='src='/><img src='";
+        let wanted = [("img", "src"), ("image", "href")];
+        let found = attribute_values(html, &wanted);
+        assert_eq!(found, ["a%201.jpg", "b.png", "c&d.jpg", ""]);
     }
 
     #[test]

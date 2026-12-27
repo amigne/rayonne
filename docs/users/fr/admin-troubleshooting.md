@@ -18,7 +18,7 @@ docker compose logs --tail 100 app worker
 | Quelqu'un a perdu son téléphone et ses codes de secours | Voir [plus bas](#désactiver-la-double-authentification-de-quelquun) |
 | Un gros fichier est refusé | Vérifiez la limite de votre proxy. Celle de Rayonne est de 200 Mo |
 | La recherche ne trouve pas un nouveau livre | Attendez la fin de l'indexation, visible dans **Gérer**, puis **Indexation** |
-| Un PDF n'a pas de texte | Il contient sans doute des images de pages : il n'y a rien à indexer |
+| Un PDF n'a pas de texte | Il contient sans doute des images de pages : voyez **Documents numérisés**, dans **Gérer** |
 
 ## Désactiver la double authentification de quelqu'un
 

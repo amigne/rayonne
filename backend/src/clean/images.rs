@@ -83,6 +83,13 @@ fn decode(data: &[u8]) -> Option<Decoded> {
     .ok()?
 }
 
+/// An image as it is shown, or `None` if it is damaged or too large.
+pub fn open(data: &[u8]) -> Option<DynamicImage> {
+    let mut image = decode(data)?;
+    image.pixels.apply_orientation(image.orientation);
+    Some(image.pixels)
+}
+
 /// Whether two images show exactly the same thing.
 pub fn same(a: &[u8], b: &[u8]) -> bool {
     if a == b {

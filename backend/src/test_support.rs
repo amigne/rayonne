@@ -587,3 +587,75 @@ pub async fn embeddings_server(app: &TestApp) -> tokio::task::JoinHandle<()> {
     let router = Router::new().route("/v1/embeddings", axum::routing::post(embed));
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() })
 }
+
+/// A page of [`mixed_pdf`].
+pub enum Sheet<'a> {
+    Text(&'a str),
+    /// The whole page is this image.
+    Scan(&'a [u8]),
+}
+
+/// Builds a PDF with pages of text and pages that are only images.
+pub fn mixed_pdf(sheets: &[Sheet]) -> Vec<u8> {
+    let kids: String = (0..sheets.len())
+        .map(|i| format!("{} 0 R ", 10 + 3 * i))
+        .collect();
+    let mut out = format!(
+        "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
+         2 0 obj<</Type/Pages/Kids[{kids}]/Count {}>>endobj\n\
+         3 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n",
+        sheets.len()
+    )
+    .into_bytes();
+    for (i, sheet) in sheets.iter().enumerate() {
+        let page = 10 + 3 * i;
+        let (content, resources, image) = match sheet {
+            Sheet::Text(text) => {
+                let lines: Vec<&str> = text.split('\n').collect();
+                let lines = lines.join(") Tj T* (");
+                let content = format!("BT /F1 12 Tf 14 TL 50 700 Td ({lines}) Tj ET");
+                (content, "/Font<</F1 3 0 R>>".to_string(), None)
+            }
+            Sheet::Scan(image) => {
+                let image = image::load_from_memory(image).unwrap().into_luma8();
+                let resources = format!("/XObject<</I {} 0 R>>", page + 2);
+                (
+                    "595 0 0 842 0 0 cm /I Do".to_string(),
+                    resources,
+                    Some(image),
+                )
+            }
+        };
+        out.extend_from_slice(
+            format!(
+                "{page} 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents {} 0 R\
+                 /Resources<<{resources}>>>>endobj\n\
+                 {} 0 obj<</Length {}>>stream\n{content}\nendstream endobj\n",
+                page + 1,
+                page + 1,
+                content.len()
+            )
+            .as_bytes(),
+        );
+        if let Some(image) = image {
+            let (width, height) = image.dimensions();
+            let mut data = std::io::Cursor::new(Vec::new());
+            image.write_to(&mut data, image::ImageFormat::Jpeg).unwrap();
+            let data = data.into_inner();
+            out.extend_from_slice(
+                format!(
+                    "{} 0 obj<</Type/XObject/Subtype/Image/Width {width}/Height {height}\
+                     /ColorSpace/DeviceGray/BitsPerComponent 8/Filter/DCTDecode/Length {}>>\
+                     stream\n",
+                    page + 2,
+                    data.len()
+                )
+                .as_bytes(),
+            );
+            out.extend_from_slice(&data);
+            out.extend_from_slice(b"\nendstream endobj\n");
+        }
+    }
+    out.extend_from_slice(b"trailer<</Root 1 0 R>>\n%%EOF\n");
+    out
+}
