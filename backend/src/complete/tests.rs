@@ -691,7 +691,7 @@ async fn measure_with_real_sources(pool: PgPool) {
         );
         let path = add(&app, &admin, library, &epub(text("title"), &more)).await;
         if book["comic"] == true {
-            app.patch(&admin, &path, json!({ "kind": "comic" })).await;
+            app.patch(&admin, &path, json!({ "type": "comic" })).await;
         }
         paths.push(path);
     }

@@ -66,6 +66,7 @@ cargo test --locked measure_with_real_sources -- --ignored --nocapture
 
 With `RAYONNE_AI_PROVIDER` and the variables that go with it, the AI takes part. This sends the ISBN,
 title and authors of these books to the sources, and what they answer to the AI, which can cost money.
+The choices of an AI have not been measured yet (December 2026), only the fixed rules.
 
 A doubtful value marks the book as "To check". The mark is only shown to those who can edit the book,
 and never leaves the server: exports do not have it. Its page tells why, with the
