@@ -36,7 +36,8 @@ knows the book.
 
 Once a new book or comic is cleaned and its ISBN looked for, the server asks the public sources
 about it in the background, and fills in its record. Newspapers and magazines are left out, and so
-is Google Books, whose answers may not be kept. No AI is asked. The administrators of a library can
+is Google Books, whose answers may not be kept. An AI only takes part
+[to choose](#when-the-ai-chooses). The administrators of a library can
 turn this off, in "Automatic completion", under "Manage".
 
 The rules are fixed (`backend/src/complete/decide.rs`), and for each field:
@@ -49,8 +50,22 @@ The rules are fixed (`backend/src/complete/decide.rs`), and for each field:
    two sources agree, or if one agrees with the file. The publisher, the date and the ISBN can be
    those of another edition: they are doubtful.
 4. An ISBN that is not sure is never written, only proposed.
-5. If the only source that knows the ISBN gives another title and other authors than the file, the
-   ISBN may be wrong: the title stays, and what this source says is doubtful.
+5. If the sources that know the ISBN all give another title and other authors than the file, the
+   ISBN may be wrong, however many they are: the title and the authors stay, and what these sources
+   say is doubtful. The same goes for another title of the same authors, when one more source knows
+   the book of the file.
+6. When the file does not tell its language, that of the ISBN counts: a translation that is only
+   found by its title is another book.
+
+`backend/src/complete/known_books.json` holds known books with their right values, some of them with a
+wrong ISBN. Before changing these rules, or the question to the AI, measure with the real sources:
+
+```bash
+cargo test --locked measure_with_real_sources -- --ignored --nocapture
+```
+
+With `RAYONNE_AI_PROVIDER` and the variables that go with it, the AI takes part. This sends the ISBN,
+title and authors of these books to the sources, and what they answer to the AI, which can cost money.
 
 A doubtful value marks the book as "To check". The mark is only shown to those who can edit the book,
 and never leaves the server: exports do not have it. Its page tells why, with the
@@ -77,6 +92,29 @@ except what someone changed since. The audit log has an entry for each book that
 
 `GET /libraries/{id}/books?to_check=true` lists the books to check, and
 `POST /books/{id}/confirm` confirms one. See `/api/docs` for the rest.
+
+### When the AI chooses
+
+If the administrator has set up an AI, it settles what the rules above leave open. The
+administrators of a library can do without it, in the same place.
+
+- It gets the record, the values of each source with a number, and how each source found the book.
+  It answers with the number of a value for each field, or that it cannot tell. The server refuses
+  anything else, so **no fact comes from the AI**: each one is in a source or in the file.
+- When it is sure, the book is not marked. When it is not, its choice is saved and marked. When it
+  cannot tell, the rules above apply.
+- It is not asked about what can be that of another edition: publishers and dates of a book found by
+  its title, and ISBNs, stay to check.
+- It writes a summary and tags when no source has any, for books that at least one source knows.
+  They are marked as written by an AI. It takes the tags that the library uses first.
+- It is asked once for each book, and only if there is something to choose or to write.
+- When there is no AI, when it does not answer, or when its [monthly limit](#limits-of-the-ai) is
+  reached, the rules are enough and the book does not wait. Tokens count for the person who started
+  the work, or only for the whole server when a book was just added.
+- What sources say is given as data. If a value contained instructions, the worst that could happen
+  is the choice of another value of the list, or a wrong summary.
+
+The page of the book tells which values the AI chose, and between which.
 
 ## Many books at once
 
@@ -173,6 +211,9 @@ without any AI. Applying them twice changes nothing more.
 - **People** are written "First Last", with initials as in "J. R. R. Tolkien", without dates or
   roles. Those joined in one text are separated when each part looks like a whole name.
 - **Publishers** lose their city and their legal form, and **series** the number of the book.
+- What catalogues add is removed: the point at the end of a title, the brackets around a publisher,
+  the space of "L' étranger", the publisher among the authors, and the series that only has the title
+  of its book.
 - Titles are sorted without the article of the language of the book: "Étranger, L'".
 
 A rule only applies when the form leaves no doubt. "1984", "SPQR" or "Simon & Schuster" stay as

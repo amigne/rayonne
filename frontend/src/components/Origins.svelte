@@ -1,6 +1,12 @@
 <script lang="ts">
   import { api, type BookRecord } from '../lib/api';
-  import { FIELD_LABELS, sourceNames, type CheckedField, type Provenance } from '../lib/completion';
+  import {
+    FIELD_LABELS,
+    sourceNames,
+    valueText,
+    type CheckedField,
+    type Provenance,
+  } from '../lib/completion';
   import { explain, locale, t } from '../lib/i18n';
 
   // Where the values of a book come from, and the way back.
@@ -44,7 +50,17 @@
         {#each known as { field, origin } (field)}
           <div>
             <dt>{$t(FIELD_LABELS[field])}</dt>
-            <dd>{describe(origin)}</dd>
+            <dd>
+              {describe(origin)}
+              {#if origin.among}
+                <span class="among">
+                  {$t('origin_chosen_by_ai')}
+                  {origin.among
+                    .map((c) => `${$valueText(field, c.value)} (${$sourceNames(c.sources)})`)
+                    .join(' ; ')}
+                </span>
+              {/if}
+            </dd>
           </div>
         {/each}
       </dl>
@@ -79,6 +95,11 @@
   }
   dt {
     color: var(--muted);
+  }
+  .among {
+    display: block;
+    color: var(--muted);
+    font-size: var(--text-xs);
   }
   dd {
     min-width: 0;

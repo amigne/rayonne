@@ -180,9 +180,13 @@ To confirm many books as they are, choose **Confirm several documents** in **Man
 **Where the information comes from**, on the page of a book, tells the origin of each value and its
 date. **Undo the completion** brings back the values from before, except what someone changed since.
 
-Administrators of a library find **Automatic completion** in **Manage**. There they can turn it off,
-complete the books that were already there, follow the progress, stop it, and undo what was done to
-all the books of an import.
+If the administrator of the server has set up an AI, it chooses between the sources that disagree. It
+cannot write a value of its own, except a summary and tags when no source has any. The origin of the
+information tells what it chose, and between which values.
+
+Administrators of a library find **Automatic completion** in **Manage**. There they can turn it off, do
+without the AI, complete the books that were already there, follow the progress, stop it, and undo
+what was done to all the books of an import.
 
 ## Completing a record
 

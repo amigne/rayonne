@@ -12,6 +12,8 @@ use uuid::Uuid;
 use super::batches::MAX_CHOSEN;
 use super::edit::{writable_book, BookEdit};
 use super::AppState;
+use crate::ai::{self, Model};
+use crate::allowance;
 use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::complete;
@@ -53,10 +55,11 @@ async fn progress(
     Path(library): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library).await?;
-    let enabled: bool = sqlx::query_scalar("SELECT completes FROM libraries WHERE id = $1")
-        .bind(library)
-        .fetch_one(&state.pool)
-        .await?;
+    let (enabled, with_ai): (bool, bool) =
+        sqlx::query_as("SELECT completes, completes_with_ai FROM libraries WHERE id = $1")
+            .bind(library)
+            .fetch_one(&state.pool)
+            .await?;
     let waiting: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM completions c JOIN books b ON b.id = c.book_id \
          WHERE b.library_id = $1 AND c.state = 'waiting' AND b.deleted_at IS NULL",
@@ -93,8 +96,26 @@ async fn progress(
             "undoing": run.undoing,
         })
     });
+    let mut ai = Value::Null;
+    if let Some(model) = Model::resolve(&state.settings).await? {
+        let (usage, measured) = complete::typical_usage(&state.pool, &model.name).await?;
+        let price = ai::price(&state.settings, &model.name).await?;
+        ai = json!({
+            "model": model.name,
+            "server": model.recipient(),
+            "enabled": with_ai,
+            // For each book, if it is asked about it.
+            "tokens": usage.input + usage.output,
+            "dollars": price.map(|price| price.of(usage)),
+            "measured": measured,
+            // What the limits allow this month, or null.
+            "left": allowance::left(&state.pool, model.limits, user.id).await?,
+        });
+    }
     Ok(Json(json!({
         "enabled": enabled,
+        // Null if the administrator did not set one up.
+        "ai": ai,
         "waiting": waiting,
         // Who would receive the ISBN, or the title and the author.
         "sources": sources.iter().map(Source::describe).collect::<Vec<_>>(),
@@ -111,7 +132,11 @@ async fn usable(state: &AppState) -> Result<Vec<Source>, AppError> {
 
 #[derive(Deserialize)]
 struct Switch {
-    enabled: bool,
+    #[serde(default)]
+    enabled: Option<bool>,
+    /// Whether the AI takes part.
+    #[serde(default)]
+    ai: Option<bool>,
 }
 
 async fn switch(
@@ -121,16 +146,23 @@ async fn switch(
     Json(change): Json<Switch>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library).await?;
-    sqlx::query("UPDATE libraries SET completes = $2 WHERE id = $1")
-        .bind(library)
-        .bind(change.enabled)
-        .execute(&state.pool)
-        .await?;
-    if !change.enabled {
+    let (enabled, ai): (bool, bool) = sqlx::query_as(
+        "UPDATE libraries SET completes = COALESCE($2, completes), \
+         completes_with_ai = COALESCE($3, completes_with_ai) WHERE id = $1 \
+         RETURNING completes, completes_with_ai",
+    )
+    .bind(library)
+    .bind(change.enabled)
+    .bind(change.ai)
+    .fetch_one(&state.pool)
+    .await?;
+    if change.enabled == Some(false) {
         give_up(&state, library).await?;
     }
-    audit::detail("state", if change.enabled { "on" } else { "off" });
-    Ok(Json(json!({ "enabled": change.enabled })))
+    let on = |is_on| if is_on { "on" } else { "off" };
+    audit::detail("state", on(enabled));
+    audit::detail("ai", on(ai));
+    Ok(Json(json!({ "enabled": enabled, "ai": ai })))
 }
 
 /// Which books, among those of the filters in the address.

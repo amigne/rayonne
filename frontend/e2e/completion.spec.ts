@@ -52,3 +52,56 @@ test('a new book is completed, checked and confirmed', async ({ person, page }) 
   await expect(again.locator('.facts')).toContainText('Another Press');
   expect(person.refused).toEqual([]);
 });
+
+test('the AI can be left out, and its choices are shown', async ({ person, page }) => {
+  // There is no AI here: this stands in for what the server says of one.
+  let enabled = true;
+  await page.route('**/api/libraries/*/completion', async (route) => {
+    if (route.request().method() === 'PUT') {
+      enabled = (route.request().postDataJSON() as { ai: boolean }).ai;
+      return route.fulfill({ json: { enabled: true, ai: enabled } });
+    }
+    const response = await route.fetch();
+    const ai = { model: 'small', server: 'ai.example.org', tokens: 2000, dollars: 0.5 };
+    const json = (await response.json()) as object;
+    return route.fulfill({ json: { ...json, ai: { ...ai, enabled, measured: true, left: 10 } } });
+  });
+  await page.route('**/api/books/*', async (route) => {
+    const response = await route.fetch();
+    const json = (await response.json()) as { completion: { origins: object } };
+    json.completion.origins = {
+      publisher: {
+        origin: 'source',
+        sources: ['dnb'],
+        at: '2026-12-26T10:00:00Z',
+        confirmed: false,
+        among: [
+          { value: 'Gallimard', sources: ['bnf'] },
+          { value: 'Folio', sources: ['dnb'] },
+        ],
+      },
+    };
+    return route.fulfill({ response, json });
+  });
+  await person.createLibrary('Chosen');
+  await person.addBooks(epub('Nobody Knows', 'Bob'));
+
+  await person.menu('manage', 'completion');
+  const settings = person.dialog(person.t('completion'));
+  const choice = settings.getByLabel(person.t('completion_ai'));
+  await expect(choice).toBeChecked();
+  await expect(settings).toContainText('small (ai.example.org)');
+  await expect(settings).toContainText(person.t('completion_cost'));
+  await choice.click();
+  await expect(choice).not.toBeChecked();
+  await expect(settings).not.toContainText(person.t('completion_cost'));
+  await page.keyboard.press('Escape');
+
+  const record = await person.open('Nobody Knows');
+  await record.getByText(person.t('origins')).click();
+  const origins = record.locator('.origins');
+  await expect(origins).toContainText(person.t('origin_chosen_by_ai'));
+  await expect(origins).toContainText('Gallimard (Bibliothèque nationale de France)');
+  await expect(origins).toContainText('Folio (');
+  expect(person.refused).toEqual([]);
+});

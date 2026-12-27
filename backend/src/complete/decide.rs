@@ -142,6 +142,7 @@ pub struct Change {
     pub field: Field,
     pub value: Value,
     pub sources: Vec<String>,
+    pub origin: Origin,
 }
 
 #[derive(Debug, PartialEq)]
@@ -149,12 +150,16 @@ pub struct Doubt {
     pub field: Field,
     pub reason: Reason,
     pub choices: Vec<Choice>,
+    /// The AI may choose: whatever it does, the value is not about another edition.
+    pub can_be_settled: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Decision {
     pub changes: Vec<Change>,
     pub doubts: Vec<Doubt>,
+    /// The fields whose value the AI chose, with those between which it did.
+    pub chosen: BTreeMap<Field, Vec<Choice>>,
 }
 
 /// Values that do not contradict each other.
@@ -169,7 +174,7 @@ struct Member<'a> {
     value: &'a Value,
 }
 
-const FILE: &str = "file";
+pub const FILE: &str = "file";
 
 impl Case {
     fn is_settled(&self, field: Field) -> bool {
@@ -185,7 +190,11 @@ impl Case {
 
     pub fn decide(&self) -> Decision {
         let mut decision = Decision::default();
-        let language = self.current.get(&Field::Languages);
+        let mut exact = self.said.iter().filter(|said| said.by_isbn);
+        let language = self
+            .current
+            .get(&Field::Languages)
+            .or_else(|| exact.find_map(|said| said.values.get(&Field::Languages)));
         // By its title, a translation is another book.
         let same_language = |said: &&Said| {
             let own = said.values.get(&Field::Languages);
@@ -205,6 +214,7 @@ impl Case {
                 field: Field::Record,
                 reason,
                 choices: Vec::new(),
+                can_be_settled: false,
             });
         }
         for field in Field::ALL {
@@ -227,17 +237,27 @@ impl Case {
             && said.iter().any(|s| s.values.contains_key(&Field::Roles))
     }
 
-    /// Whether the only source that has this ISBN speaks of another book than the file.
+    /// Whether the sources that have this ISBN speak of another book than the file: one
+    /// of the two is wrong, however many they are.
     fn is_suspect(&self, said: &[&Said]) -> bool {
-        let mut exact = said.iter().filter(|said| said.by_isbn);
-        let (Some(only), None) = (exact.next(), exact.next()) else {
-            return false;
-        };
-        let differs = |field| {
-            let both = self.current.get(&field).zip(only.values.get(&field));
+        let own = |field| self.current.get(&field);
+        let differs = |said: &Said, field| {
+            let both = own(field).zip(said.values.get(&field));
             both.is_some_and(|(own, other)| !same(field, own, other))
         };
-        differs(Field::Title) && differs(Field::Authors)
+        let agrees = |said: &Said, field| {
+            let both = own(field).zip(said.values.get(&field));
+            both.is_some_and(|(own, other)| same(field, own, other))
+        };
+        // Another source knows the book of the file, such as another one of the series.
+        let is_known = said.iter().any(|said| {
+            !said.by_isbn && agrees(said, Field::Title) && agrees(said, Field::Authors)
+        });
+        let mut exact = said.iter().filter(|said| said.by_isbn).peekable();
+        exact.peek().is_some()
+            && exact.all(|said| {
+                differs(said, Field::Title) && (is_known || differs(said, Field::Authors))
+            })
     }
 
     /// An ISBN that is not sure is never written.
@@ -268,6 +288,7 @@ impl Case {
             field: Field::Isbn,
             reason,
             choices,
+            can_be_settled: false,
         })
     }
 
@@ -290,6 +311,7 @@ impl Case {
                     field,
                     value: member.value.clone(),
                     sources,
+                    origin: Origin::Source,
                 });
             }
         };
@@ -299,6 +321,7 @@ impl Case {
                     field,
                     reason: Reason::Missing,
                     choices: Vec::new(),
+                    can_be_settled: false,
                 });
             }
             return;
@@ -382,9 +405,11 @@ impl Case {
             (false, true) => Reason::Edition,
             (false, false) => Reason::Alone,
         };
+        let is_edition_known = exact || !field.is_of_edition();
         decision.doubts.push(Doubt {
             field,
             reason,
+            can_be_settled: choices.len() > 1 && is_edition_known && !suspect,
             choices,
         });
     }
@@ -571,6 +596,24 @@ mod tests {
     }
 
     #[test]
+    fn the_isbn_tells_the_language_if_the_file_does_not() {
+        let own = json!({ "title": "Maus", "authors": ["Art Spiegelman"] });
+        let maus = |title: &str, language: &str| json!({ "title": title, "authors": ["Art Spiegelman"], "languages": [language] });
+        let said = vec![
+            said("bnf", false, maus("Maus : Un survivant raconte", "fra")),
+            said("open_library", true, maus("The Complete Maus", "eng")),
+            said("bne", false, maus("Maus : Un survivant raconte", "spa")),
+        ];
+        let decision = case(own, said).decide();
+        assert_eq!(
+            changed(&decision),
+            json!({ "title": "The Complete Maus", "languages": ["eng"] })
+        );
+        let own = [("publisher", Reason::Missing), ("pubdate", Reason::Missing)];
+        assert_eq!(doubted(&decision), own);
+    }
+
+    #[test]
     fn a_source_with_the_same_isbn_is_enough() {
         let own = json!({ "title": "etranger-camus", "isbn": "9782070360024" });
         let decision = case(
@@ -708,11 +751,19 @@ mod tests {
         let doubts = doubted(&decision);
         assert!(doubts.contains(&("title", Reason::Disagree)));
         assert!(doubts.contains(&("publisher", Reason::Edition)));
-        // Unless two sources say so: the file is wrong.
+        // Even if two sources say so: the ISBN of the file can be wrong.
         let again = said("dnb", true, whole("Gallimard", "1971-01-01"));
-        let decision = case(own, vec![answer, again]).decide();
-        assert_eq!(changed(&decision)["title"], "L'Étranger");
-        assert_eq!(doubted(&decision), []);
+        let decision = case(own, vec![answer.clone(), again]).decide();
+        assert_eq!(changed(&decision)["title"], Value::Null);
+        assert!(doubted(&decision).contains(&("title", Reason::Disagree)));
+        // Another book of the same author, when a source knows the one of the file.
+        let own = json!({ "title": "La Peste", "authors": ["Albert Camus"],
+            "isbn": "9782070360024" });
+        let mut plague = whole("Gallimard", "1972-01-01");
+        plague["title"] = json!("La Peste");
+        let decision = case(own, vec![answer, said("dnb", false, plague)]).decide();
+        assert_eq!(changed(&decision)["title"], Value::Null);
+        assert!(doubted(&decision).contains(&("title", Reason::Disagree)));
     }
 
     #[test]

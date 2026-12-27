@@ -484,3 +484,277 @@ async fn books_brought_together_only_get_what_they_lack(pool: PgPool) {
     );
     assert_eq!(app.get_json(&admin, &start).await["runs"][0]["undoable"], 0);
 }
+
+/// Stands in for a model, which gives this answer. Returns the questions that it gets.
+async fn model(app: &TestApp, answer: Value) -> Arc<Mutex<Vec<Value>>> {
+    type Asked = Arc<Mutex<Vec<Value>>>;
+    let asked = Asked::default();
+    let kept = asked.clone();
+    let reply = move |axum::Json(body): axum::Json<Value>| async move {
+        let question = body["messages"][1]["content"].as_str().unwrap();
+        kept.lock()
+            .unwrap()
+            .push(serde_json::from_str(question).unwrap());
+        axum::Json(json!({
+            "choices": [{ "finish_reason": "stop",
+                "message": { "content": answer.to_string() } }],
+            "usage": { "prompt_tokens": 1000, "completion_tokens": 100 },
+        }))
+    };
+    let router = Router::new().route("/chat/completions", axum::routing::post(reply));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let s = Settings::new(app.pool.clone(), MASTER_KEY);
+    for (key, value) in [
+        (settings::AI_PROVIDER, "openai"),
+        (settings::OPENAI_URL, &url),
+        (settings::OPENAI_MODEL, "small"),
+    ] {
+        s.set_text(key, Some(value)).await.unwrap();
+    }
+    asked
+}
+
+const FOLIO: Entry = Entry {
+    library: "dnb",
+    publisher: "Folio",
+    ..STRANGER
+};
+
+#[sqlx::test]
+async fn the_ai_chooses_between_sources_and_writes_no_fact(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    shelves(&app, &[STRANGER, FOLIO]).await;
+    let answer = json!({ "publisher": { "choice": 2, "sure": true, "value": "Invented" },
+        "title": { "choice": 1, "sure": true }, "summary": "About a man.",
+        "tags": ["Novel", "Novel ", "Absurd", ""] });
+    let asked = model(&app, answer).await;
+    let path = add(&app, &admin, library, &epub("L'étranger", &with_isbn())).await;
+    work(&app).await;
+    let book = app.get_json(&admin, &path).await;
+    assert_eq!(book["publisher"], "Folio");
+    // It was not asked about this one.
+    assert_eq!(book["title"], "L'étranger");
+    assert_eq!(book["comments"], "About a man.");
+    assert_eq!(book["tags"], json!(["Absurd", "Novel"]));
+    assert_eq!(to_check(&app, &admin, &path).await, []);
+    let origins = &book["completion"]["origins"];
+    assert_eq!(origins["publisher"]["origin"], "source");
+    assert_eq!(origins["publisher"]["sources"], json!(["dnb"]));
+    let among = &origins["publisher"]["among"];
+    assert_eq!(among[0]["value"], "Gallimard");
+    assert_eq!(among[1]["value"], "Folio");
+    assert_eq!(origins["comments"]["origin"], "ai");
+    assert_eq!(origins["tags"]["origin"], "ai");
+    assert_eq!(origins["pubdate"]["among"], Value::Null);
+    {
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        let choices = &asked[0]["choices"];
+        assert_eq!(choices.as_object().unwrap().len(), 1, "{choices}");
+        assert_eq!(choices["publisher"][1]["number"], 2);
+        assert_eq!(
+            choices["publisher"][1]["given_by"],
+            json!([{ "source": "dnb", "found_by": "isbn" }])
+        );
+    }
+    let used: i64 =
+        sqlx::query_scalar("SELECT sum(tokens)::bigint FROM ai_usage WHERE user_id IS NULL")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(used, 1100);
+
+    // Undone, then done again: the answer is known.
+    let undo = format!("{path}/completion/undo");
+    assert_eq!(app.post(&admin, &undo, json!({})).await, StatusCode::OK);
+    let book = app.get_json(&admin, &path).await;
+    assert_eq!(book["publisher"], Value::Null);
+    assert_eq!(book["comments"], Value::Null);
+    let start = format!("/libraries/{library}/completion");
+    app.post_json(&admin, &start, json!({})).await;
+    work(&app).await;
+    assert_eq!(app.get_json(&admin, &path).await["publisher"], "Folio");
+    assert_eq!(asked.lock().unwrap().len(), 1);
+}
+
+/// Adds a book about which two sources disagree, and tells its publisher, what is to
+/// check and how many questions the AI got.
+async fn disputed(
+    app: &TestApp,
+    admin: &Token,
+    library: Uuid,
+    number: usize,
+    publisher: &Value,
+) -> (Value, Vec<(String, String)>, usize) {
+    let answer = json!({ "publisher": publisher, "summary": null, "tags": [] });
+    let asked = model(app, answer).await;
+    let more = format!("{}<dc:source>{number}</dc:source>", with_isbn());
+    let path = add(app, admin, library, &epub("L'étranger", &more)).await;
+    work(app).await;
+    let book = app.get_json(admin, &path).await;
+    let count = asked.lock().unwrap().len();
+    let doubts = to_check(app, admin, &path).await;
+    (book["publisher"].clone(), doubts, count)
+}
+
+#[sqlx::test]
+async fn without_a_sure_answer_the_book_is_to_check(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    shelves(&app, &[STRANGER, FOLIO]).await;
+    let doubt = pairs(&[("publisher", "disagree")]);
+    // A choice that is not sure is followed, but marked.
+    let unsure = json!({ "choice": 2, "sure": false });
+    let answer = disputed(&app, &admin, library, 0, &unsure).await;
+    assert_eq!(answer, (json!("Folio"), doubt.clone(), 1));
+    // It cannot tell, or chooses nothing that exists.
+    let rules = |asked: usize| (json!("Gallimard"), doubt.clone(), asked);
+    let wrong = [json!(null), json!(3), json!(0), json!(-1), json!("Folio")];
+    for (i, choice) in wrong.into_iter().enumerate() {
+        let answer = json!({ "choice": choice, "sure": true });
+        let answer = disputed(&app, &admin, library, i + 1, &answer).await;
+        assert_eq!(answer, rules(1), "{choice}");
+    }
+    // The limit is reached: the book does not wait.
+    let sure = json!({ "choice": 2, "sure": true });
+    let s = Settings::new(app.pool.clone(), MASTER_KEY);
+    let limits = json!({ "user": null, "server": 10 }).to_string();
+    s.set_text(settings::AI_LIMITS, Some(&limits))
+        .await
+        .unwrap();
+    assert_eq!(disputed(&app, &admin, library, 10, &sure).await, rules(0));
+    s.set_text(settings::AI_LIMITS, None).await.unwrap();
+    // The library does without it.
+    let path = format!("/libraries/{library}/completion");
+    assert_eq!(app.get_json(&admin, &path).await["ai"]["enabled"], true);
+    app.put_json(&admin, &path, json!({ "ai": false })).await;
+    let state = app.get_json(&admin, &path).await;
+    assert_eq!(state["enabled"], true);
+    assert_eq!(state["ai"]["enabled"], false);
+    assert_eq!(disputed(&app, &admin, library, 11, &sure).await, rules(0));
+}
+
+#[sqlx::test]
+async fn the_ai_settles_nothing_about_another_edition(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    shelves(&app, &[STRANGER, FOLIO]).await;
+    let all = json!({ "choice": 2, "sure": true });
+    let answer =
+        json!({ "publisher": all, "pubdate": all, "isbn": all, "summary": "S", "tags": [] });
+    let asked = model(&app, answer).await;
+    // Found by its title.
+    let path = add(&app, &admin, library, &epub("L'étranger", CAMUS)).await;
+    let nobody = add(&app, &admin, library, &epub("Notes", "")).await;
+    work(&app).await;
+    let own = [
+        ("publisher", "disagree"),
+        ("pubdate", "edition"),
+        ("isbn", "edition"),
+    ];
+    assert_eq!(to_check(&app, &admin, &path).await, pairs(&own));
+    let book = app.get_json(&admin, &path).await;
+    assert_eq!(book["publisher"], "Gallimard");
+    assert_eq!(book["isbn"], Value::Null);
+    // Nothing is written about a book that nobody knows.
+    let nobody = app.get_json(&admin, &nobody).await;
+    assert_eq!(nobody["comments"], Value::Null);
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["choices"], json!({}));
+}
+
+/// Tells how often the values are right for known books, with the real sources, and
+/// with the AI of `RAYONNE_AI_PROVIDER` and the variables that go with it, if any.
+///
+/// `cargo test measure_with_real_sources -- --ignored --nocapture`
+#[sqlx::test]
+#[ignore = "asks the real sources, and the AI if there is one"]
+async fn measure_with_real_sources(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    let known: Vec<Value> = serde_json::from_str(include_str!("known_books.json")).unwrap();
+    let mut paths = Vec::new();
+    for book in &known {
+        let text = |name: &str| book[name].as_str().unwrap();
+        let more = format!(
+            "<dc:creator>{}</dc:creator><dc:identifier>urn:isbn:{}</dc:identifier>",
+            text("author"),
+            text("isbn")
+        );
+        let path = add(&app, &admin, library, &epub(text("title"), &more)).await;
+        if book["comic"] == true {
+            app.patch(&admin, &path, json!({ "kind": "comic" })).await;
+        }
+        paths.push(path);
+    }
+    work(&app).await;
+    // A source that is busy is asked again, as slowly as it may want.
+    for _ in 0..8 {
+        let waiting = "UPDATE completions SET resume_at = NULL WHERE state = 'waiting'";
+        let waiting = sqlx::query(waiting).execute(&app.pool).await.unwrap();
+        println!("books that wait for a source: {}", waiting.rows_affected());
+        if waiting.rows_affected() == 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        work(&app).await;
+    }
+    // For each field: right, wrong, right but marked, wrong but marked.
+    let mut counts = std::collections::BTreeMap::<String, [usize; 4]>::new();
+    for (book, path) in known.iter().zip(&paths) {
+        let found = app.get_json(&admin, path).await;
+        let doubts = found["completion"]["doubts"].as_array().unwrap();
+        println!("\n{} {}", book["isbn"], book["title"]);
+        let facts = [
+            "title",
+            "authors",
+            "roles",
+            "series",
+            "series_index",
+            "publisher",
+            "pubdate",
+            "languages",
+        ];
+        for field in facts {
+            println!("  {field}: {}", found[field]);
+        }
+        for doubt in doubts {
+            println!("  to check: {doubt}");
+        }
+        for (field, origin) in found["completion"]["origins"].as_object().unwrap() {
+            if !origin["among"].is_null() {
+                println!(
+                    "  chosen: {field} {} among {}",
+                    found[field], origin["among"]
+                );
+            }
+        }
+        for (field, right) in book["right"].as_object().into_iter().flatten() {
+            let is_right = right.as_array().unwrap().contains(&found[field]);
+            let is_marked = doubts.iter().any(|d| d["field"] == **field);
+            counts.entry(field.clone()).or_default()
+                [usize::from(!is_right) + 2 * usize::from(is_marked)] += 1;
+            if !is_right {
+                println!("  WRONG {field}: {}, not {right}", found[field]);
+            }
+        }
+    }
+    let used: (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE verdict IS NOT NULL), \
+         COALESCE(sum(input_tokens), 0)::bigint, COALESCE(sum(output_tokens), 0)::bigint \
+         FROM completions",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    println!("\nright, wrong, right but marked, wrong but marked: {counts:#?}");
+    println!("books asked about, tokens in, tokens out: {used:?}");
+}

@@ -8,11 +8,14 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use serde_json::{json, Map, Value};
-use sqlx::PgPool;
+use sqlx::types::Json;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::decide::{Case, Decision, Field, Said, Values};
+use super::judge::{Question, Verdict};
 use super::{current, origins, undo, write};
+use crate::ai::Model;
 use crate::audit;
 use crate::batches::ask_all;
 use crate::error::AppError;
@@ -48,6 +51,9 @@ struct Job {
     kind: Kind,
     answers: String,
     tries: i32,
+    with_ai: bool,
+    /// Who asked for it, if someone did.
+    user_id: Option<Uuid>,
 }
 
 impl Completer {
@@ -79,8 +85,11 @@ impl Completer {
         // Books added alone go before those of large imports. A file that cannot be read
         // does not hold its book back forever.
         let jobs: Vec<Job> = sqlx::query_as(
-            "SELECT c.book_id, b.library_id, b.title, b.kind, c.answers, c.tries \
+            "SELECT c.book_id, b.library_id, b.title, b.kind, c.answers, c.tries, \
+             l.completes_with_ai AS with_ai, r.started_by AS user_id \
              FROM completions c JOIN books b ON b.id = c.book_id \
+             JOIN libraries l ON l.id = b.library_id \
+             LEFT JOIN completion_runs r ON r.id = c.run_id \
              WHERE c.state = 'waiting' AND b.deleted_at IS NULL \
              AND (c.resume_at IS NULL OR c.resume_at <= now()) \
              AND (c.queued_at < now() - interval '1 day' OR NOT EXISTS ( \
@@ -167,6 +176,11 @@ impl Completer {
         for said in &mut said {
             self.spell(job.library_id, &mut said.values).await?;
         }
+        // Not while the book is locked: it takes a while.
+        let mut connection = self.pool.acquire().await?;
+        let case = case(&mut connection, job.book_id, said.clone(), unanswered).await?;
+        drop(connection);
+        let verdict = self.judge(job, &case).await?;
         let mut tx = self.pool.begin().await?;
         // As every change of a book does, so that they come one after the other.
         let isbn: Option<Option<String>> = sqlx::query_scalar(
@@ -194,30 +208,11 @@ impl Completer {
             tx.commit().await?;
             return Ok(());
         }
-        let found: Vec<sqlx::types::Json<isbn::Found>> = sqlx::query_scalar(
-            "SELECT isbns FROM book_formats WHERE book_id = $1 AND isbns IS NOT NULL",
-        )
-        .bind(job.book_id)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut candidates: Vec<String> = Vec::new();
-        for candidate in found.into_iter().flat_map(|found| found.0.candidates) {
-            if candidate.edition != Edition::Other && !candidates.contains(&candidate.isbn) {
-                candidates.push(candidate.isbn);
-            }
+        let case = self::case(&mut tx, job.book_id, said, unanswered).await?;
+        let mut decision: Decision = case.decide();
+        if let Some(verdict) = &verdict {
+            verdict.apply(&case, &mut decision);
         }
-        let origins = origins(&mut tx, job.book_id).await?;
-        let origins = origins
-            .into_iter()
-            .map(|(f, o)| (f, (o.origin, o.confirmed)));
-        let case = Case {
-            current: current(&mut tx, job.book_id).await?,
-            origins: origins.collect(),
-            said,
-            candidates,
-            unanswered,
-        };
-        let decision: Decision = case.decide();
         let fields = write(&mut tx, job.library_id, job.book_id, &decision).await?;
         sqlx::query(
             "UPDATE completions SET state = 'done', answers = '{}', resume_at = NULL, \
@@ -241,6 +236,50 @@ impl Completer {
             .await?;
         }
         Ok(())
+    }
+
+    /// What the AI says of a book: what it already said, or an answer to what the fixed
+    /// rules leave open. Without one, these rules are enough.
+    async fn judge(&self, job: &Job, case: &Case) -> Result<Option<Verdict>, AppError> {
+        if !job.with_ai {
+            return Ok(None);
+        }
+        let known: Option<Option<Json<Verdict>>> =
+            sqlx::query_scalar("SELECT verdict FROM completions WHERE book_id = $1")
+                .bind(job.book_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        if let Some(verdict) = known.flatten() {
+            return Ok(Some(verdict.0));
+        }
+        let Some(question) = Question::of(case, &case.decide()) else {
+            return Ok(None);
+        };
+        let Some(model) = Model::resolve(&self.settings).await? else {
+            return Ok(None);
+        };
+        let who = (job.library_id, job.user_id);
+        let (verdict, usage) = match question.ask(&self.pool, &model, who, case).await {
+            Ok(answer) => answer,
+            Err(e @ AppError::Rejected(..)) => {
+                // Also when the limit is reached: the book does not wait for the next month.
+                tracing::info!(book = %job.book_id, error = ?e, "completing without the AI");
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        sqlx::query(
+            "UPDATE completions SET verdict = $2, model = $3, input_tokens = $4, \
+             output_tokens = $5 WHERE book_id = $1",
+        )
+        .bind(job.book_id)
+        .bind(Json(&verdict))
+        .bind(&model.name)
+        .bind(usage.input)
+        .bind(usage.output)
+        .execute(&self.pool)
+        .await?;
+        Ok(Some(verdict))
     }
 
     /// Writes names as the library does, when they are certainly the same.
@@ -307,6 +346,38 @@ impl Completer {
         .await?;
         Ok(())
     }
+}
+
+/// All that is known of a book.
+async fn case(
+    db: &mut PgConnection,
+    book: Uuid,
+    said: Vec<Said>,
+    unanswered: bool,
+) -> Result<Case, AppError> {
+    let found: Vec<Json<isbn::Found>> = sqlx::query_scalar(
+        "SELECT isbns FROM book_formats WHERE book_id = $1 AND isbns IS NOT NULL",
+    )
+    .bind(book)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut candidates: Vec<String> = Vec::new();
+    for candidate in found.into_iter().flat_map(|found| found.0.candidates) {
+        if candidate.edition != Edition::Other && !candidates.contains(&candidate.isbn) {
+            candidates.push(candidate.isbn);
+        }
+    }
+    let origins = origins(&mut *db, book).await?;
+    let origins = origins
+        .into_iter()
+        .map(|(f, o)| (f, (o.origin, o.confirmed)));
+    Ok(Case {
+        current: current(&mut *db, book).await?,
+        origins: origins.collect(),
+        said,
+        candidates,
+        unanswered,
+    })
 }
 
 /// What a source says, in the form of a record.

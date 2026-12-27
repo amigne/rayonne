@@ -683,6 +683,13 @@ export const messages: Record<Locale, Dict> = {
       'Rayonne cherche dans des sources publiques les informations des nouveaux livres et bandes dessinées. Ce qu’une personne a écrit n’est jamais remplacé, et ce qui n’est pas sûr est marqué « À vérifier ».',
     completion_enabled: 'Compléter automatiquement les nouveaux documents',
     completion_no_source: 'Aucune source n’est disponible. L’administrateur peut en activer.',
+    completion_ai: 'Laisser l’IA départager les sources qui ne sont pas d’accord',
+    completion_ai_hint:
+      'Elle choisit parmi les valeurs des sources, sans pouvoir en écrire d’autres. Elle rédige aussi un résumé et des étiquettes quand aucune source n’en a. Elle reçoit la fiche, jamais le texte du document.',
+    completion_cost: 'IA, au plus :',
+    completion_over_limit:
+      'La limite mensuelle ne permet plus que {left} jetons. Au-delà, les documents sont complétés sans l’IA.',
+    origin_chosen_by_ai: 'Choisi par l’IA entre :',
     completion_existing: 'Documents déjà présents',
     completion_existing_hint:
       'Seul ce qui manque, ou ce qui vient du fichier, est complété. Les journaux et les magazines sont laissés de côté.',
@@ -1776,6 +1783,13 @@ export const messages: Record<Locale, Dict> = {
       'Rayonne looks in public sources for the information of new books and comics. What someone wrote is never replaced, and what is not sure is marked “To check”.',
     completion_enabled: 'Complete new documents automatically',
     completion_no_source: 'No source is available. The administrator can turn some on.',
+    completion_ai: 'Let the AI choose when the sources disagree',
+    completion_ai_hint:
+      'It chooses between the values of the sources, and cannot write others. It also writes a summary and tags when no source has any. It gets the record, never the text of the document.',
+    completion_cost: 'AI, at most:',
+    completion_over_limit:
+      'The monthly limit only allows {left} more tokens. After that, documents are completed without the AI.',
+    origin_chosen_by_ai: 'Chosen by the AI between:',
     completion_existing: 'Documents that are already there',
     completion_existing_hint:
       'Only what is missing, or what comes from the file, is completed. Newspapers and magazines are left aside.',

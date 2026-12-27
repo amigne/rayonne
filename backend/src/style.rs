@@ -58,6 +58,19 @@ pub fn of_source(found: &mut Found) {
     }
     set_series(&mut facts.series, &mut facts.series_number, &name, number);
     facts.publisher = facts.publisher.take().map(|name| publisher(&name));
+    if let Some(matched) = &mut found.matched {
+        // Some sources also count the publisher as an author.
+        let publisher = facts.publisher.as_deref().map(plain);
+        let is_someone = |name: &String| Some(plain(name)) != publisher;
+        if matched.authors.iter().any(is_someone) {
+            matched.authors.retain(is_someone);
+        }
+        // A series of one book, which has its name, tells nothing.
+        let same = |name: &String| plain(name) == plain(&matched.title);
+        if facts.series_number.is_none() && facts.series.as_ref().is_some_and(same) {
+            facts.series = None;
+        }
+    }
 }
 
 /// Writes the name of a series, or takes the one that the title had.
@@ -82,8 +95,35 @@ fn set_series(
     }
 }
 
+/// Also without the space that catalogues leave after an article: "L' étranger".
 fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let last = line.rsplit(' ').next().unwrap_or_default();
+        let is_elided = matches!(&*last.to_lowercase(), "l'" | "l’" | "d'" | "d’");
+        if !line.is_empty() && !(is_elided && word.starts_with(char::is_alphabetic)) {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    line
+}
+
+/// Without the point that catalogues put at the end, unless it is that of an
+/// abbreviation.
+fn without_point(text: &str) -> &str {
+    match text.strip_suffix('.') {
+        Some(rest) if !rest.contains('.') => {
+            let last = rest.rsplit(' ').next().unwrap_or_default();
+            let is_word = last.chars().count() > 3 && last.chars().all(char::is_alphabetic);
+            if is_word {
+                rest
+            } else {
+                text
+            }
+        }
+        _ => text,
+    }
 }
 
 /// Words for comparisons, without capitals or accents.
@@ -118,6 +158,7 @@ pub fn title(raw: &str, language: Option<&str>, authors: &[String]) -> Title {
     // What is behind something that was removed can go too.
     for _ in 0..8 {
         let before = title.text.clone();
+        title.text = without_point(&title.text).to_string();
         strip(&mut title, authors);
         split_volume(&mut title);
         title.text = with_subtitle(&title.text, language);
@@ -908,6 +949,11 @@ pub fn publisher(raw: &str) -> String {
     };
     let is_city = |text: &str| is_in(CITIES, &plain(text));
     let mut name = one_line(raw);
+    // In a catalogue, what the book does not say itself.
+    let guessed = name.strip_prefix('[').and_then(|n| n.strip_suffix(']'));
+    if let Some(inside) = guessed.filter(|inside| !inside.contains(['[', ']'])) {
+        name = inside.trim().to_string();
+    }
     for _ in 0..8 {
         let mut next = None;
         if let Some((rest, inside)) = brackets(&name) {
@@ -944,7 +990,7 @@ fn is_shouted(text: &str) -> bool {
 /// The name of a series, and the number that was with it. `known` is the one given
 /// apart.
 pub fn series(raw: &str, known: Option<f64>) -> (String, Option<f64>) {
-    let mut name = one_line(raw);
+    let mut name = without_point(&one_line(raw)).to_string();
     let mut number = None;
     for _ in 0..8 {
         let mut next = None;
@@ -999,6 +1045,19 @@ mod tests {
             ("Dune (French Edition)", "fr", "Dune"),
             ("Dune (Kindle Edition) (French Edition)", "fr", "Dune"),
             ("Dune [ePub]", "", "Dune"),
+            ("L' oreille cassée.", "fr", "L'Oreille cassée"),
+            (
+                "L'Oreille cassée. (French Edition)",
+                "fr",
+                "L'Oreille cassée",
+            ),
+            ("Voyage d' hiver", "fr", "Voyage d'hiver"),
+            ("Histoires, contes, etc.", "fr", "Histoires, contes, etc."),
+            (
+                "The Adventures of T.S. Spivet.",
+                "en",
+                "The Adventures of T.S. Spivet.",
+            ),
             ("Dune.epub", "", "Dune"),
             ("Dune (z-lib.org)", "", "Dune"),
             ("Dune - Édition numérique", "", "Dune"),
@@ -1244,6 +1303,10 @@ mod tests {
         for (raw, expected) in [
             ("Paris : Gallimard", "Gallimard"),
             ("Gallimard (Paris)", "Gallimard"),
+            (
+                "[Librairie générale française]",
+                "Librairie générale française",
+            ),
             ("Gallimard, Paris", "Gallimard"),
             ("New York, NY: Penguin", "Penguin"),
             ("Paris ; London : Gallimard", "Gallimard"),

@@ -5,6 +5,7 @@
 
 pub mod decide;
 pub mod job;
+pub mod judge;
 #[cfg(test)]
 mod tests;
 
@@ -13,9 +14,10 @@ use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::types::Json;
-use sqlx::{PgConnection, PgExecutor, Postgres, Transaction};
+use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
+use crate::ai::Usage;
 use crate::error::AppError;
 use crate::roles;
 use crate::routes::edit::{self, BookEdit};
@@ -24,6 +26,13 @@ use decide::{Choice, Decision, Field, Origin, Reason, Values};
 /// Whether the book `b` has something to check.
 pub const TO_CHECK: &str = "(b.kind IN ('book', 'comic') \
      AND EXISTS (SELECT FROM book_doubts d WHERE d.book_id = b.id))";
+
+/// Tokens for a book, until enough of them were asked about.
+const TYPICAL: Usage = Usage {
+    input: 1500,
+    output: 500,
+};
+const ENOUGH_BOOKS: i64 = 10;
 
 /// The values of a book.
 pub async fn current(db: &mut PgConnection, book: Uuid) -> sqlx::Result<Values> {
@@ -77,6 +86,9 @@ pub struct Provenance {
     pub at: String,
     /// Someone said that it is right.
     pub confirmed: bool,
+    /// If the AI chose it: the values between which it did.
+    #[serde(default)]
+    pub among: Option<Json<Vec<Choice>>>,
 }
 
 fn whole() -> Field {
@@ -88,7 +100,7 @@ pub async fn origins(
     book: Uuid,
 ) -> sqlx::Result<BTreeMap<Field, Provenance>> {
     let rows: Vec<Provenance> = sqlx::query_as(
-        "SELECT field, origin, sources, confirmed, \
+        "SELECT field, origin, sources, confirmed, among, \
          to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS at \
          FROM book_origins WHERE book_id = $1",
     )
@@ -110,7 +122,7 @@ async fn set_origin(
         "INSERT INTO book_origins (book_id, field, origin, sources) \
          SELECT $1, unnest($2::text[]), $3, $4 \
          ON CONFLICT (book_id, field) DO UPDATE SET origin = EXCLUDED.origin, \
-         sources = EXCLUDED.sources, at = now(), confirmed = false",
+         sources = EXCLUDED.sources, at = now(), confirmed = false, among = NULL",
     )
     .bind(book)
     .bind(fields)
@@ -272,7 +284,16 @@ async fn write(
             .iter()
             .find(|c| c.field == *field || c.field == Field::Roles && *field == Field::Authors);
         let sources = from.map(|c| c.sources.clone()).unwrap_or_default();
-        set_origin(&mut *tx, book, &[*field], Origin::Source, &sources).await?;
+        let origin = from.map_or(Origin::Source, |c| c.origin);
+        set_origin(&mut *tx, book, &[*field], origin, &sources).await?;
+    }
+    for (field, among) in &decision.chosen {
+        sqlx::query("UPDATE book_origins SET among = $3 WHERE book_id = $1 AND field = $2")
+            .bind(book)
+            .bind(field)
+            .bind(Json(among))
+            .execute(&mut **tx)
+            .await?;
     }
     if !fields.is_empty() {
         let before: Option<Json<Before>> =
@@ -378,6 +399,11 @@ pub async fn undo(
     let Some(before) = before.flatten().map(|before| before.0) else {
         return Ok(had_doubts > 0);
     };
+    // Also for the values of the file that the AI preferred.
+    sqlx::query("UPDATE book_origins SET among = NULL WHERE book_id = $1")
+        .bind(book)
+        .execute(&mut **tx)
+        .await?;
     let origins = origins(&mut *tx, book).await?;
     let is_ours = |field: &Field| {
         let origin = origins.get(field).map(|o| o.origin);
@@ -431,8 +457,8 @@ pub async fn undo(
             .await?;
         if let Some(Some(origin)) = before.origins.get(field) {
             sqlx::query(
-                "INSERT INTO book_origins (book_id, field, origin, sources, at, confirmed) \
-                 VALUES ($1, $2, $3, $4, $5::timestamptz, $6)",
+                "INSERT INTO book_origins (book_id, field, origin, sources, at, confirmed, among) \
+                 VALUES ($1, $2, $3, $4, $5::timestamptz, $6, $7)",
             )
             .bind(book)
             .bind(field)
@@ -440,6 +466,7 @@ pub async fn undo(
             .bind(&origin.sources)
             .bind(&origin.at)
             .bind(origin.confirmed)
+            .bind(&origin.among)
             .execute(&mut **tx)
             .await?;
         }
@@ -449,6 +476,26 @@ pub async fn undo(
         .execute(&mut **tx)
         .await?;
     Ok(true)
+}
+
+/// What asking the AI about a book takes, on average, with this model. Tells whether it
+/// was measured.
+pub async fn typical_usage(pool: &PgPool, model: &str) -> sqlx::Result<(Usage, bool)> {
+    let (books, input, output): (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*), COALESCE(sum(input_tokens), 0)::bigint, \
+         COALESCE(sum(output_tokens), 0)::bigint \
+         FROM completions WHERE model = $1 AND input_tokens > 0",
+    )
+    .bind(model)
+    .fetch_one(pool)
+    .await?;
+    Ok(match books >= ENOUGH_BOOKS {
+        true => {
+            let (input, output) = (input / books, output / books);
+            (Usage { input, output }, true)
+        }
+        false => (TYPICAL, false),
+    })
 }
 
 /// What the page of a book tells about its completion.

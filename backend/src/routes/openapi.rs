@@ -1005,11 +1005,11 @@ pub fn spec() -> Value {
             "/libraries/{id}/completion": {
                 "get": { "summary": "Whether new books are completed by themselves, and the progress (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ enabled, waiting, sources: [{id,name,server}], runs: [{id,kind,started_at,books,waiting,changed,undoable,undoing}] }. The last 10 runs; kind is import or books"), "403": obj("Library admin required") } },
-                "put": { "summary": "Turn it on or off. Off, books that wait are left as they are (library admin)", "security": secured(),
+                    "responses": { "200": obj("{ enabled, ai: {model,server,enabled,tokens,dollars,measured,left} or null, waiting, sources: [{id,name,server}], runs: [{id,kind,started_at,books,waiting,changed,undoable,undoing}] }. The last 10 runs; kind is import or books. tokens and dollars are for a book, when the AI is asked about it"), "403": obj("Library admin required") } },
+                "put": { "summary": "Turn it or its AI on or off. Off, books that wait are left as they are (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["enabled"], "properties": { "enabled": { "type": "boolean" } } } } } },
-                    "responses": { "200": obj("{ enabled }"), "403": obj("Library admin required") } },
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "ai": { "type": "boolean", "description": "Whether the AI takes part" } } } } } },
+                    "responses": { "200": obj("{ enabled, ai }"), "403": obj("Library admin required") } },
                 "post": { "summary": "Complete books that are already there: those of the filters, or only those of { books: [id] } (library admin)", "security": secured(),
                     "parameters": filtered(json!([ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ])),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": {
