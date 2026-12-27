@@ -104,14 +104,13 @@ async fn register(
         return Err(AppError::Forbidden);
     }
 
+    settings::validate_email(&req.email)?;
     // Limits the attempts for each address.
-    let key = format!("register:{}", req.email.to_lowercase());
-    if !state.limiter.check(&key) {
+    let key = req.email.to_lowercase();
+    if !state.registrations.take(&key) {
         return Err(AppError::TooManyRequests);
     }
-    state.limiter.record_failure(&key);
 
-    settings::validate_email(&req.email)?;
     settings::validate_password(&req.password)?;
     verify_captcha(&state, req.captcha_token.as_deref()).await?;
 
@@ -130,7 +129,7 @@ async fn register(
     let id = id.ok_or_else(|| {
         AppError::rejected("email_taken", "this email address already has an account")
     })?;
-    state.limiter.reset(&key);
+    state.registrations.reset(&key);
     audit::actor(id, &req.email);
     audit::target("user", Some(id), &req.email);
     Ok(Json(json!({ "id": id, "email": req.email })))
@@ -267,12 +266,9 @@ async fn login(
     State(state): State<AppState>,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<Value>, AppError> {
-    let key = req.email.to_lowercase();
-    if !state.limiter.check(&key) {
-        // The failures that led here have their entries. Attackers could
-        // otherwise add as many as they like.
+    if req.email.len() > settings::MAX_EMAIL_BYTES {
         audit::skip();
-        return Err(AppError::TooManyRequests);
+        return Err(AppError::WrongCredentials);
     }
 
     let user: Option<LoginUser> = sqlx::query_as(
@@ -284,24 +280,42 @@ async fn login(
     .fetch_optional(&state.pool)
     .await?;
 
+    // The database has its own idea of which addresses are the same.
+    let key = match &user {
+        Some(user) => format!("user:{}", user.id),
+        None => format!("email:{}", req.email.to_lowercase()),
+    };
+    if !state.limiter.take(&key) {
+        // The failures that led here have their entries. Attackers could
+        // otherwise add as many as they like.
+        audit::skip();
+        return Err(AppError::TooManyRequests);
+    }
+
     // An unknown address is not kept: people sometimes type their password there.
     match &user {
         Some(user) => {
             audit::target("user", Some(user.id), &user.email);
             audit::detail("reason", "password");
         }
-        None => audit::detail("reason", "unknown_account"),
+        None => {
+            audit::detail("reason", "unknown_account");
+            // There is no end to the addresses that can be made up.
+            if state.unknown_rate.spend("").is_err() {
+                audit::skip();
+            }
+        }
     }
     let hash = user.as_ref().map(|user| user.password_hash.as_str());
     let accepted = auth::check_password(&req.password, hash);
     let Some(user) = user.filter(|_| accepted) else {
-        state.limiter.record_failure(&key);
         return Err(AppError::WrongCredentials);
     };
 
     // Only told to those who know the password.
     if user.deactivated {
         audit::detail("reason", "deactivated");
+        state.limiter.give_back(&key);
         return Err(AppError::rejected(
             "account_deactivated",
             "this account is deactivated",
@@ -316,6 +330,7 @@ async fn login(
                 // the password if nothing follows.
                 audit::action_is("session.password");
                 audit::no_detail("reason");
+                state.limiter.give_back(&key);
                 return Ok(Json(json!({ "totp_required": true })));
             }
             Some(code) => {
@@ -324,10 +339,7 @@ async fn login(
                 match use_code(&state.pool, master, user.id, secret, code).await? {
                     Some(Used::App) => {}
                     Some(Used::RecoveryCode) => audit::detail("recovery_code", true),
-                    None => {
-                        state.limiter.record_failure(&key);
-                        return Err(AppError::WrongCredentials);
-                    }
+                    None => return Err(AppError::WrongCredentials),
                 }
             }
         }
@@ -360,8 +372,11 @@ async fn logout(
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-        .and_then(|h| h.strip_prefix("Bearer "))
-        .ok_or(AppError::Unauthorized)?;
+        .and_then(|h| h.strip_prefix("Bearer "));
+    let Some(token) = token else {
+        audit::skip();
+        return Err(AppError::Unauthorized);
+    };
 
     let user: Option<(uuid::Uuid, String)> = sqlx::query_as(
         "DELETE FROM sessions s USING users u WHERE s.token_hash = $1 AND u.id = s.user_id \
@@ -370,8 +385,10 @@ async fn logout(
     .bind(auth::token_hash(token))
     .fetch_optional(&state.pool)
     .await?;
-    if let Some((id, email)) = user {
-        audit::actor(id, &email);
+    match user {
+        Some((id, email)) => audit::actor(id, &email),
+        // Nothing was closed: anyone could fill the log.
+        None => audit::skip(),
     }
 
     Ok(Json(json!({ "status": "signed_out" })))

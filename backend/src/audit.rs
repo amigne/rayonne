@@ -777,4 +777,29 @@ mod tests {
             .await
             .is_err());
     }
+
+    #[sqlx::test]
+    async fn strangers_cannot_fill_the_log(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let nobody = Token(String::new());
+        for i in 0..3 {
+            let status = app
+                .post(&Token(format!("made-up-{i}")), "/auth/logout", json!({}))
+                .await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        app.post(&nobody, "/auth/logout", json!({})).await;
+        let login = |email: String| json!({ "email": email, "password": "x" });
+        let long = login(format!("{}@example.org", "a".repeat(300)));
+        let refused = app.post(&nobody, "/auth/login", long).await;
+        assert_eq!(refused, StatusCode::UNAUTHORIZED);
+        assert_eq!(entries(&app, 0).await.len(), 0);
+
+        let most = crate::routes::UNKNOWN_EACH_HOUR as usize;
+        for i in 0..most + 10 {
+            app.post(&nobody, "/auth/login", login(format!("a{i}@example.org")))
+                .await;
+        }
+        assert!((most..=most + 5).contains(&entries(&app, 0).await.len()));
+    }
 }
