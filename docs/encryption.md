@@ -46,6 +46,15 @@ The commands use the same environment variables as the server. Stop the server b
 
 Test the key before you rely on it: follow the next section on a **copy** of the database and of the objects.
 
+### Wrong master key at start
+
+The server and the worker do not start with another master key than that of the data, and change nothing. The message says why:
+
+- **The key is not the right one.** Set the key that was used until now. A backup needs the key that was used when it was made.
+- **A change of the key was interrupted.** Some files need the former key, and others the new one. Run the same command again, `rotate-master-key` or `recover-files`, with the same keys.
+
+A database that comes from a version without this check gets it at its first start, if the key opens most of its files, or its secrets when it has no file yet.
+
 ### Recover files after losing the master key
 
 The recovery private key is needed for the time of the command. Prefer a trusted computer that can reach the database and the objects over the server itself.
@@ -79,6 +88,8 @@ The recovery private key is needed for the time of the command. Prefer a trusted
 3. When it reports no error, set `RAYONNE_MASTER_KEY` to the new key, remove `RAYONNE_NEW_MASTER_KEY`, and start the server.
 
 The contents are not encrypted again, only the object keys are wrapped again, except for files in version 1, which are converted to a newer version. Someone who has both the old master key and an old copy of the objects can still read that copy.
+
+Backups made before the change still need the former key: keep it for as long as you keep them.
 
 ### Move the files to S3
 
@@ -175,6 +186,10 @@ It can only be decrypted whole, in memory, so opening a PDF downloads all of it 
 They are in `totp_secret` and `totp_pending_secret` of the table `users`, as `v1:` followed by the Base64 of a random 12-byte nonce, the ciphertext and the tag. The plaintext is the secret in Base32. Key: the master key. Associated data: `rayonne totp secret v1 ` with its final space, then the 16 bytes of the identifier of the account, so a secret copied to another account does not open.
 
 When it starts, the server encrypts the secrets stored before this format, all of them or none.
+
+### Check of the master key
+
+It is in `proof` of the table `master_key_check`: a random 12-byte nonce, the ciphertext and the tag. The plaintext is `rayonne`, and the associated data `rayonne master key check v1`. It opens with the master key only, and tells nothing about it. `changing` is true while a command changes the key.
 
 ### Test files
 
