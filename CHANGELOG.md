@@ -69,6 +69,9 @@ What 0.0.0, the first release, will contain.
   deactivate and delete. They have no rights on the libraries that nobody shared with
   them: those who used a version from before 0.0.0 lose this access.
 - Two-factor authentication, an OPDS catalogue and an audit log.
+- When a page was opened before an update of the server, the PDF reader says so and offers to
+  reload it, then comes back to the same document. When it cannot be loaded for another
+  reason, it says that too.
 - Files are downloaded under the name that they were added with, accents and other alphabets
   included.
 - API for other programs, below `/api/v1`, that updates of the server do not break: they add

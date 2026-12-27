@@ -7,6 +7,7 @@
   import { dragEnded, dragStarted, ignoreDrop } from './lib/drop';
   import { moves } from './lib/moves.svelte';
   import { notices } from './lib/notices.svelte';
+  import { takeReading } from './lib/parts';
   import type { Destination } from './lib/search';
   import { unsaved } from './lib/unsaved.svelte';
   import MoveBookDialog from './components/MoveBookDialog.svelte';
@@ -77,6 +78,8 @@
   function onLogin(u: User): void {
     user = u;
     view = firstView(u);
+    const reading = takeReading();
+    if (reading) view = { name: 'reader', ...reading };
     if (u.tokens_ending.length) {
       const names = u.tokens_ending.join(', ');
       notices.add({ text: $fill($t('token_ending'), { names }), error: false });

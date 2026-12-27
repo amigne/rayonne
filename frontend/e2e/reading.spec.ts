@@ -79,3 +79,71 @@ test('a file keeps its name, whatever its letters', async ({ page, person }) => 
   const chapter = page.frameLocator('.reader__epub iframe').getByRole('heading');
   await expect(chapter.first()).toBeInViewport();
 });
+
+test('a PDF reader that does not load says why, and comes back to the document', async ({
+  page,
+  person,
+}) => {
+  await person.createLibrary(unique('Updates'));
+  await person.addBooks(pdf('Atlas'));
+  const logged: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'error') logged.push(message.text());
+  });
+  const read = async () => {
+    const record = await person.open('Atlas');
+    await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  };
+  const sheet = page.locator('.pdfViewer').getByText('Sheet 1');
+
+  // Blocked, by an extension for example.
+  const script = '**/assets/PdfPages-*.js*';
+  await page.route(script, (route) => route.abort());
+  await read();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText(person.t('pdf_reader_missing'));
+  expect(logged.join()).toContain('A part of the interface could not be loaded');
+  await page.unroute(script);
+  await alert.getByRole('button', { name: person.t('part_retry') }).click();
+  await expect(sheet).toBeInViewport();
+  await expect(page.locator('.reader__bar')).toContainText('1 / 4');
+
+  // Gone, since the server was updated: only what the page asks by itself tells it.
+  await page.reload();
+  await page.route(script, (route) => route.fulfill({ status: 404 }));
+  await page.route(
+    (url) => url.pathname === '/',
+    (route) =>
+      route.request().isNavigationRequest()
+        ? route.fallback()
+        : route.fulfill({
+            contentType: 'text/html',
+            body: '<script type="module" src="/assets/index-next.js"></script><div id="app"></div>',
+          }),
+  );
+  await read();
+  await expect(alert).toContainText(person.t('part_outdated'));
+  await page.unroute(script);
+  await alert.getByRole('button', { name: person.t('part_reload') }).click();
+  await expect(sheet).toBeInViewport();
+
+  // The program that reads the file, which is loaded after the rest.
+  const worker = '**/assets/pdf.worker*';
+  await page.reload();
+  await page.route(worker, (route) => route.abort());
+  await read();
+  await expect(alert).toContainText(person.t('part_outdated'));
+  await page.unroute(worker);
+
+  // One failure of the first request is not told.
+  await page.reload();
+  let failed = false;
+  await page.route('**/formats/PDF/read', (route) => {
+    if (failed) return route.fallback();
+    failed = true;
+    return route.abort();
+  });
+  await read();
+  await expect(sheet).toBeInViewport();
+  expect(failed).toBe(true);
+});

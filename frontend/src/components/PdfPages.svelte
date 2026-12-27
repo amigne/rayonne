@@ -18,6 +18,7 @@
     AnnotationMode,
     getDocument,
     GlobalWorkerOptions,
+    InvalidPDFException,
     PasswordResponses,
     PDFDataRangeTransport,
     type PDFDocumentLoadingTask,
@@ -36,6 +37,7 @@
   import { t } from '../lib/i18n';
   import type { PartialFile } from '../lib/remote';
   import { visibleTextRange } from '../lib/search';
+  import PartMissing from './PartMissing.svelte';
 
   let {
     file,
@@ -45,6 +47,7 @@
     highlights,
     onTurn,
     onSelect,
+    onReload,
   }: {
     file: PartialFile;
     start: PdfLocation | null;
@@ -56,6 +59,8 @@
     onTurn: (at: PdfLocation, count: number, moved: boolean, atEnd: boolean) => void;
     /** Tells whether there is a selection that can be highlighted. */
     onSelect: (selected: boolean) => void;
+    /** Loads the page again, and comes back here. */
+    onReload: () => void;
   } = $props();
 
   GlobalWorkerOptions.workerSrc = workerUrl;
@@ -76,6 +81,28 @@
           if (!task?.destroyed) error = $t('pdf_interrupted');
         },
       );
+    }
+  }
+
+  /** Why the program that reads the PDF, or one of its files, did not load. */
+  let missing = $state.raw<{ error: unknown; text: string } | null>(null);
+
+  /** Loads what some pages need: fonts, character maps and image decoders. */
+  class Extras {
+    urls: Record<string, string>;
+    constructor(urls: Record<string, string>) {
+      this.urls = urls;
+    }
+    async fetch({ kind, filename }: { kind: string; filename: string }): Promise<Uint8Array> {
+      try {
+        const answer = await fetch(`${this.urls[kind]}${filename}`);
+        if (!answer.ok) throw new Error(`${filename}: ${answer.status}`);
+        return new Uint8Array(await answer.arrayBuffer());
+      } catch (error) {
+        // The pages are still shown, as well as they can be.
+        if (!task?.destroyed) missing ??= { error, text: $t('pdf_incomplete') };
+        throw error;
+      }
     }
   }
 
@@ -144,6 +171,8 @@
       iccUrl: '/pdfjs/iccs/',
       standardFontDataUrl: '/pdfjs/standard_fonts/',
       wasmUrl: '/pdfjs/wasm/',
+      useWorkerFetch: false,
+      BinaryDataFactory: Extras,
     });
     task.onPassword = (answer: (password: string) => void, reason: number) => {
       wrongPassword = reason === PasswordResponses.INCORRECT_PASSWORD;
@@ -155,8 +184,11 @@
         linkService.setDocument(pdf);
         viewer!.setDocument(pdf);
       },
-      () => {
-        if (!task?.destroyed) error = $t('pdf_unreadable');
+      (reason) => {
+        if (task?.destroyed) return;
+        console.error('The PDF did not open:', reason);
+        if (reason instanceof InvalidPDFException) error = $t('pdf_unreadable');
+        else missing = { error: reason, text: $t('pdf_reader_missing') };
       },
     );
 
@@ -357,6 +389,7 @@
 </script>
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if missing}<PartMissing {...missing} {onReload} />{/if}
 {#if givePassword}
   <form onsubmit={unlock}>
     <label>

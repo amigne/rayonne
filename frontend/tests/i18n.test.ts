@@ -90,9 +90,15 @@ describe('explain', () => {
 
   it('never shows what the server writes', () => {
     const generic = messages.fr.error_generic;
-    expect(get(explain)(new ApiError(502, 'Bad Gateway'))).toBe(generic);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const byProxy = get(explain)(new ApiError(502, 'Bad Gateway'));
+    expect(byProxy).toContain('502');
+    expect(byProxy).not.toContain('Bad Gateway');
     expect(get(explain)(new ApiError(400, 'new', 'a_code_from_the_future'))).toBe(generic);
     expect(get(explain)(new Error('internal details'))).toBe(generic);
+    // Developers find each of them in the console.
+    expect(logged).toHaveBeenCalledTimes(3);
+    logged.mockRestore();
     expect(get(explain)(new TypeError('Failed to fetch'))).toBe(messages.fr.error_network);
   });
 
@@ -108,7 +114,9 @@ describe('explain', () => {
   });
 
   it('has a text for what is not an error', () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(get(explain)('?')).toBe(messages.fr.error_generic);
+    logged.mockRestore();
   });
 });
 
