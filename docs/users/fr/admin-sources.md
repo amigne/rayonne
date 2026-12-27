@@ -20,6 +20,10 @@ Sous **Sources de métadonnées** :
 
 Elles reçoivent l'ISBN d'un livre, ou son titre, son auteur et sa langue.
 
+Sauf Google Books, elles sont aussi interrogées toutes seules pour chaque nouveau livre, à moins que
+les administrateurs de sa bibliothèque ne désactivent **Complétion automatique**, dans **Gérer**. Sans
+aucune source, rien n'est demandé.
+
 ## IA
 
 Une IA peut résumer un livre, proposer des étiquettes et compléter une fiche. Elle reçoit

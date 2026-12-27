@@ -7,6 +7,7 @@
 - [The people of a comic](#the-people-of-a-comic)
 - [Describing a newspaper or a magazine](#describing-a-newspaper-or-a-magazine)
 - [Listing the articles of an issue](#listing-the-articles-of-an-issue)
+- [New books completed by themselves](#new-books-completed-by-themselves)
 - [Completing a record](#completing-a-record)
 - [Completing several books](#completing-several-books)
 - [Making names consistent](#making-names-consistent)
@@ -159,6 +160,29 @@ are some. For each one, give:
 
 **Move up** and **Move down** change their order. Everyone who sees the issue sees its articles, and
 finds them by title or by author with the search.
+
+## New books completed by themselves
+
+After you add a book or a comic, Rayonne looks in public sources for what its file does not say, and
+fills in the record. This takes a few minutes, or longer after a large import. What you write
+yourself is never replaced, and an import from Calibre only gets what it lacks.
+
+When Rayonne is not sure, for instance if two sources give different publishers, the book is marked
+**To check**:
+
+1. Choose **To check**, above the books, to see only these. The number is next to it.
+2. Open one. Its page tells why, and shows the values that were found, with their source.
+3. Keep the current value, choose another one, or write yours under **Another value**.
+4. **Confirm**, or **Confirm and go to the next one**. The book is no longer marked.
+
+To confirm many books as they are, choose **Confirm several documents** in **Manage**.
+
+**Where the information comes from**, on the page of a book, tells the origin of each value and its
+date. **Undo the completion** brings back the values from before, except what someone changed since.
+
+Administrators of a library find **Automatic completion** in **Manage**. There they can turn it off,
+complete the books that were already there, follow the progress, stop it, and undo what was done to
+all the books of an import.
 
 ## Completing a record
 

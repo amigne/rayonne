@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::articles;
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
+use crate::complete;
 use crate::error::AppError;
 use crate::isbn;
 use crate::issues;
@@ -55,6 +56,8 @@ pub async fn create_book_from_upload(
         .bind(sha)
         .execute(&mut *tx)
         .await?;
+        complete::from_file(&mut tx, book_id).await?;
+        complete::enqueue_new(&mut tx, book_id, None).await?;
         tx.commit().await?;
         Ok(book_id)
     };
@@ -320,6 +323,7 @@ pub async fn import(
     tx.commit().await?;
 
     let mut out = ImportOutcome::default();
+    let mut run = None;
     for book in &lib.books {
         match existing.get(&book.uuid) {
             Some(true) => out.skipped_trashed += 1,
@@ -329,7 +333,13 @@ pub async fn import(
         if existing.contains_key(&book.uuid) {
             continue;
         }
-        import_book(pool, store, library_id, lib, book, &columns, &mut out).await?;
+        let id = import_book(pool, store, library_id, lib, book, &columns, &mut out).await?;
+        // What Calibre has is kept: only what is missing is looked for.
+        let run = match run {
+            Some(run) => run,
+            None => *run.insert(complete::new_run(pool, library_id, "import", None).await?),
+        };
+        complete::enqueue_new(&mut *pool.acquire().await?, id, Some(run)).await?;
         out.unknown_languages
             .extend(book.unknown_languages.iter().cloned());
         out.imported += 1;
@@ -409,7 +419,7 @@ async fn import_book(
     book: &CalibreBook,
     columns: &HashMap<String, Uuid>,
     out: &mut ImportOutcome,
-) -> Result<()> {
+) -> Result<Uuid> {
     let series_id = match &book.series {
         Some(s) => Some(upsert_named(pool, "series", library_id, s).await?),
         None => None,
@@ -555,5 +565,5 @@ async fn import_book(
         }
     }
 
-    Ok(())
+    Ok(book_id)
 }

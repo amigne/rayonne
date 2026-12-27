@@ -1,0 +1,362 @@
+//! Asks the sources about the books that wait, in the background.
+//!
+//! What waits is in `completions`, so that nothing is lost when the server stops. A
+//! book waits for its file to be cleaned and read first: its ISBN can be there.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::future::join_all;
+use serde_json::{json, Map, Value};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use super::decide::{Case, Decision, Field, Said, Values};
+use super::{current, origins, undo, write};
+use crate::audit;
+use crate::batches::ask_all;
+use crate::error::AppError;
+use crate::isbn::{self, Edition};
+use crate::kind::Kind;
+use crate::languages;
+use crate::names::{self, Spellings};
+use crate::proposals::{self, Extent};
+use crate::settings::Settings;
+use crate::sources::{self, isbn13, Found, Lookup, Pace, Record, Source};
+
+const POLL: Duration = Duration::from_secs(5);
+/// Books that are asked about at the same time.
+const AT_ONCE: i64 = 3;
+/// Minutes to wait when a source does not answer. After the last one, the others are
+/// enough.
+const DELAYS: [i32; 6] = [1, 5, 15, 60, 240, 720];
+const MAX_TEXT_CHARS: usize = 5000;
+const MAX_NAME_CHARS: usize = 200;
+const MAX_NAMES: usize = 10;
+
+pub struct Completer {
+    pool: PgPool,
+    settings: Arc<Settings>,
+    pace: Arc<Pace>,
+}
+
+#[derive(sqlx::FromRow)]
+struct Job {
+    book_id: Uuid,
+    library_id: Uuid,
+    title: String,
+    kind: Kind,
+    answers: String,
+    tries: i32,
+}
+
+impl Completer {
+    pub fn new(pool: PgPool, settings: Arc<Settings>, pace: Arc<Pace>) -> Self {
+        Self {
+            pool,
+            settings,
+            pace,
+        }
+    }
+
+    /// Runs for as long as the process.
+    pub async fn run(self) {
+        loop {
+            match self.next().await {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(e) => tracing::warn!(error = ?e, "completing books"),
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    }
+
+    /// Completes a few books. Returns false if none can be now.
+    pub async fn next(&self) -> Result<bool, AppError> {
+        if self.undo_next().await? {
+            return Ok(true);
+        }
+        // Books added alone go before those of large imports. A file that cannot be read
+        // does not hold its book back forever.
+        let jobs: Vec<Job> = sqlx::query_as(
+            "SELECT c.book_id, b.library_id, b.title, b.kind, c.answers, c.tries \
+             FROM completions c JOIN books b ON b.id = c.book_id \
+             WHERE c.state = 'waiting' AND b.deleted_at IS NULL \
+             AND (c.resume_at IS NULL OR c.resume_at <= now()) \
+             AND (c.queued_at < now() - interval '1 day' OR NOT EXISTS ( \
+               SELECT FROM book_formats f WHERE f.book_id = b.id AND f.object_key IS NOT NULL \
+               AND (f.clean_key IS DISTINCT FROM f.object_key \
+                 OR f.format IN ('EPUB', 'PDF', 'CBZ', 'CBR') \
+                 AND f.isbn_key IS DISTINCT FROM f.object_key))) \
+             ORDER BY c.run_id IS NOT NULL, c.queued_at, c.book_id LIMIT $1",
+        )
+        .bind(AT_ONCE)
+        .fetch_all(&self.pool)
+        .await?;
+        if jobs.is_empty() {
+            return Ok(false);
+        }
+        let mut sources = Source::all(&self.settings).await?;
+        sources.retain(Source::completes);
+        let done = join_all(jobs.iter().map(|job| self.complete(job, &sources))).await;
+        for (job, done) in jobs.iter().zip(done) {
+            if let Err(e) = done {
+                // The others go on.
+                tracing::warn!(book = %job.book_id, error = ?e, "completing a book");
+                self.later(job, None).await?;
+            }
+        }
+        Ok(true)
+    }
+
+    async fn undo_next(&self) -> Result<bool, AppError> {
+        let mut tx = self.pool.begin().await?;
+        let next: Option<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT b.id, b.library_id FROM completions c JOIN books b ON b.id = c.book_id \
+             WHERE c.state = 'undoing' LIMIT 1",
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((book, library)) = next else {
+            return Ok(false);
+        };
+        undo(&mut tx, library, book).await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    async fn complete(&self, job: &Job, sources: &[Source]) -> Result<(), AppError> {
+        if job.kind.is_periodical() || sources.is_empty() {
+            return self.end(job, "left").await;
+        }
+        let record = proposals::record(&self.pool, job.book_id).await?;
+        let lookup = Lookup {
+            pool: &self.pool,
+            user: None,
+            pace: &self.pace,
+            record: &record,
+            language: "",
+            extent: Extent::Missing,
+        };
+        let mut answers: Map<String, Value> =
+            serde_json::from_str(&job.answers).unwrap_or_default();
+        let (_, problem) = ask_all(sources, &lookup, &mut answers).await?;
+        let last = job.tries as usize >= DELAYS.len();
+        if problem.is_some() && !last {
+            return self.later(job, Some(&answers)).await;
+        }
+        let failed = answers.values().any(|answer| answer["error"].is_string());
+        let mut said = Vec::new();
+        for source in sources {
+            let found = answers.get(source.id()).cloned().unwrap_or_default();
+            // Those that failed or were not asked have no such form.
+            let found: Option<Found> = serde_json::from_value(found).unwrap_or_default();
+            said.extend(found.and_then(|found| read(source.id(), &record, found)));
+        }
+        self.save(job, &record, said, problem.is_some() || failed)
+            .await
+    }
+
+    async fn save(
+        &self,
+        job: &Job,
+        asked: &Record,
+        mut said: Vec<Said>,
+        unanswered: bool,
+    ) -> Result<(), AppError> {
+        for said in &mut said {
+            self.spell(job.library_id, &mut said.values).await?;
+        }
+        let mut tx = self.pool.begin().await?;
+        // As every change of a book does, so that they come one after the other.
+        let isbn: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT NULLIF(isbn, '') FROM books \
+             WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        )
+        .bind(job.book_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let waits: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM completions WHERE book_id = $1 AND state = 'waiting')",
+        )
+        .bind(job.book_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let Some(isbn) = isbn.filter(|_| waits) else {
+            return Ok(());
+        };
+        if isbn != asked.isbn.clone().filter(|isbn| !isbn.is_empty()) {
+            // Someone corrected it: these answers are about another book.
+            sqlx::query("UPDATE completions SET answers = '{}' WHERE book_id = $1")
+                .bind(job.book_id)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            return Ok(());
+        }
+        let found: Vec<sqlx::types::Json<isbn::Found>> = sqlx::query_scalar(
+            "SELECT isbns FROM book_formats WHERE book_id = $1 AND isbns IS NOT NULL",
+        )
+        .bind(job.book_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut candidates: Vec<String> = Vec::new();
+        for candidate in found.into_iter().flat_map(|found| found.0.candidates) {
+            if candidate.edition != Edition::Other && !candidates.contains(&candidate.isbn) {
+                candidates.push(candidate.isbn);
+            }
+        }
+        let origins = origins(&mut tx, job.book_id).await?;
+        let origins = origins
+            .into_iter()
+            .map(|(f, o)| (f, (o.origin, o.confirmed)));
+        let case = Case {
+            current: current(&mut tx, job.book_id).await?,
+            origins: origins.collect(),
+            said,
+            candidates,
+            unanswered,
+        };
+        let decision: Decision = case.decide();
+        let fields = write(&mut tx, job.library_id, job.book_id, &decision).await?;
+        sqlx::query(
+            "UPDATE completions SET state = 'done', answers = '{}', resume_at = NULL, \
+             ended_at = now(), changed = $2 WHERE book_id = $1",
+        )
+        .bind(job.book_id)
+        .bind(!fields.is_empty())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        if !fields.is_empty() {
+            let names: Vec<&str> = fields.iter().map(|field| field.name()).collect();
+            let details = json!({ "fields": names, "to_check": decision.doubts.len() });
+            audit::automatic(
+                &self.pool,
+                "book.complete",
+                job.library_id,
+                (job.book_id, &job.title),
+                details,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Writes names as the library does, when they are certainly the same.
+    async fn spell(&self, library: Uuid, values: &mut Values) -> Result<(), AppError> {
+        for (field, names) in [
+            (names::Field::Authors, Field::Authors),
+            (names::Field::Authors, Field::Roles),
+            (names::Field::Series, Field::Series),
+            (names::Field::Publishers, Field::Publisher),
+            (names::Field::Tags, Field::Tags),
+        ] {
+            let Some(value) = values.get_mut(&names) else {
+                continue;
+            };
+            let known = Spellings::load(&self.pool, field, library).await?;
+            let spell = |value: &mut Value| {
+                if let Value::String(name) = value {
+                    *name = known.same(name);
+                }
+            };
+            match value {
+                Value::Array(list) => list.iter_mut().for_each(spell),
+                Value::Object(map) => {
+                    for (key, value) in map.iter_mut() {
+                        match value {
+                            Value::Array(list) => list.iter_mut().for_each(spell),
+                            value if key == "name" => spell(value),
+                            _ => {}
+                        }
+                    }
+                }
+                value => spell(value),
+            }
+        }
+        Ok(())
+    }
+
+    async fn end(&self, job: &Job, state: &str) -> Result<(), AppError> {
+        sqlx::query(
+            "UPDATE completions SET state = $2, answers = '{}', ended_at = now() \
+             WHERE book_id = $1 AND state = 'waiting'",
+        )
+        .bind(job.book_id)
+        .bind(state)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Comes back to a book later, for the sources that did not answer.
+    async fn later(&self, job: &Job, answers: Option<&Map<String, Value>>) -> Result<(), AppError> {
+        let Some(delay) = DELAYS.get(job.tries as usize) else {
+            return self.end(job, "failed").await;
+        };
+        sqlx::query(
+            "UPDATE completions SET tries = tries + 1, answers = COALESCE($2, answers), \
+             resume_at = now() + make_interval(mins => $3) \
+             WHERE book_id = $1 AND state = 'waiting'",
+        )
+        .bind(job.book_id)
+        .bind(answers.map(|answers| Value::Object(answers.clone()).to_string()))
+        .bind(delay)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+}
+
+/// What a source says, in the form of a record.
+fn read(source: &str, record: &Record, found: Found) -> Option<Said> {
+    let matched = found.matched?;
+    let facts = found.facts;
+    let text = |text: Option<String>, max: usize| {
+        let text = text?.trim().to_string();
+        (!text.is_empty() && text.chars().count() <= max).then_some(json!(text))
+    };
+    let list = |names: Vec<String>| {
+        let names = names.into_iter().map(Some);
+        let names = names.filter_map(|name| text(name, MAX_NAME_CHARS));
+        let names: Vec<Value> = names.take(MAX_NAMES).collect();
+        (!names.is_empty()).then_some(Value::Array(names))
+    };
+    let mut values = Values::new();
+    let mut set = |field, value: Option<Value>| {
+        values.extend(value.map(|value| (field, value)));
+    };
+    set(Field::Title, text(Some(matched.title), MAX_NAME_CHARS * 2));
+    set(Field::Authors, list(matched.authors));
+    if record.kind == Kind::Comic {
+        let roles = facts.roles.into_iter();
+        let roles: Map<String, Value> = roles
+            .filter_map(|(role, names)| Some((role.name().to_string(), list(names)?)))
+            .collect();
+        set(
+            Field::Roles,
+            (!roles.is_empty()).then_some(Value::Object(roles)),
+        );
+    }
+    let number = facts.series_number.filter(|n| *n >= 0.0);
+    let series = text(facts.series, MAX_NAME_CHARS);
+    set(
+        Field::Series,
+        series.map(|name| json!({ "name": name, "index": number })),
+    );
+    set(Field::Publisher, text(facts.publisher, MAX_NAME_CHARS));
+    let date = facts.published.and_then(|date| sources::date(&date));
+    set(Field::Pubdate, date.map(Value::from));
+    let language = facts.language.as_deref().and_then(languages::code);
+    set(Field::Languages, language.map(|code| json!([code])));
+    let isbn = facts.isbn.as_deref().and_then(isbn13);
+    set(Field::Isbn, isbn.map(Value::from));
+    set(Field::Comments, text(facts.summary, MAX_TEXT_CHARS));
+    set(Field::Tags, list(facts.tags));
+    Some(Said {
+        source: source.to_string(),
+        by_isbn: matched.by_isbn,
+        values,
+    })
+}

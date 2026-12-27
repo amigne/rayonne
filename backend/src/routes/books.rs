@@ -21,6 +21,7 @@ use super::AppState;
 use crate::audit;
 use crate::auth::{self, AuthUser, ReaderUser};
 use crate::comic::blocking;
+use crate::complete::{self, TO_CHECK};
 use crate::error::AppError;
 use crate::filters::{self, Order, Scope, Sort, Status};
 use crate::issues::{ISSUE, PERIODICAL};
@@ -422,11 +423,13 @@ struct BookSummary {
     pages: Option<i32>,
     /// As #rrggbb.
     cover_color: Option<String>,
+    /// It has doubtful values.
+    to_check: bool,
 }
 
 async fn list_books(
     State(state): State<AppState>,
-    scope: Scope,
+    mut scope: Scope,
     Query(q): Query<ListQuery>,
 ) -> Result<Json<Value>, AppError> {
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
@@ -501,6 +504,7 @@ async fn list_books(
         .push(" THEN ")
         .push(ISSUE);
     query.push(" END AS issue, ");
+    query.push(TO_CHECK).push(" AS to_check, ");
     query.push(filters::PAGES).push(" AS pages, ");
     filters::push_status(&mut query, scope.user);
     query.push(" AS status, ");
@@ -510,8 +514,15 @@ async fn list_books(
     query.push(") WITH ORDINALITY AS p (id, place) JOIN books b ON b.id = p.id ORDER BY p.place");
     let books: Vec<BookSummary> = query.build_query_as().fetch_all(&state.pool).await?;
 
+    scope.only_to_check();
+    let mut count = QueryBuilder::new("SELECT count(*) FROM books b WHERE ");
+    scope.push(&mut count);
+    let to_check: i64 = count.build_query_scalar().fetch_one(&state.pool).await?;
+
     Ok(Json(json!({
-        "total": total, "limit": limit, "offset": offset, "books": books
+        "total": total, "limit": limit, "offset": offset, "books": books,
+        // With the same filters, whatever is searched.
+        "to_check": to_check,
     })))
 }
 
@@ -624,8 +635,12 @@ async fn book_detail(
     let sources = sources.iter().filter(|source| source.knows(row.kind));
     let sources: Vec<Value> = sources.map(Source::describe).collect();
 
+    let completion = complete::describe(&mut *state.pool.acquire().await?, book_id).await?;
+
     Ok(Json(json!({
         "id": row.id,
+        // Where its values come from, and those to check.
+        "completion": completion,
         "sources": sources,
         "can_write": role != "read",
         "can_manage": role == "admin",

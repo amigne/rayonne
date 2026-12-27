@@ -113,7 +113,7 @@
         <div class="muted">
           {[
             when.format(new Date(entry.at)),
-            entry.actor ?? $t('audit_nobody'),
+            entry.actor ?? $t(entry.action === 'book.complete' ? 'audit_server' : 'audit_nobody'),
             libraryId ? null : entry.library,
             details(entry),
           ]

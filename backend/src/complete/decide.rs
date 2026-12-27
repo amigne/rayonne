@@ -1,0 +1,754 @@
+//! Chooses the values of a record among those of its file and of the sources, and tells
+//! which ones are doubtful. The rules are those of `docs/metadata.md`.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::languages;
+use crate::names;
+use crate::sources::{main_title, plain};
+
+/// What the procedure looks after, in the order in which it is shown.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, sqlx::Type,
+)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum Field {
+    /// The book as a whole, that no source knows.
+    Record,
+    Title,
+    Authors,
+    Roles,
+    /// With the number of the book: `{"name", "index"}`.
+    Series,
+    Publisher,
+    Pubdate,
+    Languages,
+    Isbn,
+    Comments,
+    Tags,
+}
+
+impl Field {
+    /// Those that have a value.
+    pub const ALL: [Self; 10] = [
+        Self::Title,
+        Self::Authors,
+        Self::Roles,
+        Self::Series,
+        Self::Publisher,
+        Self::Pubdate,
+        Self::Languages,
+        Self::Isbn,
+        Self::Comments,
+        Self::Tags,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Record => "record",
+            Self::Title => "title",
+            Self::Authors => "authors",
+            Self::Roles => "roles",
+            Self::Series => "series",
+            Self::Publisher => "publisher",
+            Self::Pubdate => "pubdate",
+            Self::Languages => "languages",
+            Self::Isbn => "isbn",
+            Self::Comments => "comments",
+            Self::Tags => "tags",
+        }
+    }
+
+    /// Whether it changes from an edition of the book to another.
+    fn is_of_edition(self) -> bool {
+        matches!(self, Self::Publisher | Self::Pubdate | Self::Isbn)
+    }
+
+    /// Whether a record without it is worth a look.
+    fn is_expected(self) -> bool {
+        matches!(
+            self,
+            Self::Authors | Self::Publisher | Self::Pubdate | Self::Languages
+        )
+    }
+}
+
+/// Values by field. Those that are empty are absent.
+pub type Values = BTreeMap<Field, Value>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum Origin {
+    File,
+    Source,
+    Ai,
+    Person,
+}
+
+/// What a source says of the book.
+#[derive(Clone, Debug)]
+pub struct Said {
+    pub source: String,
+    /// Otherwise by title and author, and it can be another edition.
+    pub by_isbn: bool,
+    pub values: Values,
+}
+
+#[derive(Default)]
+pub struct Case {
+    pub current: Values,
+    /// Where the current values come from, and whether someone confirmed them. Nobody
+    /// knows for those that are absent, such as those of Calibre.
+    pub origins: BTreeMap<Field, (Origin, bool)>,
+    pub said: Vec<Said>,
+    /// ISBNs that the file names, without telling which one is its own.
+    pub candidates: Vec<String>,
+    /// Some sources gave no answer, even later.
+    pub unanswered: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum Reason {
+    /// Sources give different values.
+    Disagree,
+    /// It can be that of another edition.
+    Edition,
+    /// Only one source has it, and it was found by its title.
+    Alone,
+    /// The file names several.
+    Several,
+    /// Nobody has it.
+    Missing,
+    NotFound,
+    Unanswered,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Choice {
+    pub value: Value,
+    /// `file`, or identifiers of sources.
+    pub sources: Vec<String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Change {
+    pub field: Field,
+    pub value: Value,
+    pub sources: Vec<String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Doubt {
+    pub field: Field,
+    pub reason: Reason,
+    pub choices: Vec<Choice>,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Decision {
+    pub changes: Vec<Change>,
+    pub doubts: Vec<Doubt>,
+}
+
+/// Values that do not contradict each other.
+struct Group<'a> {
+    members: Vec<Member<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct Member<'a> {
+    source: &'a str,
+    by_isbn: bool,
+    value: &'a Value,
+}
+
+const FILE: &str = "file";
+
+impl Case {
+    fn is_settled(&self, field: Field) -> bool {
+        let origin = self.origins.get(&field);
+        origin.is_some_and(|(origin, confirmed)| *origin == Origin::Person || *confirmed)
+    }
+
+    /// Whether the procedure can write a field.
+    pub fn is_open(&self, field: Field) -> bool {
+        !self.is_settled(field)
+            && (self.origins.contains_key(&field) || !self.current.contains_key(&field))
+    }
+
+    pub fn decide(&self) -> Decision {
+        let mut decision = Decision::default();
+        let language = self.current.get(&Field::Languages);
+        // By its title, a translation is another book.
+        let same_language = |said: &&Said| {
+            let own = said.values.get(&Field::Languages);
+            said.by_isbn
+                || own
+                    .zip(language)
+                    .is_none_or(|(a, b)| same(Field::Languages, a, b))
+        };
+        let said: Vec<&Said> = self.said.iter().filter(same_language).collect();
+        let suspect = self.is_suspect(&said);
+        if said.is_empty() && !self.is_settled(Field::Record) {
+            let reason = match self.unanswered {
+                true => Reason::Unanswered,
+                false => Reason::NotFound,
+            };
+            decision.doubts.push(Doubt {
+                field: Field::Record,
+                reason,
+                choices: Vec::new(),
+            });
+        }
+        for field in Field::ALL {
+            if !self.is_open(field) {
+                continue;
+            }
+            match field {
+                Field::Isbn => decision.doubts.extend(self.isbn(&said)),
+                // Without roles, these people are among the authors.
+                Field::Authors if self.takes_roles(&said) => {}
+                _ => self.settle(field, &said, suspect, &mut decision),
+            }
+        }
+        decision
+    }
+
+    fn takes_roles(&self, said: &[&Said]) -> bool {
+        !self.current.contains_key(&Field::Authors)
+            && self.is_open(Field::Roles)
+            && said.iter().any(|s| s.values.contains_key(&Field::Roles))
+    }
+
+    /// Whether the only source that has this ISBN speaks of another book than the file.
+    fn is_suspect(&self, said: &[&Said]) -> bool {
+        let mut exact = said.iter().filter(|said| said.by_isbn);
+        let (Some(only), None) = (exact.next(), exact.next()) else {
+            return false;
+        };
+        let differs = |field| {
+            let both = self.current.get(&field).zip(only.values.get(&field));
+            both.is_some_and(|(own, other)| !same(field, own, other))
+        };
+        differs(Field::Title) && differs(Field::Authors)
+    }
+
+    /// An ISBN that is not sure is never written.
+    fn isbn(&self, said: &[&Said]) -> Option<Doubt> {
+        if self.current.contains_key(&Field::Isbn) {
+            return None;
+        }
+        let mut choices: Vec<Choice> = Vec::new();
+        let named = self.candidates.iter().map(|isbn| (FILE, json!(isbn)));
+        let found = said.iter().filter_map(|said| {
+            let isbn = said.values.get(&Field::Isbn)?;
+            Some((said.source.as_str(), isbn.clone()))
+        });
+        for (source, value) in named.chain(found) {
+            match choices.iter_mut().find(|choice| choice.value == value) {
+                Some(choice) => choice.sources.push(source.to_string()),
+                None => choices.push(Choice {
+                    value,
+                    sources: vec![source.to_string()],
+                }),
+            }
+        }
+        let reason = match self.candidates.is_empty() {
+            true => Reason::Edition,
+            false => Reason::Several,
+        };
+        (!choices.is_empty()).then_some(Doubt {
+            field: Field::Isbn,
+            reason,
+            choices,
+        })
+    }
+
+    fn settle(&self, field: Field, said: &[&Said], suspect: bool, decision: &mut Decision) {
+        let current = self.current.get(&field);
+        let mut members: Vec<Member> = said
+            .iter()
+            .filter_map(|said| {
+                Some(Member {
+                    source: &said.source,
+                    by_isbn: said.by_isbn,
+                    value: said.values.get(&field)?,
+                })
+            })
+            .collect();
+        members.sort_by_key(|member| !member.by_isbn);
+        let mut change = |member: &Member, sources: Vec<String>| {
+            if current.is_none_or(|current| !is_alike(field, current, member.value)) {
+                decision.changes.push(Change {
+                    field,
+                    value: member.value.clone(),
+                    sources,
+                });
+            }
+        };
+        let Some(first) = members.first() else {
+            if current.is_none() && field.is_expected() && !said.is_empty() {
+                decision.doubts.push(Doubt {
+                    field,
+                    reason: Reason::Missing,
+                    choices: Vec::new(),
+                });
+            }
+            return;
+        };
+        // They tell about the book whatever its edition, and cannot be compared.
+        if matches!(field, Field::Comments | Field::Tags) {
+            if current.is_none() && !suspect {
+                change(first, vec![first.source.to_string()]);
+            }
+            return;
+        }
+
+        let exact = members.iter().any(|member| member.by_isbn);
+        if field.is_of_edition() && exact {
+            members.retain(|member| member.by_isbn);
+        }
+        let mut groups: Vec<Group> = Vec::new();
+        for member in members {
+            let fits = |group: &&mut Group| {
+                let mut all = group.members.iter();
+                all.all(|other| same(field, other.value, member.value))
+            };
+            match groups.iter_mut().find(fits) {
+                Some(group) => group.members.push(member),
+                None => groups.push(Group {
+                    members: vec![member],
+                }),
+            }
+        }
+        let agrees = |group: &Group| {
+            let own = |current| group.members.iter().all(|m| same(field, m.value, current));
+            current.is_some_and(own)
+        };
+        // The first ones win when all is equal: sort is stable.
+        groups.sort_by_key(|group| {
+            let exact = group.members.iter().filter(|m| m.by_isbn).count();
+            std::cmp::Reverse((exact, group.members.len(), agrees(group)))
+        });
+        let best = &groups[0];
+        let others = &groups[1..];
+        let several = best.members.len() > 1 && others.iter().all(|g| g.members.len() < 2);
+        let sure = !suspect
+            && match (field.is_of_edition(), exact) {
+                (true, true) => others.is_empty() || several,
+                // The file knows its own edition better.
+                (true, false) => current.is_some(),
+                (false, true) => others.is_empty() || several,
+                (false, false) => several || others.is_empty() && agrees(best),
+            };
+        // What the file says is better than what may be about another book.
+        let keeps = current.is_some() && (suspect || !exact && !several);
+        if !keeps {
+            let sources = best.members.iter().map(|m| m.source.to_string());
+            change(&best.best(field, current), sources.collect());
+        }
+        if sure {
+            return;
+        }
+        let mut choices: Vec<Choice> = groups
+            .iter()
+            .map(|group| Choice {
+                value: group.best(field, None).value.clone(),
+                sources: group.members.iter().map(|m| m.source.to_string()).collect(),
+            })
+            .collect();
+        if let Some(current) = current {
+            match choices.iter_mut().find(|c| same(field, &c.value, current)) {
+                Some(choice) => choice.sources.push(FILE.to_string()),
+                None => choices.push(Choice {
+                    value: current.clone(),
+                    sources: vec![FILE.to_string()],
+                }),
+            }
+        }
+        // Nothing to choose between: the file and the source say the same.
+        if choices.len() == 1 && current.is_some() {
+            return;
+        }
+        let reason = match (choices.len() > 1, field.is_of_edition()) {
+            (true, _) => Reason::Disagree,
+            (false, true) => Reason::Edition,
+            (false, false) => Reason::Alone,
+        };
+        decision.doubts.push(Doubt {
+            field,
+            reason,
+            choices,
+        });
+    }
+}
+
+impl<'a> Group<'a> {
+    /// The value that says the most, among those that say the same.
+    fn best(&self, field: Field, current: Option<&Value>) -> Member<'a> {
+        let detail = |value: &Value| match field {
+            // A subtitle, a whole date, a number in the series.
+            Field::Title => usize::from(has_subtitle(value)),
+            Field::Pubdate => usize::from(!text(value).ends_with("-01-01")),
+            Field::Series => usize::from(value["index"].is_number()),
+            _ => 0,
+        };
+        let count = |value: &Value| {
+            let mut same = self.members.iter().map(|m| m.value).chain(current);
+            same.by_ref().filter(|other| *other == value).count()
+        };
+        let mut best = self.members[0];
+        for member in &self.members[1..] {
+            let key = |m: &Member| (m.by_isbn, detail(m.value), count(m.value));
+            if key(member) > key(&best) {
+                best = *member;
+            }
+        }
+        best
+    }
+}
+
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+fn texts(value: &Value) -> impl Iterator<Item = &str> + Clone {
+    let list = value.as_array().map(Vec::as_slice).unwrap_or_default();
+    list.iter().map(text)
+}
+
+fn has_subtitle(value: &Value) -> bool {
+    text(value).contains(": ")
+}
+
+/// Whether one is only another way of writing the other, so that nothing has to change.
+fn is_alike(field: Field, current: &Value, other: &Value) -> bool {
+    match field {
+        Field::Title | Field::Publisher => plain(text(current)) == plain(text(other)),
+        Field::Authors => {
+            let keys = |value| texts(value).map(plain).collect::<Vec<_>>();
+            keys(current) == keys(other)
+        }
+        Field::Series => {
+            plain(text(&current["name"])) == plain(text(&other["name"]))
+                && (other["index"].is_null() || current["index"] == other["index"])
+        }
+        Field::Languages => same(field, current, other),
+        _ => current == other,
+    }
+}
+
+/// Whether two values can both be right.
+fn same(field: Field, a: &Value, b: &Value) -> bool {
+    match field {
+        Field::Title => {
+            let main = |value| plain(main_title(text(value)));
+            plain(text(a)) == plain(text(b))
+                || main(a) == main(b) && !(has_subtitle(a) && has_subtitle(b))
+        }
+        Field::Authors => same_people(&texts(a).collect::<Vec<_>>(), &texts(b).collect::<Vec<_>>()),
+        Field::Roles => {
+            let main = |value: &Value| -> Vec<String> {
+                let roles = ["writer", "artist"]
+                    .iter()
+                    .flat_map(|role| texts(&value[role]));
+                roles.map(str::to_string).collect()
+            };
+            let (a, b) = (main(a), main(b));
+            let list = |names: &[String]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+            let (a, b) = (list(&a), list(&b));
+            same_people(
+                &a.iter().map(String::as_str).collect::<Vec<_>>(),
+                &b.iter().map(String::as_str).collect::<Vec<_>>(),
+            )
+        }
+        Field::Series => {
+            let (own, other) = (&a["index"], &b["index"]);
+            names::alike(names::Field::Series, text(&a["name"]), text(&b["name"]))
+                && (own.as_f64() == other.as_f64() || own.is_null() || other.is_null())
+        }
+        Field::Publisher => names::alike(names::Field::Publishers, text(a), text(b)),
+        // Sources often only have the year, and shops the day of the sale.
+        Field::Pubdate => text(a).get(..4) == text(b).get(..4),
+        Field::Languages => {
+            let codes = |value| texts(value).filter_map(languages::code);
+            let other: Vec<_> = codes(b).collect();
+            codes(a).any(|code| other.contains(&code))
+        }
+        _ => a == b,
+    }
+}
+
+/// Whether everyone in the shorter list is in the other one.
+fn same_people(a: &[&str], b: &[&str]) -> bool {
+    let (few, many) = if a.len() < b.len() { (a, b) } else { (b, a) };
+    !few.is_empty()
+        && few
+            .iter()
+            .all(|name| many.iter().any(|n| same_person(name, n)))
+}
+
+/// "J. R. R. Tolkien" and "John Ronald Reuel Tolkien" are the same.
+pub fn same_person(a: &str, b: &str) -> bool {
+    if names::alike(names::Field::Authors, a, b) {
+        return true;
+    }
+    let words = |name: &str| -> Vec<String> {
+        let words = name.split(|c: char| !c.is_alphanumeric()).map(plain);
+        words.filter(|word| !word.is_empty()).collect()
+    };
+    let (a, b) = (words(a), words(b));
+    let ([first_a @ .., last_a], [first_b @ .., last_b]) = (&a[..], &b[..]) else {
+        return false;
+    };
+    // One has an initial where the other has a whole name, or fewer first names.
+    let fits = |(a, b): (&String, &String)| {
+        a == b
+            || (a.chars().count() == 1 || b.chars().count() == 1)
+                && a.chars().next() == b.chars().next()
+    };
+    let (few, many) = match first_a.len() < first_b.len() {
+        true => (first_a, first_b),
+        false => (first_b, first_a),
+    };
+    // In the same order, the first one included.
+    let mut left = many.iter();
+    last_a == last_b
+        && few.iter().zip(many).next().is_some_and(fits)
+        && few.iter().all(|name| left.any(|other| fits((name, other))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn values(value: Value) -> Values {
+        serde_json::from_value(value).unwrap()
+    }
+
+    fn said(source: &str, by_isbn: bool, value: Value) -> Said {
+        Said {
+            source: source.to_string(),
+            by_isbn,
+            values: values(value),
+        }
+    }
+
+    /// A book whose values all come from its file.
+    fn case(current: Value, said: Vec<Said>) -> Case {
+        let current = values(current);
+        let origins = current.keys().map(|field| (*field, (Origin::File, false)));
+        Case {
+            origins: origins.collect(),
+            current,
+            said,
+            ..Case::default()
+        }
+    }
+
+    fn changed(decision: &Decision) -> Value {
+        let changes = decision.changes.iter();
+        json!(changes
+            .map(|c| (c.field, c.value.clone()))
+            .collect::<BTreeMap<_, _>>())
+    }
+
+    fn doubted(decision: &Decision) -> Vec<(&'static str, Reason)> {
+        let doubts = decision.doubts.iter();
+        doubts.map(|d| (d.field.name(), d.reason)).collect()
+    }
+
+    fn whole(publisher: &str, date: &str) -> Value {
+        json!({ "title": "L'Étranger", "authors": ["Albert Camus"], "publisher": publisher,
+            "pubdate": date, "languages": ["fra"], "isbn": "9782070360024" })
+    }
+
+    #[test]
+    fn a_source_with_the_same_isbn_is_enough() {
+        let own = json!({ "title": "etranger-camus", "isbn": "9782070360024" });
+        let decision = case(
+            own,
+            vec![said("bnf", true, whole("Gallimard", "1971-01-01"))],
+        )
+        .decide();
+        assert_eq!(
+            changed(&decision),
+            json!({ "title": "L'Étranger", "authors": ["Albert Camus"],
+                "publisher": "Gallimard", "pubdate": "1971-01-01", "languages": ["fra"] })
+        );
+        assert_eq!(decision.doubts, []);
+        assert_eq!(decision.changes[0].sources, ["bnf"]);
+    }
+
+    #[test]
+    fn sources_that_disagree_make_a_doubt() {
+        let own = json!({ "title": "L'Étranger", "isbn": "9782070360024" });
+        let answers = vec![
+            said("open_library", true, whole("Folio", "1972-01-01")),
+            said("bnf", true, whole("Gallimard", "1972-03-04")),
+        ];
+        let decision = case(own.clone(), answers.clone()).decide();
+        assert_eq!(doubted(&decision), [("publisher", Reason::Disagree)]);
+        assert_eq!(changed(&decision)["publisher"], "Folio");
+        assert_eq!(changed(&decision)["pubdate"], "1972-03-04");
+        let choices = &decision.doubts[0].choices;
+        assert_eq!(choices[1].value, "Gallimard");
+        assert_eq!(choices[1].sources, ["bnf"]);
+        // Two against one.
+        let third = said("dnb", true, whole("Éditions Gallimard", "1972-01-01"));
+        let decision = case(own, [answers, vec![third]].concat()).decide();
+        assert_eq!(doubted(&decision), []);
+        assert_eq!(changed(&decision)["publisher"], "Gallimard");
+    }
+
+    #[test]
+    fn a_match_by_title_is_never_sure_of_the_edition() {
+        let own = json!({ "title": "L'Étranger", "authors": ["Albert Camus"] });
+        let answers = vec![
+            said("open_library", false, whole("Gallimard", "1971-01-01")),
+            said("bnf", false, whole("Gallimard", "1971-01-01")),
+        ];
+        let decision = case(own, answers.clone()).decide();
+        assert_eq!(
+            doubted(&decision),
+            [
+                ("publisher", Reason::Edition),
+                ("pubdate", Reason::Edition),
+                ("isbn", Reason::Edition)
+            ]
+        );
+        let changes = changed(&decision);
+        assert_eq!(changes["publisher"], "Gallimard");
+        assert_eq!(changes["isbn"], Value::Null);
+        assert_eq!(changes["languages"], json!(["fra"]));
+
+        // What the file says of its own edition stays.
+        let own = json!({ "title": "L'Étranger", "authors": ["Albert Camus"],
+            "publisher": "Folio", "pubdate": "2010-05-05", "languages": ["fra"] });
+        let decision = case(own.clone(), answers[..1].to_vec()).decide();
+        assert_eq!(doubted(&decision), [("isbn", Reason::Edition)]);
+        assert_eq!(decision.changes, []);
+        // The translation is another book.
+        let mut translation = answers[0].clone();
+        translation.values.insert(Field::Languages, json!(["eng"]));
+        let decision = case(own, vec![translation]).decide();
+        assert_eq!(doubted(&decision), [("record", Reason::NotFound)]);
+    }
+
+    #[test]
+    fn a_source_found_by_title_needs_someone_to_agree() {
+        let own = json!({ "title": "Dune", "authors": ["Frank Herbert"] });
+        let answer = |name: &str, series: Value| {
+            let series = json!({ "title": "Dune", "authors": ["F. Herbert"], "series": series,
+                "comments": "Sand." });
+            said(name, false, series)
+        };
+        let first = json!({ "name": "Dune", "index": 1.0 });
+        let one = answer("bnf", first.clone());
+        let decision = case(own.clone(), vec![one.clone()]).decide();
+        assert!(doubted(&decision).contains(&("series", Reason::Alone)));
+        assert_eq!(
+            changed(&decision),
+            json!({ "series": first, "comments": "Sand." })
+        );
+
+        let same = answer(
+            "open_library",
+            json!({ "name": "Le cycle Dune", "index": null }),
+        );
+        let decision = case(own.clone(), vec![one.clone(), same]).decide();
+        assert!(!doubted(&decision)
+            .iter()
+            .any(|(field, _)| *field == "series"));
+        assert_eq!(changed(&decision)["series"], first);
+        let other = answer("open_library", json!({ "name": "Dune", "index": 2.0 }));
+        for other in [
+            other,
+            answer("dnb", json!({ "name": "Sagas", "index": 1.0 })),
+        ] {
+            let decision = case(own.clone(), vec![one.clone(), other]).decide();
+            assert!(doubted(&decision).contains(&("series", Reason::Disagree)));
+        }
+    }
+
+    #[test]
+    fn what_people_wrote_or_brought_is_kept() {
+        let own = json!({ "title": "Mine", "authors": ["A. Camus"], "publisher": "Old" });
+        let mut case = case(
+            own,
+            vec![said("bnf", true, whole("Gallimard", "1971-01-01"))],
+        );
+        case.origins.insert(Field::Title, (Origin::Person, false));
+        // Confirmed.
+        case.origins.insert(Field::Authors, (Origin::File, true));
+        // From Calibre.
+        case.origins.remove(&Field::Publisher);
+        // Emptied on purpose.
+        case.origins.insert(Field::Pubdate, (Origin::Person, false));
+        let decision = case.decide();
+        assert_eq!(changed(&decision), json!({ "languages": ["fra"] }));
+        assert_eq!(doubted(&decision), [("isbn", Reason::Edition)]);
+    }
+
+    #[test]
+    fn an_isbn_of_another_book_is_noticed() {
+        let own = json!({ "title": "Dune", "authors": ["Frank Herbert"], "isbn": "9782070360024" });
+        let answer = said("bnf", true, whole("Gallimard", "1971-01-01"));
+        let decision = case(own.clone(), vec![answer.clone()]).decide();
+        let changes = changed(&decision);
+        assert_eq!(changes["title"], Value::Null);
+        assert_eq!(changes["publisher"], "Gallimard");
+        let doubts = doubted(&decision);
+        assert!(doubts.contains(&("title", Reason::Disagree)));
+        assert!(doubts.contains(&("publisher", Reason::Edition)));
+        // Unless two sources say so: the file is wrong.
+        let again = said("dnb", true, whole("Gallimard", "1971-01-01"));
+        let decision = case(own, vec![answer, again]).decide();
+        assert_eq!(changed(&decision)["title"], "L'Étranger");
+        assert_eq!(doubted(&decision), []);
+    }
+
+    #[test]
+    fn books_that_nobody_knows_are_marked() {
+        let own = json!({ "title": "Notes" });
+        let mut case = case(own, Vec::new());
+        case.candidates = vec!["9782070360024".into(), "9782072376429".into()];
+        assert_eq!(
+            doubted(&case.decide()),
+            [("record", Reason::NotFound), ("isbn", Reason::Several)]
+        );
+        case.unanswered = true;
+        assert_eq!(case.decide().doubts[0].reason, Reason::Unanswered);
+        case.origins.insert(Field::Record, (Origin::Source, true));
+        assert_eq!(doubted(&case.decide()), [("isbn", Reason::Several)]);
+    }
+
+    #[test]
+    fn a_missing_date_is_worth_a_look_but_not_a_missing_series() {
+        let mut answer = whole("Gallimard", "");
+        answer.as_object_mut().unwrap().remove("pubdate");
+        let own = json!({ "title": "L'Étranger", "isbn": "9782070360024" });
+        let decision = case(own, vec![said("bnf", true, answer)]).decide();
+        assert_eq!(doubted(&decision), [("pubdate", Reason::Missing)]);
+    }
+
+    #[test]
+    fn people_are_the_same_with_initials() {
+        for (a, b, expected) in [
+            ("J. R. R. Tolkien", "John Ronald Reuel Tolkien", true),
+            ("Tolkien, J.R.R.", "J. R. R. Tolkien", true),
+            ("Ursula K. Le Guin", "Ursula Le Guin", true),
+            ("Alexandre Dumas", "André Dumas", false),
+            ("Dumas", "Alexandre Dumas", false),
+        ] {
+            assert_eq!(same_person(a, b), expected, "{a} / {b}");
+        }
+    }
+}

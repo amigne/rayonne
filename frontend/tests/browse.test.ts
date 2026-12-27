@@ -36,6 +36,12 @@ describe('filters', () => {
     expect(countFilters(filters)).toBe(3);
   });
 
+  it('can be the books to check', () => {
+    const filters = { ...noFilters(), to_check: true };
+    expect(filterParams(filters)).toEqual([['to_check', 'true']]);
+    expect(countFilters(filters)).toBe(1);
+  });
+
   it('include the whole last day, where the user is', () => {
     const filters = { ...noFilters(), from: '2026-02-28', to: '2026-02-28' };
     expect(filterParams(filters)).toEqual([

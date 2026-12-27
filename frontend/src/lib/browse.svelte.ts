@@ -67,6 +67,8 @@ export interface Filters {
   /** The same, for when it was published. */
   published_from: string;
   published_to: string;
+  /** Only those with doubtful values. */
+  to_check: boolean;
 }
 
 export function noFilters(): Filters {
@@ -86,6 +88,7 @@ export function noFilters(): Filters {
     to: '',
     published_from: '',
     published_to: '',
+    to_check: false,
   };
 }
 
@@ -248,7 +251,7 @@ function nextDay(day: string): string {
 }
 
 export function filterParams(filters: Filters): [string, string][] {
-  const { rating, from, to, published_from, published_to, ...lists } = filters;
+  const { rating, from, to, published_from, published_to, to_check, ...lists } = filters;
   const params = Object.entries(lists).flatMap(([name, values]) =>
     values.map((value): [string, string] => [name, value]),
   );
@@ -257,10 +260,12 @@ export function filterParams(filters: Filters): [string, string][] {
   if (to) params.push(['added_before', midnight(to, 1)]);
   if (published_from) params.push(['published_from', published_from]);
   if (published_to) params.push(['published_before', nextDay(published_to)]);
+  if (to_check) params.push(['to_check', 'true']);
   return params;
 }
 
 /** How many criteria are set. */
 export function countFilters(filters: Filters): number {
-  return Object.values(filters).filter((value) => value.length > 0).length;
+  return Object.values(filters).filter((value) => value === true || (value && value.length > 0))
+    .length;
 }

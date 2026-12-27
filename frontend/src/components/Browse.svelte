@@ -36,6 +36,8 @@
   import CatalogueDialog from './CatalogueDialog.svelte';
   import NewLibraryDialog from './NewLibraryDialog.svelte';
   import CleaningDialog from './CleaningDialog.svelte';
+  import CompletionDialog from './CompletionDialog.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
   import ExportCalibreDialog from './ExportCalibreDialog.svelte';
   import ImportCalibreDialog from './ImportCalibreDialog.svelte';
   import AddBookDialog from './AddBookDialog.svelte';
@@ -92,6 +94,8 @@
   let showTrash = $state(false);
   let showIndex = $state(false);
   let showCleaning = $state(false);
+  let showCompletion = $state(false);
+  let showConfirm = $state(false);
   let showAudit = $state(false);
   let showBatch = $state(false);
   let showType = $state(false);
@@ -121,6 +125,9 @@
   const origins = $derived(library ? null : names);
   const writable = $derived(libraries.filter((l) => l.role === 'read_write' || l.role === 'admin'));
   const canWrite = $derived(writable.some((l) => l.id === library));
+
+  /** Someone who can correct some of these books sees which ones are to check. */
+  const checking = $derived(writable.some((l) => browse.libraries.includes(l.id)));
 
   const shownCatalogue = $derived(catalogues.find((c) => c.id === browse.catalogue));
 
@@ -425,6 +432,9 @@
           },
           ...(books?.total ? [{ label: $t('change_type'), run: () => (showType = true) }] : []),
           { label: $t('names'), run: () => (showNames = true) },
+          ...(!shownQuery && books?.toCheck
+            ? [{ label: $t('check_all'), run: () => (showConfirm = true) }]
+            : []),
         ]
       : []),
     ...(currentRole === 'admin'
@@ -432,6 +442,7 @@
           { label: $t('share_access'), run: () => (showMembers = true) },
           { label: $t('export'), run: () => (showExport = true) },
           { label: $t('index'), run: () => (showIndex = true) },
+          { label: $t('completion'), run: () => (showCompletion = true) },
           { label: $t('cleaning'), run: () => (showCleaning = true) },
           { label: $t('audit'), run: () => (showAudit = true) },
         ]
@@ -677,7 +688,12 @@
               </button>
             </span>
           {/if}
-          <BookFilters bind:this={bookFilters} bind:present libraries={browse.libraries} />
+          <BookFilters
+            bind:this={bookFilters}
+            bind:present
+            libraries={browse.libraries}
+            toCheck={checking ? (books?.toCheck ?? 0) : null}
+          />
           <div class="display">
             <ViewPicker onShow={() => (q = browse.query = '')} />
             {#if !q.trim()}<DisplayOptions />{/if}
@@ -708,7 +724,13 @@
           <button disabled={!selected.size} onclick={() => (showType = true)}>
             {$t('change_type')}
           </button>
+          <button disabled={!selected.size} onclick={() => (showConfirm = true)}>
+            {$t('check_confirm')}
+          </button>
           {#if currentRole === 'admin'}
+            <button disabled={!selected.size} onclick={() => (showCompletion = true)}>
+              {$t('completion')}
+            </button>
             <button disabled={!selected.size} onclick={() => (showCleaning = true)}>
               {$t('cleaning')}
             </button>
@@ -731,9 +753,9 @@
         {:else if books?.total}
           {#if books.error}<p class="error" role="alert">{$explain(books.error)}</p>{/if}
           {#if browse.mode === 'carousel'}
-            <CoverFlow {books} {origins} {onOpen} />
+            <CoverFlow {books} {origins} {checking} {onOpen} />
           {:else}
-            <BookList {books} {origins} {selected} onOpen={selected ? choose : onOpen} />
+            <BookList {books} {origins} {selected} {checking} onOpen={selected ? choose : onOpen} />
           {/if}
         {:else if books}
           <p class="muted">{$t(filterCount ? 'no_match' : 'no_books')}</p>
@@ -850,6 +872,32 @@
 
 {#if showNames && library}
   <NamesDialog libraryId={library} onChanged={loadBooks} onClose={() => (showNames = false)} />
+{/if}
+
+{#if showCompletion && library}
+  <CompletionDialog
+    libraryId={library}
+    filters={request.filters}
+    {chosen}
+    total={books?.total ?? 0}
+    onChanged={() => void refresh()}
+    onClose={() => (showCompletion = false)}
+  />
+{/if}
+
+{#if showConfirm && library}
+  <ConfirmDialog
+    libraryId={library}
+    filters={request.filters}
+    {chosen}
+    total={books?.toCheck ?? 0}
+    onChanged={() => {
+      showConfirm = false;
+      selected = null;
+      void refresh();
+    }}
+    onClose={() => (showConfirm = false)}
+  />
 {/if}
 
 {#if showCleaning && library}

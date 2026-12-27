@@ -403,13 +403,14 @@ pub async fn save(
     let (Some(isbn), true) = (isbn, current > 0) else {
         return Ok(());
     };
-    let origin: Option<String> =
-        sqlx::query_scalar("SELECT origin FROM book_origins WHERE book_id = $1 AND field = 'isbn'")
-            .bind(book)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let ours = match origin.as_deref() {
-        Some(origin) => origin == "file",
+    let origin: Option<(String, bool)> = sqlx::query_as(
+        "SELECT origin, confirmed FROM book_origins WHERE book_id = $1 AND field = 'isbn'",
+    )
+    .bind(book)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let ours = match origin {
+        Some((origin, confirmed)) => origin == "file" && !confirmed,
         // Nobody knows where an older one comes from.
         None => isbn.is_none(),
     };

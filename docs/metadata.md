@@ -32,6 +32,52 @@ language of a book is known, only the library of this language is chosen at firs
 the dialog, and the others can be added. A batch asks the others only when no source
 knows the book.
 
+## New books, by themselves
+
+Once a new book or comic is cleaned and its ISBN looked for, the server asks the public sources
+about it in the background, and fills in its record. Newspapers and magazines are left out, and so
+is Google Books, whose answers may not be kept. No AI is asked. The administrators of a library can
+turn this off, in "Automatic completion", under "Manage".
+
+The rules are fixed (`backend/src/complete/decide.rs`), and for each field:
+
+1. What someone wrote, or confirmed, is never replaced. The same goes for what comes from Calibre:
+   only empty fields are filled.
+2. Sources found by the ISBN come first: they are about this edition. If they agree, or if two or
+   more of them say the same against one, their value is written.
+3. When a book is only found by its title and author, what is common to all editions is written if
+   two sources agree, or if one agrees with the file. The publisher, the date and the ISBN can be
+   those of another edition: they are doubtful.
+4. An ISBN that is not sure is never written, only proposed.
+5. If the only source that knows the ISBN gives another title and other authors than the file, the
+   ISBN may be wrong: the title stays, and what this source says is doubtful.
+
+A doubtful value marks the book as "To check". The mark is only shown to those who can edit the book,
+and never leaves the server: exports do not have it. Its page tells why, with the
+values of each source, for someone to choose one, write another, and confirm. The reasons are:
+
+| Reason | Meaning |
+| --- | --- |
+| `disagree` | Sources, or a source and the file, do not say the same |
+| `edition` | It can be that of another edition |
+| `alone` | A single source has it, and it was found by its title |
+| `several` | The file names several ISBNs |
+| `missing` | No source has what every book should have |
+| `not_found`, `unanswered` | No source knows the book, or some never answered. This is about the whole record |
+
+The record tells where each value comes from: the file, the sources with the day, or a person. The
+values from before are kept, and can be brought back for a book, or for all those of an import,
+except what someone changed since. The audit log has an entry for each book that was changed.
+
+- Books added alone go first. Those of an import follow, and only get what they lack.
+- When a source is out of order, the book waits for up to a day, with a longer pause after each
+  try. The sources that had answered are not asked again.
+- Books that were there before are not completed unless an administrator of the library asks for it,
+  for all those shown by the filters or for some of them.
+
+`GET /libraries/{id}/books?to_check=true` lists the books to check, and
+`POST /books/{id}/confirm` confirms one. See `/api/docs` for the rest.
+
 ## Many books at once
 
 "Complete", above the books of a library, asks about all the books shown by the

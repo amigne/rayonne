@@ -59,6 +59,13 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("POST", "/batches/:id/stop") => "batch.stop",
         ("POST", "/batches/:id/retry") => "batch.retry",
         ("DELETE", "/batches/:id") => "batch.discard",
+        ("PUT", "/libraries/:id/completion") => "library.completion",
+        ("POST", "/libraries/:id/completion") => "library.complete",
+        ("POST", "/libraries/:id/completion/stop") => "library.complete_stop",
+        ("POST", "/libraries/:id/completion/undo") => "library.complete_undo",
+        ("POST", "/libraries/:id/books/confirm") => "book.confirm",
+        ("POST", "/books/:id/confirm") => "book.confirm",
+        ("POST", "/books/:id/completion/undo") => "book.complete_undo",
         ("POST", "/libraries/:id/books") => "book.add",
         ("PATCH", "/books/:id") => "book.edit",
         ("PUT", "/libraries/:id/books/type") => "book.type",
@@ -277,6 +284,25 @@ pub async fn first_admin(pool: &PgPool, id: Uuid, email: &str) -> Result<(), sql
         ..Entry::default()
     };
     insert(pool, "account.create", "success", entry).await
+}
+
+/// Records what the server did by itself to a book.
+pub async fn automatic(
+    pool: &PgPool,
+    action: &str,
+    library: Uuid,
+    (book, title): (Uuid, &str),
+    details: Value,
+) -> Result<(), sqlx::Error> {
+    let entry = Entry {
+        library: Some(library),
+        target_kind: Some("book"),
+        target_id: Some(book),
+        target: Some(title.chars().take(300).collect()),
+        details: details.as_object().cloned().unwrap_or_default(),
+        ..Entry::default()
+    };
+    insert(pool, action, "success", entry).await
 }
 
 /// Removes old entries, for as long as the server runs.

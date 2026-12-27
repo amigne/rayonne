@@ -37,12 +37,15 @@ What 0.0.0, the first release, will contain.
   advance, then goes back to its place the same way.
 - Search in the records and inside the books, by words and by meaning, with
   embeddings computed locally.
+- New books and comics are completed by themselves from public sources. What is not sure is marked
+  "To check", with a filter and the values to choose from. The record tells where each value comes
+  from, and all this can be undone or turned off.
 - Titles, people, publishers and series of new files and of sources are written in one way.
 - The ISBN of a new book is found in its file, in the metadata or on the copyright page,
   when it is certain to be that of this edition.
 - Metadata from Open Library, the national libraries of France, Germany and Spain, Google
-  Books or an AI, always validated by a person. Libraries also tell who did what in a
-  comic.
+  Books or an AI, on request, and saved once a person has reviewed them. Libraries also
+  tell who did what in a comic.
 - Ratings by criterion, reviews, and explained recommendations.
 - Accounts by invitation or open registration, that administrators can edit,
   deactivate and delete. They have no rights on the libraries that nobody shared with

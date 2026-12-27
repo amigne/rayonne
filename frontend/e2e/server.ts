@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, open, readFile, rm } from 'node:fs/promises';
+import { createServer as createSite } from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -32,6 +33,38 @@ function freePort(): Promise<number> {
       probe.close(() => found(port));
     });
   });
+}
+
+/** The only book that the national library of these tests knows. */
+export const KNOWN = { title: 'The Known Book', author: 'Ada Reader', publisher: 'Known Press' };
+
+/** Stands in for the public sources: tests ask nothing of the real ones. */
+async function library(): Promise<{ url: string; stop: () => void }> {
+  const field = (tag: string, parts: Record<string, string>): string => {
+    const inner = Object.entries(parts).map(
+      ([c, text]) => `<subfield code="${c}">${text}</subfield>`,
+    );
+    return `<datafield tag="${tag}" ind1="1" ind2=" ">${inner.join('')}</datafield>`;
+  };
+  const [first, last] = KNOWN.author.split(' ');
+  const record = `<record><leader>00000cam a2200000</leader>${[
+    field('100', { a: '20000101d2001    ' }),
+    field('101', { a: 'eng' }),
+    field('200', { a: KNOWN.title }),
+    field('210', { c: KNOWN.publisher }),
+    field('700', { a: last, b: first, '4': '070' }),
+  ].join('')}</record>`;
+  const site = createSite((request, response) => {
+    const known = decodeURIComponent(request.url ?? '')
+      .replaceAll('+', ' ')
+      .includes('Known Book');
+    response.end(
+      `<searchRetrieveResponse><records>${known ? record : ''}</records></searchRetrieveResponse>`,
+    );
+  });
+  await new Promise<void>((done) => site.listen(0, '127.0.0.1', done));
+  const { port } = site.address() as AddressInfo;
+  return { url: `http://127.0.0.1:${port}`, stop: () => site.close() };
 }
 
 /**
@@ -76,7 +109,9 @@ export default async function start(): Promise<() => Promise<void>> {
     running.once('error', () => done());
   });
 
+  const source = await library();
   const stop = async (): Promise<void> => {
+    source.stop();
     running.kill();
     await ended;
     await log.close();
@@ -86,6 +121,13 @@ export default async function start(): Promise<() => Promise<void>> {
 
   try {
     await ready(url, () => running.exitCode !== null || running.pid === undefined);
+    // Libraries only complete their books if a test asks for it.
+    await query(address.href, 'ALTER TABLE libraries ALTER COLUMN completes SET DEFAULT false');
+    await query(
+      address.href,
+      `INSERT INTO app_settings (key, value) VALUES ('bnf_url', '${source.url}'), ('dnb', 'false'),
+       ('bne', 'false'), ('open_library', 'false')`,
+    );
   } catch (error) {
     console.error(await readFile(logFile, 'utf-8'));
     await stop();

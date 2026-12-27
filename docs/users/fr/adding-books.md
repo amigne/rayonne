@@ -7,6 +7,7 @@
 - [Les auteurs d'une bande dessinée](#les-auteurs-dune-bande-dessinée)
 - [Décrire un journal ou un magazine](#décrire-un-journal-ou-un-magazine)
 - [Lister les articles d'un numéro](#lister-les-articles-dun-numéro)
+- [Les nouveaux livres complétés tout seuls](#les-nouveaux-livres-complétés-tout-seuls)
 - [Compléter une fiche](#compléter-une-fiche)
 - [Compléter plusieurs livres](#compléter-plusieurs-livres)
 - [Harmoniser les noms](#harmoniser-les-noms)
@@ -165,6 +166,30 @@ articles** s'il y en a déjà. Donnez pour chacun :
 
 **Monter** et **Descendre** changent leur ordre. Tous ceux qui voient le numéro voient ses articles,
 et les trouvent par titre ou par auteur avec la recherche.
+
+## Les nouveaux livres complétés tout seuls
+
+Après l'ajout d'un livre ou d'une bande dessinée, Rayonne cherche dans des sources publiques ce que
+le fichier ne dit pas, et remplit la fiche. Cela prend quelques minutes, ou plus après un gros import.
+Ce que vous écrivez n'est jamais remplacé, et un import de Calibre ne reçoit que ce qui lui manque.
+
+Quand Rayonne n'est pas sûr, par exemple si deux sources donnent des éditeurs différents, le livre
+est marqué **À vérifier** :
+
+1. Choisissez **À vérifier**, au-dessus des livres, pour ne voir que ceux-là. Leur nombre est à côté.
+2. Ouvrez-en un. Sa page dit pourquoi, et montre les valeurs trouvées, avec leur source.
+3. Gardez la valeur actuelle, choisissez-en une autre, ou écrivez la vôtre sous **Autre valeur**.
+4. **Confirmer**, ou **Confirmer et passer au suivant**. Le livre n'est plus marqué.
+
+Pour confirmer beaucoup de livres tels quels, choisissez **Confirmer plusieurs documents** dans
+**Gérer**.
+
+**Origine des informations**, sur la page d'un livre, donne la provenance de chaque valeur et sa
+date. **Annuler la complétion** remet les valeurs d'avant, sauf ce que quelqu'un a modifié depuis.
+
+Les administrateurs d'une bibliothèque trouvent **Complétion automatique** dans **Gérer**. Ils
+peuvent la désactiver, compléter les livres déjà présents, suivre l'avancement, l'arrêter, et annuler
+ce qui a été fait à tous les livres d'un import.
 
 ## Compléter une fiche
 

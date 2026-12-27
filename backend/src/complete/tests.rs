@@ -1,0 +1,486 @@
+use std::sync::{Arc, Mutex};
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::Router;
+use serde_json::{json, Value};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use super::job::Completer;
+use crate::clean::job::Cleaner;
+use crate::settings::{self, Settings};
+use crate::sources::Pace;
+use crate::test_support::{index, zip, TestApp, Token, MASTER_KEY};
+
+const ISBN: &str = "9782070360024";
+const OTHER: &str = "9782072376429";
+
+/// What a library has.
+#[derive(Clone)]
+struct Entry {
+    library: &'static str,
+    isbn: &'static str,
+    title: &'static str,
+    /// Last name.
+    author: &'static str,
+    publisher: &'static str,
+    year: &'static str,
+}
+
+const STRANGER: Entry = Entry {
+    library: "bnf",
+    isbn: ISBN,
+    title: "L'étranger",
+    author: "Camus",
+    publisher: "Gallimard",
+    year: "1971",
+};
+
+#[derive(Clone, Default)]
+struct Shelves {
+    entries: Arc<Mutex<Vec<Entry>>>,
+    asked: Arc<Mutex<Vec<String>>>,
+    busy: Arc<Mutex<bool>>,
+}
+
+/// Stands in for the BnF, which speaks UNIMARC, and for the DNB, which speaks MARC 21.
+/// The other sources are off.
+async fn shelves(app: &TestApp, entries: &[Entry]) -> Shelves {
+    async fn answer(
+        State(shelves): State<Shelves>,
+        Path(library): Path<String>,
+        Query(query): Query<std::collections::HashMap<String, String>>,
+    ) -> Response {
+        let query = &query["query"];
+        shelves
+            .asked
+            .lock()
+            .unwrap()
+            .push(format!("{library} {query}"));
+        if library == "bnf" && *shelves.busy.lock().unwrap() {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        let mut found = String::new();
+        for e in shelves.entries.lock().unwrap().iter() {
+            let named = query.contains(e.isbn) || query.contains(e.title) && !query.contains("978");
+            if e.library != library || !named {
+                continue;
+            }
+            let field = |tag: &str, parts: &[(&str, &str)]| {
+                let parts = parts
+                    .iter()
+                    .map(|(code, text)| format!("<subfield code='{code}'>{text}</subfield>"));
+                let parts: String = parts.collect();
+                format!("<datafield tag='{tag}' ind1='1' ind2='1'>{parts}</datafield>")
+            };
+            let fields = match library.as_str() {
+                "bnf" => [
+                    field("010", &[("a", e.isbn)]),
+                    field("100", &[("a", &format!("20000101d{}    ", e.year))]),
+                    field("101", &[("a", "fre")]),
+                    field("200", &[("a", e.title)]),
+                    field("210", &[("c", e.publisher)]),
+                    field("700", &[("a", e.author), ("b", "Albert"), ("4", "070")]),
+                ],
+                _ => [
+                    field("020", &[("a", e.isbn)]),
+                    field("041", &[("a", "fre")]),
+                    field("245", &[("a", e.title)]),
+                    field("264", &[("b", e.publisher), ("c", e.year)]),
+                    field(
+                        "100",
+                        &[("a", &format!("{}, Albert", e.author)), ("4", "aut")],
+                    ),
+                    String::new(),
+                ],
+            };
+            found += &format!(
+                "<record><leader>00000cam a2200000</leader>{}</record>",
+                fields.concat()
+            );
+        }
+        format!("<searchRetrieveResponse><records>{found}</records></searchRetrieveResponse>")
+            .into_response()
+    }
+    let shelves = Shelves::default();
+    *shelves.entries.lock().unwrap() = entries.to_vec();
+    let router = Router::new()
+        .route("/:library", get(answer))
+        .with_state(shelves.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let s = Settings::new(app.pool.clone(), MASTER_KEY);
+    for library in ["bnf", "dnb"] {
+        let address = format!("{url}/{library}");
+        s.set_text(&format!("{library}_url"), Some(&address))
+            .await
+            .unwrap();
+    }
+    for off in [settings::OPEN_LIBRARY, settings::BNE] {
+        s.set_bool(off, false).await.unwrap();
+    }
+    shelves
+}
+
+/// Does all the work that waits in the background.
+async fn work(app: &TestApp) {
+    let mut cleaner = Cleaner::new(app.pool.clone(), app.store.clone());
+    while cleaner.next().await.unwrap() {}
+    index(app).await.unwrap();
+    let settings = Arc::new(Settings::new(app.pool.clone(), MASTER_KEY));
+    let completer = Completer::new(app.pool.clone(), settings, Arc::new(Pace::default()));
+    while completer.next().await.unwrap() {}
+}
+
+/// An EPUB that says this of itself.
+fn epub(title: &str, more: &str) -> Vec<u8> {
+    let package = format!(
+        "<package xmlns='http://www.idpf.org/2007/opf' \
+         xmlns:dc='http://purl.org/dc/elements/1.1/'><metadata>\
+         <dc:title>{title}</dc:title>{more}</metadata><manifest/><spine/></package>"
+    );
+    let container = b"<container><rootfile full-path='p.opf'/></container>";
+    zip(&[
+        ("META-INF/container.xml", container),
+        ("p.opf", package.as_bytes()),
+    ])
+}
+
+const CAMUS: &str = "<dc:creator>Albert Camus</dc:creator>";
+
+fn with_isbn() -> String {
+    format!("{CAMUS}<dc:identifier>urn:isbn:{ISBN}</dc:identifier>")
+}
+
+async fn add(app: &TestApp, who: &Token, library: Uuid, file: &[u8]) -> String {
+    let path = format!("/libraries/{library}/books");
+    let (status, answer) = app.send_file(who, &path, "a.epub", file).await;
+    assert_eq!(status, StatusCode::OK);
+    format!("/books/{}", answer["book_id"].as_str().unwrap())
+}
+
+/// The fields to check of a book, with the reasons.
+async fn to_check(app: &TestApp, who: &Token, path: &str) -> Vec<(String, String)> {
+    let book = app.get_json(who, path).await;
+    let doubts = book["completion"]["doubts"].as_array().unwrap();
+    let text = |value: &Value| value.as_str().unwrap().to_string();
+    doubts
+        .iter()
+        .map(|d| (text(&d["field"]), text(&d["reason"])))
+        .collect()
+}
+
+fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
+}
+
+/// What a book says, one value a line. Its file is cleaned in the meantime.
+async fn record(app: &TestApp, who: &Token, path: &str) -> Vec<String> {
+    let mut book = app.get_json(who, path).await;
+    book["completion"]["state"].take();
+    book["formats"].take();
+    let values = book.as_object().unwrap().iter();
+    values
+        .map(|(name, value)| format!("{name}: {value}"))
+        .collect()
+}
+
+#[sqlx::test]
+async fn a_new_book_is_completed_and_can_be_put_back(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    let reader = app.member(library, "read", false).await;
+    shelves(&app, &[STRANGER]).await;
+    let path = add(&app, &writer, library, &epub("etranger", &with_isbn())).await;
+    let before = record(&app, &writer, &path).await;
+    let book = app.get_json(&writer, &path).await;
+    assert_eq!(book["completion"]["origins"]["title"]["origin"], "file");
+    work(&app).await;
+
+    let book = app.get_json(&writer, &path).await;
+    assert_eq!(book["title"], "L'Étranger");
+    assert_eq!(book["title_sort"], "Étranger, L'");
+    assert_eq!(book["publisher"], "Gallimard");
+    assert_eq!(book["languages"], json!(["fra"]));
+    assert!(book["pubdate"].as_str().unwrap().starts_with("1971-01-01"));
+    let completion = &book["completion"];
+    assert_eq!(completion["state"], "done");
+    assert_eq!(completion["doubts"], json!([]));
+    assert_eq!(
+        completion["origins"]["publisher"]["sources"],
+        json!(["bnf"])
+    );
+    // It said the same as the file.
+    assert_eq!(completion["origins"]["authors"]["origin"], "file");
+    let entry: (Option<String>, String, Value) = sqlx::query_as(
+        "SELECT actor, target, details FROM audit_log WHERE action = 'book.complete'",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!((entry.0, &*entry.1), (None, "etranger"));
+    assert_eq!(
+        entry.2["fields"],
+        json!(["title", "publisher", "pubdate", "languages"])
+    );
+
+    let undo = format!("{path}/completion/undo");
+    assert_eq!(
+        app.post(&reader, &undo, json!({})).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(app.post(&writer, &undo, json!({})).await, StatusCode::OK);
+    assert_eq!(record(&app, &writer, &path).await, before);
+    let (status, error) = app.post_any(&writer, &undo, json!({})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["code"], "undo_empty");
+    // It does not come back by itself.
+    work(&app).await;
+    assert_eq!(record(&app, &writer, &path).await, before);
+}
+
+#[sqlx::test]
+async fn doubtful_books_are_marked_until_someone_confirms(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    let writer = app.member(library, "read_write", false).await;
+    let reader = app.member(library, "read", false).await;
+    let folio = Entry {
+        library: "dnb",
+        publisher: "Folio",
+        ..STRANGER
+    };
+    shelves(&app, &[STRANGER, folio]).await;
+    let disputed = add(&app, &writer, library, &epub("L'étranger", &with_isbn())).await;
+    let edition = add(&app, &writer, library, &epub("L'étranger", CAMUS)).await;
+    let unknown = add(&app, &writer, library, &epub("Notes", "")).await;
+    let certain = add(&app, &writer, library, &epub("etranger", &with_isbn())).await;
+    let mine = json!({ "publisher": "Me", "title": "Mine" });
+    app.patch(&writer, &certain, mine).await;
+    work(&app).await;
+
+    let own = pairs(&[("publisher", "disagree")]);
+    assert_eq!(to_check(&app, &writer, &disputed).await, own);
+    let book = app.get_json(&writer, &disputed).await;
+    assert_eq!(book["publisher"], "Gallimard");
+    assert_eq!(
+        book["completion"]["doubts"][0]["choices"],
+        json!([{ "value": "Gallimard", "sources": ["bnf"] },
+            { "value": "Folio", "sources": ["dnb"] }])
+    );
+    let own = [
+        ("publisher", "disagree"),
+        ("pubdate", "edition"),
+        ("isbn", "edition"),
+    ];
+    assert_eq!(to_check(&app, &writer, &edition).await, pairs(&own));
+    assert_eq!(app.get_json(&writer, &edition).await["isbn"], Value::Null);
+    let own = pairs(&[("record", "not_found")]);
+    assert_eq!(to_check(&app, &writer, &unknown).await, own);
+    // What someone wrote is neither replaced nor questioned.
+    let book = app.get_json(&writer, &certain).await;
+    assert_eq!(
+        (&book["publisher"], &book["title"]),
+        (&json!("Me"), &json!("Mine"))
+    );
+    assert_eq!(to_check(&app, &writer, &certain).await, []);
+
+    let list = app.get_json(&writer, "/books?to_check=true").await;
+    assert_eq!((&list["total"], &list["to_check"]), (&json!(3), &json!(3)));
+    let list = app.get_json(&writer, "/books?author=Albert%20Camus").await;
+    assert_eq!((&list["total"], &list["to_check"]), (&json!(3), &json!(2)));
+    let marks = list["books"].as_array().unwrap();
+    assert_eq!(marks.iter().filter(|b| b["to_check"] == true).count(), 2);
+
+    // Corrected and confirmed at once.
+    let confirm = format!("{disputed}/confirm");
+    let body = json!({ "changes": { "publisher": "Folio" } });
+    let refused = app.post(&reader, &confirm, body.clone()).await;
+    assert_eq!(refused, StatusCode::FORBIDDEN);
+    assert_eq!(app.post(&writer, &confirm, body).await, StatusCode::OK);
+    let book = app.get_json(&writer, &disputed).await;
+    assert_eq!(book["publisher"], "Folio");
+    assert_eq!(
+        book["completion"]["origins"]["publisher"]["origin"],
+        "person"
+    );
+    // Several at once.
+    let all = format!("/libraries/{library}/books/confirm");
+    let refused = app.post(&reader, &all, json!({})).await;
+    assert_eq!(refused, StatusCode::FORBIDDEN);
+    let answer = app.post_json(&writer, &all, json!({})).await;
+    assert_eq!(answer["books"], 2);
+    let list = app.get_json(&writer, "/books?to_check=true").await;
+    assert_eq!(list["total"], 0);
+    let book = app.get_json(&writer, &edition).await;
+    let origin = &book["completion"]["origins"]["publisher"];
+    assert_eq!(
+        (&origin["origin"], &origin["confirmed"]),
+        (&json!("source"), &json!(true))
+    );
+
+    // They are not marked again for the same reasons.
+    let start = format!("/libraries/{library}/completion");
+    let refused = app.post(&writer, &start, json!({})).await;
+    assert_eq!(refused, StatusCode::FORBIDDEN);
+    assert_eq!(app.post_json(&admin, &start, json!({})).await["books"], 4);
+    let (status, error) = app.post_any(&admin, &start, json!({})).await;
+    assert_eq!(
+        (status, &error["code"]),
+        (StatusCode::BAD_REQUEST, &json!("completion_empty"))
+    );
+    work(&app).await;
+    let list = app.get_json(&writer, "/books?to_check=true").await;
+    assert_eq!(list["total"], 0);
+}
+
+#[sqlx::test]
+async fn nothing_is_asked_when_it_is_turned_off(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    let writer = app.member(library, "read_write", false).await;
+    let shelves = shelves(&app, &[STRANGER]).await;
+    let path = format!("/libraries/{library}/completion");
+    let off = json!({ "enabled": false });
+    assert_eq!(
+        app.put_json(&writer, &path, off.clone()).await,
+        StatusCode::FORBIDDEN
+    );
+    // One already waits.
+    add(&app, &writer, library, &epub("One", &with_isbn())).await;
+    assert_eq!(app.get_json(&admin, &path).await["waiting"], 1);
+    assert_eq!(app.put_json(&admin, &path, off).await, StatusCode::OK);
+    add(&app, &writer, library, &epub("Two", &with_isbn())).await;
+    work(&app).await;
+    assert!(shelves.asked.lock().unwrap().is_empty());
+    let progress = app.get_json(&admin, &path).await;
+    assert_eq!(
+        (&progress["enabled"], &progress["waiting"]),
+        (&json!(false), &json!(0))
+    );
+    assert_eq!(progress["sources"].as_array().unwrap().len(), 2);
+}
+
+#[sqlx::test]
+async fn a_source_out_of_order_is_asked_again(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    let shelves = shelves(&app, &[STRANGER]).await;
+    *shelves.busy.lock().unwrap() = true;
+    let path = add(&app, &writer, library, &epub("etranger", &with_isbn())).await;
+    work(&app).await;
+    let book = app.get_json(&writer, &path).await;
+    assert_eq!(book["completion"]["state"], "waiting");
+    assert_eq!(book["completion"]["doubts"], json!([]));
+
+    let again = || async {
+        sqlx::query("UPDATE completions SET resume_at = now()")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        work(&app).await;
+    };
+    *shelves.busy.lock().unwrap() = false;
+    again().await;
+    assert_eq!(app.get_json(&writer, &path).await["title"], "L'Étranger");
+    // The one that had answered was not asked again.
+    let asked = shelves.asked.lock().unwrap().clone();
+    let count = |library: &str| asked.iter().filter(|a| a.starts_with(library)).count();
+    assert!(count("dnb") <= 2, "{asked:?}");
+
+    // In the end, this is not taken for a book that nobody knows.
+    *shelves.busy.lock().unwrap() = true;
+    let path = add(&app, &writer, library, &epub("Other", "")).await;
+    for _ in 0..8 {
+        again().await;
+    }
+    let own = pairs(&[("record", "unanswered")]);
+    assert_eq!(to_check(&app, &writer, &path).await, own);
+}
+
+#[sqlx::test]
+async fn books_brought_together_only_get_what_they_lack(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    shelves(
+        &app,
+        &[
+            STRANGER,
+            Entry {
+                isbn: OTHER,
+                title: "La peste",
+                ..STRANGER
+            },
+        ],
+    )
+    .await;
+    // As an import leaves them: nobody knows where the values come from.
+    let mut paths = Vec::new();
+    for (n, isbn) in [ISBN, OTHER].into_iter().enumerate() {
+        let path = add(&app, &admin, library, &epub(&format!("Book {n}"), CAMUS)).await;
+        let edit = json!({ "publisher": if n == 0 { "Calibre" } else { "" },
+            "identifiers": [{ "type": "isbn", "val": isbn }] });
+        app.patch(&admin, &path, edit).await;
+        paths.push(path);
+    }
+    let magazine = add(&app, &admin, library, &epub("Issue", &with_isbn())).await;
+    app.patch(&admin, &magazine, json!({ "type": "magazine" }))
+        .await;
+    for query in [
+        "DELETE FROM book_origins",
+        "DELETE FROM completions",
+        "UPDATE books SET title_sort = 'as in Calibre'",
+    ] {
+        sqlx::query(query).execute(&app.pool).await.unwrap();
+    }
+    let mut before = Vec::new();
+    for path in &paths {
+        before.push(record(&app, &admin, path).await);
+    }
+    let start = format!("/libraries/{library}/completion");
+    assert_eq!(app.post_json(&admin, &start, json!({})).await["books"], 2);
+    work(&app).await;
+    let first = app.get_json(&admin, &paths[0]).await;
+    assert_eq!(
+        (&first["title"], &first["publisher"]),
+        (&json!("Book 0"), &json!("Calibre"))
+    );
+    assert_eq!(first["languages"], json!(["fra"]));
+    let second = app.get_json(&admin, &paths[1]).await;
+    assert_eq!(second["publisher"], "Gallimard");
+
+    // Someone changes one value before all is put back.
+    app.patch(&admin, &paths[1], json!({ "publisher": "Mine" }))
+        .await;
+    let progress = app.get_json(&admin, &start).await;
+    let run = &progress["runs"][0];
+    assert_eq!(
+        (&run["kind"], &run["undoable"]),
+        (&json!("books"), &json!(2))
+    );
+    let undo = format!("{start}/undo");
+    let elsewhere = app.member(app.library().await, "admin", false).await;
+    let body = json!({ "run": run["id"] });
+    let refused = app.post(&elsewhere, &undo, body.clone()).await;
+    assert_ne!(refused, StatusCode::OK);
+    assert_eq!(app.post_json(&admin, &undo, body).await["books"], 2);
+    work(&app).await;
+    assert_eq!(record(&app, &admin, &paths[0]).await, before[0]);
+    let second = app.get_json(&admin, &paths[1]).await;
+    assert_eq!(
+        (&second["publisher"], &second["pubdate"]),
+        (&json!("Mine"), &Value::Null)
+    );
+    assert_eq!(app.get_json(&admin, &start).await["runs"][0]["undoable"], 0);
+}

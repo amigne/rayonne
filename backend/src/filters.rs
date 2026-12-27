@@ -8,6 +8,7 @@ use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use crate::auth::{self, AuthUser};
+use crate::complete::TO_CHECK;
 use crate::error::AppError;
 use crate::issues::{Frequency, PERIODICAL};
 use crate::kind::Kind;
@@ -59,6 +60,8 @@ pub struct Filters {
     published_from: Option<String>,
     /// End of this period, not included.
     published_before: Option<String>,
+    /// Only those with doubtful values.
+    to_check: bool,
 }
 
 /// The books that a request is about, among those that the user can access.
@@ -134,6 +137,11 @@ impl Scope {
         self
     }
 
+    /// The same, but only the books to check.
+    pub fn only_to_check(&mut self) {
+        self.filters.to_check = true;
+    }
+
     /// Adds the conditions on `books b`.
     pub fn push(&self, query: &mut QueryBuilder<Postgres>) {
         match self.libraries[..] {
@@ -189,6 +197,9 @@ impl Scope {
                 query.push(" AND ").push(condition).push(" = ANY(");
                 query.push_bind(values.clone()).push("))");
             }
+        }
+        if filters.to_check {
+            query.push(" AND ").push(TO_CHECK);
         }
         if !filters.kind.is_empty() {
             let names: Vec<&str> = filters.kind.iter().map(|k| k.name()).collect();
