@@ -2,8 +2,8 @@ use sqlx::PgPool;
 
 use super::hash_password;
 
-/// Creates the first global administrator from the environment, if this account does
-/// not exist. Without `RAYONNE_ADMIN_EMAIL` and `RAYONNE_ADMIN_PASSWORD`, no account is
+/// Creates the first global administrator from the environment, if there is none yet: an
+/// account that was removed since does not come back. Without `RAYONNE_ADMIN_EMAIL` and `RAYONNE_ADMIN_PASSWORD`, no account is
 /// created.
 pub async fn ensure_admin(pool: &PgPool) -> anyhow::Result<()> {
     // docker-compose.yml gives empty values when they are not set.
@@ -17,26 +17,58 @@ pub async fn ensure_admin(pool: &PgPool) -> anyhow::Result<()> {
         return Ok(());
     };
 
-    let hash = hash_password(&password).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    create(pool, &email, &password).await
+}
+
+async fn create(pool: &PgPool, email: &str, password: &str) -> anyhow::Result<()> {
+    let hash = hash_password(password).map_err(|e| anyhow::anyhow!("{e:?}"))?;
 
     let id: Option<uuid::Uuid> = sqlx::query_scalar(
         r#"
         INSERT INTO users (email, password_hash, is_global_admin)
-        VALUES ($1, $2, true)
+        SELECT $1, $2, true
+        WHERE NOT EXISTS (SELECT FROM users WHERE is_global_admin AND deactivated_at IS NULL)
         ON CONFLICT (email) DO NOTHING
         RETURNING id
         "#,
     )
-    .bind(&email)
+    .bind(email)
     .bind(&hash)
     .fetch_optional(pool)
     .await?;
 
     if let Some(id) = id {
-        crate::audit::first_admin(pool, id, &email).await?;
+        crate::audit::first_admin(pool, id, email).await?;
         tracing::info!(%email, "first administrator created");
     } else {
-        tracing::info!(%email, "the first administrator exists already");
+        tracing::info!(%email, "there is an administrator already, or this account exists");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[sqlx::test]
+    async fn the_first_administrator_does_not_come_back(pool: PgPool) {
+        let emails = async || -> Vec<String> {
+            sqlx::query_scalar("SELECT email::text FROM users ORDER BY email")
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+        };
+        let first = "first@example.org";
+        create(&pool, first, "password").await.unwrap();
+        create(&pool, first, "password").await.unwrap();
+        assert_eq!(emails().await, [first]);
+
+        // Someone else took over, and removed this account.
+        sqlx::query("UPDATE users SET email = 'next@example.org'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        create(&pool, first, "password").await.unwrap();
+        assert_eq!(emails().await, ["next@example.org"]);
+    }
 }

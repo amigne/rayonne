@@ -865,6 +865,69 @@ async fn values_that_someone_takes_keep_the_name_of_their_source(pool: PgPool) {
     assert_eq!(completion["pages"], json!({ "grand_comics": page }));
 }
 
+#[sqlx::test]
+async fn what_cannot_be_undone_does_not_hold_the_rest_back(pool: PgPool) {
+    let app = TestApp::new(pool);
+    shelves(&app, &[]).await;
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    let mut books = Vec::new();
+    for (content, title_built) in [(b"1", false), (b"2", true)] {
+        let book = app.book(library, "PDF", content).await;
+        // Nothing gives a title to what is not an issue.
+        let before = json!({ "values": { "title": "", "publisher": "Before" }, "origins": {},
+            "title_sort": null, "author_sort": null, "title_built": title_built });
+        sqlx::query(
+            "INSERT INTO completions (book_id, state, before) VALUES ($1, 'undoing', $2) \
+             ON CONFLICT (book_id) DO UPDATE SET state = 'undoing', before = $2",
+        )
+        .bind(book)
+        .bind(before)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        for field in ["title", "publisher"] {
+            sqlx::query(
+                "INSERT INTO book_origins (book_id, field, origin) VALUES ($1, $2, 'source') \
+                 ON CONFLICT (book_id, field) DO UPDATE SET origin = 'source'",
+            )
+            .bind(book)
+            .bind(field)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        }
+        books.push(book);
+    }
+    let waiting = app.book(library, "PDF", b"3").await;
+    let path = format!("/books/{waiting}");
+    app.post(&admin, &format!("{path}/completion"), json!({}))
+        .await;
+    work(&app).await;
+
+    let mut found = Vec::new();
+    for book in books {
+        let book = app.get_json(&admin, &format!("/books/{book}")).await;
+        assert_eq!(book["title"], "Test book");
+        found.push((
+            book["completion"]["state"].clone(),
+            book["publisher"].clone(),
+        ));
+    }
+    let expected = [
+        (json!("failed"), Value::Null),
+        (json!("undone"), json!("Before")),
+    ];
+    assert_eq!(found, expected);
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM completions WHERE state IN ('waiting', 'undoing')",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
+}
+
 /// Tells how often the values are right for known books, with the real sources, and
 /// with the AI of `RAYONNE_AI_PROVIDER` and the variables that go with it, if any.
 ///

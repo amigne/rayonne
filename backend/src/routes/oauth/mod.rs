@@ -352,6 +352,8 @@ struct Decision {
     request: Asked,
     /// What the person gives. Null when they refuse.
     given: Option<Limits>,
+    /// The account that the page shows, if it says so. Another tab may have changed it.
+    user: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -371,6 +373,9 @@ async fn decide(
 ) -> Result<Json<Value>, AppError> {
     if decision.given.is_none() {
         audit::action_is("assistant.refuse");
+    }
+    if decision.user.is_some_and(|shown| shown != user.id) {
+        return Err(AppError::Forbidden);
     }
     let issuer = open(&state).await?;
     count(&state, &user.id.to_string()).map_err(AppError::TooFast)?;

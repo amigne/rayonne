@@ -37,7 +37,7 @@
     try {
       const expires_at = accepts ? endOf(end, lastDay) : null;
       const given = accepts ? { rights, libraries: chosen, expires_at } : null;
-      const { redirect } = await api.connectDecision(asked, given);
+      const { redirect } = await api.connectDecision(user.id, asked, given);
       // Stays busy: the page of the assistant comes.
       window.location.assign(redirect);
     } catch (e) {

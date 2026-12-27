@@ -660,7 +660,20 @@ pub async fn undo(
     if fields.contains(&Field::Series) && change.series_index.is_none() {
         change.series_index = Some(1.0);
     }
-    edit::apply(&mut *tx, library, book, &change).await?;
+    let mut attempt = sqlx::Connection::begin(&mut **tx).await?;
+    match edit::apply(&mut attempt, library, book, &change).await {
+        // It is no longer an issue whose title is made: it keeps the title that it has.
+        Err(AppError::Rejected("title_needed", _)) if before.title_built => {
+            attempt.rollback().await?;
+            fields.remove(&Field::Title);
+            change.title = None;
+            edit::apply(&mut *tx, library, book, &change).await?;
+        }
+        applied => {
+            applied?;
+            attempt.commit().await?;
+        }
+    }
     // They can come from Calibre, and not from the title and the authors.
     for (field, column, sort) in [
         (Field::Title, "title_sort", &before.title_sort),

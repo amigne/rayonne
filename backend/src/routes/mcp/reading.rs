@@ -115,7 +115,10 @@ pub async fn read(
     }
     if let Some(page) = wanted.first_page {
         start = Some((page, 0));
-        end = Some((wanted.last_page.unwrap_or(page).max(page) + 1, 0));
+        end = Some((
+            wanted.last_page.unwrap_or(page).max(page).saturating_add(1),
+            0,
+        ));
     }
 
     // A chapter can start or end within a page, or within a passage of a book: these are given
