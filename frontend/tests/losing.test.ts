@@ -154,7 +154,7 @@ describe('what is shown only once', () => {
     const user = userEvent.setup();
     vi.spyOn(api, 'renewRecoveryCodes').mockResolvedValue({ recovery_codes: ['one', 'two'] });
     await user.click(await screen.findByRole('button', { name: 'Nouveaux codes de secours' }));
-    await user.type(screen.getByLabelText(/mot de passe/i), 'secret{Enter}');
+    await user.type(screen.getByLabelText('Votre mot de passe, pour confirmer'), 'secret{Enter}');
     await screen.findByText('one');
     await user.keyboard('{Escape}');
     expect(secret()).not.toBeNull();
