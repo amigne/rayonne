@@ -194,6 +194,8 @@ async fn for_each_file(
          UNION ALL \
          SELECT previous_cover_key, NULL FROM books WHERE previous_cover_key IS NOT NULL \
          UNION ALL \
+         SELECT object_key, NULL FROM scan_copies WHERE object_key IS NOT NULL \
+         UNION ALL \
          SELECT catalogue_key, NULL FROM imports \
          WHERE catalogue_key IS NOT NULL AND books_total IS NOT NULL \
          UNION ALL \

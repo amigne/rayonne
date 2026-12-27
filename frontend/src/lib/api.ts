@@ -937,8 +937,8 @@ export const api = {
     return request(`/libraries/${libraryId}/import/nextcloud/${ticket}`, { method: 'DELETE' });
   },
   /** Gives a link that downloads the library once. */
-  exportCalibre(libraryId: string): Promise<{ ticket: string; url: string }> {
-    return request(`/libraries/${libraryId}/export`, { method: 'POST' });
+  exportCalibre(libraryId: string, withText: boolean): Promise<{ ticket: string; url: string }> {
+    return request(`/libraries/${libraryId}/export?with_text=${withText}`, { method: 'POST' });
   },
   exportState(libraryId: string, ticket: string): Promise<ExportState> {
     return request(`/libraries/${libraryId}/export/${ticket}`);
@@ -979,6 +979,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ books: chosen, ...again }),
     });
+  },
+  /** Has the version of a scanned PDF with text that can be selected made. */
+  askScanCopy(book: string): Promise<Scan['copy']> {
+    return request(`/books/${book}/formats/PDF/text`, { method: 'POST' });
   },
   stopScans(library: string): Promise<{ books: number }> {
     return request(`/libraries/${library}/scans/stop`, { method: 'POST' });

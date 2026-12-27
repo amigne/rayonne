@@ -410,7 +410,8 @@ impl Reader {
         let after = self.done(&mut tx, job).await?;
         sqlx::query(
             "UPDATE scans SET ends_read = $3, state = CASE WHEN $4 THEN 'done' ELSE state END, \
-             missing = NULL, language = COALESCE($5, CASE WHEN $3 THEN $6 END) \
+             missing = NULL, language = COALESCE($5, CASE WHEN $3 THEN $6 END), \
+             changes = changes + 1 \
              WHERE book_id = $1 AND format = $2",
         )
         .bind(job.book_id)

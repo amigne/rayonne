@@ -212,7 +212,7 @@ fn per_book<T>(rows: impl IntoIterator<Item = (Uuid, T)>) -> PerBook<T> {
 }
 
 impl Library {
-    pub async fn read(pool: &PgPool, id: Uuid) -> Result<Self> {
+    pub async fn read(pool: &PgPool, id: Uuid, with_text: bool) -> Result<Self> {
         // All queries see the library at the same moment.
         let mut tx = pool.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -305,10 +305,14 @@ impl Library {
         .fetch_all(&mut *tx)
         .await?;
         let formats: Vec<(Uuid, String, String, Option<String>)> = sqlx::query_as(
-            "SELECT f.book_id, f.format, f.original_name, f.object_key FROM book_formats f \
-             JOIN books b ON b.id = f.book_id WHERE b.library_id = $1 ORDER BY f.format",
+            "SELECT f.book_id, f.format, f.original_name, COALESCE(c.object_key, f.object_key) \
+             FROM book_formats f JOIN books b ON b.id = f.book_id \
+             LEFT JOIN scan_copies c ON $2 AND c.book_id = f.book_id AND c.format = f.format \
+               AND c.source_key = f.object_key \
+             WHERE b.library_id = $1 ORDER BY f.format",
         )
         .bind(id)
+        .bind(with_text)
         .fetch_all(&mut *tx)
         .await?;
 
@@ -846,7 +850,7 @@ pub async fn export(
     library_id: Uuid,
     folder: &std::path::Path,
 ) -> Result<usize> {
-    let library = Library::read(pool, library_id).await?;
+    let library = Library::read(pool, library_id, false).await?;
     let (mut data, progress) = (Vec::new(), Progress::default());
     library.write(store, &mut data, &progress)?;
     let mut zip = zip::ZipArchive::new(io::Cursor::new(data))?;
@@ -1195,7 +1199,7 @@ tous pour un.</p>');
             .await
             .unwrap();
 
-        let content = Library::read(&app.pool, library).await.unwrap();
+        let content = Library::read(&app.pool, library, false).await.unwrap();
         let progress = Progress::default();
         content
             .write(&app.store, &mut Vec::new(), &progress)
@@ -1285,7 +1289,7 @@ tous pour un.</p>');
             .unwrap();
         }
 
-        let content = Library::read(&app.pool, library).await.unwrap();
+        let content = Library::read(&app.pool, library, false).await.unwrap();
         let mut data = Vec::new();
         content
             .write(&app.store, &mut data, &Progress::default())

@@ -112,6 +112,8 @@ set up, which are read whole into memory: see [encryption.md](encryption.md).
   resumed.
 - At most three exports run at a time.
 - Books in the trash are not exported.
+- Scanned PDFs are the originals. If some have a [version with text](search.md#pdf-with-text),
+  the dialog offers to export these instead, which the API calls `with_text=true`.
 
 With the API, `POST /api/libraries/{id}/export` returns a link that works once,
 for five minutes, without a session: treat it as a password. A reverse proxy must

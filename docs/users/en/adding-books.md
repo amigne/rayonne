@@ -238,6 +238,10 @@ slowly. Rayonne keeps the better of the two texts of each page. Administrators o
 for this on any book with **Try a better reading**. The page of the book also tells how many pages
 could not be read well.
 
+To select or copy this text in another program, choose **PDF with text** on the page of the book, if
+you may download it. It is another file, made in a moment, with the same pages: the original stays.
+Documents that are signed or protected do not have it.
+
 Administrators of a library find **Scanned documents** in **Manage**. There they can turn this off,
 read the documents that were already there, stop, and see the problems. To choose some documents, use
 **Choose documents** first.

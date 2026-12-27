@@ -746,6 +746,20 @@ pub fn spec() -> Value {
                     ],
                     "responses": { "200": obj("The file"), "403": obj("Downloading is not allowed") } }
             },
+            "/books/{id}/formats/{format}/text": {
+                "get": { "summary": "Download the version of a scanned PDF whose recognised text can be selected", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "format", "in": "path", "required": true, "schema": { "type": "string", "enum": ["PDF"] } }
+                    ],
+                    "responses": { "200": obj("The file"), "400": obj("Code scan_copy_missing: ask for it first"), "403": obj("Downloading is not allowed") } },
+                "post": { "summary": "Have this version made, in the background. `scan.copy` of the book tells when it is ready", "security": secured(),
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "format", "in": "path", "required": true, "schema": { "type": "string", "enum": ["PDF"] } }
+                    ],
+                    "responses": { "200": obj("{ state: waiting|ready|refused, reason: signed|protected|failed or null, size }"), "400": obj("Code scan_copy_missing: not a scan, or not read yet"), "403": obj("Downloading is not allowed") } }
+            },
             "/books/{id}/formats/{format}/read": {
                 "get": { "summary": "Read a format online (no download right needed)", "security": secured(),
                     "description": "Accepts `Range: bytes=first-last`. Files encrypted in one piece, stored without a recovery key, are always sent whole with status 200. `If-Match` with the `ETag` of a former answer makes sure that the file is still the same.",
@@ -1015,7 +1029,10 @@ pub fn spec() -> Value {
             },
             "/libraries/{id}/export": {
                 "post": { "summary": "Prepare the download of the library, as a ZIP archive with a Calibre library (library admin)", "security": secured(),
-                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "with_text", "in": "query", "description": "Instead of scanned PDFs, their versions with text, if they were made", "schema": { "type": "boolean", "default": false } }
+                    ],
                     "responses": { "200": obj("{ ticket, url, books, bytes }. The link works once, for five minutes"), "400": obj("Too many exports: code too_many_exports"), "403": obj("Not an admin") } }
             },
             "/libraries/{id}/export/{ticket}": {
@@ -1034,7 +1051,7 @@ pub fn spec() -> Value {
             "/libraries/{id}/scans": {
                 "get": { "summary": "Whether pages that are only images are read, and the progress (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ enabled, engine: {version,languages} or null, second: {version,pages} or null, files, waiting, left, pages: {done,total} of the files that wait, problems: [{id,title,format,missing,failed,poor}] }. second is the slower engine that reads difficult pages again, with the number of those that wait for it; failed and poor are numbers of pages"), "403": obj("Library admin required") } },
+                    "responses": { "200": obj("{ enabled, engine: {version,languages} or null, second: {version,pages} or null, copies: {files,size} of the PDFs with text, files, waiting, left, pages: {done,total} of the files that wait, problems: [{id,title,format,missing,failed,poor}] }. second is the slower engine that reads difficult pages again, with the number of those that wait for it; failed and poor are numbers of pages"), "403": obj("Library admin required") } },
                 "put": { "summary": "Turn it on or off for new books. Off, those that wait are left as they are (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["enabled"], "properties": { "enabled": { "type": "boolean" } } } } } },

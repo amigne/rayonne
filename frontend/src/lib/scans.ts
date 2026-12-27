@@ -13,6 +13,12 @@ export interface Scan {
   /** Pages that wait for the second engine, and whether the server has it. */
   again: number;
   can_again: boolean;
+  /** The same PDF with text that can be selected. Null if there cannot be one. */
+  copy: {
+    state: 'none' | 'waiting' | 'ready' | 'refused';
+    reason: 'signed' | 'protected' | 'failed' | null;
+    size: number;
+  } | null;
   /** Some of them were read. */
   has_text: boolean;
   /** As Tesseract names them. */
@@ -26,6 +32,8 @@ export interface ScansState {
   engine: { version: string; languages: string[] } | null;
   /** The one that reads difficult pages again, and how many wait for it. Null without it. */
   second: { version: string; pages: number } | null;
+  /** The PDFs with text made from them, and their size in storage. */
+  copies: { files: number; size: number };
   /** Documents that have such pages. */
   files: number;
   waiting: number;

@@ -247,7 +247,7 @@ impl Reader {
             .bind(Json(&second))
             .execute(&mut *tx)
             .await?;
-            sqlx::query("UPDATE scans SET is_behind = true WHERE book_id = $1 AND format = $2")
+            sqlx::query("UPDATE scans SET is_behind = true, changes = changes + 1 WHERE book_id = $1 AND format = $2")
                 .bind(job.book_id)
                 .bind(&job.format)
                 .execute(&mut *tx)

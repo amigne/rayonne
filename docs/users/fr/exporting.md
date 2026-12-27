@@ -26,6 +26,9 @@ d'autres décrivent les numéros de ces derniers et leurs articles : gardez-les 
 dossier contient sa liste dans `missing-files.txt`. Calibre n'accepte pas les langues qu'il ne
 connaît pas : elles sont laissées de côté, et la fenêtre dit lesquelles.
 
+Les PDF numérisés sont exportés tels qu'ils ont été ajoutés. Si certains ont une version avec texte, la
+fenêtre propose d'**Exporter les PDF avec texte à la place des originaux numérisés**.
+
 ## Vos annotations et vos notes
 
 - Pour un livre : **Exporter mes annotations et notes sur ce livre**, sur sa fiche.

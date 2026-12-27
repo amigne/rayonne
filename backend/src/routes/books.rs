@@ -48,6 +48,10 @@ pub fn routes(max_upload_bytes: usize) -> Router<AppState> {
         .route("/books/:id/cover", get(book_cover))
         .route("/books/:id/formats/:format", get(download_format))
         .route("/books/:id/formats/:format/read", get(read_format))
+        .route(
+            "/books/:id/formats/:format/text",
+            get(download_text).post(ask_text),
+        )
         .route("/books/:id/position", get(get_position).put(put_position))
         .route("/books/:id/status", put(put_status))
 }
@@ -732,6 +736,51 @@ async fn download_format(
     if !file.can_download {
         return Err(AppError::Forbidden);
     }
+    file.into_response(&state, "attachment").await
+}
+
+/// The file whose version with text is wanted, for those who can download it.
+async fn scanned(
+    state: &AppState,
+    user: &AuthUser,
+    book_id: Uuid,
+    format: &str,
+) -> Result<FormatFile, AppError> {
+    let file = open_format(state, user, book_id, format).await?;
+    match file.can_download {
+        true if file.format == "PDF" => Ok(file),
+        true => Err(no_text()),
+        false => Err(AppError::Forbidden),
+    }
+}
+
+fn no_text() -> AppError {
+    AppError::rejected("scan_copy_missing", "there is no version with text")
+}
+
+/// Has the version of a scanned PDF whose text can be selected made.
+async fn ask_text(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((book_id, format)): Path<(Uuid, String)>,
+) -> Result<Json<Value>, AppError> {
+    scanned(&state, &user, book_id, &format).await?;
+    match scans::copies::ask(&state.pool, book_id).await? {
+        true => Ok(Json(scans::copies::describe(&state.pool, book_id).await?)),
+        false => Err(no_text()),
+    }
+}
+
+/// Downloads this version. Requires the download right, as the original.
+async fn download_text(
+    State(state): State<AppState>,
+    ReaderUser(user): ReaderUser,
+    Path((book_id, format)): Path<(Uuid, String)>,
+) -> Result<Response, AppError> {
+    let mut file = scanned(&state, &user, book_id, &format).await?;
+    let copy = scans::copies::stored(&state.pool, book_id).await?;
+    file.object_key = Some(copy.ok_or_else(no_text)?);
+    file.original_name.push_str(" (text)");
     file.into_response(&state, "attachment").await
 }
 
