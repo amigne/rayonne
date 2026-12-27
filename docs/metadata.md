@@ -128,6 +128,8 @@ A cover is not good enough when one of these is true (`cover::flaw`):
   in any alphabet. They are not stored: a real cover replaces them as soon as there is one, and
   neither exports to Calibre nor reading apps get them, since those make their own.
 - When someone writes the ISBN of a book without a cover, the sources are asked again.
+- When someone corrects the ISBN or the type of a document that still waits, what the sources and the
+  AI said of the former one is forgotten, and they are asked again.
 - The covers of the BnF are not used. The licence of its records does not say that it applies to
   images, which can belong to publishers.
 
@@ -204,7 +206,8 @@ the price of the model. Months are those of the calendar, in UTC.
 - When a limit is reached, batches wait. They go on by themselves the next month, or
   when the limit is raised.
 - Before each question, the most that it can take is set aside: about 17,000 tokens.
-  So work stops a little before the limit.
+  So work stops a little before the limit. All of it stays counted when the answer does not come in
+  time, since the service may bill it. An answer has 16,000 tokens at most, whatever the service.
 - When a server does not tell what it used, an estimate from the length of the texts
   is counted.
 
@@ -268,6 +271,8 @@ are kept as they are.
 "Harmonise", above the books of a library, lists the names that seem to be the same
 and merges them: every book concerned gets the name to keep, including those in the
 trash. Other names can be replaced by hand, which is also how to rename one.
+
+The name is then the choice of a person: the completion does not bring the former one back.
 
 A merge cannot be undone. The audit log tells which names were replaced, and by
 which one, but not which book had which.
