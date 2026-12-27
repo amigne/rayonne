@@ -1,12 +1,25 @@
 <script lang="ts">
-  import { api, type ApiToken } from '../lib/api';
-  import { explain, locale, t } from '../lib/i18n';
+  import { api } from '../lib/api';
+  import type { Library } from '../lib/browse.svelte';
+  import { explain, fill, locale, t } from '../lib/i18n';
+  import { ENDS, endOf, PRESETS, presetOf } from '../lib/tokens';
+  import type { ApiToken, End, Preset, Right } from '../lib/tokens';
   import CopyButton from './CopyButton.svelte';
+  import TokenRights from './TokenRights.svelte';
 
   let { email }: { email: string } = $props();
 
   let tokens = $state<ApiToken[]>([]);
+  let libraries = $state<Library[]>([]);
   let name = $state('');
+  let rights = $state<Right[]>([...PRESETS.reader]);
+  let chosen = $state<string[] | null>(null);
+  let end = $state<End>('365');
+  let lastDay = $state('');
+  /** The one whose rights are being reduced, and what it keeps. */
+  let reducing = $state('');
+  let kept = $state<Right[]>([]);
+  let keptLibraries = $state<string[] | null>(null);
   let created = $state<{ id: string; name: string; token: string } | null>(null);
   let revoking = $state('');
   let busy = $state(false);
@@ -28,13 +41,42 @@
   }
 
   $effect(() => {
-    act(async () => {});
+    act(async () => {
+      libraries = (await api.libraries()).libraries;
+    });
   });
+
+  const nameOf = (id: string): string => libraries.find((l) => l.id === id)?.name ?? '';
+
+  /** What a token can do and where, in words. */
+  function summary(token: ApiToken): string {
+    if (!token.rights) return $t('token_full');
+    const words = token.rights.map((right) => $t(`token_right_${right}`));
+    const places = token.libraries?.map(nameOf).filter(Boolean);
+    return [words.join(', '), places && (places.join(', ') || $t('token_no_library'))]
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  function reduce(token: ApiToken): void {
+    reducing = token.id;
+    kept = [...(token.rights ?? [])];
+    keptLibraries = token.libraries && [...token.libraries];
+  }
+
+  function keep(e: SubmitEvent): void {
+    e.preventDefault();
+    act(async () => {
+      await api.reduceToken(reducing, { rights: kept, libraries: keptLibraries ?? undefined });
+      reducing = '';
+    });
+  }
 
   function create(e: SubmitEvent): void {
     e.preventDefault();
     act(async () => {
-      created = await api.createToken(name);
+      const expires_at = endOf(end, lastDay);
+      created = await api.createToken({ name, rights, libraries: chosen, expires_at });
       name = '';
     });
   }
@@ -67,6 +109,15 @@
                 {$t('token_never_used')}
               {/if}
             </span>
+            <span class="muted small">{summary(token)}</span>
+            {#if token.expires_at}
+              <span class={['small', token.ends_soon ? 'error' : 'muted']}>
+                {$fill($t(token.ended ? 'token_ended' : 'token_ends'), {
+                  date: day.format(new Date(token.expires_at)),
+                })}
+              </span>
+            {/if}
+            {#if !token.rights}<span class="small">{$t('token_full_hint')}</span>{/if}
           </div>
           {#if revoking === token.id}
             <button type="button" class="danger" disabled={busy} onclick={() => revoke(token.id)}>
@@ -74,6 +125,15 @@
             </button>
             <button type="button" onclick={() => (revoking = '')}>{$t('cancel')}</button>
           {:else}
+            {#if !token.ended && reducing !== token.id}
+              <button
+                type="button"
+                aria-label={`${$t('token_reduce')} ${token.name}`}
+                onclick={() => reduce(token)}
+              >
+                {$t('token_reduce')}
+              </button>
+            {/if}
             <button
               type="button"
               aria-label={`${$t('token_revoke')} ${token.name}`}
@@ -81,6 +141,21 @@
             >
               {$t('token_revoke')}
             </button>
+          {/if}
+          {#if reducing === token.id}
+            <form class="reduce" onsubmit={keep}>
+              <p class="muted">{$t('token_reduce_hint')}</p>
+              <TokenRights
+                bind:rights={kept}
+                bind:chosen={keptLibraries}
+                libraries={libraries.filter((l) => token.libraries?.includes(l.id) ?? true)}
+                allowed={token.rights ?? undefined}
+              />
+              <button type="submit" disabled={busy || !kept.length || keptLibraries?.length === 0}>
+                {$t('save')}
+              </button>
+              <button type="button" onclick={() => (reducing = '')}>{$t('cancel')}</button>
+            </form>
           {/if}
         </li>
       {/each}
@@ -97,16 +172,41 @@
 
   <form onsubmit={create}>
     <label for="token-name">{$t('token_name')}</label>
+    <input
+      id="token-name"
+      bind:value={name}
+      maxlength="100"
+      required
+      placeholder={$t('token_example')}
+    />
+    <label for="token-preset">{$t('token_preset')}</label>
+    <select
+      id="token-preset"
+      bind:value={
+        () => presetOf(rights),
+        (preset: Preset) => (rights = preset === 'own' ? rights : [...PRESETS[preset]])
+      }
+    >
+      {#each ['read', 'reader', 'manage'] as const as preset (preset)}
+        <option value={preset}>{$t(`token_preset_${preset}`)}</option>
+      {/each}
+      <option value="own" disabled>{$t('token_preset_own')}</option>
+    </select>
+    <TokenRights bind:rights bind:chosen {libraries} />
+    <label for="token-end">{$t('token_end')}</label>
     <div class="row">
-      <input
-        id="token-name"
-        bind:value={name}
-        maxlength="100"
-        required
-        placeholder={$t('token_example')}
-      />
-      <button type="submit" disabled={busy}>{$t('token_create')}</button>
+      <select id="token-end" bind:value={end}>
+        {#each ENDS as choice (choice)}
+          <option value={choice}>{$t(`token_end_${choice}`)}</option>
+        {/each}
+      </select>
+      {#if end === 'date'}
+        <input type="date" bind:value={lastDay} required aria-label={$t('token_end_date')} />
+      {/if}
     </div>
+    <button type="submit" disabled={busy || !rights.length || chosen?.length === 0}>
+      {$t('token_create')}
+    </button>
   </form>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
@@ -178,9 +278,18 @@
     margin-bottom: var(--space-2);
     user-select: all;
   }
-  input {
+  input,
+  select {
     flex: 1;
     min-width: 0;
+  }
+  form > input,
+  form > select,
+  .row {
+    margin-bottom: var(--space-3);
+  }
+  .reduce {
+    flex-basis: 100%;
   }
   details {
     margin-top: var(--space-3);

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, getToken, setToken, type User } from './lib/api';
-  import { t } from './lib/i18n';
+  import { fill, t } from './lib/i18n';
   import { browse, forgetBrowsing } from './lib/browse.svelte';
   import { isAdminAddress } from './lib/admin';
   import { dragEnded, dragStarted, ignoreDrop } from './lib/drop';
@@ -65,6 +65,10 @@
   function onLogin(u: User): void {
     user = u;
     view = firstView(u);
+    if (u.tokens_ending.length) {
+      const names = u.tokens_ending.join(', ');
+      notices.add({ text: $fill($t('token_ending'), { names }), error: false });
+    }
   }
 
   async function logout(): Promise<void> {

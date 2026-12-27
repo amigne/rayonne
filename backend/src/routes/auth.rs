@@ -388,6 +388,8 @@ async fn me(State(state): State<AppState>, user: AuthUser) -> Result<Json<Value>
         "email": user.email,
         "name": name,
         "is_global_admin": user.is_global_admin,
+        // They stop working in a few days.
+        "tokens_ending": super::tokens::ending(&state.pool, user.id).await?,
     })))
 }
 

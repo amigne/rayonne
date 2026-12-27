@@ -21,14 +21,14 @@ and the outcome: `success`, `refused` (not allowed, or wrong credentials) or
 | `session` | sign-in, password accepted with a second factor still to give, sign-out |
 | `account` | creation, change, deactivation, deletion, invitation, invitation accepted, second factor turned on or off, new recovery codes, new name, export of personal data |
 | `settings` | registration, AI, sources of metadata, email |
-| `token` | creation and revocation of API tokens |
+| `token` | creation, reduction and revocation of API tokens |
 | `library` | creation, import, export, merged names, cleaning of files started or stopped, automatic completion turned on or off, started, stopped or undone |
 | `batch` | request for metadata about many books: start, stop, new try, discarded proposals |
 | `member` | access given, changed or removed |
 | `book` | upload, edit (including accepted proposals), completion by the server itself, without an account, or undone, confirmation of what was to check, cover, also when the previous one is brought back, trash, restoration, permanent deletion |
 
 Names are kept as they were at the time, so an entry can still be read once the
-book or the account is gone.
+book or the account is gone. What a program did has the name of its API token.
 
 ## What is not recorded
 

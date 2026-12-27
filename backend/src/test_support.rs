@@ -9,7 +9,7 @@ use axum::body::Body;
 use axum::http::{header, request::Builder, HeaderMap, Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -147,6 +147,27 @@ impl TestApp {
         (id, Token(token))
     }
 
+    /// Gives a program these rights, or those of an old token: all of them.
+    pub async fn program(
+        &self,
+        owner: &Token,
+        rights: Option<&[&str]>,
+        libraries: Option<&[Uuid]>,
+    ) -> Token {
+        let choice = json!({
+            "name": "Script", "rights": rights.unwrap_or(&["catalogue"]), "libraries": libraries,
+        });
+        let new = self.post_json(owner, "/tokens", choice).await;
+        if rights.is_none() {
+            sqlx::query("UPDATE api_tokens SET rights = NULL WHERE id = $1::uuid")
+                .bind(new["id"].as_str())
+                .execute(&self.pool)
+                .await
+                .unwrap();
+        }
+        Token(new["token"].as_str().unwrap().to_string())
+    }
+
     pub async fn library(&self) -> Uuid {
         sqlx::query_scalar("INSERT INTO libraries (name) VALUES ('Test') RETURNING id")
             .fetch_one(&self.pool)
@@ -274,6 +295,26 @@ impl TestApp {
             Request::post(format!("/api{path}")).header(header::CONTENT_TYPE, "application/json");
         let (status, answer) = self.send(who, request, Body::from(body.to_string())).await;
         (status, serde_json::from_slice(&answer).unwrap())
+    }
+
+    /// Any request below `/api`, whose body is JSON unless it is null.
+    pub async fn any(
+        &self,
+        who: &Token,
+        method: &str,
+        path: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        let request = Request::builder().method(method).uri(format!("/api{path}"));
+        let (request, body) = match body {
+            Value::Null => (request, Body::empty()),
+            body => (
+                request.header(header::CONTENT_TYPE, "application/json"),
+                Body::from(body.to_string()),
+            ),
+        };
+        let (status, body) = self.send(who, request, body).await;
+        (status, serde_json::from_slice(&body).unwrap_or_default())
     }
 
     /// Sends a JSON PATCH request to a path below `/api`.

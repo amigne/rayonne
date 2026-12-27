@@ -16,6 +16,8 @@ pub enum AppError {
     /// At sign-in. Does not tell what is wrong.
     WrongCredentials,
     Forbidden,
+    /// Of an API token, by its name.
+    MissingRight(&'static str),
     TooManyRequests,
     /// With the size that is accepted, in bytes.
     FileTooLarge(usize),
@@ -138,8 +140,12 @@ pub const CODES: &[&str] = &[
     "source_limit",
     "source_not_configured",
     "title_needed",
+    "token_ended",
+    "token_limits",
     "token_name",
     "token_not_found",
+    "token_right_missing",
+    "token_rights",
     "too_large",
     "too_many_chosen",
     "too_many_exports",
@@ -208,6 +214,14 @@ impl IntoResponse for AppError {
                 "forbidden",
                 "this account is not allowed to do this",
             ),
+            AppError::MissingRight(right) => {
+                let body = json!({
+                    "error": format!("this token does not have the right `{right}`"),
+                    "code": "token_right_missing",
+                    "params": { "right": right },
+                });
+                (StatusCode::FORBIDDEN, Json(body)).into_response()
+            }
             AppError::TooManyRequests => answer(
                 StatusCode::TOO_MANY_REQUESTS,
                 "too_many_requests",

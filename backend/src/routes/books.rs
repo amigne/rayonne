@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::AppState;
 use crate::audit;
-use crate::auth::{self, AuthUser, ReaderUser};
+use crate::auth::{self, rights::Right, AuthUser, ReaderUser};
 use crate::comic::blocking;
 use crate::complete::{self, TO_CHECK};
 use crate::error::AppError;
@@ -209,6 +209,10 @@ async fn put_format(
     Query(query): Query<FormatQuery>,
     Form(multipart): Form,
 ) -> Result<Json<Value>, AppError> {
+    if query.replace {
+        // The former file is lost.
+        user.ensure(Right::Edit)?;
+    }
     let library_id = book_library(&state.pool, book_id).await?;
     auth::ensure_library_write(&state.pool, &user, library_id).await?;
     let title: String = sqlx::query_scalar("SELECT title FROM books WHERE id = $1")
@@ -416,7 +420,8 @@ struct BookSummary {
     has_cover: bool,
     authors: Vec<String>,
     formats: Vec<String>,
-    status: String,
+    /// Null for a token without the right to personal data.
+    status: Option<String>,
     rating: Option<f64>,
     tags: Vec<String>,
     languages: Vec<String>,
@@ -438,6 +443,9 @@ async fn list_books(
     mut scope: Scope,
     Query(q): Query<ListQuery>,
 ) -> Result<Json<Value>, AppError> {
+    if matches!(q.sort, Some(Sort::Status)) && !scope.is_personal {
+        return Err(AppError::MissingRight(Right::Personal.name()));
+    }
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let offset = q.offset.unwrap_or(0).max(0);
     let search = q.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
@@ -518,7 +526,10 @@ async fn list_books(
     query.push(" AS rating FROM unnest(");
     query.push_bind(page.iter().map(|(id, _)| *id).collect::<Vec<_>>());
     query.push(") WITH ORDINALITY AS p (id, place) JOIN books b ON b.id = p.id ORDER BY p.place");
-    let books: Vec<BookSummary> = query.build_query_as().fetch_all(&state.pool).await?;
+    let mut books: Vec<BookSummary> = query.build_query_as().fetch_all(&state.pool).await?;
+    if !scope.is_personal {
+        books.iter_mut().for_each(|book| book.status = None);
+    }
 
     scope.only_to_check();
     let mut count = QueryBuilder::new("SELECT count(*) FROM books b WHERE ");
@@ -680,7 +691,7 @@ async fn book_detail(
         "languages": row.languages,
         // From 0 to 5, by halves.
         "calibre_rating": row.calibre_rating.map(|rating| f64::from(rating) / 2.0),
-        "status": row.status,
+        "status": user.has(Right::Personal).then_some(row.status),
         "formats": formats.iter().map(|(format, size, name, original)| json!({
             "format": format,
             "size": size,

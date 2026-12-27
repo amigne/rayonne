@@ -46,6 +46,7 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("PUT", "/admin/settings/absent") => "settings.absent",
         ("PUT", "/admin/settings/smtp") => "settings.smtp",
         ("POST", "/tokens") => "token.create",
+        ("PATCH", "/tokens/:id") => "token.change",
         ("DELETE", "/tokens/:id") => "token.revoke",
         ("POST", "/libraries") => "library.create",
         ("POST", "/libraries/:id/import") => "library.import",
@@ -560,8 +561,8 @@ mod tests {
         app.delete(&admin, &format!("{members}/{reader_id}")).await;
         let secret = json!({ "smtp_host": "mail.example.org", "smtp_password": "hunter2" });
         app.put_json(&global, "/admin/settings/smtp", secret).await;
-        app.post(&global, "/tokens", json!({ "name": "Phone" }))
-            .await;
+        let token = json!({ "name": "Phone", "rights": ["catalogue"] });
+        app.post(&global, "/tokens", token).await;
         let report = json!({ "path": "/nowhere" });
         app.post(&admin, &format!("/libraries/{library}/import"), report)
             .await;

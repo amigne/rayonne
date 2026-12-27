@@ -152,13 +152,15 @@ async fn update_annotation(
     let affected = sqlx::query(
         "UPDATE annotations SET note = $3, color = COALESCE($4, color), \
          shared = COALESCE($5, shared), updated_at = now() \
-         WHERE id = $1 AND user_id = $2",
+         WHERE id = $1 AND user_id = $2 AND ($6::uuid[] IS NULL OR EXISTS ( \
+           SELECT FROM books b WHERE b.id = book_id AND b.library_id = ANY($6)))",
     )
     .bind(id)
     .bind(user.id)
     .bind(body.note)
     .bind(body.color)
     .bind(body.shared)
+    .bind(user.only_libraries())
     .execute(&state.pool)
     .await?
     .rows_affected();
@@ -176,12 +178,16 @@ async fn delete_annotation(
     user: AuthUser,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
-    let affected = sqlx::query("DELETE FROM annotations WHERE id = $1 AND user_id = $2")
-        .bind(id)
-        .bind(user.id)
-        .execute(&state.pool)
-        .await?
-        .rows_affected();
+    let affected = sqlx::query(
+        "DELETE FROM annotations WHERE id = $1 AND user_id = $2 AND ($3::uuid[] IS NULL \
+         OR EXISTS (SELECT FROM books b WHERE b.id = book_id AND b.library_id = ANY($3)))",
+    )
+    .bind(id)
+    .bind(user.id)
+    .bind(user.only_libraries())
+    .execute(&state.pool)
+    .await?
+    .rows_affected();
     if affected == 0 {
         return Err(AppError::rejected(
             "annotation_not_found",
