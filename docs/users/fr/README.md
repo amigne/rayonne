@@ -15,6 +15,7 @@ retrouver. Vous débutez ? Suivez le [tutoriel](tutorial.md).
 - [Noter et découvrir](ratings.md) : notes, critiques, suggestions
 - [Télécharger et exporter](exporting.md)
 - [Lire avec une application](reading-apps.md) : OPDS et jetons d'API
+- [Utiliser vos bibliothèques depuis un programme](programs.md) : scripts et autres outils
 
 ## Pour les administrateurs
 

@@ -14,6 +14,7 @@ use crate::issues::{Frequency, PERIODICAL};
 use crate::kind::Kind;
 use crate::languages;
 use crate::routes::AppState;
+use crate::sources::{isbn10, isbn13};
 
 /// What a user has done with a book.
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -62,6 +63,12 @@ pub struct Filters {
     published_before: Option<String>,
     /// Only those with doubtful values.
     to_check: bool,
+    /// Written in any way.
+    isbn: Vec<String>,
+    /// As `type:value`.
+    identifier: Vec<String>,
+    /// Of a file, as it is or as it was before cleaning.
+    sha256: Vec<String>,
 }
 
 /// The books that a request is about, among those that the user can access.
@@ -118,6 +125,9 @@ impl FromRequestParts<AppState> for Scope {
             .await
             .map_err(|e| wrong(&e))?;
         let filters: Filters = filters;
+        if let Some(wrong) = filters.identifier.iter().find(|i| !i.contains(':')) {
+            return Err(wrong_identifier(wrong));
+        }
         let is_personal = user.has(Right::Personal);
         if !filters.status.is_empty() {
             user.ensure(Right::Personal)?;
@@ -130,6 +140,21 @@ impl FromRequestParts<AppState> for Scope {
             filters,
         })
     }
+}
+
+fn wrong_identifier(text: &str) -> AppError {
+    AppError::malformed(format!("identifier: {text}: expected type:value"))
+}
+
+/// The ways of writing an ISBN without its hyphens, of 13 and of 10 digits. One that is not
+/// right is looked for as it is.
+fn isbns(text: &str) -> Vec<String> {
+    let Some(long) = isbn13(text) else {
+        let text = text.to_uppercase();
+        return vec![text.replace(|c: char| !c.is_ascii_digit() && c != 'X', "")];
+    };
+    let short = isbn10(&long);
+    [Some(long), short].into_iter().flatten().collect()
 }
 
 /// Books are sorted without their leading article. The indexes of migration
@@ -208,6 +233,36 @@ impl Scope {
                 query.push(" AND ").push(condition).push(" = ANY(");
                 query.push_bind(values.clone()).push("))");
             }
+        }
+        if !filters.isbn.is_empty() {
+            let isbns: Vec<String> = filters.isbn.iter().flat_map(|i| isbns(i)).collect();
+            query.push(
+                " AND EXISTS (SELECT 1 FROM book_identifiers v WHERE v.book_id = b.id \
+                 AND v.type = 'isbn' AND regexp_replace(upper(v.val), '[^0-9X]', '', 'g') = ANY(",
+            );
+            query.push_bind(isbns).push("))");
+        }
+        if !filters.identifier.is_empty() {
+            let pairs = filters.identifier.iter().filter_map(|i| i.split_once(':'));
+            let (types, values): (Vec<_>, Vec<_>) = pairs
+                .map(|(kind, value)| (kind.trim().to_lowercase(), value.trim().to_lowercase()))
+                .unzip();
+            query.push(
+                " AND EXISTS (SELECT 1 FROM book_identifiers v WHERE v.book_id = b.id \
+                 AND (v.type, lower(v.val)) IN (SELECT * FROM unnest(",
+            );
+            query.push_bind(types).push(", ").push_bind(values);
+            query.push(")))");
+        }
+        if !filters.sha256.is_empty() {
+            let sums: Vec<String> = filters.sha256.iter().map(|s| s.to_lowercase()).collect();
+            query.push(
+                " AND EXISTS (SELECT 1 FROM book_formats v WHERE v.book_id = b.id \
+                 AND (v.sha256 = ANY(",
+            );
+            query.push_bind(sums.clone());
+            query.push(") OR v.original_sha256 = ANY(");
+            query.push_bind(sums).push(")))");
         }
         if filters.to_check {
             query.push(" AND ").push(TO_CHECK);

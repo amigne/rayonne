@@ -1,5 +1,5 @@
-//! OpenAPI 3.1 description, at `/api/openapi.json`, and its documentation (Redoc), at
-//! `/api/docs`.
+//! OpenAPI 3.1 description of the internal API, at `/api/openapi.json`, and the page that
+//! shows that of the API for programs (Redoc), at `/api/docs`.
 
 use axum::http::header;
 use axum::response::{Html, IntoResponse};
@@ -20,7 +20,7 @@ pub fn routes() -> Router<AppState> {
         .route("/docs", get(openapi_docs))
 }
 
-/// Shows the description. The program that does so comes from another site, so it
+/// Shows the description of the API for programs. The program that does so comes from another site, so it
 /// must be exactly this version, and the page is kept apart from the interface: in
 /// its own origin, it cannot read the session.
 async fn openapi_docs() -> impl IntoResponse {
@@ -50,7 +50,7 @@ async fn openapi_docs() -> impl IntoResponse {
         web::script_hashes(PAGE)
     );
     // The description must not be able to close its element.
-    let spec = spec().to_string().replace('<', "\\u003c");
+    let spec = super::v1::spec::spec().to_string().replace('<', "\\u003c");
     let headers = [(header::CONTENT_SECURITY_POLICY, policy)];
     (headers, Html(PAGE.replace("SPEC", &spec)))
 }
@@ -86,7 +86,7 @@ fn with_errors(mut spec: Value) -> Value {
 }
 
 /// Type of a document.
-fn kind() -> Value {
+pub fn kind() -> Value {
     json!({ "type": "string", "enum": Kind::ALL })
 }
 
@@ -95,7 +95,7 @@ fn frequencies() -> Value {
 }
 
 /// What tells an issue of a newspaper or a magazine from the others.
-fn issue() -> Value {
+pub fn issue() -> Value {
     json!({
         "type": "object", "additionalProperties": false,
         "description": "For newspapers and magazines, whose name is `series`. With an empty title, theirs is made from all this",
@@ -109,7 +109,7 @@ fn issue() -> Value {
     })
 }
 
-fn roles() -> Value {
+pub fn roles() -> Value {
     let names = json!({ "type": "array", "items": { "type": "string" } });
     let roles = Role::ALL.map(|role| (role.name().to_string(), names.clone()));
     Value::Object(roles.into_iter().collect())
@@ -133,7 +133,7 @@ fn batch() -> Value {
 }
 
 /// Adds the parameters that choose books.
-fn filtered(mut parameters: Value) -> Value {
+pub fn filtered(mut parameters: Value) -> Value {
     let list = |values: Value| json!({ "type": "array", "items": values });
     let text = || list(json!({ "type": "string" }));
     let day = || json!({ "type": "string", "format": "date" });
@@ -171,6 +171,9 @@ fn filtered(mut parameters: Value) -> Value {
         ("published_from", day(), "Published from this day on. A week, a month or a year counts from its first day"),
         ("published_before", day(), "Published before this day"),
         ("to_check", json!({ "type": "boolean" }), "Only books and comics with doubtful values"),
+        ("isbn", text(), "Books with one of these ISBNs, of 10 or 13 digits, with or without hyphens"),
+        ("identifier", text(), "Books with one of these identifiers, as type:value"),
+        ("sha256", text(), "Books that have one of these files, as they are or as they were before the server cleaned them"),
     ] {
         parameters.as_array_mut().unwrap().push(json!({
             "name": name, "in": "query", "schema": schema, "description": description
@@ -180,7 +183,7 @@ fn filtered(mut parameters: Value) -> Value {
 }
 
 /// The parameter that chooses libraries.
-fn libraries() -> Value {
+pub fn libraries() -> Value {
     json!({
         "name": "library", "in": "query",
         "schema": { "type": "array", "items": { "type": "string", "format": "uuid" } },
@@ -251,9 +254,10 @@ pub fn spec() -> Value {
     json!({
         "openapi": "3.1.0",
         "info": {
-            "title": "API Rayonne",
+            "title": "Internal API of Rayonne",
             "version": env!("CARGO_PKG_VERSION"),
-            "description": "Manages libraries of ebooks, for many users, with encrypted files. \
+            "description": "That of the web interface, which can change at any time. Programs have \
+                            another one, which does not: /api/v1/openapi.json. \
                             Send a session or personal API token as `Authorization: Bearer`."
         },
         "servers": [{ "url": "/api" }],

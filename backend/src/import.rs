@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::articles;
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
-use crate::complete;
+use crate::complete::{self, covers};
 use crate::content::Content;
 use crate::discarded;
 use crate::error::AppError;
@@ -24,6 +24,7 @@ use crate::metadata::ExtractedMeta;
 use crate::names::{Field, Spellings};
 use crate::periodicals::reading;
 use crate::roles::{self, Roles};
+use crate::routes::books::Given;
 use crate::storage::EncryptedStore;
 use crate::style::title_sort;
 
@@ -37,10 +38,13 @@ pub async fn create_book_from_upload(
     format: &str,
     original_name: &str,
     bytes: &Content,
-) -> Result<Uuid> {
+    given: &Given,
+) -> Result<Uuid, AppError> {
     let (file, size, sha) = discarded::store(pool, store, bytes).await?;
     let cover = meta.cover.as_ref().map(|image| store.store(image));
     let cover = cover.transpose()?;
+    let chosen = given.cover.as_ref().map(|image| store.store(image));
+    let chosen = chosen.transpose()?;
     let added = async {
         let mut tx = pool.begin().await?;
         let kind = Kind::of_formats([format]);
@@ -61,13 +65,22 @@ pub async fn create_book_from_upload(
         discarded::kept(&mut tx, &file).await?;
         complete::from_file(&mut tx, book_id).await?;
         complete::enqueue_new(&mut tx, book_id, None).await?;
+        if let Some(record) = &given.record {
+            complete::edit_by_person(&mut tx, library_id, book_id, record).await?;
+        }
+        if let Some(chosen) = &chosen {
+            covers::choose(&mut tx, book_id, chosen).await?;
+        }
         tx.commit().await?;
         Ok(book_id)
     };
-    let added: Result<Uuid> = added.await;
+    let added: Result<Uuid, AppError> = added.await;
     if added.is_err() {
         // Nothing refers to them.
-        for key in [Some(&file), cover.as_ref()].into_iter().flatten() {
+        for key in [Some(&file), cover.as_ref(), chosen.as_ref()]
+            .into_iter()
+            .flatten()
+        {
             store.delete(key).ok();
         }
     }

@@ -44,13 +44,13 @@ shown once, and works until it ends or is revoked, which takes effect immediatel
 
 | Right | Allows |
 | --- | --- |
-| `catalogue` | records, covers, search, and the OPDS catalogue |
+| `catalogue` | records, covers, search, what has changed, and the OPDS catalogue |
 | `download` | downloading files |
 | `read_online` | the files as the reader of the interface gets them |
 | `add` | adding documents and files, without replacing any |
 | `edit` | changing records and covers, and replacing files; with `add`, moving a document to another library |
 | `trash` | seeing the trash, moving documents there and restoring them |
-| `delete` | deleting for good |
+| `delete` | deleting documents for good, once in the trash, and single files |
 | `personal` | the reading positions, statuses, annotations and ratings of the owner |
 
 Without `personal`, records have neither the status nor the ratings of the owner, and
@@ -82,10 +82,10 @@ replace them. They can also be reduced there.
 
 ### Use
 
-Programs send it in a header:
+Programs send it in a header. [api.md](api.md) is their guide:
 
 ```bash
-curl -H "Authorization: Bearer rayonne_..." https://books.example.org/api/libraries
+curl -H "Authorization: Bearer $TOKEN" https://books.example.org/api/v1/libraries
 ```
 
 ## Reading applications (OPDS)

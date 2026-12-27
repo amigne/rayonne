@@ -15,6 +15,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use crate::calibre_dir::CalibreDir;
+use crate::config::Programs;
 use crate::sealed::RecoveryPublicKey;
 use crate::settings::Settings;
 use crate::storage::{EncryptedStore, LocalStore, ObjectStore};
@@ -23,7 +24,7 @@ pub const MASTER_KEY: [u8; 32] = [7; 32];
 
 pub struct TestApp {
     pub pool: PgPool,
-    router: Router,
+    pub router: Router,
     pub store: Arc<EncryptedStore>,
     pub dir: std::path::PathBuf,
 }
@@ -115,6 +116,24 @@ impl TestApp {
         store: EncryptedStore,
         calibre_dir: Option<CalibreDir>,
     ) -> Self {
+        Self::build_with(pool, dir, store, calibre_dir, Programs::default())
+    }
+
+    /// With other limits for programs.
+    pub fn with_programs(pool: PgPool, programs: Programs) -> Self {
+        let dir = std::env::temp_dir().join(format!("rayonne-test-{}", Uuid::new_v4()));
+        let backend = Box::new(LocalStore::new(&dir).unwrap());
+        let store = EncryptedStore::new(backend, MASTER_KEY, None);
+        Self::build_with(pool, dir, store, None, programs)
+    }
+
+    fn build_with(
+        pool: PgPool,
+        dir: std::path::PathBuf,
+        store: EncryptedStore,
+        calibre_dir: Option<CalibreDir>,
+        programs: Programs,
+    ) -> Self {
         let store = Arc::new(store);
         let settings = Arc::new(Settings::new(pool.clone(), MASTER_KEY));
         let router = crate::routes::router(
@@ -124,6 +143,7 @@ impl TestApp {
             Arc::default(),
             1024 * 1024,
             calibre_dir,
+            programs,
         );
         Self {
             pool,
@@ -419,7 +439,7 @@ impl TestApp {
         (status, body)
     }
 
-    async fn exchange(
+    pub async fn exchange(
         &self,
         who: &Token,
         request: Builder,

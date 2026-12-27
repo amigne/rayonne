@@ -69,6 +69,11 @@ What 0.0.0, the first release, will contain.
   deactivate and delete. They have no rights on the libraries that nobody shared with
   them: those who used a version from before 0.0.0 lose this access.
 - Two-factor authentication, an OPDS catalogue and an audit log.
+- API for other programs, below `/api/v1`, that updates of the server do not break: they add
+  documents with their record, find them by ISBN, identifier or file, change, move, download and
+  delete them, and follow what changes. It has a guide with examples. Each token can make 600
+  requests a minute, and pages of other websites are refused, unless the administrator chooses
+  otherwise. The other routes are only for the interface.
 - API tokens whose rights, libraries and end are chosen. Those made with a version from before
   0.0.0 keep full access: the preferences tell which, to replace them.
 - Settings of the server in the administration page. Keys and passwords are never

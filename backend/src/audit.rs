@@ -5,6 +5,7 @@
 //! they know, such as a title, with the functions below. Passwords, tokens and
 //! the values of settings must never be given to them.
 
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ use serde_json::{Map, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::auth::rights;
 use crate::error::AppError;
 use crate::routes::AppState;
 
@@ -73,14 +75,15 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("POST", "/books/:id/confirm") => "book.confirm",
         ("POST", "/books/:id/completion/undo") => "book.complete_undo",
         ("POST", "/libraries/:id/books") => "book.add",
-        ("PATCH", "/books/:id") => "book.edit",
+        ("PATCH", "/books" | "/books/:id") => "book.edit",
         ("PUT", "/libraries/:id/books/type") => "book.type",
         ("PUT", "/books/:id/articles") => "book.edit",
         ("PUT", "/books/:id/cover") => "book.cover",
         ("POST", "/books/:id/cover/previous") => "book.cover",
         ("POST", "/books/:id/formats") => "book.format",
         ("POST", "/books/:id/move") => "book.move",
-        ("POST", "/books/:id/trash") => "book.trash",
+        ("DELETE", "/books/:id/formats/:format") => "book.format_remove",
+        ("POST", "/books/trash" | "/books/:id/trash") => "book.trash",
         ("POST", "/books/:id/restore") => "book.restore",
         ("DELETE", "/books/:id") => "book.delete",
         _ => return None,
@@ -96,6 +99,8 @@ struct Entry {
     library: Option<Uuid>,
     /// Where a book went. Its library gets an entry too.
     moved_to: Option<Uuid>,
+    /// What was done to each of several books, instead of this entry.
+    each: Vec<(&'static str, Entry)>,
     target_kind: Option<&'static str>,
     target_id: Option<Uuid>,
     target: Option<String>,
@@ -109,6 +114,35 @@ tokio::task_local! {
 /// Changes the entry of the current request, if it has one.
 fn with(change: impl FnOnce(&mut Entry)) {
     let _ = ENTRY.try_with(|entry| change(&mut entry.lock().unwrap()));
+}
+
+/// Does something to one book among several, which gets an entry of its own.
+pub async fn each<T>(
+    pool: &PgPool,
+    book: Uuid,
+    action: impl Future<Output = Result<T, AppError>>,
+) -> Result<T, AppError> {
+    let Ok(all) = ENTRY.try_with(|entry| entry.clone()) else {
+        return action.await;
+    };
+    let mut entry = all.lock().unwrap().clone();
+    entry.each.clear();
+    let entry = Arc::new(Mutex::new(entry));
+    let done = ENTRY.scope(entry.clone(), async {
+        locate(pool, "books", book).await?;
+        action.await
+    });
+    let done = done.await;
+    let entry = std::mem::take(&mut *entry.lock().unwrap());
+    let outcome = match &done {
+        Ok(_) => "success",
+        Err(AppError::Forbidden | AppError::MissingRight(_)) => "refused",
+        Err(_) => "failed",
+    };
+    if !entry.skipped {
+        all.lock().unwrap().each.push((outcome, entry));
+    }
+    done
 }
 
 /// Nothing happened that is worth an entry.
@@ -176,7 +210,7 @@ pub async fn record(
     next: Next,
 ) -> Response {
     let path = path.as_str();
-    let path = path.strip_prefix("/api").unwrap_or(path);
+    let path = rights::below_api(path);
     let Some(action) = action(request.method(), path) else {
         return next.run(request).await;
     };
@@ -263,7 +297,12 @@ async fn save(pool: &PgPool, action: &str, status: StatusCode) {
         there.details.insert("move".to_string(), "in".into());
         entries.push(there);
     }
-    for entry in entries {
+    let several = std::mem::take(&mut entries[0].each);
+    let entries: Vec<_> = match several.is_empty() {
+        true => entries.into_iter().map(|entry| (outcome, entry)).collect(),
+        false => several,
+    };
+    for (outcome, entry) in entries {
         if let Err(e) = insert(pool, action, outcome, entry).await {
             // The action is done: failing the request would not undo it.
             tracing::error!(action, outcome, error = %e, "audit entry not written");
@@ -439,9 +478,11 @@ mod tests {
 
     #[test]
     fn every_change_is_recorded_or_left_out_on_purpose() {
-        let spec = crate::routes::openapi::spec();
+        let internal = crate::routes::openapi::spec();
+        let contract = crate::routes::v1::spec::spec();
         let mut changes = 0;
-        for (path, operations) in spec["paths"].as_object().unwrap() {
+        let paths = [&internal, &contract].map(|spec| spec["paths"].as_object().unwrap());
+        for (path, operations) in paths.into_iter().flatten() {
             let path = path.replace('{', ":").replace('}', "");
             for method in operations.as_object().unwrap().keys() {
                 let method = method.to_uppercase();

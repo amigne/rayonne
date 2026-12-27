@@ -28,6 +28,7 @@ These pages explain how the features work, and their limits:
 | Subject | Page |
 |---|---|
 | Accounts, second factor, API tokens | [account-security.md](docs/account-security.md) |
+| API for programs | [api.md](docs/api.md) |
 | Adding books | [uploads.md](docs/uploads.md) |
 | Calibre: import and export | [calibre.md](docs/calibre.md) |
 | Browsing, filters and saved views | [browsing.md](docs/browsing.md) |
@@ -39,7 +40,7 @@ These pages explain how the features work, and their limits:
 | Audit log | [audit.md](docs/audit.md) |
 | Building the image, and releases | [deployment.md](docs/deployment.md) |
 
-The server describes its API at `/api/docs`.
+The server describes its API for programs at `/api/docs`.
 
 ## Calibre libraries from Nextcloud and over WebDAV
 

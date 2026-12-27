@@ -18,8 +18,7 @@ token: the others keep working.
 
 ## Choosing what a token allows
 
-A token also lets a program use the API, described at `/api/docs` on your server. Only give
-it what it needs:
+A token also lets [a program use your libraries](programs.md). Only give it what it needs:
 
 - **Use** offers ready choices: **Read only**, **Reading application** and
   **Manage documents**. You can then tick or clear each right. **Delete for good** is never

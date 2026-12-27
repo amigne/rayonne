@@ -5,7 +5,7 @@ mod appreciations;
 mod audit;
 mod auth;
 mod batches;
-mod books;
+pub mod books;
 mod catalogues;
 mod cleaning;
 mod completion;
@@ -28,6 +28,7 @@ mod search;
 mod second_factor;
 mod tokens;
 mod trash;
+pub mod v1;
 
 use axum::http::{header, HeaderValue};
 use axum::{middleware, Router};
@@ -37,7 +38,8 @@ use tower_http::set_header::SetResponseHeader;
 
 use crate::calibre_dir::CalibreDir;
 use crate::comic::ComicCache;
-use crate::ratelimit::RateLimiter;
+use crate::config::Programs;
+use crate::ratelimit::{RateLimiter, TokenRate};
 use crate::settings::Settings;
 use crate::sources::Pace;
 use crate::storage::EncryptedStore;
@@ -48,6 +50,8 @@ use crate::web;
 pub struct AppState {
     pub pool: PgPool,
     pub limiter: Arc<RateLimiter>,
+    /// Of the API tokens.
+    pub token_rate: Arc<TokenRate>,
     pub store: Arc<EncryptedStore>,
     pub settings: Arc<Settings>,
     pub comics: Arc<ComicCache>,
@@ -69,10 +73,12 @@ pub fn router(
     pace: Arc<Pace>,
     max_upload_bytes: usize,
     calibre_dir: Option<CalibreDir>,
+    programs: Programs,
 ) -> Router {
     let state = AppState {
         pool,
         limiter: Arc::new(RateLimiter::new()),
+        token_rate: Arc::new(TokenRate::new(programs.per_minute)),
         store,
         settings,
         comics: Arc::default(),
@@ -120,7 +126,7 @@ pub fn router(
             crate::audit::record,
         ))
         .layer(middleware::map_response(crate::error::with_code))
-        .with_state(state);
+        .with_state(state.clone());
 
     // Browsers must ask for `index.html` again at each visit (`no-cache`), or they
     // would not see a new version. The other files have a hash in their names, and can
@@ -140,6 +146,7 @@ pub fn router(
 
     web::protect(
         Router::new()
+            .nest("/api/v1", v1::router(state, programs.origins))
             .nest("/api", api)
             .fallback_service(static_service),
     )

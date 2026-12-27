@@ -18,8 +18,8 @@ son jeton : les autres continuent de fonctionner.
 
 ## Choisir ce que permet un jeton
 
-Un jeton permet aussi à un programme d'utiliser l'API, décrite à l'adresse `/api/docs` de
-votre serveur. Ne lui donnez que le nécessaire :
+Un jeton permet aussi à [un programme d'utiliser vos bibliothèques](programs.md). Ne lui donnez
+que le nécessaire :
 
 - **Usage** propose des choix tout prêts : **Lecture seule**, **Application de lecture** et
   **Gestion des documents**. Vous pouvez ensuite cocher ou décocher chaque droit.

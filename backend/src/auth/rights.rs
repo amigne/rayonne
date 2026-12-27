@@ -73,6 +73,13 @@ pub enum Access {
     Person,
 }
 
+/// The part of the path of a route that tells what it does, whether it is of the interface or
+/// of a version of the API for programs.
+pub fn below_api(path: &str) -> &str {
+    let path = path.strip_prefix("/api").unwrap_or(path);
+    path.strip_prefix("/v1").unwrap_or(path)
+}
+
 /// Who a route below `/api` is for.
 pub fn access(method: &Method, path: &str) -> Option<Access> {
     use Access::{Full, Open, Person, With};
@@ -103,7 +110,7 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         | ("GET", "/suggestions" | "/libraries/:id/suggestions")
         | ("GET", "/publications" | "/libraries/:id/publications")
         | ("GET", "/periods" | "/libraries/:id/periods")
-        | ("GET", "/opds" | "/opds/libraries/:id") => With(Catalogue),
+        | ("GET", "/opds" | "/opds/libraries/:id" | "/changes") => With(Catalogue),
 
         ("GET", "/books/:id/formats/:format")
         | ("GET" | "POST", "/books/:id/formats/:format/text") => With(Download),
@@ -118,7 +125,7 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         ("POST", "/libraries/:id/books" | "/books/:id/formats") => With(Add),
 
         // Moving a book needs the right to add too.
-        ("PATCH", "/books/:id")
+        ("PATCH", "/books" | "/books/:id")
         | ("POST", "/books/:id/move")
         | ("PUT", "/books/:id/articles" | "/books/:id/cover" | "/libraries/:id/books/type")
         | ("POST", "/books/:id/cover/previous" | "/books/:id/completion/undo")
@@ -126,10 +133,9 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         | ("GET" | "POST" | "DELETE", "/books/:id/proposals")
         | ("GET", "/books/:id/proposals/covers/:source/:cover") => With(Edit),
 
-        ("GET", "/libraries/:id/trash") | ("POST", "/books/:id/trash" | "/books/:id/restore") => {
-            With(Trash)
-        }
-        ("DELETE", "/books/:id") => With(Delete),
+        ("GET", "/libraries/:id/trash")
+        | ("POST", "/books/trash" | "/books/:id/trash" | "/books/:id/restore") => With(Trash),
+        ("DELETE", "/books/:id" | "/books/:id/formats/:format") => With(Delete),
 
         (_, "/books/:id/position" | "/books/:id/status" | "/books/:id/reader-settings")
         | (_, "/books/:id/annotations" | "/annotations/:id")
@@ -194,9 +200,11 @@ mod tests {
 
     #[test]
     fn every_route_says_who_can_use_it() {
-        let spec = crate::routes::openapi::spec();
+        let internal = crate::routes::openapi::spec();
+        let contract = crate::routes::v1::spec::spec();
         let mut with = Vec::new();
-        for (path, operations) in spec["paths"].as_object().unwrap() {
+        let paths = [&internal, &contract].map(|spec| spec["paths"].as_object().unwrap());
+        for (path, operations) in paths.into_iter().flatten() {
             let path = path.replace('{', ":").replace('}', "");
             for method in operations.as_object().unwrap().keys() {
                 let method = method.to_uppercase();

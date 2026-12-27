@@ -25,10 +25,11 @@ use crate::issues::{self, Among, IssueEdit, PERIODICAL};
 use crate::kind::Kind;
 use crate::languages;
 use crate::metadata::is_date;
+use crate::records;
 use crate::roles::{self, Roles};
 use crate::style::title_sort;
 
-const MAX_COVER_BYTES: usize = 10 * 1024 * 1024;
+pub const MAX_COVER_BYTES: usize = 10 * 1024 * 1024;
 
 pub fn routes() -> Router<AppState> {
     // Merged with the GET handlers declared on the same paths in `books`.
@@ -153,8 +154,20 @@ async fn edit_book(
     Path(book_id): Path<Uuid>,
     Json(edit): Json<BookEdit>,
 ) -> Result<Json<Value>, AppError> {
+    change(&state, &user, book_id, &edit, None).await?;
+    Ok(Json(json!({ "id": book_id })))
+}
+
+/// Changes a record, unless it has none of these versions any more.
+pub async fn change(
+    state: &AppState,
+    user: &AuthUser,
+    book_id: Uuid,
+    edit: &BookEdit,
+    versions: Option<&[String]>,
+) -> Result<(), AppError> {
     audit::detail("fields", edit.fields());
-    let library_id = writable_book(&state, &user, book_id).await?;
+    let library_id = writable_book(state, user, book_id).await?;
 
     let mut tx = state.pool.begin().await?;
     // Locks the book, so that two edits cannot interleave.
@@ -162,10 +175,12 @@ async fn edit_book(
         .bind(book_id)
         .execute(&mut *tx)
         .await?;
-    complete::edit_by_person(&mut tx, library_id, book_id, &edit).await?;
-
+    if let Some(versions) = versions {
+        records::expect(&mut tx, book_id, versions).await?;
+    }
+    complete::edit_by_person(&mut tx, library_id, book_id, edit).await?;
     tx.commit().await?;
-    Ok(Json(json!({ "id": book_id })))
+    Ok(())
 }
 
 /// Which books of the library get a type, among those of the filters in the address.
@@ -559,20 +574,14 @@ pub fn author_sort(name: &str) -> String {
 
 /// Replaces the cover. Only JPEG is accepted: Calibre stores covers as
 /// `cover.jpg`, and the web interface converts other images.
-async fn replace_cover(
+pub async fn replace_cover(
     State(state): State<AppState>,
     user: AuthUser,
     Path(book_id): Path<Uuid>,
     image: Bytes,
 ) -> Result<Json<Value>, AppError> {
     writable_book(&state, &user, book_id).await?;
-    if !image.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return Err(AppError::rejected(
-            "cover_not_jpeg",
-            "the cover must be a JPEG image",
-        ));
-    }
-
+    check_cover(&image)?;
     let new_key = state.store.store(&image)?;
     let mut tx = state.pool.begin().await?;
     let found: Option<Uuid> =
@@ -588,6 +597,24 @@ async fn replace_cover(
     covers::choose(&mut tx, book_id, &new_key).await?;
     tx.commit().await?;
     Ok(Json(json!({ "id": book_id })))
+}
+
+/// Refuses what only the interface says, about values that it took from a source.
+pub fn check_plain(record: &BookEdit) -> Result<(), AppError> {
+    match record.taken.is_empty() {
+        true => Ok(()),
+        false => Err(AppError::malformed("unknown field `taken`")),
+    }
+}
+
+pub fn check_cover(image: &[u8]) -> Result<(), AppError> {
+    match image.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        true => Ok(()),
+        false => Err(AppError::rejected(
+            "cover_not_jpeg",
+            "the cover must be a JPEG image",
+        )),
+    }
 }
 
 /// Brings back the cover before this one, which can then be brought back too.

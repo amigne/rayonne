@@ -15,6 +15,7 @@ again. Are you new here? Follow the [tutorial](tutorial.md).
 - [Rating and discovering](ratings.md): ratings, reviews, suggestions
 - [Downloading and exporting](exporting.md)
 - [Reading with an application](reading-apps.md): OPDS and API tokens
+- [Using your libraries from a program](programs.md): scripts and other tools
 
 ## For administrators
 

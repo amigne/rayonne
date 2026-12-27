@@ -28,8 +28,8 @@ GitHub Actions workflow needs `GIT_DEFAULT_HASH: sha256`, or its checkout fails.
 Needed: [rustup](https://rustup.rs), which installs the version of Rust given by
 `rust-toolchain.toml`; Node 22 with Corepack, which provides the version of pnpm
 given by `frontend/package.json`; Docker; the tools of `poppler-utils`; `jpegtran`, from
-`libjpeg-turbo-progs`; `qpdf`; `tesseract-ocr` with `tesseract-ocr-fra` and `tesseract-ocr-deu`; and
-`unzip`.
+`libjpeg-turbo-progs`; `qpdf`; `tesseract-ocr` with `tesseract-ocr-fra` and `tesseract-ocr-deu`;
+`unzip`; and `curl`, `jq` and `python3-requests`, for the examples of the API.
 
 Get the models that read difficult scans, 31 MB, which the tests need too:
 
@@ -138,6 +138,10 @@ trace kept in `frontend/test-results/`; CI keeps them as an artifact of the run.
   browser tests: run it when a screen that they show changes, and look at the result.
 - Never change a migration that has been merged: `sqlx` stores its checksum, and
   servers refuse to start when it differs. Add a new one.
+- Other programs count on the routes below `/api/v1`, described in `docs/api-v1.json`. What
+  breaks them needs another version: a test refuses it. After any other change, run
+  `RAYONNE_WRITE_API=1 cargo test the_contract_is_kept`, and commit that file. The other
+  routes are only for the interface, and can change.
 - Routes check the rights of the caller themselves. Test that others are refused.
 - What the server refuses has a code, listed in `CODES` (`backend/src/error.rs`), and
   a message in English for programs and logs. The interface shows its own text,
