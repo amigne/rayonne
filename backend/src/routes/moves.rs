@@ -21,14 +21,14 @@ pub fn routes() -> Router<AppState> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Destination {
-    library: Uuid,
+pub struct Destination {
+    pub library: Uuid,
     /// Other people may lose access to the book.
     #[serde(default)]
     confirm: bool,
 }
 
-async fn move_book(
+pub async fn move_book(
     State(state): State<AppState>,
     user: AuthUser,
     Path(book): Path<Uuid>,

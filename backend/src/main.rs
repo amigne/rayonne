@@ -12,6 +12,7 @@ mod batches;
 mod calibre;
 mod calibre_dir;
 mod calibre_marks;
+mod changes;
 mod clean;
 mod comic;
 mod complete;
@@ -46,6 +47,7 @@ mod periodicals;
 mod poppler;
 mod proposals;
 mod ratelimit;
+mod records;
 mod roles;
 mod routes;
 mod s3;
@@ -143,6 +145,7 @@ async fn main() -> anyhow::Result<()> {
     let days = audit::retention_days().context("invalid configuration")?;
     tokio::spawn(audit::keep_retention(pool.clone(), days));
     tokio::spawn(discarded::keep_removing(pool.clone(), store.clone()));
+    tokio::spawn(changes::keep_forgetting(pool.clone()));
 
     match &config.calibre_dir {
         Some(dir) => {
@@ -160,6 +163,7 @@ async fn main() -> anyhow::Result<()> {
         pace,
         config.max_upload_bytes,
         config.calibre_dir,
+        config.programs,
     );
 
     let addr: SocketAddr = config.bind_addr.parse().context("invalid RAYONNE_BIND")?;

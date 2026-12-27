@@ -79,6 +79,8 @@ relancez `docker compose up -d`.
 | `RAYONNE_RECOVERY_PUBLIC_KEY` | Voir [Stockage et clés](admin-storage.md) |
 | `RAYONNE_S3_…` | Voir [Stockage et clés](admin-storage.md#utiliser-un-stockage-s3) |
 | `RAYONNE_AUDIT_RETENTION_DAYS` | Durée de conservation du journal d'audit, 365 jours par défaut |
+| `RAYONNE_API_RATE` | Requêtes que chaque jeton d'API peut faire par minute, 600 par défaut. 0 pour ne pas limiter |
+| `RAYONNE_API_ORIGINS` | Sites dont les pages peuvent utiliser l'API de votre serveur, par exemple `https://outil.example.org`. Aucun par défaut |
 | `RAYONNE_WEBDAV_LOCAL_HOSTS` | Serveurs de fichiers du réseau local que les imports peuvent lire, par exemple `nas.example.org`. Les autres doivent être joignables sur Internet |
 
 Le reste se règle dans l'interface : menu du compte, puis **Administration**. Ces changements

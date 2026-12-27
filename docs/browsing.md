@@ -29,6 +29,9 @@ of the values is enough: *author* Hugo or Dumas, **and** *format* EPUB.
 | `frequency` | `daily`, `weekly`, `monthly` or `other`: that of the publication |
 | `language` | Codes such as `fra`, or [other ways of writing them](calibre.md#languages) |
 | `format` | Codes in use in the library, such as `EPUB` |
+| `isbn` | With or without hyphens. ISBN-10 and ISBN-13 are the same |
+| `identifier` | Another identifier, such as `doi:10.1000/182` |
+| `sha256` | That of a file, as it was sent or as it is now |
 | `status` | The user's own reading status: `unread`, `reading` or `read` |
 | `rating` | Lowest rating, up to 5 |
 | `added_from`, `added_before` | Moments between which the book was added; the second is not included |

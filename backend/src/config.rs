@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
+use axum::http::HeaderValue;
 
 use crate::calibre_dir::CalibreDir;
 
@@ -20,6 +21,56 @@ pub struct Config {
     /// Only folder usable for Calibre imports by server path.
     /// `None` disables them.
     pub calibre_dir: Option<CalibreDir>,
+    pub programs: Programs,
+}
+
+/// What other programs may do with the API.
+#[derive(Clone, Debug)]
+pub struct Programs {
+    /// Requests of each token in a minute, 0 for no limit.
+    pub per_minute: u32,
+    /// Websites whose pages may use the API, such as `https://example.org`.
+    pub origins: Vec<HeaderValue>,
+}
+
+impl Default for Programs {
+    fn default() -> Self {
+        Self {
+            per_minute: 600,
+            origins: Vec::new(),
+        }
+    }
+}
+
+impl Programs {
+    fn from_env() -> anyhow::Result<Self> {
+        let set = |name| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+        let mut programs = Self::default();
+        if let Some(rate) = set("RAYONNE_API_RATE") {
+            let rate = rate.trim().parse();
+            programs.per_minute = rate.context("invalid RAYONNE_API_RATE (requests a minute)")?;
+        }
+        if let Some(list) = set("RAYONNE_API_ORIGINS") {
+            programs.origins = origins(&list).context("invalid RAYONNE_API_ORIGINS")?;
+        }
+        Ok(programs)
+    }
+}
+
+/// Reads addresses separated by commas, written as browsers send them.
+fn origins(list: &str) -> anyhow::Result<Vec<HeaderValue>> {
+    let origin = |text: &str| {
+        let url = reqwest::Url::parse(text).with_context(|| text.to_string())?;
+        let origin = url.origin();
+        // `*` would let any page use a token that it got hold of.
+        anyhow::ensure!(
+            origin.is_tuple() && matches!(url.path(), "" | "/") && url.query().is_none(),
+            "{text}: expected an address such as https://example.org"
+        );
+        Ok(HeaderValue::from_str(&origin.ascii_serialization())?)
+    };
+    let list = list.split(',').map(str::trim).filter(|t| !t.is_empty());
+    list.map(origin).collect()
 }
 
 /// 200 MiB by default, which is plenty for EPUB, PDF, CBZ and CBR files.
@@ -67,6 +118,27 @@ impl Config {
                 }
                 _ => None,
             },
+            programs: Programs::from_env()?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::origins;
+
+    #[test]
+    fn only_addresses_of_websites_are_origins() {
+        let read = origins(" https://Example.org/, http://localhost:3000 ,").unwrap();
+        assert_eq!(read, ["https://example.org", "http://localhost:3000"]);
+        for wrong in [
+            "*",
+            "example.org",
+            "https://example.org/page",
+            "file:///x",
+            "null",
+        ] {
+            assert!(origins(wrong).is_err(), "{wrong}");
+        }
     }
 }

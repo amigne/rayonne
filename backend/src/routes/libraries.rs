@@ -48,6 +48,13 @@ async fn list_my_libraries(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Result<Json<Value>, AppError> {
+    Ok(Json(json!({
+        "libraries": mine(&state, &user).await?,
+        "server_paths": state.calibre_dir.is_some(),
+    })))
+}
+
+pub async fn mine(state: &AppState, user: &AuthUser) -> Result<Vec<Value>, AppError> {
     let rows: Vec<LibRow> = sqlx::query_as(
         "SELECT l.id, l.name, m.role::text AS role, m.can_download \
          FROM libraries l JOIN library_members m ON m.library_id = l.id \
@@ -58,14 +65,11 @@ async fn list_my_libraries(
     .fetch_all(&state.pool)
     .await?;
 
-    let libraries: Vec<Value> = rows
+    let libraries = rows
         .into_iter()
         .map(|r| json!({ "id": r.id, "name": r.name, "role": r.role, "can_download": r.can_download && user.has(Right::Download) }))
         .collect();
-    Ok(Json(json!({
-        "libraries": libraries,
-        "server_paths": state.calibre_dir.is_some(),
-    })))
+    Ok(libraries)
 }
 
 #[derive(Deserialize)]

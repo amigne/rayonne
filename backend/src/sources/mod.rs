@@ -787,7 +787,7 @@ pub fn isbn13(isbn: &str) -> Option<String> {
 }
 
 /// Its form of 10 digits. Those that start with 979 have none.
-fn isbn10(isbn13: &str) -> Option<String> {
+pub fn isbn10(isbn13: &str) -> Option<String> {
     let start = isbn13.strip_prefix("978")?.get(..9)?;
     (0..=10)
         .map(|digit| match digit {

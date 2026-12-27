@@ -23,7 +23,7 @@ pub fn routes() -> Router<AppState> {
         .route("/books/:id", delete(purge_book))
 }
 
-async fn trashed_book_library(pool: &sqlx::PgPool, book_id: Uuid) -> Result<Uuid, AppError> {
+pub async fn trashed_book_library(pool: &sqlx::PgPool, book_id: Uuid) -> Result<Uuid, AppError> {
     sqlx::query_scalar("SELECT library_id FROM books WHERE id = $1 AND deleted_at IS NOT NULL")
         .bind(book_id)
         .fetch_optional(pool)
@@ -35,7 +35,7 @@ fn not_in_trash() -> AppError {
     AppError::rejected("not_in_trash", "this book is not in the trash")
 }
 
-async fn list_trash(
+pub async fn list_trash(
     State(state): State<AppState>,
     user: AuthUser,
     Path(library_id): Path<Uuid>,
@@ -76,16 +76,21 @@ async fn trash_book(
     user: AuthUser,
     Path(book_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
+    trash(&state, &user, book_id).await?;
+    Ok(Json(json!({ "id": book_id })))
+}
+
+pub async fn trash(state: &AppState, user: &AuthUser, book_id: Uuid) -> Result<(), AppError> {
     let library_id = book_library(&state.pool, book_id).await?;
-    auth::ensure_library_write(&state.pool, &user, library_id).await?;
+    auth::ensure_library_write(&state.pool, user, library_id).await?;
     sqlx::query("UPDATE books SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL")
         .bind(book_id)
         .execute(&state.pool)
         .await?;
-    Ok(Json(json!({ "id": book_id })))
+    Ok(())
 }
 
-async fn restore_book(
+pub async fn restore_book(
     State(state): State<AppState>,
     user: AuthUser,
     Path(book_id): Path<Uuid>,
@@ -106,7 +111,7 @@ pub async fn restore(pool: &sqlx::PgPool, book_id: Uuid) -> Result<(), AppError>
 }
 
 /// Permanently deletes a trashed book, its files and everything attached to it.
-async fn purge_book(
+pub async fn purge_book(
     State(state): State<AppState>,
     user: AuthUser,
     Path(book_id): Path<Uuid>,

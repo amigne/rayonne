@@ -15,7 +15,7 @@ file that is replaced is removed from the storage.
 
 ## Refused files
 
-The API answers `400` with a message and a code, which the interface translates.
+The API answers with a message and a code, which the interface translates.
 
 | Code | Reason |
 | --- | --- |

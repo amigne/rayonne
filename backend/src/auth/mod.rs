@@ -177,10 +177,15 @@ struct TokenRow {
 /// Finds who a personal API token belongs to, unless it is over. Refuses what the token
 /// has no right to do.
 async fn api_token_user(
-    pool: &sqlx::PgPool,
+    state: &AppState,
     token: &str,
-    parts: &Parts,
+    parts: &mut Parts,
 ) -> Result<Option<AuthUser>, AppError> {
+    /// The request has been counted: several parts of a route may ask who sends it.
+    #[derive(Clone)]
+    struct Counted;
+
+    let pool = &state.pool;
     let hash = token_hash(token);
     let row: Option<TokenRow> = sqlx::query_as(
         "SELECT u.id, u.email::text AS email, u.is_global_admin, t.name, t.rights, \
@@ -194,6 +199,9 @@ async fn api_token_user(
     .fetch_optional(pool)
     .await?;
     let Some(row) = row else { return Ok(None) };
+    if parts.extensions.insert(Counted).is_none() {
+        state.token_rate.spend(&hash).map_err(AppError::TooFast)?;
+    }
     audit::detail("api_token", row.name);
     // To the minute: programs send many requests at once.
     let _ = sqlx::query(
@@ -212,7 +220,7 @@ async fn api_token_user(
     let path = parts.extensions.get::<MatchedPath>();
     let access = path.and_then(|path| {
         let path = path.as_str();
-        rights::access(&parts.method, path.strip_prefix("/api").unwrap_or(path))
+        rights::access(&parts.method, rights::below_api(path))
     });
     if access == Some(Access::Person) {
         return Err(AppError::Forbidden);
@@ -249,10 +257,11 @@ impl FromRequestParts<AppState> for AuthUser {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
         let token = authorization(parts, "Bearer").ok_or(AppError::Unauthorized)?;
-        if let Some(user) = session_user(&state.pool, token).await? {
+        let token = token.to_string();
+        if let Some(user) = session_user(&state.pool, &token).await? {
             return Ok(user);
         }
-        let user = api_token_user(&state.pool, token, parts).await?;
+        let user = api_token_user(state, &token, parts).await?;
         user.ok_or(AppError::Unauthorized)
     }
 }
@@ -267,10 +276,11 @@ impl FromRequestParts<AppState> for SessionUser {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
         let token = authorization(parts, "Bearer").ok_or(AppError::Unauthorized)?;
-        if let Some(user) = session_user(&state.pool, token).await? {
+        let token = token.to_string();
+        if let Some(user) = session_user(&state.pool, &token).await? {
             return Ok(Self(user));
         }
-        match api_token_user(&state.pool, token, parts).await? {
+        match api_token_user(state, &token, parts).await? {
             Some(_) => Err(AppError::Forbidden),
             None => Err(AppError::Unauthorized),
         }
@@ -289,9 +299,9 @@ impl FromRequestParts<AppState> for ReaderUser {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
-        if let Some(basic) = authorization(parts, "Basic") {
-            let user = match basic_password(basic) {
-                Some(token) => api_token_user(&state.pool, &token, parts).await,
+        if let Some(basic) = authorization(parts, "Basic").map(basic_password) {
+            let user = match basic {
+                Some(token) => api_token_user(state, &token, parts).await,
                 None => Ok(None),
             };
             let user = user.map_err(IntoResponse::into_response)?;

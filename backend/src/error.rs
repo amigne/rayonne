@@ -19,6 +19,10 @@ pub enum AppError {
     /// Of an API token, by its name.
     MissingRight(&'static str),
     TooManyRequests,
+    /// An API token made too many requests, and has to wait for these seconds.
+    TooFast(u64),
+    /// Reading the book is allowed, but not taking its files away.
+    NoDownload,
     /// With the size that is accepted, in bytes.
     FileTooLarge(usize),
     /// Something that cannot be done as it was asked.
@@ -56,6 +60,7 @@ pub const CODES: &[&str] = &[
     "captcha_needed",
     "captcha_refused",
     "catalogue_not_found",
+    "changes_expired",
     "cleaning_empty",
     "cleaning_running",
     "column_not_found",
@@ -67,6 +72,7 @@ pub const CODES: &[&str] = &[
     "date_invalid",
     "deletion_changed",
     "display_invalid",
+    "download_forbidden",
     "email_invalid",
     "email_taken",
     "encrypted",
@@ -95,6 +101,7 @@ pub const CODES: &[&str] = &[
     "issue_date_unsuitable",
     "language_invalid",
     "last_admin",
+    "last_file",
     "last_global_admin",
     "library_not_found",
     "member_needed",
@@ -130,6 +137,7 @@ pub const CODES: &[&str] = &[
     "rating_invalid",
     "rating_needs_format",
     "rating_without_format",
+    "record_changed",
     "role_unknown",
     "scan_copy_missing",
     "scans_empty",
@@ -197,56 +205,64 @@ impl From<anyhow::Error> for AppError {
     }
 }
 
-fn answer(status: StatusCode, code: &str, message: &str) -> Response {
-    (status, Json(json!({ "error": message, "code": code }))).into_response()
-}
+/// The code of an error, left on the answer for those who know what to do with it.
+#[derive(Clone, Copy)]
+pub struct Code(pub &'static str);
 
-impl IntoResponse for AppError {
-    fn into_response(self) -> Response {
+impl AppError {
+    /// The status, the code, the message and the values of an answer.
+    fn told(self) -> (StatusCode, &'static str, String, Option<Value>) {
         const REFUSED: StatusCode = StatusCode::BAD_REQUEST;
+        let told = |status, code, message: &str| (status, code, message.to_string(), None);
         match self {
-            AppError::Unauthorized => answer(
+            AppError::Unauthorized => told(
                 StatusCode::UNAUTHORIZED,
                 "unauthorized",
                 "a valid session or token is needed",
             ),
-            AppError::WrongCredentials => answer(
+            AppError::WrongCredentials => told(
                 StatusCode::UNAUTHORIZED,
                 "wrong_credentials",
                 "wrong email address, password or code",
             ),
-            AppError::Forbidden => answer(
+            AppError::Forbidden => told(
                 StatusCode::FORBIDDEN,
                 "forbidden",
                 "this account is not allowed to do this",
             ),
-            AppError::MissingRight(right) => {
-                let body = json!({
-                    "error": format!("this token does not have the right `{right}`"),
-                    "code": "token_right_missing",
-                    "params": { "right": right },
-                });
-                (StatusCode::FORBIDDEN, Json(body)).into_response()
-            }
-            AppError::TooManyRequests => answer(
+            AppError::NoDownload => told(
+                StatusCode::FORBIDDEN,
+                "download_forbidden",
+                "this account cannot download the files of this library",
+            ),
+            AppError::MissingRight(right) => (
+                StatusCode::FORBIDDEN,
+                "token_right_missing",
+                format!("this token does not have the right `{right}`"),
+                Some(json!({ "right": right })),
+            ),
+            AppError::TooManyRequests => told(
                 StatusCode::TOO_MANY_REQUESTS,
                 "too_many_requests",
                 "too many attempts, try again later",
             ),
+            AppError::TooFast(seconds) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_requests",
+                format!("too many requests with this token: wait for {seconds} s"),
+                Some(json!({ "seconds": seconds })),
+            ),
             AppError::FileTooLarge(max) => {
                 let max = max / (1024 * 1024);
-                let body = json!({
-                    "error": format!("the file is larger than {max} MiB"),
-                    "code": "file_too_large",
-                    "params": { "max": max },
-                });
-                (StatusCode::PAYLOAD_TOO_LARGE, Json(body)).into_response()
+                (
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "file_too_large",
+                    format!("the file is larger than {max} MiB"),
+                    Some(json!({ "max": max })),
+                )
             }
-            AppError::Rejected(code, message) => answer(REFUSED, code, &message),
-            AppError::RejectedWith(code, message, params) => {
-                let body = json!({ "error": message, "code": code, "params": params });
-                (REFUSED, Json(body)).into_response()
-            }
+            AppError::Rejected(code, message) => (REFUSED, code, message, None),
+            AppError::RejectedWith(code, message, params) => (REFUSED, code, message, Some(params)),
             AppError::Database(e) => {
                 tracing::error!(error = %e, "database error");
                 internal()
@@ -257,11 +273,43 @@ impl IntoResponse for AppError {
             }
         }
     }
+
+    /// What an answer says about it.
+    pub fn describe(self) -> Value {
+        let (_, code, message, params) = self.told();
+        body(code, &message, params)
+    }
 }
 
-fn internal() -> Response {
+fn body(code: &str, message: &str, params: Option<Value>) -> Value {
+    let mut body = json!({ "error": message, "code": code });
+    if let Some(params) = params {
+        body["params"] = params;
+    }
+    body
+}
+
+fn internal() -> (StatusCode, &'static str, String, Option<Value>) {
     let message = "the server met an error, which is in its log";
-    answer(StatusCode::INTERNAL_SERVER_ERROR, "internal", message)
+    let status = StatusCode::INTERNAL_SERVER_ERROR;
+    (status, "internal", message.to_string(), None)
+}
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        let wait = match self {
+            AppError::TooFast(seconds) => Some(seconds),
+            _ => None,
+        };
+        let (status, code, message, params) = self.told();
+        let mut response = (status, Json(body(code, &message, params))).into_response();
+        response.extensions_mut().insert(Code(code));
+        if let Some(seconds) = wait {
+            let headers = response.headers_mut();
+            headers.insert(header::RETRY_AFTER, seconds.into());
+        }
+        response
+    }
 }
 
 /// Gives a code to the errors that come from the framework, which are only text:

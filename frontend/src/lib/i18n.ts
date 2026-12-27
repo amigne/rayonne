@@ -624,6 +624,7 @@ export const messages: Record<Locale, Dict> = {
     'audit_book.cover': 'Changement de couverture',
     'audit_book.format': 'Ajout de fichier à un document',
     'audit_book.format_replace': 'Remplacement du fichier d’un document',
+    'audit_book.format_remove': 'Suppression du fichier d’un document',
     'audit_book.enrich': 'Enrichissement par IA',
     'audit_book.trash': 'Mise à la corbeille',
     'audit_book.restore': 'Restauration de document',
@@ -1292,6 +1293,11 @@ export const messages: Record<Locale, Dict> = {
     rejected_folder_not_found: 'Ce dossier n’existe pas dans le dossier Calibre du serveur.',
     rejected_forbidden: 'Vous n’avez pas le droit de faire cela.',
     rejected_format_not_found: 'Ce document n’a pas ce format.',
+    rejected_download_forbidden:
+      'Vous n’avez pas le droit de télécharger les fichiers de cette bibliothèque.',
+    rejected_last_file: 'C’est le seul fichier du document : supprimez plutôt le document.',
+    rejected_record_changed: 'La fiche a changé entre-temps. Relisez-la avant de la modifier.',
+    rejected_changes_expired: 'Ces changements sont trop anciens : relisez tous les documents.',
     rejected_import_access_needed: 'Donnez un accès à la source de cet import.',
     rejected_import_failed:
       'Le fichier metadata.db de cette bibliothèque Calibre est illisible. L’administrateur du serveur en trouve la raison dans les journaux.',
@@ -1952,6 +1958,7 @@ export const messages: Record<Locale, Dict> = {
     'audit_book.cover': 'Cover changed',
     'audit_book.format': 'File added to a document',
     'audit_book.format_replace': 'File of a document replaced',
+    'audit_book.format_remove': 'File of a document deleted',
     'audit_book.enrich': 'AI enrichment',
     'audit_book.trash': 'Moved to trash',
     'audit_book.restore': 'Document restored',
@@ -2604,6 +2611,11 @@ export const messages: Record<Locale, Dict> = {
     rejected_folder_not_found: 'This folder does not exist in the Calibre folder of the server.',
     rejected_forbidden: 'You are not allowed to do this.',
     rejected_format_not_found: 'This document does not have this format.',
+    rejected_download_forbidden: 'You are not allowed to download the files of this library.',
+    rejected_last_file: 'This is the only file of the document: delete the document instead.',
+    rejected_record_changed:
+      'The record has changed in the meantime. Read it before you change it.',
+    rejected_changes_expired: 'These changes are too old: read all the documents again.',
     rejected_import_access_needed: 'Give an access to the source of this import.',
     rejected_import_failed:
       'The metadata.db file of this Calibre library cannot be read. The administrator of the server finds the reason in the logs.',

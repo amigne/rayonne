@@ -6,7 +6,7 @@ use std::ops::Range;
 use axum::body::Body;
 use axum::extract::multipart::{Field, MultipartError};
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -18,6 +18,7 @@ use sqlx::types::Json as Jsonb;
 use sqlx::QueryBuilder;
 use uuid::Uuid;
 
+use super::edit::{self, BookEdit};
 use super::AppState;
 use crate::audit;
 use crate::auth::{self, rights::Right, AuthUser, ReaderUser};
@@ -62,11 +63,24 @@ fn ext_format(filename: &str) -> Option<String> {
     filename.rsplit_once('.').map(|(_, e)| e.to_uppercase())
 }
 
+/// Far more than the longest summary.
+const MAX_RECORD_BYTES: usize = 1024 * 1024;
+
 struct Received {
     data: Content,
     filename: String,
     /// The format that it claims to have.
     claimed: String,
+    /// What the sender knows of the book.
+    given: Given,
+}
+
+/// Goes before what a new file says of itself.
+#[derive(Default)]
+pub struct Given {
+    pub record: Option<BookEdit>,
+    /// A JPEG image.
+    pub cover: Option<Vec<u8>>,
 }
 
 /// Reads the file of a form. `name_known` is called before its content is read.
@@ -87,6 +101,7 @@ async fn receive(
     let mut data: Option<Content> = None;
     let mut filename = String::new();
     let mut fmt_hint: Option<String> = None;
+    let mut given = Given::default();
 
     while let Some(field) = multipart.next_field().await.map_err(map_mp)? {
         match field.name() {
@@ -99,6 +114,18 @@ async fn receive(
             }
             Some("format") => {
                 fmt_hint = Some(field.text().await.map_err(AppError::malformed)?);
+            }
+            Some("record") => {
+                let text = small(field, MAX_RECORD_BYTES, map_mp).await?;
+                let record: BookEdit = serde_json::from_slice(&text)
+                    .map_err(|e| AppError::malformed(format!("record: {e}")))?;
+                edit::check_plain(&record)?;
+                given.record = Some(record);
+            }
+            Some("cover") => {
+                let image = small(field, edit::MAX_COVER_BYTES, map_mp).await?;
+                edit::check_cover(&image)?;
+                given.cover = Some(image);
             }
             _ => {
                 let _ = field.bytes().await;
@@ -115,7 +142,24 @@ async fn receive(
         data,
         filename,
         claimed,
+        given,
     })
+}
+
+/// Receives a part of a form that stays in memory.
+async fn small(
+    mut field: Field<'_>,
+    max: usize,
+    refused: impl Fn(MultipartError) -> AppError,
+) -> Result<Vec<u8>, AppError> {
+    let mut content = Vec::new();
+    while let Some(chunk) = field.chunk().await.map_err(&refused)? {
+        if content.len() + chunk.len() > max {
+            return Err(AppError::FileTooLarge(max));
+        }
+        content.extend_from_slice(&chunk);
+    }
+    Ok(content)
 }
 
 /// Receives a file. A large one is not held in memory.
@@ -163,13 +207,39 @@ async fn upload_book(
     Path(library_id): Path<Uuid>,
     Form(multipart): Form,
 ) -> Result<Json<Value>, AppError> {
-    auth::ensure_library_write(&state.pool, &user, library_id).await?;
+    let added = add(&state, &user, library_id, multipart).await?;
+    let mut answer = json!({
+        "status": added.status, "book_id": added.book, "format": added.format,
+    });
+    if let Some(title) = added.title {
+        answer["title"] = title.into();
+    }
+    Ok(Json(answer))
+}
+
+pub struct Added {
+    /// `added`, `restored` from the trash, or `duplicate`: the library had this file.
+    pub status: &'static str,
+    pub book: Uuid,
+    format: &'static str,
+    title: Option<String>,
+}
+
+/// Adds the file of a form as a new book, unless the library has it.
+pub async fn add(
+    state: &AppState,
+    user: &AuthUser,
+    library_id: Uuid,
+    multipart: Multipart,
+) -> Result<Added, AppError> {
+    auth::ensure_library_write(&state.pool, user, library_id).await?;
 
     let name_known = |name: &str| audit::target("book", None, name);
     let Received {
         data,
         filename,
         claimed,
+        given,
     } = receive(multipart, state.max_upload_bytes, name_known).await?;
     let format = metadata::supported(&claimed)?;
 
@@ -195,13 +265,13 @@ async fn upload_book(
             // Adding the file again shows the book is wanted: bring it back with
             // its annotations rather than report a duplicate nobody can see.
             super::trash::restore(&state.pool, book_id).await?;
-            return Ok(Json(
-                json!({ "status": "restored", "book_id": book_id, "format": format, "title": title }),
-            ));
         }
-        return Ok(Json(
-            json!({ "status": "duplicate", "book_id": book_id, "format": format }),
-        ));
+        return Ok(Added {
+            status: if trashed { "restored" } else { "duplicate" },
+            book: book_id,
+            format,
+            title: trashed.then_some(title),
+        });
     }
 
     let (format, meta) = metadata::inspect(format, &filename, data.clone()).await?;
@@ -214,17 +284,24 @@ async fn upload_book(
         format,
         stem(&filename),
         &data,
+        &given,
     )
     .await?;
+    let given = given.record.and_then(|record| record.title);
+    let given = given.filter(|title| !title.trim().is_empty());
+    let title = given.unwrap_or(title);
     audit::target("book", Some(book_id), &title);
 
-    Ok(Json(
-        json!({ "status": "added", "book_id": book_id, "format": format, "title": title }),
-    ))
+    Ok(Added {
+        status: "added",
+        book: book_id,
+        format,
+        title: Some(title),
+    })
 }
 
 #[derive(Deserialize)]
-struct FormatQuery {
+pub struct FormatQuery {
     /// Replaces the file that the book has in this format.
     #[serde(default)]
     replace: bool,
@@ -235,7 +312,7 @@ struct FormatQuery {
 
 /// Adds a file to a book, or replaces the one that it has in the same format. The
 /// record of the book does not change, nor what its readers keep.
-async fn put_format(
+pub async fn put_format(
     State(state): State<AppState>,
     user: AuthUser,
     Path(book_id): Path<Uuid>,
@@ -328,6 +405,55 @@ struct PositionQuery {
     format: String,
 }
 
+/// Removes a file from a book that has others. It is lost.
+pub async fn remove_format(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((book_id, format)): Path<(Uuid, String)>,
+) -> Result<Json<Value>, AppError> {
+    edit::writable_book(&state, &user, book_id).await?;
+    let format = format.to_uppercase();
+    audit::detail("format", format.as_str());
+    let mut tx = state.pool.begin().await?;
+    // One change at a time for a book, which may also have been deleted.
+    let formats: Vec<String> = sqlx::query_scalar(
+        "SELECT f.format FROM (SELECT id FROM books WHERE id = $1 AND deleted_at IS NULL \
+           FOR UPDATE) b JOIN book_formats f ON f.book_id = b.id",
+    )
+    .bind(book_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !formats.contains(&format) {
+        return Err(no_format());
+    }
+    if formats.len() == 1 {
+        return Err(AppError::rejected(
+            "last_file",
+            "the book has no other file: delete the book instead",
+        ));
+    }
+    sqlx::query(
+        "WITH removed AS (DELETE FROM book_formats WHERE book_id = $1 AND format = $2 \
+           RETURNING object_key) \
+         INSERT INTO discarded_files (object_key) SELECT object_key FROM removed \
+         WHERE object_key IS NOT NULL ON CONFLICT DO NOTHING",
+    )
+    .bind(book_id)
+    .bind(&format)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    // What cannot be removed from storage now will be later.
+    if let Err(e) = crate::discarded::remove(&state.pool, &state.store).await {
+        tracing::warn!(error = %format!("{e:#}"), "removing the file of a book");
+    }
+    Ok(Json(json!({ "id": book_id })))
+}
+
+fn no_format() -> AppError {
+    AppError::rejected("format_not_found", "the book does not have this format")
+}
+
 /// Where the user stopped reading this format of the book.
 async fn get_position(
     State(state): State<AppState>,
@@ -398,12 +524,12 @@ async fn put_position(
 }
 
 #[derive(Deserialize)]
-struct StatusBody {
+pub struct StatusBody {
     status: Status,
 }
 
 /// Changes the reading status of a book, for this user only.
-async fn put_status(
+pub async fn put_status(
     State(state): State<AppState>,
     user: AuthUser,
     Path(book_id): Path<Uuid>,
@@ -430,7 +556,7 @@ async fn put_status(
 }
 
 #[derive(Deserialize)]
-struct ListQuery {
+pub struct ListQuery {
     q: Option<String>,
     sort: Option<Sort>,
     #[serde(default)]
@@ -471,11 +597,16 @@ struct BookSummary {
     to_check: bool,
 }
 
-async fn list_books(
-    State(state): State<AppState>,
-    mut scope: Scope,
-    Query(q): Query<ListQuery>,
-) -> Result<Json<Value>, AppError> {
+/// Some of the books found, by their identifiers.
+pub struct Page {
+    pub books: Vec<Uuid>,
+    pub total: i64,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+/// Finds the books of a scope, in the order asked.
+pub async fn find(state: &AppState, scope: &Scope, q: &ListQuery) -> Result<Page, AppError> {
     if matches!(q.sort, Some(Sort::Status)) && !scope.is_personal {
         return Err(AppError::MissingRight(Right::Personal.name()));
     }
@@ -527,6 +658,25 @@ async fn list_books(
         None => page.first().map_or(0, |(_, total)| *total),
     };
     tx.commit().await?;
+    Ok(Page {
+        books: page.into_iter().map(|(id, _)| id).collect(),
+        total,
+        limit,
+        offset,
+    })
+}
+
+async fn list_books(
+    State(state): State<AppState>,
+    mut scope: Scope,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<Value>, AppError> {
+    let Page {
+        books: page,
+        total,
+        limit,
+        offset,
+    } = find(&state, &scope, &q).await?;
 
     let mut query = QueryBuilder::new(
         "SELECT b.id, b.library_id, b.kind, b.title, b.series_index, b.has_cover, \
@@ -557,7 +707,7 @@ async fn list_books(
     query.push(" AS status, ");
     filters::push_rating(&mut query, scope.user);
     query.push(" AS rating FROM unnest(");
-    query.push_bind(page.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+    query.push_bind(page);
     query.push(") WITH ORDINALITY AS p (id, place) JOIN books b ON b.id = p.id ORDER BY p.place");
     let mut books: Vec<BookSummary> = query.build_query_as().fetch_all(&state.pool).await?;
     if !scope.is_personal {
@@ -737,7 +887,7 @@ async fn book_detail(
     })))
 }
 
-async fn book_cover(
+pub async fn book_cover(
     State(state): State<AppState>,
     ReaderUser(user): ReaderUser,
     Path(book_id): Path<Uuid>,
@@ -771,16 +921,17 @@ fn content_type(format: &str) -> &'static str {
 }
 
 /// Downloads a file. Requires the download right.
-async fn download_format(
+pub async fn download_format(
     State(state): State<AppState>,
     ReaderUser(user): ReaderUser,
     Path((book_id, format)): Path<(Uuid, String)>,
+    headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let file = open_format(&state, &user, book_id, &format).await?;
     if !file.can_download {
-        return Err(AppError::Forbidden);
+        return Err(AppError::NoDownload);
     }
-    file.into_response(&state, "attachment").await
+    file.serve(&state, "attachment", &headers).await
 }
 
 /// The file whose version with text is wanted, for those who can download it.
@@ -794,7 +945,7 @@ async fn scanned(
     match file.can_download {
         true if file.format == "PDF" => Ok(file),
         true => Err(no_text()),
-        false => Err(AppError::Forbidden),
+        false => Err(AppError::NoDownload),
     }
 }
 
@@ -839,32 +990,19 @@ async fn read_format(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let file = open_format(&state, &user, book_id, &format).await?;
-    // Changes when the file is replaced, so that nobody mixes parts of two files.
-    let digest = Sha256::digest(file.stored_key()?);
-    let etag = format!("\"{}\"", hex::encode(&digest[..8]));
-    let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
-    if header(header::IF_MATCH).is_some_and(|expected| expected != etag && expected != "*") {
-        return Ok(StatusCode::PRECONDITION_FAILED.into_response());
-    }
-    let part = match header(header::RANGE).and_then(parse_range) {
-        Some(range) => read_part(&state, &file, range).await?,
-        None => None,
-    };
-    let mut response = match part {
-        Some(part) => part,
-        None => file.into_response(&state, "inline").await?,
-    };
-    let etag = etag.parse().expect("hexadecimal digits");
-    response.headers_mut().insert(header::ETAG, etag);
-    Ok(response)
+    file.serve(&state, "inline", &headers).await
 }
 
-/// Reads `bytes=first-last`. A server may ignore the header, which this does with
-/// the other forms: the whole file is then sent.
+/// Reads `bytes=first-last` and `bytes=first-`. A server may ignore the header, which this
+/// does with the other forms: the whole file is then sent.
 fn parse_range(value: &str) -> Option<Range<u64>> {
     let (first, last) = value.strip_prefix("bytes=")?.split_once('-')?;
-    let (first, last): (u64, u64) = (first.parse().ok()?, last.parse().ok()?);
-    (first <= last).then_some(first..last.checked_add(1)?)
+    let first: u64 = first.parse().ok()?;
+    let end = match last {
+        "" => u64::MAX,
+        last => last.parse::<u64>().ok()?.checked_add(1)?,
+    };
+    (first < end).then_some(first..end)
 }
 
 /// Sends some bytes of a file, unless it can only be read whole.
@@ -914,6 +1052,37 @@ impl FormatFile {
         self.object_key
             .clone()
             .ok_or_else(|| AppError::rejected("file_missing", "the file is not in storage"))
+    }
+
+    /// Sends the file, or the part of it that is asked.
+    async fn serve(
+        self,
+        state: &AppState,
+        disposition: &str,
+        headers: &HeaderMap,
+    ) -> Result<Response, AppError> {
+        // Changes when the file is replaced, so that nobody mixes parts of two files.
+        let digest = Sha256::digest(self.stored_key()?);
+        let etag = format!("\"{}\"", hex::encode(&digest[..8]));
+        let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
+        if header(header::IF_MATCH).is_some_and(|expected| expected != etag && expected != "*") {
+            return Ok(StatusCode::PRECONDITION_FAILED.into_response());
+        }
+        let is_same = header(header::IF_RANGE).is_none_or(|expected| expected == etag);
+        let range = header(header::RANGE).filter(|_| is_same);
+        let part = match range.and_then(parse_range) {
+            Some(range) => read_part(state, &self, range).await?,
+            None => None,
+        };
+        let mut response = match part {
+            Some(part) => part,
+            None => self.into_response(state, disposition).await?,
+        };
+        let etag = etag.parse().expect("hexadecimal digits");
+        let headers = response.headers_mut();
+        headers.insert(header::ETAG, etag);
+        headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+        Ok(response)
     }
 
     async fn into_response(
@@ -991,9 +1160,7 @@ pub async fn open_format(
     .fetch_optional(&state.pool)
     .await?;
 
-    let (library_id, object_key, original_name) = row.ok_or_else(|| {
-        AppError::rejected("format_not_found", "the book does not have this format")
-    })?;
+    let (library_id, object_key, original_name) = row.ok_or_else(no_format)?;
 
     let (_role, can_download) = auth::library_access(&state.pool, user, library_id).await?;
     Ok(FormatFile {
