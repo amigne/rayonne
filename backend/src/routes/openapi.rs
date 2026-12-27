@@ -337,6 +337,23 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("{ valid, email? }") }
                 }
             },
+            "/auth/password-links/{token}": {
+                "get": {
+                    "summary": "Check the token of a link that lets someone choose a password (public)",
+                    "parameters": [ { "name": "token", "in": "path", "required": true, "schema": { "type": "string" } } ],
+                    "responses": { "200": obj("{ valid, email? }") }
+                }
+            },
+            "/auth/password": {
+                "post": {
+                    "summary": "Choose a password with such a link, once (public). Ends all the sessions of the account; the second factor stays",
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["token", "password"],
+                        "properties": { "token": { "type": "string" }, "password": { "type": "string", "description": "At least 8 characters" } }
+                    }}}},
+                    "responses": { "200": obj("{ email }"), "400": obj("Code link_over or password_too_short") }
+                }
+            },
             "/auth/accept-invitation": {
                 "post": {
                     "summary": "Create the account of an invitation (public)",
@@ -415,6 +432,16 @@ pub fn spec() -> Value {
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
                         "required": ["name"], "properties": { "name": { "type": "string", "maxLength": 100 } } } } } },
                     "responses": { "200": obj("Profile"), "400": obj("Name too long") } }
+            },
+            "/me/password": {
+                "post": { "summary": "Change the password, after giving the current one. Ends the other sessions of the account", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
+                        "required": ["password", "new_password"], "properties": { "password": { "type": "string" }, "new_password": { "type": "string", "description": "At least 8 characters" } } } } } },
+                    "responses": { "200": obj("{ sessions_ended }"), "400": obj("Code wrong_password or password_too_short"), "403": obj("Not with an API token"), "429": obj("Too many attempts") } }
+            },
+            "/me/sessions/end": {
+                "post": { "summary": "End the other sessions of the account", "security": secured(),
+                    "responses": { "200": obj("{ sessions_ended }"), "403": obj("Not with an API token") } }
             },
             "/me/export": {
                 "get": { "summary": "Export the user's own annotations, ratings and reviews", "security": secured(),
@@ -906,6 +933,17 @@ pub fn spec() -> Value {
                         "properties": { "confirmation": { "type": "string", "description": "Given with the list of what will be deleted" } }
                     }}}},
                     "responses": { "200": obj("{ id, libraries }"), "400": obj("Code deletion_changed when the list is no longer the same, account_not_found or last_global_admin") }
+                }
+            },
+            "/admin/users/{id}/password-link": {
+                "post": {
+                    "summary": "Give a link that lets someone choose a new password, and send it by email if there is an SMTP server (global administrators, with a session). It replaces the former one",
+                    "security": secured(), "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["base_url"],
+                        "properties": { "base_url": { "type": "string", "description": "Public address of the interface, for the link" } }
+                    }}}},
+                    "responses": { "200": obj("{ link, hours, email_sent }"), "400": obj("Code account_not_found or account_deactivated"), "403": obj("Not a global admin, or their own account") }
                 }
             },
             "/admin/users/{id}/deletion": {

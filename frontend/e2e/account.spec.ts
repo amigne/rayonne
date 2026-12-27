@@ -91,6 +91,55 @@ test('inviting someone, who creates an account', async ({ page, language, newPer
   await expect(other.page.getByText(other.t('invitation_invalid'))).toBeVisible();
 });
 
+test('changing a password, then forgetting it', async ({
+  page,
+  language,
+  newPerson,
+  newAccount,
+}) => {
+  const account = await newAccount();
+  const [here, there] = [await newPerson(), await newPerson()];
+  for (const person of [here, there]) await person.signIn(account);
+
+  await here.menu('account', 'preferences');
+  const preferences = here.dialog(here.t('preferences'));
+  await preferences.getByRole('button', { name: here.t('password_change') }).click();
+  const second = newPassword();
+  await preferences.getByLabel(here.t('password_current')).fill(account.password);
+  await preferences.getByLabel(here.t('password_new')).fill(second);
+  await preferences.getByLabel(here.t('password_confirm')).fill(second);
+  await preferences
+    .getByRole('button', { name: here.t('save') })
+    .last()
+    .click();
+  await expect(preferences.getByText(here.t('password_changed'))).toBeVisible();
+  await there.page.reload();
+  await expect(there.button('sign_in')).toBeVisible();
+
+  const admin = new Person(page, language);
+  await admin.signIn(administrator());
+  await admin.administer('accounts');
+  await page.getByRole('row').filter({ hasText: account.email }).getByRole('button').click();
+  const edit = admin.dialog(admin.t('account_edit'));
+  await edit.getByRole('button', { name: admin.t('password_link') }).click();
+  const link = await edit.locator('code').innerText();
+
+  // Also where someone is signed in.
+  await here.page.goto(link);
+  await expect(here.page.getByText(account.email)).toBeVisible();
+  const third = newPassword();
+  await here.page.getByLabel(here.t('password_new')).fill(third);
+  await here.page.getByLabel(here.t('password_confirm')).fill(third);
+  await here.button('save').click();
+  await expect(here.page.getByText(here.t('password_chosen'))).toBeVisible();
+  await here.button('sign_in').click();
+  await here.fillSignIn({ ...account, password: third });
+  await expect(here.heading(here.t('libraries'))).toBeVisible();
+
+  await there.page.goto(link);
+  await expect(there.page.getByText(there.t('rejected_link_over'))).toBeVisible();
+});
+
 test('deactivating and deleting an account', async ({ page, language, newPerson, newAccount }) => {
   const account = await newAccount();
   const owner = await newPerson();

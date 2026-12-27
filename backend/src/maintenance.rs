@@ -1,5 +1,5 @@
-//! Commands to run by hand on the stored files: recovery key, change of format
-//! and of master key. The procedures are in `docs/encryption.md`.
+//! Commands to run by hand: a new password, and on the stored files, recovery key, change
+//! of format and of master key. The procedures are in `docs/encryption.md`.
 //!
 //! Commands that change files go through them one at a time and skip those that
 //! are done, so an interrupted command can be run again.
@@ -12,6 +12,7 @@ use sqlx::PgPool;
 
 use crate::auth::totp_secret;
 use crate::config::Config;
+use crate::routes::passwords;
 use crate::sealed::{Key, RecoveryPrivateKey};
 use crate::storage::{self, EncryptedStore};
 
@@ -22,6 +23,7 @@ Without a command, starts the server.
 
 Commands:
   worker                 Index the books, for a server with RAYONNE_WORKER=external
+  password-link EMAIL    Give a link that lets this person choose a new password
   generate-recovery-key  Create a recovery key pair (run it on another computer)
   upgrade-files          Make the files stored so far recoverable
   rotate-master-key      Protect everything with RAYONNE_NEW_MASTER_KEY
@@ -48,7 +50,11 @@ pub async fn run(args: &[String]) -> Result<bool> {
             }
             Ok(true)
         }
-        _ => bail!("too many arguments\n\n{USAGE}"),
+        [command, email] if command == "password-link" => {
+            password_link(email).await?;
+            Ok(true)
+        }
+        _ => bail!("unknown command, or wrong number of arguments\n\n{USAGE}"),
     }
 }
 
@@ -80,6 +86,27 @@ async fn connect() -> Result<(PgPool, Config, Arc<EncryptedStore>)> {
         .context("connecting to the database")?;
     let store = Arc::new(crate::open_store(&config)?);
     Ok((pool, config, store))
+}
+
+/// For the last administrator, who has nobody else to ask.
+async fn password_link(email: &str) -> Result<()> {
+    let config = Config::from_env()?;
+    let pool = crate::db::connect(&config)
+        .await
+        .context("connecting to the database")?;
+    let Some(token) = passwords::link_for(&pool, email).await? else {
+        bail!("no active account has this address");
+    };
+    crate::audit::password_link(&pool, email).await?;
+    let path = passwords::link_path(&token);
+    let hours = passwords::LINK_HOURS;
+    match &config.programs.address {
+        Some(address) => println!("Valid for {hours} hours, once:\n{address}{path}"),
+        None => println!(
+            "Valid for {hours} hours, once. Add this to the address of your server:\n{path}"
+        ),
+    }
+    Ok(())
 }
 
 async fn update_migrations() -> Result<()> {

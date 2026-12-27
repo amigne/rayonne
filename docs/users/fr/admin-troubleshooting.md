@@ -15,6 +15,8 @@ docker compose logs --tail 100 app worker
 | Les livres ne s'ouvrent plus après une restauration | La clé de `.env` n'est pas celle de la sauvegarde. Retrouvez-la, ou utilisez la [clé de récupération](../../encryption.md#recover-files-after-losing-the-master-key) |
 | Un invité ne reçoit rien | Vérifiez **Serveur d’e-mail** et les messages de `app`. En attendant, transmettez-lui le lien affiché |
 | Les codes de double authentification sont toujours refusés | Réglez l'heure du serveur et celle du téléphone |
+| Quelqu'un a oublié son mot de passe | Donnez-lui un [lien de mot de passe](admin-accounts.md#gérer-les-comptes) |
+| Le seul administrateur a oublié le sien | Voir [plus bas](#revenir-sans-mot-de-passe) |
 | Quelqu'un a perdu son téléphone et ses codes de secours | Voir [plus bas](#désactiver-la-double-authentification-de-quelquun) |
 | Un gros fichier est refusé | Vérifiez la limite de votre proxy. Celle de Rayonne est de 200 Mo, et peut être [changée](../../uploads.md#large-files) (en anglais). Les imports depuis Calibre n'en ont pas |
 | Un PDF ne s'ouvre pas, et un message parle d'une mise à jour | Choisissez **Recharger la page** : elle avait été ouverte avant la mise à jour du serveur |
@@ -22,6 +24,17 @@ docker compose logs --tail 100 app worker
 | « Le serveur a répondu 502, sans explication » | La réponse vient sans doute de votre proxy : regardez ses messages, et l'état de `app` |
 | La recherche ne trouve pas un nouveau livre | Attendez la fin de l'indexation, visible dans **Gérer**, puis **Indexation** |
 | Un PDF n'a pas de texte | Il contient sans doute des images de pages : voyez **Documents numérisés**, dans **Gérer** |
+
+## Revenir sans mot de passe
+
+Quand aucun autre administrateur ne peut aider, le serveur donne lui-même le lien. Remplacez
+l'adresse, puis lancez :
+
+```bash
+docker compose exec app rayonne password-link ada@example.org
+```
+
+Ouvrez le lien dans les 24 heures, et choisissez un mot de passe. Il ne sert qu'une fois.
 
 ## Désactiver la double authentification de quelqu'un
 

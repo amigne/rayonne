@@ -89,9 +89,11 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
     Some(match (method.as_str(), path) {
         ("GET", "/health" | "/openapi.json" | "/docs")
         | ("GET", "/auth/registration" | "/auth/invitations/:token" | "/exports/:ticket")
+        | ("GET", "/auth/password-links/:token")
         | (
             "POST",
-            "/auth/login" | "/auth/logout" | "/auth/register" | "/auth/accept-invitation",
+            "/auth/login" | "/auth/logout" | "/auth/register" | "/auth/accept-invitation"
+            | "/auth/password",
         )
         // Whoever has a link has what its token can do with this file.
         | ("GET" | "POST", "/links/:ticket")
@@ -104,7 +106,8 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         | (_, "/auth/totp" | "/auth/totp/:action")
         | ("GET", "/admin/users/:id/deletion")
         | ("POST" | "PATCH" | "PUT" | "DELETE", "/admin/users" | "/admin/users/:id")
-        | ("POST", "/admin/invitations")
+        | ("POST", "/admin/invitations" | "/admin/users/:id/password-link")
+        | ("POST", "/me/password" | "/me/sessions/end")
         | ("PUT", "/admin/settings/registration" | "/admin/settings/ai")
         | ("PUT", "/admin/settings/sources" | "/admin/settings/absent" | "/admin/settings/smtp")
         | ("PUT", "/admin/settings/mcp")

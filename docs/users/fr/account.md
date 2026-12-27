@@ -2,6 +2,7 @@
 
 - [Créer un compte](#créer-un-compte)
 - [Préférences](#préférences)
+- [Mot de passe et sessions](#mot-de-passe-et-sessions)
 - [Double authentification](#double-authentification)
 - [Exporter ce que vous avez écrit](#exporter-ce-que-vous-avez-écrit)
 
@@ -16,8 +17,8 @@ En général, un administrateur vous invite. Vous recevez un lien par e-mail :
 Si l'administrateur a ouvert les inscriptions, la page de connexion propose aussi
 **Créer le compte**.
 
-Vous avez oublié votre mot de passe ? Rayonne n'envoie pas de lien pour le changer :
-adressez-vous à votre administrateur.
+Vous avez oublié votre mot de passe ? Demandez un lien à votre administrateur : il permet
+d'en [choisir un autre](#mot-de-passe-et-sessions), et vous gardez tout.
 
 ## Préférences
 
@@ -30,6 +31,22 @@ Ouvrez le menu du compte, le rond avec votre initiale en haut à droite, puis
   que vous partagez. Seuls les administrateurs voient votre adresse e-mail.
 
 Le bouton à gauche du menu change de thème : clair, sombre, ou celui de votre système.
+
+## Mot de passe et sessions
+
+Sous **Mot de passe et sessions**, dans les préférences :
+
+- **Changer de mot de passe** demande le mot de passe actuel, puis deux fois le nouveau.
+  Partout ailleurs où vous êtes connecté, il faudra vous reconnecter.
+- **Fermer mes autres sessions** fait de même sans changer le mot de passe, par exemple si
+  vous avez oublié de vous déconnecter d'un ordinateur partagé.
+
+Vos jetons d'API et vos assistants gardent leur accès : révoquez-les dans leur propre liste
+si nécessaire.
+
+Le lien qu'un administrateur vous donne sert une fois, pendant 24 heures. Choisir un mot de
+passe avec lui ferme toutes vos sessions. La double authentification reste active : il vous
+faut toujours votre téléphone ou un code de secours.
 
 ## Double authentification
 

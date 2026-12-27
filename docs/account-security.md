@@ -15,6 +15,20 @@ There is always at least one active global administrator. The files of deleted
 libraries are removed at once; if storage does not answer, the server tries again
 every hour.
 
+## Passwords and sessions
+
+A session lasts 30 days, and is removed from the database when it is over. Changing a password
+asks for the current one, and ends the other sessions of the account. They can also be ended
+alone.
+
+For someone who forgot their password, a global administrator, or the command
+`rayonne password-link EMAIL` on the server, makes a link. It works once, for 24 hours, and a new
+one replaces it. It stops working if its author is no longer an active global administrator, or
+if the account is deactivated. Only its hash is stored. Its use ends all the sessions of the
+account; the second factor stays on, and is still asked for.
+
+API tokens and connected assistants do not depend on the password. They are revoked one by one.
+
 ## Two-factor authentication
 
 Once it is on, signing in asks for a code from an authenticator app (TOTP: six

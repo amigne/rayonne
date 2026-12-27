@@ -31,6 +31,10 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
     Some(match (method.as_str(), path) {
         ("POST", "/auth/login") => "session.open",
         ("POST", "/auth/logout") => "session.close",
+        ("POST", "/me/sessions/end") => "session.end_others",
+        ("POST", "/me/password") => "account.password",
+        ("POST", "/admin/users/:id/password-link") => "account.password_link",
+        ("POST", "/auth/password") => "account.password_choose",
         ("POST", "/auth/register") => "account.create",
         ("POST", "/auth/accept-invitation") => "account.join",
         ("POST", "/auth/totp/verify") => "account.second_factor",
@@ -386,6 +390,24 @@ async fn insert(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// Records a link to choose a password, made by a command.
+pub async fn password_link(pool: &PgPool, email: &str) -> Result<(), sqlx::Error> {
+    let mut details = Map::new();
+    details.insert("source".to_string(), "command".into());
+    let id = sqlx::query_scalar("SELECT id FROM users WHERE email = $1::citext")
+        .bind(email)
+        .fetch_optional(pool)
+        .await?;
+    let entry = Entry {
+        target_kind: Some("user"),
+        target_id: id,
+        target: Some(email.to_string()),
+        details,
+        ..Entry::default()
+    };
+    insert(pool, "account.password_link", "success", entry).await
 }
 
 /// Records the account made from the configuration when the server starts.

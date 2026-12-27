@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::AppState;
+use super::{passwords, AppState};
 use crate::auth::{self, SessionUser};
 use crate::error::AppError;
 use crate::{audit, discarded, settings};
@@ -125,10 +125,8 @@ async fn change_account(
     keep_an_administrator(&mut tx).await?;
     if change.active == Some(false) {
         // Activating the account again must not open them again.
-        sqlx::query("DELETE FROM sessions WHERE user_id = $1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        passwords::end_sessions(&mut tx, id, None).await?;
+        passwords::forget_link(&mut tx, id).await?;
     }
     tx.commit().await?;
     Ok(Json(json!({ "id": id })))

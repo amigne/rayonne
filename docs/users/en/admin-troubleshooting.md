@@ -15,6 +15,8 @@ docker compose logs --tail 100 app worker
 | Books no longer open after a restoration | The key in `.env` is not that of the backup. Find it, or use the [recovery key](../../encryption.md#recover-files-after-losing-the-master-key) |
 | Someone who is invited receives nothing | Check **Email server** and the messages of `app`. Meanwhile, pass on the link that is shown |
 | The codes of the second factor are always refused | Set the time of the server and that of the phone |
+| Someone forgot their password | Give them a [password link](admin-accounts.md#managing-accounts) |
+| The only administrator forgot theirs | See [below](#getting-back-in-without-a-password) |
 | Someone lost both their phone and their recovery codes | See [below](#turning-off-someones-two-factor-authentication) |
 | A large file is refused | Check the limit of your proxy. That of Rayonne is 200 MB, and can be [changed](../../uploads.md#large-files). Imports from Calibre have none |
 | A PDF does not open, and a message tells of an update | Choose **Reload the page**: it was opened before the update of the server |
@@ -22,6 +24,17 @@ docker compose logs --tail 100 app worker
 | “The server answered 502, without a reason” | The answer probably comes from your proxy: look at its messages, and at the state of `app` |
 | The search does not find a new book | Wait for the end of the indexing, shown in **Manage**, then **Indexing** |
 | A PDF has no text | It probably holds pictures of pages: see **Scanned documents**, in **Manage** |
+
+## Getting back in without a password
+
+When no other administrator can help, the server gives the link itself. Replace the address,
+then run:
+
+```bash
+docker compose exec app rayonne password-link ada@example.org
+```
+
+Open the link within 24 hours, and choose a password. It works once.
 
 ## Turning off someone's two-factor authentication
 

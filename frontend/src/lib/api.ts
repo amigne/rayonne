@@ -52,6 +52,14 @@ export interface Language {
   also?: string[];
 }
 
+/** Lets someone choose a new password, once. */
+export interface PasswordLink {
+  link: string;
+  /** How long it works. */
+  hours: number;
+  email_sent: boolean;
+}
+
 export interface SecondFactorSetup {
   secret: string;
   otpauth_url: string;
@@ -826,6 +834,23 @@ export const api = {
   },
   getInvitation(token: string): Promise<{ valid: boolean; email?: string }> {
     return request(`/auth/invitations/${encodeURIComponent(token)}`);
+  },
+  givePasswordLink(account: string): Promise<PasswordLink> {
+    const body = JSON.stringify({ base_url: window.location.origin });
+    return request(`/admin/users/${account}/password-link`, { method: 'POST', body });
+  },
+  passwordLink(token: string): Promise<{ valid: boolean; email?: string }> {
+    return request(`/auth/password-links/${encodeURIComponent(token)}`);
+  },
+  choosePassword(token: string, password: string): Promise<unknown> {
+    return request('/auth/password', { method: 'POST', body: JSON.stringify({ token, password }) });
+  },
+  changePassword(password: string, new_password: string): Promise<unknown> {
+    const body = JSON.stringify({ password, new_password });
+    return request('/me/password', { method: 'POST', body });
+  },
+  endOtherSessions(): Promise<unknown> {
+    return request('/me/sessions/end', { method: 'POST' });
   },
   acceptInvitation(token: string, name: string, password: string): Promise<unknown> {
     return request('/auth/accept-invitation', {
