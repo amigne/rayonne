@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import { api, type Article } from '../lib/api';
   import { explain, fill, t } from '../lib/i18n';
+  import { draft } from '../lib/unsaved.svelte';
   import ListInput from './ListInput.svelte';
   import Modal from './Modal.svelte';
 
@@ -29,6 +30,7 @@
   // The dialog edits a copy taken when it opens.
   // svelte-ignore state_referenced_locally
   let rows = $state(articles.length ? articles.map(row) : [row()]);
+  const edited = draft(() => rows);
   let inputs = $state<Record<number, ListInput | undefined>>({});
   let list = $state<HTMLOListElement>();
   let busy = $state(false);
@@ -78,7 +80,7 @@
   }
 </script>
 
-<Modal title={$t('articles')} {onClose} wide>
+<Modal title={$t('articles')} {onClose} wide changed={edited.changed}>
   <form onsubmit={save}>
     <p class="hint">{$t('articles_hint')}</p>
     <ol bind:this={list}>

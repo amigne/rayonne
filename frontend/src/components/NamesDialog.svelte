@@ -106,7 +106,7 @@
   const useful = (g: Group) => !!g.into.trim() && g.merged.some((name) => name !== g.into.trim());
 </script>
 
-<Modal title={$t('names_title')} {onClose} wide>
+<Modal title={$t('names_title')} {onClose} wide changed={others.length > 0 || !!into.trim()}>
   <p class="muted">{$t('names_hint')}</p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <p class="result" role="status">{result}</p>

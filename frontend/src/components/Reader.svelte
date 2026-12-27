@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import { api, authBlob, type Annotation, type Place, type ReaderSettings } from '../lib/api';
   import { explain, t } from '../lib/i18n';
+  import { notices } from '../lib/notices.svelte';
   import { reloadAt } from '../lib/parts';
   import { passageRange, type Destination } from '../lib/search';
   import { openPartially, type PartialFile } from '../lib/remote';
@@ -46,6 +48,12 @@
   let annotations = $state<Annotation[]>([]);
   let sharedByOthers = $state<Annotation[]>([]);
   let showPanel = $state(false);
+  /** Why the annotations could not be loaded. */
+  let unknown = $state('');
+  /** Notes that are not saved, by annotation, and why once it failed. */
+  const drafts = new SvelteMap<string, { note: string; error: string }>();
+  let gone = false;
+  onDestroy(() => (gone = true));
 
   let rendition: Rendition | null = null;
   let epubBook: Book | null = null;
@@ -115,9 +123,16 @@
       const r = await api.annotations(bookId, fmt);
       annotations = r.annotations ?? [];
       sharedByOthers = r.shared ?? [];
-    } catch {
-      annotations = [];
-      sharedByOthers = [];
+      unknown = '';
+    } catch (e) {
+      unknown = $explain(e);
+    }
+  }
+
+  async function retryAnnotations(): Promise<void> {
+    await loadAnnotations(format.toUpperCase());
+    for (const { location } of annotations) {
+      if (location?.cfi) applyHighlight(location.cfi);
     }
   }
 
@@ -304,9 +319,23 @@
     }
   }
 
-  function saveNote(a: Annotation, note: string): void {
-    a.note = note;
-    api.updateAnnotation(a.id, { note, color: a.color }).catch(() => {});
+  async function saveNote(a: Annotation, note: string): Promise<void> {
+    const draft = { note, error: '' };
+    drafts.set(a.id, draft);
+    try {
+      await api.updateAnnotation(a.id, { note, color: a.color });
+      a.note = note;
+      // Unless it was changed again in the meantime.
+      if (drafts.get(a.id) === draft) drafts.delete(a.id);
+    } catch (e) {
+      const why = $explain(e);
+      if (gone) {
+        const text = `${$t('note_not_saved')} ${why} «\u00a0${note}\u00a0»`;
+        notices.add({ text, error: true });
+      } else if (drafts.get(a.id) === draft) {
+        drafts.set(a.id, { note, error: why });
+      }
+    }
   }
 
   async function share(a: Annotation, box: HTMLInputElement): Promise<void> {
@@ -509,6 +538,13 @@
   </div>
 
   {#if error}<p class="error">{error}</p>{/if}
+  {#if unknown}
+    <p class="error" role="alert">
+      {$t('annotations_missing')}
+      {unknown}
+      <button onclick={retryAnnotations}>{$t('part_retry')}</button>
+    </p>
+  {/if}
 
   <div class="reader__body">
     <div class="reader__main">
@@ -571,18 +607,27 @@
       <aside class="reader__panel">
         <h3>{$t('annotations')}</h3>
         {#if annotations.length === 0}
-          <p class="muted">{$t('no_annotations')}</p>
+          {#if !unknown}<p class="muted">{$t('no_annotations')}</p>{/if}
         {:else}
           <ul>
             {#each annotations as a (a.id)}
+              {const unsaid = $derived(drafts.get(a.id))}
               <li>
                 {@render jump(a)}
                 <input
                   class="anno-note"
                   placeholder={$t('note_ph')}
-                  value={a.note ?? ''}
+                  aria-label={$t('note_ph')}
+                  value={unsaid?.note ?? a.note ?? ''}
                   onchange={(e) => saveNote(a, (e.currentTarget as HTMLInputElement).value)}
                 />
+                {#if unsaid?.error}
+                  <p class="error anno-text" role="alert">
+                    {$t('note_not_saved')}
+                    {unsaid.error}
+                    <button onclick={() => saveNote(a, unsaid.note)}>{$t('part_retry')}</button>
+                  </p>
+                {/if}
                 <label class="anno-share">
                   <input
                     type="checkbox"

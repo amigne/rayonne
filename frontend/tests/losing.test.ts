@@ -1,0 +1,333 @@
+// What people write is never lost without a word.
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import App from '../src/App.svelte';
+import AddBookDialog from '../src/components/AddBookDialog.svelte';
+import ArticlesDialog from '../src/components/ArticlesDialog.svelte';
+import Contents from '../src/components/Contents.svelte';
+import Detail from '../src/components/Detail.svelte';
+import Modal from '../src/components/Modal.svelte';
+import NewLibraryDialog from '../src/components/NewLibraryDialog.svelte';
+import Notices from '../src/components/Notices.svelte';
+import PreferencesDialog from '../src/components/PreferencesDialog.svelte';
+import Reader from '../src/components/Reader.svelte';
+import { api, ApiError, getToken, setToken, type BookRecord } from '../src/lib/api';
+import { notices } from '../src/lib/notices.svelte';
+import { html } from './text';
+
+const down = new ApiError(502, 'bad_gateway', 'Bad gateway');
+/** An answer that comes when the test wants it. */
+function later<T>() {
+  let answer!: (value: T) => void;
+  let refuse!: (reason: unknown) => void;
+  const promise = new Promise<T>((yes, no) => ([answer, refuse] = [yes, no]));
+  return { promise, answer, refuse };
+}
+const record = (id: string, title: string, more: Partial<BookRecord> = {}): BookRecord =>
+  ({
+    id,
+    title,
+    library: 'Novels',
+    library_id: 'l',
+    type: 'book',
+    authors: [],
+    roles: {},
+    issue: {},
+    tags: [],
+    languages: [],
+    identifiers: [],
+    formats: [],
+    sources: [],
+    custom: [],
+    custom_columns: [],
+    origins: {},
+    completion: { state: 'done', doubts: [], origins: {} },
+    can_write: true,
+    status: 'unread',
+    ...more,
+  }) as unknown as BookRecord;
+
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const question = () => screen.queryByRole('dialog', { name: 'Modifications non enregistrées' });
+
+beforeEach(() => {
+  // jsdom has no animations.
+  Element.prototype.animate = (() => ({ cancel() {}, finished: Promise.resolve() })) as never;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => Promise.reject(new TypeError('offline'))),
+  );
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  notices.clear();
+});
+
+describe('a dialog', () => {
+  it('stays open when a click started inside it', () => {
+    const onClose = vi.fn();
+    render(Modal, { title: 'A', onClose, children: html('<p><input aria-label="Name" /></p>') });
+    const backdrop = document.querySelector('.backdrop')!;
+    // Text is selected, and the button of the mouse released outside.
+    fireEvent.pointerDown(screen.getByLabelText('Name'));
+    fireEvent.click(backdrop);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.pointerDown(backdrop);
+    fireEvent.click(backdrop);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('asks before it loses changes, whatever closes it', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(NewLibraryDialog, { onClose, onCreated: vi.fn() });
+    await user.keyboard('Essays');
+    for (const close of [
+      () => user.keyboard('{Escape}'),
+      () => user.click(button('Fermer')),
+      () => user.click(document.querySelector('.backdrop')!),
+    ]) {
+      await close();
+      expect(question()).not.toBeNull();
+      // Escape only closes the question.
+      await user.keyboard('{Escape}');
+      expect(question()).toBeNull();
+    }
+    expect(onClose).not.toHaveBeenCalled();
+    await user.keyboard('{Escape}');
+    await user.click(button('Abandonner les modifications'));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('closes at once when nothing would be lost', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(NewLibraryDialog, { onClose, onCreated: vi.fn() });
+    await user.keyboard('E{Backspace}{Escape}');
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('counts a name that is typed but not added yet', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(ArticlesDialog, { bookId: 'b', articles: [], onClose, onSaved: vi.fn() });
+    await user.type(screen.getByLabelText('Auteurs'), 'Vera');
+    await user.keyboard('{Escape}');
+    expect(question()).not.toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('what is shown only once', () => {
+  const me = { id: 'u', email: 'a@example.org', name: '', tokens_ending: [] } as never;
+  const secret = () => screen.queryByRole('dialog', { name: 'Avant de fermer' });
+  let onClose: ReturnType<typeof vi.fn<() => void>>;
+
+  beforeEach(() => {
+    vi.spyOn(api, 'libraries').mockResolvedValue({ libraries: [] } as never);
+    vi.spyOn(api, 'tokens').mockResolvedValue({ tokens: [] } as never);
+    vi.spyOn(api, 'secondFactor').mockResolvedValue({ enabled: true, recovery_codes: 1 } as never);
+    onClose = vi.fn<() => void>();
+    render(PreferencesDialog, { user: me, onUser: vi.fn(), onClose });
+  });
+
+  it('a token is not lost before it is copied', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'createToken').mockResolvedValue({ id: 't', name: 'Phone', token: 'abc' });
+    await user.type(screen.getByLabelText('Nouveau jeton, pour :'), 'Phone');
+    await user.click(button('Créer'));
+    await screen.findByText('abc');
+    await user.keyboard('{Escape}');
+    expect(secret()).not.toBeNull();
+    await user.click(button('Rester ici'));
+    const shown = screen.getByText('abc').parentElement!;
+    await user.click(within(shown).getByRole('button', { name: 'Copier' }));
+    await within(shown).findByRole('button', { name: 'Copié' });
+    await user.keyboard('{Escape}');
+    expect(secret()).toBeNull();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('recovery codes are not lost before they are kept', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'renewRecoveryCodes').mockResolvedValue({ recovery_codes: ['one', 'two'] });
+    await user.click(await screen.findByRole('button', { name: 'Nouveaux codes de secours' }));
+    await user.type(screen.getByLabelText(/mot de passe/i), 'secret{Enter}');
+    await screen.findByText('one');
+    await user.keyboard('{Escape}');
+    expect(secret()).not.toBeNull();
+    await user.click(button('Fermer quand même'));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the articles of an issue', () => {
+  const issue = record('a', 'Science', { type: 'magazine' });
+  const props = { book: issue, readable: [], onRead: vi.fn(), onChanged: vi.fn() };
+  const add = () => screen.queryByRole('button', { name: 'Ajouter des articles' });
+
+  it('cannot be replaced when they could not be loaded', async () => {
+    const contents = vi.spyOn(api, 'contents').mockRejectedValueOnce(down);
+    render(Contents, props);
+    expect(add()).toBeNull();
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Le contenu n’a pas pu être chargé.',
+    );
+    expect(add()).toBeNull();
+    contents.mockResolvedValue({ chapters: [], articles: [] });
+    await userEvent.click(button('Réessayer'));
+    await waitFor(() => expect(add()).not.toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('are never those of another issue', async () => {
+    const first = later<never>();
+    vi.spyOn(api, 'contents')
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ chapters: [], articles: [] });
+    const { rerender } = render(Contents, props);
+    await rerender({ ...props, book: record('b', 'Nature', { type: 'magazine' }) });
+    await waitFor(() => expect(add()).not.toBeNull());
+    first.answer({ chapters: [], articles: [{ title: 'Moons', authors: [] }] } as never);
+    await first.promise;
+    expect(screen.queryByText('Moons')).toBeNull();
+  });
+});
+
+describe('the record of a document', () => {
+  const props = {
+    bookId: 'a',
+    onRead: vi.fn(),
+    onClose: vi.fn(),
+    onChanged: vi.fn(),
+    onOpen: vi.fn(),
+    onPublication: vi.fn(),
+  };
+
+  it('is not replaced by a late answer about another one', async () => {
+    const [first, second] = [later<BookRecord>(), later<BookRecord>()];
+    vi.spyOn(api, 'book').mockImplementation((id) => (id === 'a' ? first : second).promise);
+    vi.spyOn(api, 'contents').mockResolvedValue({ chapters: [], articles: [] });
+    const { rerender } = render(Detail, props);
+    await rerender({ ...props, bookId: 'b' });
+    second.answer(record('b', 'Persuasion'));
+    await screen.findByRole('dialog', { name: 'Persuasion' });
+    first.answer(record('a', 'Emma'));
+    await first.promise;
+    await new Promise((done) => setTimeout(done));
+    expect(screen.queryByRole('dialog', { name: 'Emma' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Persuasion' })).not.toBeNull();
+  });
+});
+
+describe('the notes of a reader', () => {
+  const noted = {
+    id: 'n',
+    format: 'CBZ',
+    location: { page: 0 },
+    excerpt: null,
+    note: 'Before',
+    color: 'blue',
+    shared: false,
+  };
+  const props = { bookId: 'a', format: 'CBZ', onBack: vi.fn() };
+
+  beforeEach(() => {
+    vi.spyOn(api, 'comicPages').mockResolvedValue({ pages: 3 } as never);
+    vi.spyOn(api, 'getPosition').mockResolvedValue({ position: null } as never);
+    vi.spyOn(api, 'readerSettings').mockResolvedValue({ settings: null } as never);
+    vi.spyOn(api, 'putPosition').mockReturnValue(undefined as never);
+  });
+
+  it('are kept on screen when they could not be saved', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'annotations').mockResolvedValue({ annotations: [noted], shared: [] } as never);
+    const save = vi.spyOn(api, 'updateAnnotation').mockRejectedValueOnce(down);
+    render(Reader, props);
+    const panel = () => user.click(button(/Annotations/));
+    await screen.findByRole('button', { name: /Annotations.*\(1\)/ });
+    await panel();
+    const field = () => screen.getByRole<HTMLInputElement>('textbox');
+    await user.clear(field());
+    await user.type(field(), 'After');
+    await user.tab();
+    await screen.findByText(/Cette note n’est pas enregistrée./);
+    // Also when the panel was closed.
+    await panel();
+    await panel();
+    expect(field().value).toBe('After');
+    save.mockResolvedValue(undefined as never);
+    await user.click(button('Réessayer'));
+    await waitFor(() => expect(screen.queryByText(/n’est pas enregistrée/)).toBeNull());
+    expect(save).toHaveBeenLastCalledWith('n', { note: 'After', color: 'blue' });
+    expect(field().value).toBe('After');
+  });
+
+  it('are given back in a message when the reader is closed', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'annotations').mockResolvedValue({ annotations: [noted], shared: [] } as never);
+    const answer = later<never>();
+    vi.spyOn(api, 'updateAnnotation').mockReturnValue(answer.promise);
+    const { unmount } = render(Reader, props);
+    await user.click(await screen.findByRole('button', { name: /Annotations.*\(1\)/ }));
+    await user.type(screen.getByRole('textbox'), ' and after');
+    await user.tab();
+    unmount();
+    answer.refuse(down);
+    await waitFor(() => expect(notices.list).toHaveLength(1));
+    expect(notices.list[0].text).toContain('Before and after');
+  });
+
+  it('are not said to be missing when they could not be loaded', async () => {
+    const user = userEvent.setup();
+    const load = vi.spyOn(api, 'annotations').mockRejectedValueOnce(down);
+    render(Reader, props);
+    await screen.findByText(/Vos annotations n’ont pas pu être chargées./);
+    await user.click(button(/Annotations/));
+    expect(screen.queryByText('Aucune annotation.')).toBeNull();
+    load.mockResolvedValue({ annotations: [noted], shared: [] } as never);
+    await user.click(button('Réessayer'));
+    await screen.findByRole('button', { name: /Annotations.*\(1\)/ });
+    expect(screen.queryByText(/n’ont pas pu être chargées/)).toBeNull();
+  });
+});
+
+describe('when the page loads', () => {
+  it('only a session that is over signs out', async () => {
+    setToken('abc');
+    const me = vi.spyOn(api, 'me').mockRejectedValueOnce(down);
+    render(App);
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Le serveur ne répond pas comme prévu.',
+    );
+    expect(getToken()).toBe('abc');
+    me.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await userEvent.click(button('Réessayer'));
+    await screen.findByRole('alert');
+    expect(getToken()).toBe('abc');
+    me.mockRejectedValueOnce(new ApiError(401, 'signed_out', 'Signed out'));
+    await userEvent.click(button('Réessayer'));
+    await screen.findByLabelText('Mot de passe');
+    expect(getToken()).toBeNull();
+  });
+});
+
+it('the failures of an upload are shown once its dialog is closed', async () => {
+  const user = userEvent.setup();
+  const answer = later<never>();
+  vi.spyOn(api, 'uploadBook').mockReturnValue(answer.promise);
+  render(Notices);
+  const { unmount } = render(AddBookDialog, {
+    libraryId: 'l',
+    onClose: vi.fn(),
+    onUploaded: vi.fn(),
+  });
+  await user.upload(document.querySelector('input')!, new File(['x'], 'emma.epub'));
+  expect(notices.list).toHaveLength(0);
+  unmount();
+  await screen.findByText('emma.epub');
+  answer.refuse(down);
+  await screen.findByText(/^Échec/);
+});

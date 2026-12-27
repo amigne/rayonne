@@ -81,6 +81,8 @@ What 0.0.0, the first release, will contain.
   delete them, and follow what changes. It has a guide with examples. Each token can make 600
   requests a minute, and pages of other websites are refused, unless the administrator chooses
   otherwise. The other routes are only for the interface.
+- Dialogs ask before they close with changes that are not saved, or with a token or recovery codes
+  that were not copied. What could not be loaded or saved is said, and can be tried again.
 - AI assistants, such as Claude, can use the libraries through the Model Context Protocol, at
   `/api/mcp`, with an API token: they search, read passages and quote the page, and, only if
   the token allows it, add, change, move, download and move to the trash. What they read is sent

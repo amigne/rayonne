@@ -5,6 +5,7 @@
   import { ENDS, endOf, PRESETS, presetOf } from '../lib/tokens';
   import type { ApiToken, End, Preset, Right } from '../lib/tokens';
   import type { SignIn } from '../lib/connect';
+  import { holdDialog } from '../lib/unsaved.svelte';
   import CopyButton from './CopyButton.svelte';
   import TokenRights from './TokenRights.svelte';
 
@@ -23,6 +24,9 @@
   let kept = $state<Right[]>([]);
   let keptLibraries = $state<string[] | null>(null);
   let created = $state<{ id: string; name: string; token: string } | null>(null);
+  /** The token on screen, once it is copied. */
+  let copied = $state('');
+  holdDialog(() => (created && copied !== created.id ? 'secret' : !!name.trim() && 'changes'));
   let revoking = $state('');
   let busy = $state(false);
   let error = $state('');
@@ -182,7 +186,9 @@
     <div class="new" role="status">
       <p>{$t('token_once')} <strong>{created.name}</strong></p>
       <code>{created.token}</code>
-      <CopyButton text={created.token} />
+      {#key created.id}
+        <CopyButton text={created.token} onCopied={() => (copied = created?.id ?? '')} />
+      {/key}
     </div>
   {/if}
 

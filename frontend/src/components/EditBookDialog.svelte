@@ -11,6 +11,7 @@
     type People,
     type Roles,
   } from '../lib/people';
+  import { draft } from '../lib/unsaved.svelte';
   import IssueDate from './IssueDate.svelte';
   import LanguagesInput from './LanguagesInput.svelte';
   import ListInput from './ListInput.svelte';
@@ -63,6 +64,7 @@
   const before = initial();
   let form = $state(initial());
   let cover = $state<Blob | null>(null);
+  const edited = draft(() => [form, !!cover]);
   let coverUrl = $state('');
   let busy = $state(false);
   let error = $state('');
@@ -235,7 +237,7 @@
   }
 </script>
 
-<Modal title={$t('edit_metadata')} {onClose} wide>
+<Modal title={$t('edit_metadata')} {onClose} wide changed={edited.changed}>
   <form onsubmit={save}>
     <label>
       {$t('type')}
