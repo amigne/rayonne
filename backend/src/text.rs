@@ -1,14 +1,14 @@
 //! Extracts the text of books, cut into passages that remember where they are.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Context, Result};
 use serde_json::{json, Value};
 
-use crate::archive::open_zip;
+use crate::archive::{open_zip, MAX_ENTRIES};
 use crate::content::Content;
-use crate::metadata::{open_package, zip_entry};
+use crate::metadata::{open_package, zip_entry, zip_entry_within};
 use crate::poppler;
 pub use crate::poppler::PdfError;
 use crate::xml;
@@ -16,7 +16,13 @@ use crate::xml;
 /// Longest passage, in characters: about 350 words.
 const PASSAGE_CHARS: usize = 2000;
 const MAX_TEXT_BYTES: u64 = 64 << 20;
+/// Longest list of the files that are encrypted.
+const MAX_LIST_BYTES: u64 = 16 << 20;
 const PDF_TIMEOUT: Duration = Duration::from_secs(300);
+/// An archive cannot have more files.
+pub const MAX_CHAPTERS: usize = MAX_ENTRIES;
+/// Addresses are copied into each passage.
+const MAX_HREF_BYTES: usize = 2048;
 
 #[derive(Debug, PartialEq)]
 pub struct Passage {
@@ -47,35 +53,26 @@ fn split(blocks: Vec<Block>, locate: impl Fn(usize) -> Value) -> Vec<Passage> {
     let mut passages = Vec::new();
     let mut current: Option<Block> = None;
     let mut length = 0;
-    for mut block in blocks {
-        while !block.text.is_empty() {
-            let size = block.text.chars().count();
-            let rest = if size > PASSAGE_CHARS {
-                let at = cut(&block.text);
-                let rest = block.text.split_off(at);
-                Some(Block {
-                    offset: block.offset + visible_chars(&block.text),
-                    text: rest.trim_start().to_string(),
-                })
-            } else {
-                None
-            };
-            let size = block.text.chars().count();
+    for block in blocks {
+        let (mut offset, mut rest) = (block.offset, block.text.as_str());
+        while !rest.is_empty() {
+            let is_long = rest.char_indices().nth(PASSAGE_CHARS).is_some();
+            let (text, after) = rest.split_at(if is_long { cut(rest) } else { rest.len() });
+            let size = text.chars().count();
             match &mut current {
                 Some(passage) if length + size < PASSAGE_CHARS => {
                     passage.text.push('\n');
-                    passage.text.push_str(&block.text);
+                    passage.text.push_str(text);
                     length += size + 1;
                 }
                 _ => {
-                    passages.extend(current.replace(block));
+                    let text = text.to_string();
+                    passages.extend(current.replace(Block { offset, text }));
                     length = size;
                 }
             }
-            match rest {
-                Some(rest) => block = rest,
-                None => break,
-            }
+            offset += visible_chars(text);
+            rest = after.trim_start();
         }
     }
     passages.extend(current);
@@ -116,6 +113,16 @@ fn cut(text: &str) -> usize {
 
 // ----- EPUB -------------------------------------------------------------
 
+/// Addresses of the files that a package document lists, by their identifiers.
+pub fn hrefs<'a>(package: &'a roxmltree::Document) -> HashMap<&'a str, &'a str> {
+    let items = package.descendants().filter(|n| n.is_element());
+    let items = items.filter(|n| n.tag_name().name() == "item");
+    items
+        .filter_map(|n| Some((n.attribute("id")?, n.attribute("href")?)))
+        .filter(|(_, href)| href.len() <= MAX_HREF_BYTES)
+        .collect()
+}
+
 pub fn epub(bytes: &[u8]) -> Result<Vec<Passage>> {
     let mut zip = open_zip(bytes).map_err(|_| anyhow!("not an EPUB"))?;
     let (folder, package) = open_package(&mut zip)?;
@@ -125,31 +132,32 @@ pub fn epub(bytes: &[u8]) -> Result<Vec<Passage>> {
             .descendants()
             .filter(move |n| n.is_element() && n.tag_name().name() == name)
     };
-    let hrefs: HashMap<&str, &str> = element("item")
-        .filter_map(|n| Some((n.attribute("id")?, n.attribute("href")?)))
-        .collect();
-    let encrypted = zip_entry(&mut zip, "META-INF/encryption.xml", MAX_TEXT_BYTES)
+    let hrefs = hrefs(&package);
+    let encrypted = zip_entry(&mut zip, "META-INF/encryption.xml", MAX_LIST_BYTES)
         .map(|xml| String::from_utf8_lossy(&xml).into_owned())
         .unwrap_or_default();
+    let encrypted: HashSet<String> = attribute_values(&encrypted, &[("cipherreference", "uri")])
+        .into_iter()
+        .collect();
 
     let mut passages = Vec::new();
     let mut budget = MAX_TEXT_BYTES;
     let (mut found, mut total) = (0, 0);
-    for (spine, item) in element("itemref").enumerate() {
+    let mut read = HashSet::new();
+    for (spine, item) in element("itemref").enumerate().take(MAX_CHAPTERS) {
         total += 1;
         let Some(href) = item.attribute("idref").and_then(|id| hrefs.get(id)) else {
             continue;
         };
         let path = resolve(&folder, href);
-        ensure!(
-            !encrypted.contains(&format!("\"{path}\"")),
-            "the file is protected (DRM)"
-        );
-        let Ok(content) = zip_entry(&mut zip, &path, budget) else {
+        ensure!(!encrypted.contains(&path), "the file is protected (DRM)");
+        if !read.insert(path.clone()) {
+            continue;
+        }
+        let Ok(content) = zip_entry_within(&mut zip, &path, &mut budget) else {
             continue;
         };
         found += 1;
-        budget -= content.len() as u64;
         // A picture can be a chapter of its own.
         if crate::clean::images::kind(&content).is_some() {
             continue;
@@ -529,5 +537,56 @@ mod tests {
         assert_eq!(passages.len(), 1);
         assert_eq!(passages[0].text, "Lisible");
         assert_eq!(passages[0].location, json!({ "page": 2 }));
+    }
+
+    fn book(items: &str, spine: &str, pages: &[(&str, &[u8])]) -> Vec<u8> {
+        let package =
+            format!("<package><manifest>{items}</manifest><spine>{spine}</spine></package>");
+        let container = b"<container><rootfile full-path='p.opf'/></container>";
+        let mut files: Vec<(&str, &[u8])> = vec![
+            ("META-INF/container.xml", container),
+            ("p.opf", package.as_bytes()),
+        ];
+        files.extend(pages);
+        zip(&files)
+    }
+
+    #[test]
+    fn very_long_addresses_are_not_copied() {
+        let long = format!("<item id='a' href='a.xhtml#{}'/>", "A".repeat(5 << 20));
+        let items = format!("{long}<item id='b' href='b.xhtml'/>");
+        let page = b"<p>Some text</p>";
+        let file = book(
+            &items,
+            "<itemref idref='a'/><itemref idref='b'/>",
+            &[("a.xhtml", page), ("b.xhtml", page)],
+        );
+        let passages = epub(&file).unwrap();
+        assert_eq!(passages.len(), 1);
+        assert_eq!(passages[0].location["href"], "b.xhtml");
+    }
+
+    #[test]
+    fn a_page_is_read_once_and_what_is_too_large_costs_little() {
+        let large = vec![b'a'; MAX_TEXT_BYTES as usize + 1];
+        let items = "<item id='a' href='a.xhtml'/><item id='b' href='b.xhtml'/>";
+        let spine = "<itemref idref='a'/><itemref idref='b'/>".repeat(10_000);
+        let file = book(
+            items,
+            &spine,
+            &[("a.xhtml", &large), ("b.xhtml", b"<p>b</p>")],
+        );
+        let start = std::time::Instant::now();
+        assert_eq!(epub(&file).unwrap().len(), 1);
+        assert!(crate::scans::pages::of_epub(&file).unwrap().is_empty());
+        assert!(start.elapsed() < Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_long_paragraph_is_cut_in_a_reasonable_time() {
+        let start = std::time::Instant::now();
+        let html = format!("<p>{}</p>", "word and ".repeat(1 << 20));
+        assert!(split(html_blocks(&html), |offset| json!(offset)).len() > 4000);
+        assert!(start.elapsed() < Duration::from_secs(60));
     }
 }

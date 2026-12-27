@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Result};
 use roxmltree::Node;
+use tokio::sync::Semaphore;
 
 use crate::archive::{damaged, open_zip};
 use crate::comic::{blocking, Comic};
@@ -24,6 +25,11 @@ const FORMATS: [&str; 4] = ["EPUB", "PDF", "CBZ", "CBR"];
 const PDF_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_NAME_CHARS: usize = 500;
 const MAX_TAGS: usize = 50;
+/// Authors, or any other list.
+const MAX_NAMES: usize = 500;
+const MAX_DESCRIPTION_CHARS: usize = 100_000;
+/// Files that are inspected at the same time. Others wait.
+static INSPECTIONS: Semaphore = Semaphore::const_new(4);
 
 #[derive(Debug, Default, PartialEq)]
 pub struct ExtractedMeta {
@@ -64,6 +70,20 @@ pub fn supported(format: &str) -> Result<&'static str, AppError> {
 /// Checks that a file is what it claims to be and reads its metadata. Returns
 /// its real format too: many `.cbr` files are in fact CBZ, and are accepted.
 pub async fn inspect(
+    claimed: &'static str,
+    filename: &str,
+    data: Content,
+) -> Result<(&'static str, ExtractedMeta), AppError> {
+    let filename = filename.to_string();
+    // Goes on when the client leaves: what was started cannot be stopped, and must count.
+    let work = tokio::spawn(async move {
+        let _place = INSPECTIONS.acquire().await;
+        inspect_now(claimed, &filename, data).await
+    });
+    work.await.map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+async fn inspect_now(
     claimed: &'static str,
     filename: &str,
     data: Content,
@@ -128,6 +148,9 @@ fn clean(text: &str) -> Option<String> {
 fn names<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let mut names = Vec::new();
     for name in texts.into_iter().filter_map(clean) {
+        if names.len() == MAX_NAMES {
+            break;
+        }
         if !names.contains(&name) {
             names.push(name);
         }
@@ -161,8 +184,8 @@ pub fn node_text(n: Node) -> String {
 /// Description, where paragraphs matter.
 fn description(text: &str) -> Option<String> {
     let text = text.replace(|c: char| c.is_control() && c != '\n', " ");
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_string())
+    let text: String = text.trim().chars().take(MAX_DESCRIPTION_CHARS).collect();
+    (!text.is_empty()).then_some(text)
 }
 
 // ----- EPUB -------------------------------------------------------------
@@ -178,6 +201,20 @@ const MAX_ENTRY_BYTES: u64 = 64 << 20;
 pub fn zip_entry(zip: &mut Zip, name: &str, max: u64) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
     zip.by_name(name)?.take(max + 1).read_to_end(&mut buf)?;
+    ensure!(buf.len() as u64 <= max, "{name} is too large");
+    Ok(buf)
+}
+
+/// As `zip_entry`, for many entries: what they have in total is limited, and what is
+/// read in vain counts too.
+pub fn zip_entry_within(zip: &mut Zip, name: &str, budget: &mut u64) -> Result<Vec<u8>> {
+    let max = *budget;
+    let entry = zip.by_name(name)?;
+    ensure!(entry.size() <= max, "{name} is too large");
+    let mut buf = Vec::new();
+    let read = entry.take(max + 1).read_to_end(&mut buf);
+    *budget = max.saturating_sub(buf.len() as u64);
+    read?;
     ensure!(buf.len() as u64 <= max, "{name} is too large");
     Ok(buf)
 }
@@ -238,7 +275,9 @@ pub fn of_epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
                     .to_lowercase();
                 let identifier = text().map(|val| (scheme, val));
                 let identifier = identifier.filter(|(scheme, val)| !is_isbn(scheme, val));
-                meta.identifiers.extend(identifier);
+                if meta.identifiers.len() < MAX_TAGS {
+                    meta.identifiers.extend(identifier);
+                }
             }
             "meta" => {
                 let content = n.attribute("content").unwrap_or_default();

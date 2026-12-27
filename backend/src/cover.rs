@@ -8,6 +8,7 @@ use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, Rgb, R
 
 const MAX_WIDTH: u32 = 1200;
 const MAX_HEIGHT: u32 = 1600;
+const MAX_DECODED_BYTES: u64 = 256 << 20;
 /// JPEG images up to this size are kept as they are.
 const MAX_KEPT_BYTES: usize = 1 << 20;
 
@@ -24,7 +25,7 @@ fn open(data: &[u8]) -> Option<ImageReader<Cursor<&[u8]>>> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(20_000);
     limits.max_image_height = Some(20_000);
-    limits.max_alloc = Some(256 << 20);
+    limits.max_alloc = Some(MAX_DECODED_BYTES);
     reader.limits(limits);
     Some(reader)
 }
@@ -151,6 +152,10 @@ fn convert(data: &[u8]) -> Option<Vec<u8>> {
     let fits = width <= MAX_WIDTH && height <= MAX_HEIGHT;
     if is_jpeg && fits && data.len() <= MAX_KEPT_BYTES {
         return Some(data.to_vec());
+    }
+    // Only `decode` counts the image itself in the limit of memory.
+    if decoder.total_bytes() > MAX_DECODED_BYTES {
+        return None;
     }
     let orientation = decoder.orientation().ok()?;
     let mut image = DynamicImage::from_decoder(decoder).ok()?;

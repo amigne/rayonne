@@ -133,8 +133,10 @@ mod tests {
         assert!(refused.contains("docs/deployment.md"), "{refused}");
 
         assert!(update_history(&pool).await.unwrap());
-        assert_eq!(history(&pool).await, current);
+        assert_eq!(history(&pool).await, current[..1]);
+        // Then come those made since.
         run(&pool).await.unwrap();
+        assert_eq!(history(&pool).await, current);
         // Once more does no harm.
         assert!(!update_history(&pool).await.unwrap());
         assert_eq!(history(&pool).await, current);

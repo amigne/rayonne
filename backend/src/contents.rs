@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Context, Result};
-use roxmltree::{Document, Node, ParsingOptions};
+use roxmltree::{Document, Node};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -13,7 +13,8 @@ use crate::archive::open_zip;
 use crate::content::Content;
 use crate::metadata::{open_package, zip_entry, Zip};
 use crate::poppler::{self, PdfError};
-use crate::text::{percent_decode, resolve};
+use crate::text::{hrefs, percent_decode, resolve, MAX_CHAPTERS as MAX_PAGES};
+use crate::xml;
 
 const MAX_CHAPTERS: usize = 2000;
 /// Levels below the first one.
@@ -21,9 +22,6 @@ const MAX_LEVEL: usize = 7;
 const MAX_TITLE_CHARS: usize = 300;
 const MAX_ANCHOR_BYTES: usize = 200;
 const MAX_TABLE_BYTES: u64 = 8 << 20;
-/// Levels of elements, some of which are only there for the layout.
-const MAX_DEPTH: usize = 100;
-const MAX_NODES: u32 = 200_000;
 const PDF_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -47,50 +45,7 @@ fn parse(xml: &str) -> Result<Document<'_>> {
         }
         None => xml,
     };
-    ensure!(is_shallow(xml), "too many nested elements");
-    let options = ParsingOptions {
-        allow_dtd: false,
-        nodes_limit: MAX_NODES,
-    };
-    Ok(Document::parse_with_options(xml, options)?)
-}
-
-/// Whether elements are nested at most [`MAX_DEPTH`] times, before they are parsed.
-fn is_shallow(xml: &str) -> bool {
-    let mut depth = 0_usize;
-    let mut rest = xml;
-    while let Some(start) = rest.find('<') {
-        rest = &rest[start..];
-        let skipped = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")];
-        let skipped = skipped.iter().find(|(open, _)| rest.starts_with(open));
-        let end = if let Some((open, close)) = skipped {
-            let end = rest[open.len()..].find(close);
-            end.map(|end| open.len() + end + close.len())
-        } else {
-            let mut quote = None;
-            let end = rest.find(|c: char| {
-                match quote {
-                    Some(q) if q == c => quote = None,
-                    None if matches!(c, '"' | '\'') => quote = Some(c),
-                    _ => {}
-                }
-                quote.is_none() && c == '>'
-            });
-            if rest.starts_with("</") {
-                depth = depth.saturating_sub(1);
-            } else if !end.is_some_and(|end| rest[..end].ends_with('/')) {
-                depth += 1;
-            }
-            end.map(|end| end + 1)
-        };
-        if depth > MAX_DEPTH {
-            return false;
-        }
-        // Without an end, the parser refuses it too.
-        let Some(end) = end else { break };
-        rest = &rest[end..];
-    }
-    true
+    xml::parse(xml)
 }
 
 /// Writes the named entities of HTML, such as `&nbsp;`, as characters: XML does not
@@ -244,13 +199,10 @@ pub fn epub(bytes: &[u8]) -> Result<Vec<Chapter>> {
         all.filter(move |n| n.tag_name().name() == name)
     };
     let items: Vec<Node> = named("item").collect();
-    let hrefs: HashMap<&str, &str> = items
-        .iter()
-        .filter_map(|n| Some((n.attribute("id")?, n.attribute("href")?)))
-        .collect();
+    let hrefs = hrefs(&package);
     // The first place of each page, as the text of the book is located.
     let mut spine: HashMap<String, (usize, &str)> = HashMap::new();
-    for (index, item) in named("itemref").enumerate() {
+    for (index, item) in named("itemref").enumerate().take(MAX_PAGES) {
         if let Some(href) = item.attribute("idref").and_then(|id| hrefs.get(id)) {
             let path = resolve(&folder, href);
             spine.entry(path).or_insert((index, href));
@@ -302,7 +254,9 @@ fn epub_table(
         let (index, href) = spine.get(&page)?;
         let mut location = json!({ "spine": index, "href": href });
         let anchor = percent_decode(anchor);
-        if !anchor.is_empty() && anchor.len() <= MAX_ANCHOR_BYTES {
+        // PostgreSQL refuses NUL.
+        let is_name = !anchor.is_empty() && !anchor.contains(char::is_control);
+        if is_name && anchor.len() <= MAX_ANCHOR_BYTES {
             location["anchor"] = json!(anchor);
         }
         Some(location)
@@ -453,23 +407,6 @@ mod tests {
         // Declarations could make a short table a huge one.
         let own = "<!DOCTYPE ncx [<!ENTITY a 'b'>]><ncx/>";
         assert!(epub(&book("", own)).is_err());
-    }
-
-    #[test]
-    fn nested_elements_are_counted() {
-        let shallow = "<a b='>'/><!-- <a> --><a c=\"/\">".to_string() + &"<b/><b></b>".repeat(500);
-        assert!(is_shallow(&shallow));
-        // What looks like an end is not always one.
-        for level in [
-            "<a>",
-            "<a><!--</a>-->",
-            "<a><![CDATA[</a>]]>",
-            "<a b='/>'>",
-            "<a><?x </a>?>",
-        ] {
-            assert!(is_shallow(&level.repeat(MAX_DEPTH)), "{level}");
-            assert!(!is_shallow(&level.repeat(MAX_DEPTH + 1)), "{level}");
-        }
     }
 
     #[test]
