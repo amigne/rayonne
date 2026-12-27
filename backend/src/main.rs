@@ -25,6 +25,7 @@ mod error;
 mod excerpt;
 mod export;
 mod filters;
+mod form;
 mod import;
 mod indexer;
 mod isbn;
