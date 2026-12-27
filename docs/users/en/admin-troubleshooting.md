@@ -17,6 +17,9 @@ docker compose logs --tail 100 app worker
 | The codes of the second factor are always refused | Set the time of the server and that of the phone |
 | Someone lost both their phone and their recovery codes | See [below](#turning-off-someones-two-factor-authentication) |
 | A large file is refused | Check the limit of your proxy. That of Rayonne is 200 MB, and can be [changed](../../uploads.md#large-files). Imports from Calibre have none |
+| A PDF does not open, and a message tells of an update | Choose **Reload the page**: it was opened before the update of the server |
+| “The PDF reader could not be loaded” | An extension of the browser may block the reader: allow your server, then choose **Try again**. The console of the browser gives the reason |
+| “The server answered 502, without a reason” | The answer probably comes from your proxy: look at its messages, and at the state of `app` |
 | The search does not find a new book | Wait for the end of the indexing, shown in **Manage**, then **Indexing** |
 | A PDF has no text | It probably holds pictures of pages: see **Scanned documents**, in **Manage** |
 

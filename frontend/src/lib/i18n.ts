@@ -542,6 +542,15 @@ export const messages: Record<Locale, Dict> = {
     create: 'Créer',
     creating: 'Création…',
     error_generic: 'Une erreur est survenue.',
+    error_status:
+      'Le serveur a répondu {status}, sans explication. La réponse vient peut-être du proxy placé devant Rayonne. Réessayez plus tard.',
+    part_outdated: 'Rayonne a été mis à jour. Rechargez la page pour continuer votre lecture.',
+    part_reload: 'Recharger la page',
+    part_retry: 'Réessayer',
+    pdf_reader_missing:
+      'Le lecteur de PDF n’a pas pu être chargé. Une extension de votre navigateur le bloque peut-être.',
+    pdf_incomplete:
+      'Un fichier du lecteur de PDF n’a pas pu être chargé : des pages peuvent être incomplètes.',
     new_library: 'Nouvelle bibliothèque',
     library_name: 'Nom de la bibliothèque',
     import: 'Importer',
@@ -1877,6 +1886,14 @@ export const messages: Record<Locale, Dict> = {
     create: 'Create',
     creating: 'Creating…',
     error_generic: 'Something went wrong.',
+    error_status:
+      'The server answered {status}, without a reason. The answer may come from the proxy in front of Rayonne. Try again later.',
+    part_outdated: 'Rayonne was updated. Reload the page to go on reading.',
+    part_reload: 'Reload the page',
+    part_retry: 'Try again',
+    pdf_reader_missing:
+      'The PDF reader could not be loaded. An extension of your browser may block it.',
+    pdf_incomplete: 'A file of the PDF reader could not be loaded: pages may be incomplete.',
     new_library: 'New library',
     library_name: 'Library name',
     import: 'Import',
@@ -2720,11 +2737,20 @@ export const fill = derived(
 export const explain = derived([t, fill], ([$t, $fill]) => (error: unknown): string => {
   // What `fetch` throws when there is no answer.
   if (error instanceof TypeError) return $t('error_network');
-  if (!(error instanceof ApiError)) return $t('error_generic');
+  if (!(error instanceof ApiError)) return unexpected(error, $t('error_generic'));
+  if (!error.code) {
+    return unexpected(error, $fill($t('error_status'), { status: `${error.status}` }));
+  }
   const key = `rejected_${error.code}`;
   const text = $t(key);
-  return text === key ? $t('error_generic') : $fill(text, error.params);
+  return text === key ? unexpected(error, $t('error_generic')) : $fill(text, error.params);
 });
+
+/** The text says little: developers find the reason in the console. */
+function unexpected(error: unknown, text: string): string {
+  console.error('Unexpected error:', error);
+  return text;
+}
 
 /** The words for a type of document, `key__comic`, where they are not those for all. */
 export const tFor = derived(t, ($t) => (key: string, type: DocumentType | undefined): string => {

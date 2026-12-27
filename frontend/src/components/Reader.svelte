@@ -2,11 +2,13 @@
   import { onDestroy } from 'svelte';
   import { api, authBlob, type Annotation, type Place, type ReaderSettings } from '../lib/api';
   import { explain, t } from '../lib/i18n';
+  import { reloadAt } from '../lib/parts';
   import { passageRange, type Destination } from '../lib/search';
   import { openPartially, type PartialFile } from '../lib/remote';
   import { theme } from '../lib/theme';
   import ePub, { type Book, type Contents, type Location, type Rendition } from 'epubjs';
   import ComicPages from './ComicPages.svelte';
+  import PartMissing from './PartMissing.svelte';
   import type PdfPages from './PdfPages.svelte';
   import type { PdfLocation } from './PdfPages.svelte';
 
@@ -212,6 +214,11 @@
     else if (kind === 'comic') void comic?.show(before?.page ?? 0);
     else void rendition?.display(before?.cfi);
     before = null;
+  }
+
+  function reload(): void {
+    flushPos();
+    reloadAt({ bookId, format, passage });
   }
 
   function openPdf(file: PartialFile, saved: Place | null): void {
@@ -527,9 +534,10 @@
               }))}
               onTurn={onPdfTurn}
               onSelect={(selected) => (canHighlight = selected)}
+              onReload={reload}
             />
-          {:catch}
-            <p class="error" role="alert">{$t('error_generic')}</p>
+          {:catch reason}
+            <PartMissing error={reason} text={$t('pdf_reader_missing')} onReload={reload} />
           {/await}
         {:else if !error}
           <p class="muted">{$t('loading')}</p>

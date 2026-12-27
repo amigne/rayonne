@@ -11,6 +11,9 @@ use tower_http::set_header::SetResponseHeaderLayer;
 /// Where the captcha comes from, when there is one.
 const CAPTCHA: &str = "https://challenges.cloudflare.com";
 
+/// Folders of files that the interface loads. No address of its own is below them.
+const FILES: [&str; 2] = ["assets", "pdfjs"];
+
 fn static_dir() -> PathBuf {
     let dir = std::env::var_os("RAYONNE_STATIC_DIR");
     dir.map_or_else(|| "frontend/dist".into(), PathBuf::from)
@@ -19,11 +22,20 @@ fn static_dir() -> PathBuf {
 /// Serves the files of the web interface.
 ///
 /// Serves the content of `RAYONNE_STATIC_DIR` (`frontend/dist` by default), and
-/// `index.html` for the addresses that the interface handles itself.
-pub fn static_service() -> ServeDir<ServeFile> {
-    let dir = static_dir();
-    let index = dir.join("index.html");
-    ServeDir::new(dir).fallback(ServeFile::new(index))
+/// `index.html` for the addresses that the interface handles itself. A page opened before
+/// an update asks for files that are gone: `index.html` instead would hide it.
+pub fn static_service() -> Router {
+    serve(static_dir())
+}
+
+fn serve(dir: PathBuf) -> Router {
+    let index = ServeFile::new(dir.join("index.html"));
+    FILES
+        .iter()
+        .fold(Router::new(), |router, folder| {
+            router.nest_service(&format!("/{folder}"), ServeDir::new(dir.join(folder)))
+        })
+        .fallback_service(ServeDir::new(dir).fallback(index))
 }
 
 /// Tells browsers what the pages may do. HTTPS is up to the proxy, and so is
@@ -90,7 +102,11 @@ fn inline_scripts(page: &str) -> impl Iterator<Item = &str> {
 
 #[cfg(test)]
 mod tests {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
     use sqlx::PgPool;
+    use tower::ServiceExt;
 
     use super::*;
     use crate::test_support::TestApp;
@@ -112,6 +128,29 @@ mod tests {
             inline_scripts(include_str!("../../frontend/index.html")).count(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_gone_is_not_the_interface() {
+        let dir = std::env::temp_dir().join(format!("rayonne-site-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        std::fs::write(dir.join("index.html"), "the interface").unwrap();
+        std::fs::write(dir.join("assets/new.js"), "a script").unwrap();
+        let site = serve(dir.clone());
+        for (path, status, content) in [
+            ("/", StatusCode::OK, "the interface"),
+            ("/some/address?book=1", StatusCode::OK, "the interface"),
+            ("/assets/new.js", StatusCode::OK, "a script"),
+            ("/assets/old.js", StatusCode::NOT_FOUND, ""),
+            ("/pdfjs/wasm/old.wasm", StatusCode::NOT_FOUND, ""),
+        ] {
+            let request = Request::get(path).body(Body::empty()).unwrap();
+            let answer = site.clone().oneshot(request).await.unwrap();
+            assert_eq!(answer.status(), status, "{path}");
+            let body = answer.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(body, content, "{path}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[sqlx::test]
