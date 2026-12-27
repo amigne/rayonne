@@ -14,6 +14,7 @@ use crate::auth::totp_secret;
 use crate::config::Config;
 use crate::master_key;
 use crate::routes::passwords;
+use crate::running;
 use crate::sealed::{Key, RecoveryPrivateKey};
 use crate::storage::{self, EncryptedStore};
 
@@ -33,7 +34,7 @@ Commands:
   update-migrations      Accept a database created before the first release
                          (see docs/deployment.md)
 
-Stop the server before running the last four. See docs/encryption.md.";
+The server and the worker must be stopped for the last four. See docs/encryption.md.";
 
 /// Runs the command given on the command line. Returns false if there is none.
 pub async fn run(args: &[String]) -> Result<bool> {
@@ -115,6 +116,7 @@ async fn update_migrations() -> Result<()> {
     let pool = crate::db::connect(&config)
         .await
         .context("connecting to the database")?;
+    let _alone = running::alone(&pool).await?;
     if crate::migrations::update_history(&pool).await? {
         println!("This database is now one of the first release.");
     } else {
@@ -129,6 +131,7 @@ async fn upgrade_files() -> Result<()> {
         config.recovery_key.is_some(),
         "RAYONNE_RECOVERY_PUBLIC_KEY is not set"
     );
+    let _alone = running::alone(&pool).await?;
     master_key::verify(&pool, &store, &config.master_key, true).await?;
     for_each_file(&pool, store, |store, file| store.upgrade(&file.name))
         .await?
@@ -143,6 +146,7 @@ async fn rotate_master_key() -> Result<()> {
         new != config.master_key,
         "the new master key is the old one"
     );
+    let _alone = running::alone(&pool).await?;
     ensure!(
         master_key::is_one_of(&pool, &[&config.master_key, &new]).await?,
         "RAYONNE_MASTER_KEY is not the key of this database and of its files. Nothing was changed"
@@ -180,6 +184,7 @@ async fn rotate(pool: &PgPool, store: Arc<EncryptedStore>, old: &Key, new: Key) 
 async fn recover_files() -> Result<()> {
     let (pool, config, store) = connect().await?;
     eprintln!("Recovery private key, then Ctrl-D:");
+    let _alone = running::alone(&pool).await?;
     let mut text = String::new();
     std::io::stdin().read_to_string(&mut text)?;
     let private = Arc::new(RecoveryPrivateKey::parse(&text).context("recovery private key")?);

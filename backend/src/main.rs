@@ -52,6 +52,7 @@ mod ratelimit;
 mod records;
 mod roles;
 mod routes;
+mod running;
 mod s3;
 mod scans;
 mod sealed;
@@ -93,6 +94,7 @@ async fn main() -> anyhow::Result<()> {
     let pool = db::connect(&config)
         .await
         .context("connecting to the database")?;
+    running::announce(&pool).await?;
     migrations::run(&pool)
         .await
         .context("applying the migrations")?;

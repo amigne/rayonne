@@ -22,7 +22,20 @@ Recovery needs three things: the recovery private key, the stored objects, and t
 
 ## Procedures
 
-The commands use the same environment variables as the server. Stop the server before the ones that change files. Each can be run again if it was interrupted: files already done are skipped. A file that cannot be processed is reported and left as it was, and the command ends with an error.
+The commands use the same environment variables as the server. With Docker, run them in the folder of `docker-compose.yml`, which gives them the settings, the database and the files of the server:
+
+| Command | With Docker |
+|---|---|
+| `rayonne generate-recovery-key` | `docker run --rm --network none ghcr.io/amigne/rayonne rayonne generate-recovery-key` |
+| `rayonne upgrade-files` | `docker compose run --rm app rayonne upgrade-files` |
+| `rayonne recover-files` | `docker compose run --rm app rayonne recover-files` |
+| `rayonne rotate-master-key` | `docker compose run --rm -e RAYONNE_NEW_MASTER_KEY app rayonne rotate-master-key` |
+
+**Stop the server and the worker before the ones that change files**: `docker compose stop app worker`. A file stored in the meantime would keep the former key. The commands refuse to work while one of them runs, and none of them starts before the command is done. Then start both with `docker compose up -d`, which also takes the changes of `.env`.
+
+[Backing up](users/en/admin-backup.md#backing-up) gives the commands for a backup.
+
+Each can be run again if it was interrupted: files already done are skipped. A file that cannot be processed is reported and left as it was, and the command ends with an error.
 
 ### Set up a recovery key
 
@@ -31,18 +44,16 @@ The commands use the same environment variables as the server. Stop the server b
    ```bash
    rayonne generate-recovery-key
    ```
-
-   With Docker: `docker run --rm --network none <image> rayonne generate-recovery-key`.
 2. Keep the private key (64 hexadecimal characters) in at least two safe places, for example on paper and in a password manager.
 3. Add the `RAYONNE_RECOVERY_PUBLIC_KEY=…` line to the configuration of the server and restart it. New files are now recoverable.
-4. Back up the stored objects, stop the server, and convert the older files:
+4. Stop the server and the worker, back up the stored objects, and convert the older files:
 
    ```bash
    rayonne upgrade-files
    ```
 
-   This rewrites them in version 2.
-5. Start the server.
+   This makes them recoverable too.
+5. Start the server and the worker.
 
 Test the key before you rely on it: follow the next section on a **copy** of the database and of the objects.
 
@@ -59,33 +70,39 @@ A database that comes from a version without this check gets it at its first sta
 
 The recovery private key is needed for the time of the command. Prefer a trusted computer that can reach the database and the objects over the server itself.
 
-1. Stop the server and back up the database and the objects.
+1. Stop the server and the worker, and back up the database and the objects.
 2. Choose a new master key and set it as `RAYONNE_MASTER_KEY`:
 
    ```bash
    openssl rand -hex 32
    ```
-3. Run the command, and give it the private key on standard input:
+3. Run the command. It waits for the private key: paste it, then press Enter and Ctrl+D.
 
    ```bash
    rayonne recover-files
    ```
 
    It protects each file with the new master key, after comparing it with the SHA-256 recorded in the database when there is one.
-4. Set the new `RAYONNE_MASTER_KEY` on the server and start it.
+4. Set the new `RAYONNE_MASTER_KEY` on the server, then start it and the worker.
 5. Enter the secret settings again (API keys, mail password). They are encrypted with the lost master key only; the command lists them.
 6. Help those who use an authenticator app, whose accounts the command lists: their secrets were also encrypted with the lost master key only. They sign in with a [recovery code](account-security.md#two-factor-authentication), then turn the second factor off and on again. Those who have no recovery code left need the SQL command given there.
 7. Create a new recovery key, since the private key has been used, and set it up as described above. `upgrade-files` replaces the envelope of every file.
 
 ### Change the master key
 
-1. Stop the server and back up the database and the objects.
-2. Keep the current `RAYONNE_MASTER_KEY`, set `RAYONNE_NEW_MASTER_KEY` to the new key, and run:
+1. Stop the server and the worker, and back up the database and the objects.
+2. Create the new key, and copy it to a safe place at once. Leave the current one in `RAYONNE_MASTER_KEY`:
+
+   ```bash
+   export RAYONNE_NEW_MASTER_KEY=$(openssl rand -hex 32)
+   echo $RAYONNE_NEW_MASTER_KEY
+   ```
+3. Run the command:
 
    ```bash
    rayonne rotate-master-key
    ```
-3. When it reports no error, set `RAYONNE_MASTER_KEY` to the new key, remove `RAYONNE_NEW_MASTER_KEY`, and start the server.
+4. When it reports no error, set `RAYONNE_MASTER_KEY` to the new key, forget the other variable with `unset RAYONNE_NEW_MASTER_KEY`, and start the server and the worker.
 
 The contents are not encrypted again, only the object keys are wrapped again, except for files in version 1, which are converted to a newer version. Someone who has both the old master key and an old copy of the objects can still read that copy.
 
@@ -97,9 +114,16 @@ Files are stored on the local disk (`RAYONNE_STORAGE_DIR`), or in an S3-compatib
 
 Names and encryption are the same in both places. To move existing files:
 
-1. Stop the server.
-2. Copy the content of `RAYONNE_STORAGE_DIR` to the root of the bucket and keep the names, for example with `aws s3 sync ./data/objects s3://<bucket>/`.
-3. Set the `RAYONNE_S3_*` variables, keep the same `RAYONNE_MASTER_KEY`, and start the server.
+1. Stop the server and the worker.
+2. With Docker, get the files out of their volume. Otherwise, they are in `RAYONNE_STORAGE_DIR`:
+
+   ```bash
+   mkdir objects
+   docker compose run --rm --no-deps -T app tar -C /data/objects -c . | tar -C objects -x
+   ```
+3. Copy them to the root of the bucket and keep their names, for example with `aws s3 sync ./objects s3://<bucket>/`. Add `--endpoint-url` if the provider is not AWS.
+4. Set the `RAYONNE_S3_*` variables, keep the same `RAYONNE_MASTER_KEY`, and start the server and the worker.
+5. Once books open again, delete the folder `objects`.
 
 ### Large files in S3
 

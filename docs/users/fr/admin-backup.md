@@ -33,19 +33,27 @@ Trois choses sont nécessaires : la base de données, les fichiers et la clé ma
    ```
 
 4. Copiez `rayonne.dump` et `objects.tar` sur une autre machine. Gardez `.env`, qui
-   contient la clé maîtresse, **séparément**.
+   contient la clé maîtresse, **séparément**. Après un
+   [changement de la clé maîtresse](../../encryption.md#change-the-master-key) (en anglais), les
+   sauvegardes plus anciennes ont toujours besoin de l'ancienne : gardez-la avec leur date.
 
 `objects.tar` est chiffré, mais `rayonne.dump` contient les fiches et le texte des
 livres : protégez-le.
 
 ## Restaurer
 
-Sur un nouveau serveur, ou après avoir vidé l'ancien :
+1. Placez dans un dossier du serveur `docker-compose.yml`, `.env`, `rayonne.dump` et
+   `objects.tar`. Indiquez dans `.env` la version qui a fait la sauvegarde, avec
+   `RAYONNE_VERSION`, et la clé maîtresse de ce moment-là, avec `RAYONNE_MASTER_KEY`.
 
-1. Placez dans un dossier `docker-compose.yml`, `.env`, `rayonne.dump` et `objects.tar`.
-   Indiquez dans `.env`, avec `RAYONNE_VERSION`, la version qui a fait la sauvegarde.
+2. Si Rayonne a déjà tourné sur ce serveur, videz-le. **Cela supprime définitivement tous ses
+   livres et sa base** : vérifiez d'abord que vous avez les deux fichiers de la sauvegarde.
 
-2. Restaurez la base et les fichiers :
+   ```bash
+   docker compose down --volumes
+   ```
+
+3. Restaurez la base et les fichiers :
 
    ```bash
    docker compose up -d --wait db
@@ -53,13 +61,17 @@ Sur un nouveau serveur, ou après avoir vidé l'ancien :
    docker compose run --rm --no-deps -T app tar -C /data/objects -x < objects.tar
    ```
 
-3. Démarrez Rayonne, puis ouvrez un livre pour vérifier :
+   Avec un stockage S3, ne lancez pas la dernière commande. Redonnez au bucket le contenu qu'il
+   avait lors de la sauvegarde, avec les outils de votre fournisseur. Les fichiers ajoutés depuis
+   ne gênent pas.
+
+4. Démarrez Rayonne, puis ouvrez un livre pour vérifier :
 
    ```bash
    docker compose up -d
    ```
 
-Essayez une restauration avant d'en avoir besoin.
+Essayez une restauration sur une autre machine avant d'en avoir besoin.
 
 ## Mettre à jour
 

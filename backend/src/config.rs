@@ -128,10 +128,11 @@ impl Config {
                 _ => None,
             },
             max_upload_bytes: match std::env::var("RAYONNE_MAX_UPLOAD_BYTES") {
-                Ok(v) => v
+                Ok(v) if !v.trim().is_empty() => v
+                    .trim()
                     .parse()
                     .map_err(|_| anyhow::anyhow!("invalid RAYONNE_MAX_UPLOAD_BYTES (in bytes)"))?,
-                Err(_) => DEFAULT_MAX_UPLOAD_BYTES,
+                _ => DEFAULT_MAX_UPLOAD_BYTES,
             },
             calibre_dir: match std::env::var("RAYONNE_CALIBRE_DIR") {
                 Ok(dir) if !dir.trim().is_empty() => {

@@ -72,6 +72,7 @@ What 0.0.0, the first release, will contain.
   link from an administrator, or from the command `rayonne password-link`.
 - Two-factor authentication, an OPDS catalogue and an audit log.
 - The server does not start with a wrong master key, so that no file is encrypted with it.
+  Commands that change keys do not run at the same time as the server or the worker.
 - When a page was opened before an update of the server, the PDF reader says so and offers to
   reload it, then comes back to the same document. When it cannot be loaded for another
   reason, it says that too.
