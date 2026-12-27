@@ -76,6 +76,9 @@ async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let is_worker = args == ["worker"];
+    if scans::paddle::run(&args)? {
+        return Ok(());
+    }
     if !is_worker && maintenance::run(&args).await? {
         return Ok(());
     }

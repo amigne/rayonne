@@ -29,6 +29,12 @@ for language in deu eng fra ita osd spa; do
   grep -qx $language <<<"$(compose run --rm --no-deps app tesseract --list-langs)"
 done
 
+echo "Models that read difficult pages"
+# A small white page has no line.
+page() { printf 'P5\n64 64\n255\n'; head -c 4096 /dev/zero | tr '\0' '\377'; }
+read_page() { compose run --rm --no-deps -T app rayonne read-page /usr/share/rayonne/pp-ocr; }
+[ "$(page | read_page)" = '{"width":64,"height":64,"lines":[]}' ]
+
 echo "User of the image"
 [ "$(compose run --rm --no-deps app id -u)" = 10001 ]
 

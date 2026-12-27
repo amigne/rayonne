@@ -5,7 +5,11 @@
 //! has a row in `scans`, and one in `scan_pages` for each of them.
 
 pub mod job;
+pub mod judge;
+pub mod paddle;
 pub mod pages;
+pub mod second;
+pub mod straight;
 pub mod tesseract;
 
 use std::collections::HashMap;
@@ -22,12 +26,12 @@ use tesseract::{Line, Reading};
 /// Whether the pages of the file `f` of the book `b` are still to be read, in SQL. It is
 /// not the case without the program that reads them.
 pub const AWAITED: &str = "(b.kind <> 'comic' AND EXISTS (SELECT FROM scans s, ocr_engines e \
-     WHERE s.book_id = f.book_id AND s.format = f.format AND s.state = 'waiting'))";
+     WHERE e.name = 'tesseract' AND s.book_id = f.book_id AND s.format = f.format AND s.state = 'waiting'))";
 
 /// The same for the pages that tell what the book is. They are not waited for longer than
 /// a day.
 pub const ENDS_AWAITED: &str = "(b.kind <> 'comic' AND EXISTS (SELECT FROM scans s, ocr_engines e \
-     WHERE s.book_id = f.book_id AND s.format = f.format AND s.state = 'waiting' \
+     WHERE e.name = 'tesseract' AND s.book_id = f.book_id AND s.format = f.format AND s.state = 'waiting' \
      AND NOT s.ends_read AND s.queued_at > now() - interval '1 day'))";
 
 /// Below this, letters are often taken for others: it is not a text.
@@ -218,15 +222,21 @@ pub async fn describe(pool: &PgPool, book: Uuid) -> sqlx::Result<Value> {
         pages: i64,
         read: i64,
         failed: i64,
+        poor: i64,
+        again: i64,
+        can_again: bool,
         has_text: bool,
         languages: Vec<String>,
     }
-    let scan: Option<Scan> = sqlx::query_as(
+    let scan: Option<Scan> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT s.format, s.state, s.missing, count(*) AS pages, \
          count(*) FILTER (WHERE p.state = 'read') AS read, \
          count(*) FILTER (WHERE p.state = 'failed') AS failed, \
+         count(*) FILTER (WHERE p.is_poor AND NOT {second}) AS poor, \
+         count(*) FILTER (WHERE {second}) AS again, \
+         EXISTS (SELECT FROM ocr_engines WHERE name = 'pp-ocr') AS can_again, \
          COALESCE(bool_or(p.confidence >= 50), false) AS has_text, \
-         COALESCE(array_agg(DISTINCT p.language) FILTER (WHERE p.state = 'read'), '{}') \
+         COALESCE(array_agg(DISTINCT p.language) FILTER (WHERE p.state = 'read'), '{{}}') \
            AS languages \
          FROM scans s JOIN scan_pages p ON p.book_id = s.book_id AND p.format = s.format \
          JOIN books b ON b.id = s.book_id \
@@ -234,13 +244,15 @@ pub async fn describe(pool: &PgPool, book: Uuid) -> sqlx::Result<Value> {
          WHERE s.book_id = $1 AND b.kind <> 'comic' AND f.scan_key = f.object_key \
          AND p.state <> 'picture' \
          GROUP BY s.book_id, s.format ORDER BY s.format LIMIT 1",
-    )
+        second = second::AWAITED,
+    )))
     .bind(book)
     .fetch_optional(pool)
     .await?;
-    let can_read: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM ocr_engines)")
-        .fetch_one(pool)
-        .await?;
+    let can_read: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT FROM ocr_engines WHERE name = 'tesseract')")
+            .fetch_one(pool)
+            .await?;
     Ok(scan.map_or(Value::Null, |scan| {
         json!({
             "format": scan.format,
@@ -254,6 +266,10 @@ pub async fn describe(pool: &PgPool, book: Uuid) -> sqlx::Result<Value> {
             "pages": scan.pages,
             "read": scan.read,
             "failed": scan.failed,
+            // Pages that no engine reads well, and those that wait for a second reading.
+            "poor": scan.poor,
+            "again": scan.again,
+            "can_again": scan.can_again,
             "has_text": scan.has_text,
             "languages": scan.languages,
         })
@@ -269,7 +285,7 @@ pub async fn stop(pool: &PgPool, library: Uuid) -> sqlx::Result<u64> {
     .bind(library)
     .execute(pool)
     .await?;
-    Ok(stopped.rows_affected())
+    Ok(stopped.rows_affected() + second::stop(pool, library).await?)
 }
 
 #[cfg(test)]

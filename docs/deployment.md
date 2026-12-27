@@ -65,6 +65,10 @@ Tesseract, one at a time and with a low priority. Set `RAYONNE_OCR_PAGES` in `.e
 once, each one with a processor of its own. [search.md](search.md#scanned-pages) tells what this
 needs, and how to add languages.
 
+A second and slower engine, PP-OCR, reads again the pages that Tesseract could not read well. It is in
+the image, and needs about 350 MB of memory while it works. Set `RAYONNE_PPOCR=off` in `.env` to do
+without it, or `RAYONNE_PPOCR_THREADS` to give it more processors.
+
 ## Building from the sources
 
 ```bash

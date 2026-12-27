@@ -972,11 +972,12 @@ export const api = {
     library: string,
     filters: [string, string][],
     chosen: string[] | null,
-    again: boolean,
+    /** Those that were read too, by the same engine or by the second one. */
+    again: { again?: boolean; second?: boolean },
   ): Promise<{ books: number }> {
     return request(`/libraries/${library}/scans?${new URLSearchParams(filters)}`, {
       method: 'POST',
-      body: JSON.stringify({ books: chosen, again }),
+      body: JSON.stringify({ books: chosen, ...again }),
     });
   },
   stopScans(library: string): Promise<{ books: number }> {

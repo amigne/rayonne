@@ -734,6 +734,8 @@ export const messages: Record<Locale, Dict> = {
     scans_enabled: 'Lire les pages numérisées des nouveaux documents',
     scans_left: 'Documents numérisés : {all}, dont {count} pas encore lus.',
     scans_again: 'Relire aussi les pages déjà lues',
+    scans_second:
+      'Relire les pages déjà lues avec le second moteur, plus lent. Le meilleur texte est gardé.',
     scans_start_shown: 'Lire les documents affichés',
     scans_start_chosen: 'Lire les documents choisis',
     scans_waiting: 'Documents en attente : {count}',
@@ -751,11 +753,17 @@ export const messages: Record<Locale, Dict> = {
     scan_recognised:
       'Une partie du texte a été reconnue à partir d’images ({done} / {all} pages). Il peut contenir des erreurs.',
     scan_failed: 'Pages qui n’ont pas pu être lues : {count}.',
+    scan_poor: 'Pages dont le texte n’a pas pu être bien lu : {count}.',
+    scan_second_waiting:
+      'Pages difficiles, qui attendent une seconde lecture, plus lente : {count}.',
+    scan_second: 'Tenter une meilleure lecture',
+    scan_second_about:
+      'Un second moteur, plus lent, relit chaque page. Le meilleur texte est gardé.',
     scan_start: 'Lire ces pages',
     scan_again: 'Relire ces pages',
     rejected_scans_empty: 'Aucun document numérisé à lire, ou ils attendent déjà.',
     rejected_scans_unavailable:
-      'Ce serveur ne sait pas lire les images : Tesseract n’est pas installé.',
+      'Ce serveur ne sait pas lire ces images : le programme nécessaire n’est pas installé.',
     'audit_library.scans': 'Réglage de la lecture des documents numérisés',
     'audit_library.read_scans': 'Lecture de documents numérisés lancée',
     'audit_library.read_scans_stop': 'Lecture de documents numérisés arrêtée',
@@ -1967,6 +1975,8 @@ export const messages: Record<Locale, Dict> = {
     scans_enabled: 'Read the scanned pages of new documents',
     scans_left: 'Scanned documents: {all}, of which {count} not read yet.',
     scans_again: 'Also read again the pages that were read',
+    scans_second:
+      'Read again, with the slower second engine, the pages that were read. The better text is kept.',
     scans_start_shown: 'Read the documents shown',
     scans_start_chosen: 'Read the chosen documents',
     scans_waiting: 'Documents waiting: {count}',
@@ -1981,10 +1991,15 @@ export const messages: Record<Locale, Dict> = {
     scan_recognised:
       'Some of the text was recognised from images ({done} / {all} pages). It may contain mistakes.',
     scan_failed: 'Pages that could not be read: {count}.',
+    scan_poor: 'Pages whose text could not be read well: {count}.',
+    scan_second_waiting: 'Difficult pages, waiting for a second and slower reading: {count}.',
+    scan_second: 'Try a better reading',
+    scan_second_about: 'A second, slower engine reads each page again. The better text is kept.',
     scan_start: 'Read these pages',
     scan_again: 'Read these pages again',
     rejected_scans_empty: 'No scanned document to read, or they already wait.',
-    rejected_scans_unavailable: 'This server cannot read images: Tesseract is not installed.',
+    rejected_scans_unavailable:
+      'This server cannot read these images: the program that it needs is not installed.',
     'audit_library.scans': 'Reading of scanned documents set',
     'audit_library.read_scans': 'Reading of scanned documents started',
     'audit_library.read_scans_stop': 'Reading of scanned documents stopped',

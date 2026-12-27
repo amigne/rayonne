@@ -37,7 +37,7 @@ Words are stemmed in the language of the book, then lose their accents, so `chev
 
 ### Scanned pages
 
-Pages that are only images are read by [Tesseract](https://github.com/tesseract-ocr/tesseract), on the server, once the rest of the text is there. The file does not change.
+Pages that are only images are read by [Tesseract](https://github.com/tesseract-ocr/tesseract), on the server, once the rest of the text is there. The image is turned straight and its light evened out before. The file does not change. A page that Tesseract does not read well is [read again by PP-OCR](#difficult-pages).
 
 - **Which pages.** In a PDF, those that an image covers, with little or no text, and those whose fonts do not say which letters they draw. In an EPUB, the large pictures of chapters without text. In a book that has text, a picture that does not look like paper is left out as an illustration. Documents of the type "Comic" are never read.
 - **In which order.** New books before those that someone asked for. In each one, the first 12 and the last 4 pages first: the search for the ISBN and the completion of the record wait for these, for a day at most. The search finds the pages little by little. The vectors are computed at the end.
@@ -49,7 +49,7 @@ Library administrators turn this off, start it for older books, stop it and foll
 
 Each page is read by a process of its own, with a low priority, one processor, 2 GB of memory and 2 minutes of processor time at most. `RAYONNE_OCR_PAGES` tells how many pages are read at once, 1 by default. Give it to the process that does the background work.
 
-Measured on three made-up, clean pages, with one processor: 0.6 to 1.6 seconds and about 90 MB of memory for each page. A word takes about 30 bytes in the database, so a book of 300 pages with 300 words each takes about 3 MB more. Real scans, above all old ones, were not measured.
+Measured with one processor: 2 to 7 seconds for a full page, 0.4 seconds more to prepare its image, and about 90 MB of memory. A word takes about 30 bytes in the database, so a book of 300 pages with 300 words each takes about 3 MB more.
 
 **The Docker image** has French, English, German, Spanish and Italian. To add a language, build an image from it, here with Portuguese:
 
@@ -61,6 +61,39 @@ USER rayonne
 ```
 
 Use it for `app` and `worker`. `apt-cache search tesseract-ocr-` lists the languages. The books that waited for one are then read by themselves. Outside Docker, install `tesseract-ocr` and its languages; without them, everything else works.
+
+#### Difficult pages
+
+[PP-OCR](https://github.com/PaddlePaddle/PaddleOCR) copes with paper that is bent, and with old or bad prints. It takes two to three times longer, so it only reads again the pages that need it, once no page waits for its first reading. The search has the text of Tesseract meanwhile.
+
+- **Which pages.** Those that Tesseract read with a confidence below 85, whose lines are not straight, with more than 15 % of their letters outside the words that were found, or where most of the words do not exist. Library administrators can also ask for it, for one book or several. Comics never are.
+- **Which text is kept.** One of the two for the whole page, never a mix. The better one has more letters in words of the language, from the lists that come with Tesseract. When both are within 5 %, as with old spellings, PP-OCR is kept if Tesseract hesitated (below 85) and it did not (95 or more). In doubt, the text of Tesseract stays.
+- **Once for each version of the engine**, even if its text is not kept, and three tries at most. This goes on after a restart.
+- **Pages that neither reads well**, where most of the words do not exist, are counted on the page of the book and under "Scanned documents".
+- When a better text comes for the first or last pages of a book without ISBN, its number is looked for again. The sources are not asked again.
+
+Nothing leaves the server, and nothing is downloaded while it runs. The image has the models PP-OCRv6 small, 31 MB, published by PaddlePaddle under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). The `Dockerfile` gives their addresses, versions and checksums, and the server refuses other files. They are run by [RTen](https://github.com/robertknight/rten), a library in Rust that is a part of the server. Outside Docker, get them with `.github/get-models.sh FOLDER` and set `RAYONNE_PPOCR_DIR` to this folder. Without them, or with `RAYONNE_PPOCR=off`, no page is read again and the rest works.
+
+Each page is read by a process of its own, with a low priority, about 350 MB of memory, 4 GB of addresses and 20 minutes of processor time at most. `RAYONNE_PPOCR_THREADS` gives it more than one processor.
+
+Share of wrong characters, with one processor. "Before" is Tesseract on the image as it is:
+
+| Pages | Before | Tesseract | PP-OCR | Kept |
+|---|---|---|---|---|
+| Clean, two columns, or low resolution | 0.1 % | 0.1 % | 0.1 % | 0.1 % |
+| Turned by 2° | 0.1 % | 0.1 % | 0.1 % | 0.1 % |
+| Turned by 6° | 86 % | 0.1 % | 0.1 % | 0.1 % |
+| Uneven light | 8.0 % | 0.1 % | 0.1 % | 0.1 % |
+| Stained | 9.6 % | 0.5 % | 0.1 % | 0.5 % |
+| Bent | 21 % | 21 % | 0.1 % | 0.1 % |
+| Photograph of a bent page | 18 % | 16 % | 0.3 % | 2.9 % |
+| Very worn print | 10 % | 10 % | 8.4 % | 10 % |
+| Real scans, 1548 to 1994 | 8.5 % | 8.5 % | 6.6 % | 6.8 % |
+| Seconds for each page | 2.8 | 3.2 | 7.0 | |
+
+The first lines are 40 pages made for this, one in each of French, English, German and Spanish. The last one is 28 real pages: 12 in French, 6 in German, 6 in Spanish and 4 in English. No clean page was read again, and no page lost words that were right. The figures of real pages also count differences in the order of columns, and habits of those who typed them.
+
+The real pages and their text come from data sets under the licence CC BY: [FoNDUE](https://github.com/FoNDUE-HTR) (`FONDUE-FR-PRINT-20`, `FONDUE-EN-PRINT-20`, `FONDUE-ES-PRINT-19`, `FONDUE-MLT-ART`), [Gallicorpora](https://github.com/Gallicorpora/HTR-imprime-18e-siecle), [Desenrollando el cordel](https://github.com/DesenrollandoElCordel/FoNDUE-Spanish-chapbooks-Dataset), and [Kovalewsky 1893](https://github.com/PSL-Chartes-HTR-Students/HN2021-Kovalewsky-1893) and [Expositions universelles](https://github.com/PSL-Chartes-HTR-Students/TNAH-2021-Expositions_Universelles) of the students of the École des chartes; and from [OCR-D](https://github.com/OCR-D/gt_structure_text), under CC BY-SA. To measure again, put pages in a folder as `fr-name.png` and run `RAYONNE_TEST_PAGES=folder cargo test --release measure_pages -- --ignored`: it writes what each engine read.
 
 ### Decisions
 

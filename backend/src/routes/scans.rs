@@ -14,7 +14,7 @@ use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 use crate::filters::Scope;
-use crate::scans;
+use crate::scans::{self, second::AWAITED};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -34,6 +34,7 @@ struct Counts {
     left_out: i64,
     pages: i64,
     pages_done: i64,
+    again: i64,
 }
 
 #[derive(sqlx::FromRow)]
@@ -43,6 +44,7 @@ struct Problem {
     format: String,
     missing: Option<String>,
     failed: i64,
+    poor: i64,
 }
 
 async fn progress(
@@ -55,32 +57,41 @@ async fn progress(
         .bind(library)
         .fetch_one(&state.pool)
         .await?;
+    let second: Option<String> =
+        sqlx::query_scalar("SELECT version FROM ocr_engines WHERE name = $1")
+            .bind(scans::paddle::NAME)
+            .fetch_optional(&state.pool)
+            .await?;
     let engine: Option<(String, Vec<String>)> =
         sqlx::query_as("SELECT version, languages FROM ocr_engines WHERE name = $1")
             .bind(scans::tesseract::NAME)
             .fetch_optional(&state.pool)
             .await?;
-    let counts: Counts = sqlx::query_as(
+    let counts: Counts = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT count(*) AS files, count(*) FILTER (WHERE s.state = 'waiting') AS waiting, \
          count(*) FILTER (WHERE s.state = 'left') AS left_out, \
          COALESCE(sum(p.pages) FILTER (WHERE s.state = 'waiting'), 0)::bigint AS pages, \
-         COALESCE(sum(p.done) FILTER (WHERE s.state = 'waiting'), 0)::bigint AS pages_done \
+         COALESCE(sum(p.done) FILTER (WHERE s.state = 'waiting'), 0)::bigint AS pages_done, \
+         COALESCE(sum(p.again) FILTER (WHERE s.state = 'done'), 0)::bigint AS again \
          FROM scans s JOIN books b ON b.id = s.book_id, \
-         LATERAL (SELECT count(*) AS pages, count(*) FILTER (WHERE state <> 'waiting') AS done \
-           FROM scan_pages WHERE book_id = s.book_id AND format = s.format) p \
-         WHERE b.library_id = $1 AND b.deleted_at IS NULL AND b.kind <> 'comic'",
-    )
+         LATERAL (SELECT count(*) AS pages, count(*) FILTER (WHERE state <> 'waiting') AS done, \
+           count(*) FILTER (WHERE {AWAITED}) AS again \
+           FROM scan_pages p WHERE book_id = s.book_id AND format = s.format) p \
+         WHERE b.library_id = $1 AND b.deleted_at IS NULL AND b.kind <> 'comic'"
+    )))
     .bind(library)
     .fetch_one(&state.pool)
     .await?;
-    let problems: Vec<Problem> = sqlx::query_as(
+    let problems: Vec<Problem> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT * FROM (SELECT b.id, b.title, s.format, s.missing, \
            (SELECT count(*) FROM scan_pages p WHERE p.book_id = s.book_id \
-            AND p.format = s.format AND p.state = 'failed') AS failed \
+            AND p.format = s.format AND p.state = 'failed') AS failed, \
+           (SELECT count(*) FROM scan_pages p WHERE p.book_id = s.book_id \
+            AND p.format = s.format AND p.is_poor AND NOT {AWAITED}) AS poor \
            FROM scans s JOIN books b ON b.id = s.book_id \
            WHERE b.library_id = $1 AND b.deleted_at IS NULL AND b.kind <> 'comic') p \
-         WHERE failed > 0 OR missing IS NOT NULL ORDER BY title, format LIMIT $2",
-    )
+         WHERE failed > 0 OR poor > 0 OR missing IS NOT NULL ORDER BY title, format LIMIT $2"
+    )))
     .bind(library)
     .bind(MAX_PROBLEMS)
     .fetch_all(&state.pool)
@@ -94,6 +105,8 @@ async fn progress(
             "missing": problem.missing,
             // Pages that could not be read.
             "failed": problem.failed,
+            // Pages that no engine reads well.
+            "poor": problem.poor,
         })
     });
     Ok(Json(json!({
@@ -103,6 +116,8 @@ async fn progress(
             "version": version,
             "languages": languages,
         })),
+        // The engine that reads difficult pages again and how many wait for it, or null.
+        "second": second.map(|version| json!({ "version": version, "pages": counts.again })),
         // Files with pages that are only images.
         "files": counts.files,
         "waiting": counts.waiting,
@@ -144,6 +159,9 @@ struct Start {
     /// Also the pages that were already read.
     #[serde(default)]
     again: bool,
+    /// Again, with the slower engine: the better text of each page is kept.
+    #[serde(default)]
+    second: bool,
 }
 
 /// Reads the scans among books that are already there.
@@ -155,19 +173,28 @@ async fn start(
 ) -> Result<Json<Value>, AppError> {
     let library = scope.libraries[0];
     auth::ensure_library_admin(&state.pool, &user, library).await?;
-    let can_read: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM ocr_engines)")
+    let engine = match request.second {
+        true => scans::paddle::NAME,
+        false => scans::tesseract::NAME,
+    };
+    let can_read = "SELECT EXISTS (SELECT FROM ocr_engines WHERE name = $1)";
+    let can_read: bool = sqlx::query_scalar(can_read)
+        .bind(engine)
         .fetch_one(&state.pool)
         .await?;
     if !can_read {
         return Err(AppError::rejected(
             "scans_unavailable",
-            "Tesseract is not installed",
+            "what reads the images is not installed",
         ));
     }
     let mut query = request.chosen.select(&scope)?;
     let mut tx = state.pool.begin().await?;
     let books: Vec<Uuid> = query.build_query_scalar().fetch_all(&mut *tx).await?;
-    let started = scans::start(&mut tx, &books, request.again).await?;
+    let started = match request.second {
+        true => scans::second::start(&mut tx, &books).await?,
+        false => scans::start(&mut tx, &books, request.again).await?,
+    };
     if started == 0 {
         return Err(AppError::rejected(
             "scans_empty",

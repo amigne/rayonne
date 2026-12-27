@@ -233,6 +233,11 @@ The page of the book shows the progress. It also says that the text was recognis
 contain mistakes: the search can miss a word. The language comes from the record, so give the right
 one if the result is bad, then choose **Read these pages again**.
 
+Pages that are bent, old or badly printed are read a second time by themselves, later and more
+slowly. Rayonne keeps the better of the two texts of each page. Administrators of the library can ask
+for this on any book with **Try a better reading**. The page of the book also tells how many pages
+could not be read well.
+
 Administrators of a library find **Scanned documents** in **Manage**. There they can turn this off,
 read the documents that were already there, stop, and see the problems. To choose some documents, use
 **Choose documents** first.

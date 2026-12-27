@@ -82,6 +82,10 @@ jobs:
         run: >-
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends
           libjpeg-turbo-progs poppler-utils tesseract-ocr tesseract-ocr-deu tesseract-ocr-fra
+      - name: Get the models that read difficult pages
+        run: |
+          "$GITHUB_WORKSPACE/.github/get-models.sh" "$RUNNER_TEMP/pp-ocr"
+          echo "RAYONNE_PPOCR_DIR=$RUNNER_TEMP/pp-ocr" >> "$GITHUB_ENV"
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
@@ -163,6 +167,10 @@ jobs:
         run: >-
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends
           libjpeg-turbo-progs poppler-utils tesseract-ocr tesseract-ocr-deu tesseract-ocr-fra
+      - name: Get the models that read difficult pages
+        run: |
+          "$GITHUB_WORKSPACE/.github/get-models.sh" "$RUNNER_TEMP/pp-ocr"
+          echo "RAYONNE_PPOCR_DIR=$RUNNER_TEMP/pp-ocr" >> "$GITHUB_ENV"
       - name: Install
         run: pnpm install --frozen-lockfile
       - name: Install the browsers
