@@ -21,6 +21,7 @@
   } from '../lib/i18n';
   import { languageName } from '../lib/languages';
   import { isPeriodical } from '../lib/issues';
+  import { moves } from '../lib/moves.svelte';
   import { notices } from '../lib/notices.svelte';
   import { roles, withoutRole } from '../lib/people';
   import type { Destination } from '../lib/search';
@@ -95,6 +96,7 @@
   const SPARKLES =
     'M11 4l1.8 5.2L18 11l-5.2 1.8L11 18l-1.8-5.2L4 11l5.2-1.8zM19 3v4M17 5h4M19 17v4M17 19h4';
   const BIN = 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5';
+  const MOVE = 'M4 5h7v14H4zM14 12h7M18 8l4 4-4 4';
   const DOWNLOAD = 'M12 3v11M8 10l4 4 4-4M5 20h14';
 
   const readable = new Set(['EPUB', 'PDF', 'CBZ', 'CBR']);
@@ -200,6 +202,10 @@
       book.status = before;
       error = $explain(e);
     }
+  }
+
+  function move(): void {
+    if (book) moves.choose({ id: bookId, title, library_id: book.library_id });
   }
 
   async function moveToTrash(): Promise<void> {
@@ -364,6 +370,7 @@
           {#if book.sources.length}
             {@render icon($t('src_complete'), SPARKLES, () => (completing = true))}
           {/if}
+          {@render icon($t('move_to'), MOVE, move)}
           {@render icon($t('move_to_trash'), BIN, moveToTrash, trashing)}
         {/if}
       </div>

@@ -79,6 +79,7 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("PUT", "/books/:id/cover") => "book.cover",
         ("POST", "/books/:id/cover/previous") => "book.cover",
         ("POST", "/books/:id/formats") => "book.format",
+        ("POST", "/books/:id/move") => "book.move",
         ("POST", "/books/:id/trash") => "book.trash",
         ("POST", "/books/:id/restore") => "book.restore",
         ("DELETE", "/books/:id") => "book.delete",
@@ -86,13 +87,15 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
     })
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Entry {
     skipped: bool,
     /// Replaces the one of the route.
     action: Option<&'static str>,
     actor: Option<(Uuid, String)>,
     library: Option<Uuid>,
+    /// Where a book went. Its library gets an entry too.
+    moved_to: Option<Uuid>,
     target_kind: Option<&'static str>,
     target_id: Option<Uuid>,
     target: Option<String>,
@@ -124,6 +127,12 @@ pub fn actor(id: Uuid, email: &str) {
 
 pub fn library(id: Uuid) {
     with(|e| e.library = Some(id));
+}
+
+/// The book went to this library. Neither entry names the other library, which those who
+/// read them may not see.
+pub fn moved_to(id: Uuid) {
+    with(|e| e.moved_to = Some(id));
 }
 
 /// What the action is about, by the name people know it.
@@ -246,9 +255,19 @@ async fn save(pool: &PgPool, action: &str, status: StatusCode) {
     if entry.skipped || !known {
         return;
     }
-    if let Err(e) = insert(pool, action, outcome, entry).await {
-        // The action is done: failing the request would not undo it.
-        tracing::error!(action, outcome, error = %e, "audit entry not written");
+    let mut entries = vec![entry];
+    if let Some(library) = entries[0].moved_to {
+        entries[0].details.insert("move".to_string(), "out".into());
+        let mut there = entries[0].clone();
+        there.library = Some(library);
+        there.details.insert("move".to_string(), "in".into());
+        entries.push(there);
+    }
+    for entry in entries {
+        if let Err(e) = insert(pool, action, outcome, entry).await {
+            // The action is done: failing the request would not undo it.
+            tracing::error!(action, outcome, error = %e, "audit entry not written");
+        }
     }
 }
 

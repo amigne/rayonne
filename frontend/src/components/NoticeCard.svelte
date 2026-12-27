@@ -3,7 +3,7 @@
   import { notices, type Notice } from '../lib/notices.svelte';
   import UploadResults from './UploadResults.svelte';
 
-  let { notice }: { notice: Notice } = $props();
+  let { notice, onOpen }: { notice: Notice; onOpen?: (bookId: string) => void } = $props();
 
   const upload = $derived(notice.upload);
   const stays = $derived(notice.error || upload?.busy || upload?.failed);
@@ -47,6 +47,31 @@
       ✕
     </button>
   </div>
+  {#if notice.undo || (notice.book && onOpen)}
+    <div class="actions">
+      {#if notice.undo}
+        <button
+          onclick={() => {
+            notices.close(notice.id);
+            void notice.undo?.();
+          }}
+        >
+          {$t('undo')}
+        </button>
+      {/if}
+      {#if notice.book && onOpen}
+        {const id = $derived(notice.book)}
+        <button
+          onclick={() => {
+            notices.close(notice.id);
+            onOpen(id);
+          }}
+        >
+          {$t('open_book')}
+        </button>
+      {/if}
+    </div>
+  {/if}
   {#if upload}<UploadResults items={upload.items} />{/if}
 </div>
 
@@ -70,6 +95,11 @@
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
+    gap: var(--space-2);
+  }
+  .actions {
+    display: flex;
+    justify-content: flex-end;
     gap: var(--space-2);
   }
   p {

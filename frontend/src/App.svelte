@@ -1,12 +1,15 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { api, getToken, setToken, type User } from './lib/api';
   import { fill, t } from './lib/i18n';
   import { browse, forgetBrowsing } from './lib/browse.svelte';
   import { isAdminAddress } from './lib/admin';
   import { dragEnded, dragStarted, ignoreDrop } from './lib/drop';
+  import { moves } from './lib/moves.svelte';
   import { notices } from './lib/notices.svelte';
   import type { Destination } from './lib/search';
   import { unsaved } from './lib/unsaved.svelte';
+  import MoveBookDialog from './components/MoveBookDialog.svelte';
   import Notices from './components/Notices.svelte';
   import UnsavedDialog from './components/UnsavedDialog.svelte';
   import Login from './components/Login.svelte';
@@ -62,6 +65,15 @@
     }
   });
 
+  // A book went to another library: it is no longer where the list and the drawer show it.
+  $effect(() => {
+    if (!moves.done) return;
+    untrack(() => {
+      drawerBook = null;
+      void browseView?.refresh();
+    });
+  });
+
   function onLogin(u: User): void {
     user = u;
     view = firstView(u);
@@ -82,6 +94,7 @@
     drawerBook = null;
     forgetBrowsing();
     notices.clear();
+    moves.cancel();
   }
 </script>
 
@@ -180,7 +193,11 @@
 {/if}
 
 <UnsavedDialog />
-<Notices />
+<!-- Over a page of the administration, there is no drawer to open a book in. -->
+<Notices onOpen={view.name === 'browse' ? (id) => (drawerBook = id) : undefined} />
+{#if moves.asked}
+  {#key moves.asked}<MoveBookDialog asked={moves.asked} />{/key}
+{/if}
 
 {#if prefsOpen && user}
   <PreferencesDialog {user} onUser={(u) => (user = u)} onClose={() => (prefsOpen = false)} />

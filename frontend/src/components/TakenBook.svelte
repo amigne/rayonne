@@ -109,6 +109,7 @@
 <!-- What is behind can be used with the keyboard; this is only for the pointer. -->
 <div
   class="taken"
+  data-carry={book.id}
   aria-hidden="true"
   style:left="{cover.left}px"
   style:top="{cover.top}px"

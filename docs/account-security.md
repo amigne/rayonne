@@ -48,7 +48,7 @@ shown once, and works until it ends or is revoked, which takes effect immediatel
 | `download` | downloading files |
 | `read_online` | the files as the reader of the interface gets them |
 | `add` | adding documents and files, without replacing any |
-| `edit` | changing records and covers, and replacing files |
+| `edit` | changing records and covers, and replacing files; with `add`, moving a document to another library |
 | `trash` | seeing the trash, moving documents there and restoring them |
 | `delete` | deleting for good |
 | `personal` | the reading positions, statuses, annotations and ratings of the owner |

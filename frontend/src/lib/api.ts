@@ -1068,6 +1068,13 @@ export const api = {
   trashBook(id: string): Promise<unknown> {
     return request(`/books/${id}/trash`, { method: 'POST' });
   },
+  /** Refused with `move_access_lost` if people would lose the book, unless `confirm`. */
+  moveBook(id: string, library: string, confirm: boolean): Promise<unknown> {
+    return request(`/books/${id}/move`, {
+      method: 'POST',
+      body: JSON.stringify({ library, confirm }),
+    });
+  },
   restoreBook(id: string): Promise<unknown> {
     return request(`/books/${id}/restore`, { method: 'POST' });
   },

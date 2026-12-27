@@ -220,6 +220,16 @@ pub async fn apply(
     book_id: Uuid,
     edit: &BookEdit,
 ) -> Result<(), AppError> {
+    // It may have moved to another library, whose names are not the same.
+    let is_there: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM books WHERE id = $1 AND library_id = $2 FOR UPDATE")
+            .bind(book_id)
+            .bind(library_id)
+            .fetch_optional(&mut *db)
+            .await?;
+    if is_there.is_none() {
+        return Err(AppError::rejected("book_not_found", "no such book"));
+    }
     if let Some(kind) = edit.kind {
         sqlx::query("UPDATE books SET kind = $2 WHERE id = $1")
             .bind(book_id)
