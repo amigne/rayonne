@@ -27,7 +27,8 @@ What 0.0.0, the first release, will contain.
   at the right place, and the search finds articles.
 - Import from and export to Calibre, from the browser, from Nextcloud without giving
   its password, over WebDAV or from a folder of the server. Libraries of Calibre 9 are
-  read too.
+  read too. Imports of any size go on in the background, one file at a time, with their
+  progress on screen, and by themselves after a failure or a restart.
 - Reading EPUB, PDF, CBZ and CBR in the browser, resuming where the reader stopped,
   with annotations.
 - Languages of documents, one or several, chosen by their name among those that Calibre

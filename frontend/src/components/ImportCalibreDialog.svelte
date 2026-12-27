@@ -1,27 +1,25 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
-  import {
-    api,
-    ApiError,
-    type ImportAnswer,
-    type ImportOutcome,
-    type ImportReport,
-  } from '../lib/api';
+  import { onDestroy, untrack } from 'svelte';
+  import { api, ApiError, type ImportAnswer, type ImportReport, type ImportView } from '../lib/api';
   import { explain, t } from '../lib/i18n';
   import Modal from './Modal.svelte';
 
   let {
     libraryId,
     serverPaths,
+    resume = null,
     onClose,
-    onImported,
+    onStarted,
     onAccessLeft,
   }: {
     libraryId: string;
     // False when the server does not allow imports from its own folders.
     serverPaths: boolean;
+    // The import that needs a new access to its source, instead of a new import.
+    resume?: ImportView | null;
     onClose: () => void;
-    onImported: () => void;
+    // The import goes on in the server.
+    onStarted: () => void;
     // Once this is closed: Nextcloud did not delete the app password of the import.
     onAccessLeft: () => void;
   } = $props();
@@ -32,25 +30,25 @@
     'webdav',
     ...(serverPaths ? (['path'] as const) : []),
   ]);
-  let source = $state<Source>('nextcloud');
+  const before = untrack(() => resume);
+  let source = $state<Source>(before?.source === 'webdav' ? 'webdav' : 'nextcloud');
 
-  let ncUrl = $state('');
-  let ncRemotePath = $state('');
+  let ncUrl = $state(before?.address ?? '');
+  let ncRemotePath = $state(before?.folder ?? '');
   // The agreement given on the page of Nextcloud, or waited for.
   let access = $state<{ ticket: string; login: string; granted: boolean } | null>(null);
   let accessLeft = $state(false);
   let closed = false;
 
   let path = $state('');
-  let wdUrl = $state('');
+  let wdUrl = $state(before?.address ?? '');
   let wdUser = $state('');
   let wdPassword = $state('');
-  let wdRemotePath = $state('');
+  let wdRemotePath = $state(before?.folder ?? '');
 
   let busy = $state(false);
   let error = $state('');
   let report = $state<ImportReport | null>(null);
-  let outcome = $state<ImportOutcome | null>(null);
 
   const waiting = $derived(access !== null && !access.granted);
   const canSubmit = $derived(
@@ -74,6 +72,14 @@
   }
 
   function runImport(commit: boolean): Promise<ImportAnswer> {
+    if (resume && source === 'nextcloud')
+      return api
+        .resumeImport(libraryId, { ticket: access?.ticket })
+        .then((answer) => ({ import: answer.import ?? undefined }));
+    if (resume)
+      return api
+        .resumeImport(libraryId, { username: wdUser.trim(), password: wdPassword })
+        .then((answer) => ({ import: answer.import ?? undefined }));
     if (source === 'path') return api.importCalibre(libraryId, path.trim(), commit);
     if (source === 'nextcloud') {
       const nextcloud = { ticket: access?.ticket ?? '', remote_path: ncRemotePath.trim() };
@@ -129,7 +135,7 @@
         if (access?.ticket !== ticket) return;
         if (granted) {
           access.granted = true;
-          return await analyze();
+          return await (resume ? confirm() : analyze());
         }
       } catch (err) {
         // The network can come back; an answer of the server is final.
@@ -152,7 +158,6 @@
     accessLeft = false;
     source = s;
     report = null;
-    outcome = null;
     error = '';
   }
 
@@ -160,9 +165,9 @@
     e?.preventDefault();
     if (!canSubmit || busy) return;
     if (source === 'nextcloud' && !access) return signIn();
+    if (resume) return confirm();
     busy = true;
     error = '';
-    outcome = null;
     report = null;
     try {
       const r = await runImport(false);
@@ -180,16 +185,19 @@
     busy = true;
     error = '';
     try {
-      const r = await runImport(true);
-      outcome = r.outcome ?? null;
-      onImported();
+      await runImport(true);
+      // The import has it now, and has it deleted at its end.
+      access = null;
+      busy = false;
+      onStarted();
+      onClose();
+      return;
     } catch (err) {
       error = $explain(err);
-      // The access ends with the import, even with one that failed.
-      if (source === 'nextcloud') report = null;
+      if (isOver(err)) await leaveNextcloud();
     }
-    await leaveNextcloud();
     busy = false;
+    if (closed) await leaveNextcloud();
   }
 </script>
 
@@ -201,25 +209,10 @@
 
 <Modal title={$t('import_calibre')} {onClose}>
   {#if accessLeft}<p class="error" role="alert">{$t('nextcloud_access_left')}</p>{/if}
-  {#if outcome}
-    <div class="result">
-      <p class="ok">{$t('import_done')}</p>
-      <ul>
-        <li>{$t('import_imported')} : <strong>{outcome.imported}</strong></li>
-        <li>{$t('import_skipped')} : <strong>{outcome.skipped_duplicates}</strong></li>
-        {#if outcome.skipped_trashed}
-          <li>{$t('import_trashed')} : <strong>{outcome.skipped_trashed}</strong></li>
-        {/if}
-        <li>{$t('import_formats_stored')} : <strong>{outcome.formats_stored}</strong></li>
-        <li>{$t('import_covers_stored')} : <strong>{outcome.covers_stored}</strong></li>
-        {@render unknown(outcome.unknown_languages)}
-      </ul>
-      <div class="actions">
-        <button type="button" class="primary" onclick={onClose}>{$t('close')}</button>
-      </div>
-    </div>
-  {:else}
-    <form class="form" onsubmit={analyze}>
+  <form class="form" onsubmit={analyze}>
+    {#if resume}
+      <p class="granted">{$t('import_access_again')}</p>
+    {:else}
       <div class="sources" role="tablist" aria-label={$t('import_source')}>
         {#each sources as s (s)}
           <button
@@ -233,131 +226,137 @@
           </button>
         {/each}
       </div>
+    {/if}
 
-      {#if source === 'path'}
-        <label class="field">
-          <span>{$t('calibre_path')}</span>
-          <input bind:value={path} placeholder="my-library" autocomplete="off" />
-          <small>{$t('calibre_path_hint')}</small>
-        </label>
-      {:else if source === 'nextcloud'}
-        <label class="field">
-          <span>{$t('nextcloud_url')}</span>
-          <input
-            bind:value={ncUrl}
-            type="url"
-            placeholder="https://cloud.example.org"
-            autocomplete="off"
-            disabled={busy || access !== null}
-          />
-          <small>{$t('nextcloud_url_hint')}</small>
-        </label>
-        <label class="field">
-          <span>{$t('nextcloud_folder')}</span>
-          <input
-            bind:value={ncRemotePath}
-            placeholder="/Calibre"
-            autocomplete="off"
-            oninput={() => (report = null)}
-            disabled={busy || waiting}
-          />
-          <small>{$t('nextcloud_folder_hint')}</small>
-        </label>
-        {#if access && waiting}
-          <div class="waiting" role="status">
-            <p>{$t('nextcloud_waiting')}</p>
-            <a href={access.login} target="_blank" rel="noopener noreferrer">
-              {$t('nextcloud_open')}
-            </a>
-          </div>
-        {:else if access}
-          <p class="granted" role="status">{$t('nextcloud_granted')}</p>
-        {/if}
-      {:else}
-        <label class="field">
-          <span>{$t('webdav_url')}</span>
-          <input
-            bind:value={wdUrl}
-            type="url"
-            placeholder="https://nas.example.org/webdav"
-            autocomplete="off"
-          />
-          <small>{$t('webdav_url_hint')}</small>
-        </label>
-        <label class="field">
-          <span>{$t('webdav_username')}</span>
-          <input bind:value={wdUser} autocomplete="off" />
-        </label>
-        <label class="field">
-          <span>{$t('webdav_password')}</span>
-          <input bind:value={wdPassword} type="password" autocomplete="new-password" />
-          <small>{$t('webdav_password_hint')}</small>
-        </label>
-        <label class="field">
-          <span>{$t('webdav_remote_path')}</span>
-          <input bind:value={wdRemotePath} placeholder="/Calibre" autocomplete="off" />
-          <small>{$t('webdav_remote_path_hint')}</small>
-        </label>
-      {/if}
-
-      {#if error}<p class="error">{error}</p>{/if}
-
-      {#if report}
-        <div class="report">
-          <h3>{$t('import_report')}</h3>
-          <ul>
-            <li>{$t('import_books')} : <strong>{report.books}</strong></li>
-            <li>{$t('import_new')} : <strong>{report.new_books}</strong></li>
-            <li>{$t('import_duplicates')} : <strong>{report.duplicate_books}</strong></li>
-            {#if report.trashed_books}
-              <li>{$t('import_trashed')} : <strong>{report.trashed_books}</strong></li>
-            {/if}
-            <li>{$t('import_authors')} : <strong>{report.distinct_authors}</strong></li>
-            <li>{$t('import_series')} : <strong>{report.distinct_series}</strong></li>
-            <li>{$t('import_formats')} : <strong>{report.formats}</strong></li>
-            {@render unknown(report.unknown_languages)}
-          </ul>
-          {#if report.duplicates?.length}
-            <details>
-              <summary>{$t('import_duplicate_list')} ({report.duplicates.length})</summary>
-              <ul class="dups">
-                {#each report.duplicates as d (d)}<li>{d}</li>{/each}
-              </ul>
-            </details>
-          {/if}
+    {#if source === 'path'}
+      <label class="field">
+        <span>{$t('calibre_path')}</span>
+        <input bind:value={path} placeholder="my-library" autocomplete="off" />
+        <small>{$t('calibre_path_hint')}</small>
+      </label>
+    {:else if source === 'nextcloud'}
+      <label class="field">
+        <span>{$t('nextcloud_url')}</span>
+        <input
+          bind:value={ncUrl}
+          type="url"
+          placeholder="https://cloud.example.org"
+          autocomplete="off"
+          disabled={busy || access !== null || !!resume}
+        />
+        <small>{$t('nextcloud_url_hint')}</small>
+      </label>
+      <label class="field">
+        <span>{$t('nextcloud_folder')}</span>
+        <input
+          bind:value={ncRemotePath}
+          placeholder="/Calibre"
+          autocomplete="off"
+          oninput={() => (report = null)}
+          disabled={busy || waiting || !!resume}
+        />
+        <small>{$t('nextcloud_folder_hint')}</small>
+      </label>
+      {#if access && waiting}
+        <div class="waiting" role="status">
+          <p>{$t('nextcloud_waiting')}</p>
+          <a href={access.login} target="_blank" rel="noopener noreferrer">
+            {$t('nextcloud_open')}
+          </a>
         </div>
+      {:else if access}
+        <p class="granted" role="status">{$t('nextcloud_granted')}</p>
       {/if}
+    {:else}
+      <label class="field">
+        <span>{$t('webdav_url')}</span>
+        <input
+          bind:value={wdUrl}
+          type="url"
+          placeholder="https://nas.example.org/webdav"
+          autocomplete="off"
+          disabled={!!resume}
+        />
+        <small>{$t('webdav_url_hint')}</small>
+      </label>
+      <label class="field">
+        <span>{$t('webdav_username')}</span>
+        <input bind:value={wdUser} autocomplete="off" />
+      </label>
+      <label class="field">
+        <span>{$t('webdav_password')}</span>
+        <input bind:value={wdPassword} type="password" autocomplete="new-password" />
+        <small>{$t('webdav_password_hint')}</small>
+      </label>
+      <label class="field">
+        <span>{$t('webdav_remote_path')}</span>
+        <input
+          bind:value={wdRemotePath}
+          placeholder="/Calibre"
+          autocomplete="off"
+          disabled={!!resume}
+        />
+        <small>{$t('webdav_remote_path_hint')}</small>
+      </label>
+    {/if}
 
-      <div class="actions">
-        <button type="button" onclick={onClose}>{$t('cancel')}</button>
-        {#if waiting}
-          <button type="button" class="primary" onclick={leaveNextcloud}>
-            {$t('nextcloud_give_up')}
-          </button>
-        {:else if report}
-          <button type="button" onclick={() => analyze()} disabled={busy}>
-            {$t('reanalyze')}
-          </button>
-          <button type="button" class="primary" onclick={confirm} disabled={busy}>
-            {busy ? $t('importing') : $t('confirm_import')}
-          </button>
-        {:else}
-          <button type="submit" class="primary" disabled={busy || !canSubmit}>
-            {#if source === 'nextcloud' && !access}
-              {$t('nextcloud_sign_in')}
-            {:else}
-              {busy ? $t('analyzing') : $t('analyze')}
-            {/if}
-          </button>
+    {#if error}<p class="error">{error}</p>{/if}
+
+    {#if report}
+      <div class="report">
+        <h3>{$t('import_report')}</h3>
+        <ul>
+          <li>{$t('import_books')} : <strong>{report.books}</strong></li>
+          <li>{$t('import_new')} : <strong>{report.new_books}</strong></li>
+          <li>{$t('import_duplicates')} : <strong>{report.duplicate_books}</strong></li>
+          {#if report.trashed_books}
+            <li>{$t('import_trashed')} : <strong>{report.trashed_books}</strong></li>
+          {/if}
+          <li>{$t('import_authors')} : <strong>{report.distinct_authors}</strong></li>
+          <li>{$t('import_series')} : <strong>{report.distinct_series}</strong></li>
+          <li>{$t('import_formats')} : <strong>{report.formats}</strong></li>
+          {@render unknown(report.unknown_languages)}
+        </ul>
+        <p>{$t('import_background')}</p>
+        {#if report.duplicates?.length}
+          <details>
+            <summary>{$t('import_duplicate_list')} ({report.duplicates.length})</summary>
+            <ul class="dups">
+              {#each report.duplicates as d (d)}<li>{d}</li>{/each}
+            </ul>
+          </details>
         {/if}
       </div>
-    </form>
-  {/if}
+    {/if}
+
+    <div class="actions">
+      <button type="button" onclick={onClose}>{$t('cancel')}</button>
+      {#if waiting}
+        <button type="button" class="primary" onclick={leaveNextcloud}>
+          {$t('nextcloud_give_up')}
+        </button>
+      {:else if report}
+        <button type="button" onclick={() => analyze()} disabled={busy}>
+          {$t('reanalyze')}
+        </button>
+        <button type="button" class="primary" onclick={confirm} disabled={busy}>
+          {$t('confirm_import')}
+        </button>
+      {:else}
+        <button type="submit" class="primary" disabled={busy || !canSubmit}>
+          {#if source === 'nextcloud' && !access}
+            {$t('nextcloud_sign_in')}
+          {:else}
+            {$t(resume ? 'import_go_on' : busy ? 'analyzing' : 'analyze')}
+          {/if}
+        </button>
+      {/if}
+    </div>
+  </form>
 </Modal>
 
 <style>
-  .form,
-  .result {
+  .form {
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
@@ -411,8 +410,7 @@
     margin: 0 0 var(--space-2);
     font-size: var(--text-base);
   }
-  .report ul,
-  .result ul {
+  .report ul {
     margin: 0;
     padding-left: var(--space-4);
   }
@@ -420,9 +418,6 @@
     max-height: 9rem;
     overflow: auto;
     font-size: var(--text-sm);
-  }
-  .ok {
-    margin: 0;
   }
   .actions {
     display: flex;

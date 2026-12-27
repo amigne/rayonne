@@ -44,9 +44,9 @@ The server describes its API at `/api/docs`.
 ## Calibre libraries from Nextcloud and over WebDAV
 
 Calibre libraries can be imported from Nextcloud, without giving Rayonne the password of
-the account, and from other servers over WebDAV. Both need HTTPS. Two settings, described
-in [docs/calibre.md](docs/calibre.md#import-over-webdav), allow servers of the local
-network and change the size limit.
+the account, and from other servers over WebDAV. Both need HTTPS. They go on in
+the background, whatever their size: see [docs/calibre.md](docs/calibre.md), also for the
+setting that allows servers of the local network.
 
 ## Calibre folder on the server
 

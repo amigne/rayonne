@@ -50,6 +50,21 @@ pub trait ObjectStore: Send + Sync {
     /// Stops early if the object ends before the range.
     fn get_range(&self, key: &str, range: Range<u64>) -> Result<(Box<dyn Read + Send>, u64)>;
     fn delete(&self, key: &str) -> Result<()>;
+    /// Free space in bytes, if it is limited and known.
+    fn room(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// Free space of the disk of a folder.
+pub fn room(folder: &std::path::Path) -> Option<u64> {
+    let disk = nix::sys::statvfs::statvfs(folder).ok()?;
+    #[allow(clippy::useless_conversion)] // not the same types everywhere
+    let (blocks, size) = (
+        u64::from(disk.blocks_available()),
+        u64::from(disk.fragment_size()),
+    );
+    blocks.checked_mul(size)
 }
 
 /// Storage on the local disk.
@@ -112,6 +127,10 @@ impl ObjectStore for LocalStore {
             Err(e) => Err(e).with_context(|| format!("deleting the object {key}")),
         }
     }
+
+    fn room(&self) -> Option<u64> {
+        room(&self.root)
+    }
 }
 
 /// Part of a decrypted object.
@@ -144,13 +163,36 @@ impl EncryptedStore {
 
     /// Encrypts and stores `plaintext`; returns the neutral name of the object.
     pub fn store(&self, plaintext: &[u8]) -> Result<String> {
-        let name = uuid::Uuid::new_v4().simple().to_string();
+        let name = Self::new_name();
+        self.store_as(&name, plaintext)?;
+        Ok(name)
+    }
+
+    pub fn new_name() -> String {
+        uuid::Uuid::new_v4().simple().to_string()
+    }
+
+    /// Same as [`store`](Self::store), under a name that is already known, so that the
+    /// object can be found again if the server stops.
+    pub fn store_as(&self, name: &str, plaintext: &[u8]) -> Result<()> {
         let object = match &self.recovery {
-            Some(recovery) => sealed::seal_v2(&self.master, recovery, &name, plaintext)?,
+            Some(recovery) => sealed::seal_v2(&self.master, recovery, name, plaintext)?,
             None => sealed::seal_v1(&self.master, plaintext)?,
         };
-        self.backend.put(&name, &object)?;
-        Ok(name)
+        self.backend.put(name, &object)
+    }
+
+    pub fn room(&self) -> Option<u64> {
+        self.backend.room()
+    }
+
+    /// Encrypts a short secret, that can only be read again for the same purpose.
+    pub fn seal_secret(&self, purpose: &str, secret: &[u8]) -> Result<Vec<u8>> {
+        sealed::seal_value(&self.master, purpose.as_bytes(), secret)
+    }
+
+    pub fn open_secret(&self, purpose: &str, sealed: &[u8]) -> Result<Vec<u8>> {
+        sealed::open_value(&self.master, purpose.as_bytes(), sealed)
     }
 
     /// Decrypts an object while it is read.

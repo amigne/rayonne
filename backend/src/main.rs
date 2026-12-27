@@ -27,6 +27,7 @@ mod export;
 mod filters;
 mod form;
 mod import;
+mod imports;
 mod indexer;
 mod isbn;
 mod issues;
@@ -104,7 +105,15 @@ async fn main() -> anyhow::Result<()> {
 
     let settings = std::sync::Arc::new(settings::Settings::new(pool.clone(), config.master_key));
     let pace = std::sync::Arc::new(sources::Pace::default());
-    let work = worker::run(pool.clone(), store.clone(), settings.clone(), pace.clone());
+    let imports =
+        imports::job::Setup::new(config.calibre_dir.clone(), config.max_upload_bytes as u64);
+    let work = worker::run(
+        pool.clone(),
+        store.clone(),
+        settings.clone(),
+        pace.clone(),
+        imports,
+    );
     if is_worker {
         anyhow::ensure!(
             std::env::var("RAYONNE_MASTER_KEY").is_ok(),
@@ -121,8 +130,9 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("creating the first administrator")?;
 
-    // Each import reads them again.
-    webdav::Limits::from_env(0).context("invalid configuration")?;
+    if std::env::var("RAYONNE_WEBDAV_MAX_BYTES").is_ok_and(|v| !v.is_empty()) {
+        tracing::warn!("RAYONNE_WEBDAV_MAX_BYTES does nothing any more: imports have no limit");
+    }
     let days = audit::retention_days().context("invalid configuration")?;
     tokio::spawn(audit::keep_retention(pool.clone(), days));
     tokio::spawn(discarded::keep_removing(pool.clone(), store.clone()));

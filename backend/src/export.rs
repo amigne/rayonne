@@ -869,6 +869,8 @@ pub(crate) mod tests {
     pub(crate) fn calibre_library(root: &Path) {
         std::fs::create_dir_all(root).unwrap();
         let db = Connection::open(root.join("metadata.db")).unwrap();
+        // It is of no use after the test: nothing waits for the disk.
+        db.execute_batch("PRAGMA synchronous = OFF").unwrap();
         db.execute_batch(SCHEMA).unwrap();
         db.execute_batch("DROP TRIGGER books_insert_trg; DROP TRIGGER series_insert_trg;")
             .unwrap();
@@ -1069,16 +1071,10 @@ tous pour un.</p>');
 
         let library = CalibreLibrary::open(root).unwrap();
         for book in &library.books {
-            for f in &book.formats {
-                let content = std::fs::read(book.format_path(root, f)).unwrap();
-                facts.push(format!("content {} {} {content:?}", book.id, f.format));
-            }
-            if let Some(cover) = book.cover_path(root) {
-                facts.push(format!(
-                    "cover {} {:?}",
-                    book.id,
-                    std::fs::read(cover).unwrap()
-                ));
+            for file in book.files() {
+                let content = std::fs::read(root.join(&book.path).join(file.file_name())).unwrap();
+                let format = file.format.as_deref().unwrap_or("cover");
+                facts.push(format!("content {} {format} {content:?}", book.id));
             }
         }
         facts.sort();
@@ -1310,7 +1306,9 @@ tous pour un.</p>');
             .unwrap();
         let exported = CalibreLibrary::open(&folder).unwrap();
         for book in &exported.books {
-            let file = book.format_path(&folder, &book.formats[0]);
+            let files = book.files();
+            let file = files.iter().find(|file| file.format.is_some()).unwrap();
+            let file = folder.join(&book.path).join(file.file_name());
             assert_eq!(std::fs::read(file).unwrap(), b"book");
         }
         std::fs::remove_dir_all(&folder).ok();

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, getToken, setToken, type User } from './lib/api';
   import { t } from './lib/i18n';
-  import { forgetBrowsing } from './lib/browse.svelte';
+  import { browse, forgetBrowsing } from './lib/browse.svelte';
   import { isAdminAddress } from './lib/admin';
   import { dragEnded, dragStarted, ignoreDrop } from './lib/drop';
   import { notices } from './lib/notices.svelte';
@@ -14,6 +14,7 @@
   import Detail from './components/Detail.svelte';
   import Reader from './components/Reader.svelte';
   import Footer from './components/Footer.svelte';
+  import ImportReminder from './components/ImportReminder.svelte';
   import ThemeToggle from './components/ThemeToggle.svelte';
   import AccountMenu from './components/AccountMenu.svelte';
   import PreferencesDialog from './components/PreferencesDialog.svelte';
@@ -124,6 +125,16 @@
         <span class="brand__name">Rayonne</span>
       </button>
       <div class="spacer"></div>
+      {#if user}
+        <ImportReminder
+          onShow={(library) =>
+            unsaved.leave(() => {
+              browse.catalogue = browse.query = '';
+              browse.libraries = [library];
+              view = { name: 'browse' };
+            })}
+        />
+      {/if}
       <ThemeToggle />
       {#if user}
         <AccountMenu

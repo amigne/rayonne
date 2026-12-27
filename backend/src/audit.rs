@@ -49,6 +49,8 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("DELETE", "/tokens/:id") => "token.revoke",
         ("POST", "/libraries") => "library.create",
         ("POST", "/libraries/:id/import") => "library.import",
+        ("POST", "/libraries/:id/import/resume") => "library.import_resume",
+        ("POST", "/libraries/:id/import/stop") => "library.import_stop",
         ("POST", "/libraries/:id/export") => "library.export",
         ("POST", "/libraries/:id/cleaning") => "library.clean",
         ("POST", "/libraries/:id/cleaning/stop") => "library.clean_stop",
@@ -304,6 +306,28 @@ pub async fn automatic(
         ..Entry::default()
     };
     insert(pool, action, "success", entry).await
+}
+
+/// Records the end of what someone started, which goes on without them.
+pub async fn ended(
+    pool: &PgPool,
+    action: &str,
+    outcome: &str,
+    library: Option<Uuid>,
+    user: Option<Uuid>,
+    details: Value,
+) -> Result<(), sqlx::Error> {
+    let email: Option<String> = sqlx::query_scalar("SELECT email::text FROM users WHERE id = $1")
+        .bind(user)
+        .fetch_optional(pool)
+        .await?;
+    let entry = Entry {
+        actor: user.zip(email),
+        library,
+        details: details.as_object().cloned().unwrap_or_default(),
+        ..Entry::default()
+    };
+    insert(pool, action, outcome, entry).await
 }
 
 /// Removes old entries, for as long as the server runs.

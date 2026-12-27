@@ -18,14 +18,14 @@ Their password never goes through Rayonne. Nextcloud then gives Rayonne an app
 password, named _Rayonne_ in its security settings, which opens its WebDAV server. The
 import goes on as described below, with the same settings and limits.
 
-- The app password stays in the memory of the server. It is not sent to the browser,
-  stored in the database or written to the logs.
-- It serves for the analysis and the import, then Rayonne asks Nextcloud to delete it.
-  This also happens after an import that fails, when the user gives up or closes the
-  dialog, and after 15 minutes without use.
-- If Nextcloud does not confirm this, the user is told to delete it. If the server of
-  Rayonne stops in between, nobody is told: delete _Rayonne_ in _Personal settings,
-  Security, Devices & sessions_.
+- During the analysis, the app password stays in the memory of the server. When the user
+  gives up or closes the dialog, and after 15 minutes without use, Rayonne asks Nextcloud
+  to delete it.
+- An import keeps it in the database, as described [below](#the-access-to-the-source),
+  and has it deleted at its end, also when it is stopped or fails.
+- If Nextcloud does not confirm this, Rayonne asks again for two days, then tells the user
+  to delete it. If the server stops during an analysis, nobody is told: delete _Rayonne_ in
+  _Personal settings, Security, Devices & sessions_.
 - Until then, it gives the same access to files as the account: Nextcloud has no
   narrower right for this.
 - The address must be the one that Nextcloud gives for itself (`overwrite.cli.url` and
@@ -33,8 +33,7 @@ import goes on as described below, with the same settings and limits.
 
 ## Import over WebDAV
 
-The server downloads the library to its temporary folder, then imports it. It
-connects over HTTPS, without going through a proxy, and only to addresses of the
+The server connects over HTTPS, without going through a proxy, and only to addresses of the
 Internet. When your WebDAV server is on the local network, allow its name or
 address, as people write it:
 
@@ -45,10 +44,55 @@ RAYONNE_WEBDAV_LOCAL_HOSTS=nas.example.org,192.168.1.20
 Any user can import into a library of their own, and so make the server connect to
 these hosts, on any port.
 
-- An import downloads at most 20 GiB. `RAYONNE_WEBDAV_MAX_BYTES` changes this limit,
-  in bytes: the temporary folder needs this much room.
-- Books larger than an upload can be (`RAYONNE_MAX_UPLOAD_BYTES`) are left out.
-- An import takes at most six hours, and each user has one at a time.
+## How an import goes on
+
+An import runs in the server, in the background, whatever its source. It goes on when the
+page is closed, when the user signs out and after a restart of the server. Its size and its
+duration have no limit.
+
+1. The server reads `metadata.db`, and keeps an encrypted copy of it in the storage until the
+   end: what changes in Calibre during the import is not seen.
+2. For each book, it gets the cover and the files one at a time, encrypts them and puts them
+   in the storage. The book appears once they are all there.
+3. It asks once more for the files that failed, then lists those that failed again. The
+   administrators of the library can have these tried again later.
+
+The temporary folder only holds `metadata.db` and one file at a time. The import waits when
+less than 1 GiB would be left there, or in a local storage. Files larger than an upload can be
+(`RAYONNE_MAX_UPLOAD_BYTES`) are left out, and listed.
+
+Each library has one import at a time, and so does each user. The server works on three at
+once, and the others wait for their turn.
+
+The import stops if the user who started it can no longer import into the library, or if their
+account is deactivated.
+
+### When something fails
+
+| What happens | What the import does |
+|---|---|
+| The source or the storage does not answer, or is full | It waits, longer after each failure and at most 15 minutes, then goes on. It never gives up |
+| The source asks to wait (`429` or `503`, with `Retry-After`) | It waits for that time, at most one day at once |
+| A transfer is cut | It goes on from there if the source allows it and the file has not changed. Otherwise it gets this file again from its start |
+| A file is missing, or fails three times while the source still answers | It goes on with the others |
+| The source refuses the access, twice in a row | It stops asking, which could lock the account, and waits for the user to give a new access |
+| The source has no `metadata.db` at the beginning, or it cannot be read | It fails |
+
+### The access to the source
+
+The user name and the password of a WebDAV server, or the app password of Nextcloud, are kept in
+the database during the import, encrypted with the master key. They are never sent to the
+browser or written to the logs. They are erased when the import is over or stopped, and when the
+source refuses them. A backup of the database that was made during the import has them too,
+encrypted.
+
+After [a change of the master key](encryption.md), an import goes on with the same access. If the
+master key was lost, the user has to give the access again.
+
+### With the API
+
+`POST /api/libraries/{id}/import` with `commit: true` starts an import and answers at once.
+`GET /api/libraries/{id}/import` tells how far it is, then its result.
 
 ## Export
 

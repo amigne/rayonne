@@ -1,5 +1,5 @@
 //! Background work: text of the books, then vectors, colours and lengths, smaller
-//! files, questions about many books, and completion of new ones.
+//! files, questions about many books, completion of new ones, and imports.
 //!
 //! It runs in the server, or in a process of its own (`rayonne worker`) if the
 //! server has `RAYONNE_WORKER=external`.
@@ -12,6 +12,7 @@ use sqlx::{PgConnection, PgPool};
 use crate::batches::Batches;
 use crate::clean::job::Cleaner;
 use crate::complete::job::Completer;
+use crate::imports::job::{Importer, Setup};
 use crate::indexer::Indexer;
 use crate::looks::Looks;
 use crate::settings::Settings;
@@ -28,6 +29,7 @@ pub async fn run(
     store: Arc<EncryptedStore>,
     settings: Arc<Settings>,
     pace: Arc<Pace>,
+    imports: Setup,
 ) {
     let mut waiting = false;
     let _lock = loop {
@@ -49,6 +51,7 @@ pub async fn run(
         Cleaner::new(pool.clone(), store.clone()).run(),
         VectorIndexer::new(pool.clone(), settings.clone()).run(),
         Batches::new(pool.clone(), settings.clone(), pace.clone()).run(),
+        Importer::new(pool.clone(), store.clone(), imports).run(),
         Completer::new(pool, store, settings, pace).run()
     );
 }

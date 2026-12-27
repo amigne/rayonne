@@ -24,6 +24,9 @@ not replace them. Other sites cannot show Rayonne in a frame.
 The database is brought up to date when the server starts. `docker-compose.yml` changes
 at times: the notes of the release say when to download it again.
 
+`RAYONNE_WEBDAV_MAX_BYTES` is no longer used, and can be removed from the settings: imports have
+no size limit.
+
 ### Databases created before the first release
 
 The comments of the first migrations were translated just before the first release.

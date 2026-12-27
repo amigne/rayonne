@@ -970,9 +970,26 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("Access removed"), "403": obj("Only for the administrators of the library, and not with an API token") } }
             },
             "/libraries/{id}/import": {
-                "post": { "summary": "Import a Calibre library from Nextcloud, from WebDAV, or from RAYONNE_CALIBRE_DIR if enabled (library admin). Give { nextcloud: { ticket, remote_path } }, { webdav: { url, username, password, remote_path } } or { path }, and commit: true to import rather than to get a report", "security": secured(),
+                "get": { "summary": "The last import of the library, in progress or over (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("The report, or the result of the import"), "400": obj("Codes webdav_address, webdav_unreachable, webdav_refused, webdav_no_library, webdav_too_large, webdav_busy, nextcloud_refused, nextcloud_over, folder_not_found, folder_no_library or import_failed") } }
+                    "responses": { "200": obj("{ import: {id,library_id,library,mine,by,source,address,folder,state,stopping,only_problems,problem,resume_at,title,books: {done,total},bytes: {done,total},left_seconds,outcome,problems,files,access,started_at,finished_at} or null }. state is running, needs_access, done, cancelled or failed. files are the first 500 that failed, once it is over"), "403": obj("Not an admin") } },
+                "post": { "summary": "Import a Calibre library from Nextcloud, from WebDAV, or from RAYONNE_CALIBRE_DIR if enabled (library admin). Give { nextcloud: { ticket, remote_path } }, { webdav: { url, username, password, remote_path } } or { path }, and commit: true to start the import, which goes on in the background, rather than to get a report", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ report }, or { import } as GET gives it"), "400": obj("Codes import_running, webdav_address, webdav_unreachable, webdav_refused, webdav_no_library, webdav_too_large, webdav_busy, nextcloud_refused, nextcloud_over, folder_not_found, folder_no_library or import_failed") } }
+            },
+            "/libraries/{id}/import/resume": {
+                "post": { "summary": "Try an import that waits again at once, give it a new access, or ask again for the files that a finished import could not have (library admin). Give {} for a folder of the server, { ticket } for Nextcloud or { username, password } for WebDAV. Only the one who started an import can give it a new access", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ import }"), "400": obj("Codes import_none, import_running, import_access_needed, import_other_source or nextcloud_over"), "403": obj("Not an admin, or not the one who started") } }
+            },
+            "/libraries/{id}/import/stop": {
+                "post": { "summary": "Stop the import in progress (library admin). Books that are there stay", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ import }"), "400": obj("Nothing to stop: code import_none"), "403": obj("Not an admin") } }
+            },
+            "/imports": {
+                "get": { "summary": "Imports in progress in the libraries that the user administers", "security": secured(),
+                    "responses": { "200": obj("{ imports }, each as GET /libraries/{id}/import gives it") } }
             },
             "/libraries/{id}/import/nextcloud": {
                 "post": { "summary": "Start the sign-in on a Nextcloud, to import from it (library admin). Give { url }", "security": secured(),

@@ -115,6 +115,8 @@ async fn rotate_master_key() -> Result<()> {
     println!("Secret settings protected with the new key: {settings}");
     let accounts = totp_secret::rotate(&pool, &config.master_key, &new).await?;
     println!("Second factors protected with the new key: {accounts}");
+    let imports = crate::imports::change_master(&pool, &config.master_key, &new).await?;
+    println!("Imports in progress protected with the new key: {imports}");
     for_each_file(&pool, store, move |store, file| {
         store.change_master(&file.name, &new)
     })
@@ -190,7 +192,13 @@ async fn for_each_file(
          UNION ALL \
          SELECT cover_object_key, NULL FROM books WHERE cover_object_key IS NOT NULL \
          UNION ALL \
-         SELECT previous_cover_key, NULL FROM books WHERE previous_cover_key IS NOT NULL",
+         SELECT previous_cover_key, NULL FROM books WHERE previous_cover_key IS NOT NULL \
+         UNION ALL \
+         SELECT catalogue_key, NULL FROM imports \
+         WHERE catalogue_key IS NOT NULL AND books_total IS NOT NULL \
+         UNION ALL \
+         SELECT f->>'key', f->>'sha256' FROM imports, jsonb_array_elements(current->'files') f \
+         WHERE (f->>'stored')::boolean",
     )
     .fetch_all(pool)
     .await?;
