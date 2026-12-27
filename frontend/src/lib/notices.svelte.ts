@@ -9,6 +9,10 @@ export interface Notice {
   error: boolean;
   /** Its progress, then its result, are shown below the text. */
   upload?: Upload;
+  /** Takes back what was done. */
+  undo?: () => Promise<void>;
+  /** The book that it is about, which can be opened. */
+  book?: string;
 }
 
 let list = $state.raw<Notice[]>([]);

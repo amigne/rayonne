@@ -117,7 +117,9 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         // Replacing a file needs the right to edit too.
         ("POST", "/libraries/:id/books" | "/books/:id/formats") => With(Add),
 
+        // Moving a book needs the right to add too.
         ("PATCH", "/books/:id")
+        | ("POST", "/books/:id/move")
         | ("PUT", "/books/:id/articles" | "/books/:id/cover" | "/libraries/:id/books/type")
         | ("POST", "/books/:id/cover/previous" | "/books/:id/completion/undo")
         | ("POST", "/books/:id/confirm" | "/libraries/:id/books/confirm")

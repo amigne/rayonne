@@ -13,6 +13,8 @@ What 0.0.0, the first release, will contain.
 - Libraries: create them, share them with roles, and add, edit, move to the trash
   and delete books. Files can be dropped on a library or among its
   books, or on a book to add a format or replace its file.
+- Moving a book to another library, by dragging it there or with *Move to…*. Its record,
+  files, annotations, ratings and reading positions go with it, and it can be undone.
 - Types of documents: books, comics, newspapers and magazines, chosen when a file is
   added, that people can correct for one document or for several, filter by, and find
   again after an export to Calibre.

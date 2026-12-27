@@ -58,6 +58,11 @@ export class BookPages {
     return this.pages.get(Math.floor(index / PAGE))?.[index % PAGE];
   }
 
+  /** A book by its identifier, if it is loaded. */
+  find(id: string): Book | undefined {
+    return [...this.pages.values()].flat().find((book) => book.id === id);
+  }
+
   private seen = [0, 0];
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** Loads the books between two places, on screen, and as many before and after.

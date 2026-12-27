@@ -492,6 +492,20 @@ pub fn spec() -> Value {
                     }}}},
                     "responses": { "200": obj("Saved"), "400": obj("Invalid value"), "403": obj("Write access required") } }
             },
+            "/books/{id}/move": {
+                "post": { "summary": "Move a book to another library, with its files, its record and what its readers keep (write access to both; a token needs the rights to edit and to add)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["library"],
+                        "properties": {
+                            "library": { "type": "string", "format": "uuid" },
+                            "confirm": { "type": "boolean", "default": false, "description": "Moves it even if other people lose access to it" }
+                        } } } } },
+                    "responses": {
+                        "200": obj("{ id, library }"),
+                        "400": obj("Nothing moved. `move_access_lost`: `params.count` people would lose access, ask again with `confirm`. `move_duplicate` or `move_in_trash`: the library has the book `params.id`. `move_column`: the custom column `params.column` has another type there. `move_download`: you cannot download from the first library, but could from the other. `move_same_library`: it is already there"),
+                        "403": obj("Write access to both libraries required") } }
+            },
             "/books/{id}/trash": {
                 "post": { "summary": "Move a book to the trash (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],

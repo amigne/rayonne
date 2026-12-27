@@ -20,7 +20,8 @@
   } from '../lib/browse.svelte';
   import { BookPages } from '../lib/books.svelte';
   import { dropped, hasFiles, type Dropped } from '../lib/drop';
-  import { countBooks, explain, fill, locale, t } from '../lib/i18n';
+  import { countBooks, explain, fill, locale, shownTitle, t } from '../lib/i18n';
+  import { moves, writes, type Moving } from '../lib/moves.svelte';
   import { notices } from '../lib/notices.svelte';
   import type { Destination, SearchResult } from '../lib/search';
   import { Upload } from '../lib/upload.svelte';
@@ -130,7 +131,7 @@
   const names = $derived(new Map(libraries.map((l) => [l.id, l.name])));
   /** Where each book comes from, when several libraries are on screen. */
   const origins = $derived(library ? null : names);
-  const writable = $derived(libraries.filter((l) => l.role === 'read_write' || l.role === 'admin'));
+  const writable = $derived(libraries.filter(writes));
   const canWrite = $derived(writable.some((l) => l.id === library));
 
   /** Someone who can correct some of these books sees which ones are to check. */
@@ -379,6 +380,46 @@
     }
   }
 
+  /** A book held with the mouse, to be put in another library. */
+  let carried = $state.raw<{ book: Moving; x: number; y: number } | null>(null);
+  let grabbed: { book: Moving; x: number; y: number } | null = null;
+  /** The library under it, if it accepts the book. */
+  let goal = $state.raw<Library | null>(null);
+  const accepts = (id: string): boolean =>
+    id !== carried?.book.library_id && writable.some((l) => l.id === id);
+
+  function onGrab(e: PointerEvent): void {
+    // The carousel turns with this gesture, and clicks choose books while some are selected.
+    if (e.pointerType !== 'mouse' || e.button !== 0 || selected) return;
+    const place = e.target instanceof Element && e.target.closest<HTMLElement>('[data-carry]');
+    const book = place && books?.find(place.dataset.carry!);
+    if (!book || !writable.some((l) => l.id === book.library_id)) return;
+    const { id, library_id } = book;
+    grabbed = { book: { id, library_id, title: $shownTitle(book) }, x: e.clientX, y: e.clientY };
+  }
+  function onCarry(e: PointerEvent): void {
+    if (!grabbed) return;
+    const [x, y] = [e.clientX, e.clientY];
+    if (!carried && Math.hypot(x - grabbed.x, y - grabbed.y) < 8) return;
+    carried = { book: grabbed.book, x, y };
+    const under = e.target instanceof Element && e.target.closest<HTMLElement>('[data-drop]');
+    const id = (under && under.dataset.drop) || '';
+    goal = accepts(id) ? (libraries.find((l) => l.id === id) ?? null) : null;
+  }
+  function letGo(): void {
+    grabbed = carried = goal = null;
+  }
+  function onRelease(): void {
+    const [held, to] = [carried, goal];
+    letGo();
+    if (!held) return;
+    // This is not a click on what is there.
+    const stop = (e: MouseEvent) => e.stopPropagation();
+    window.addEventListener('click', stop, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener('click', stop, { capture: true }));
+    if (to) void moves.move(held.book, to);
+  }
+
   async function addTo(to: Library, files: Dropped): Promise<void> {
     choice = null;
     const upload = new Upload();
@@ -495,9 +536,16 @@
     if (!e.relatedTarget) over = '';
   }}
   ondrop={onDrop}
+  onpointermove={onCarry}
+  onpointerup={onRelease}
+  onpointercancel={letGo}
+  onblur={letGo}
+  onkeydown={(e) => {
+    if (e.key === 'Escape' && carried) letGo();
+  }}
 />
 
-<div class={['shell', rail && 'rail', navOpen && 'nav-open']}>
+<div class={['shell', rail && 'rail', navOpen && 'nav-open', carried && 'carrying']}>
   <!-- Sidebar: the brand and the libraries, fixed to the left. -->
   <aside class="sidebar">
     <div class="sidebar__brand">
@@ -569,7 +617,13 @@
       <div class="nav__label">{$t('libraries')}</div>
       {#each libraries as lib (lib.id)}
         <button
-          class={['nav__item', library === lib.id && 'active', dropClass(lib.id)]}
+          class={[
+            'nav__item',
+            library === lib.id && 'active',
+            dropClass(lib.id),
+            carried && accepts(lib.id) && 'accepts',
+            goal?.id === lib.id && 'drop',
+          ]}
           data-drop={lib.id}
           onclick={() => pick([lib.id], '')}
           title={lib.name}
@@ -776,7 +830,14 @@
       {/if}
 
       <!-- Books stay on screen while others are being looked for. -->
-      <div class={loading ? 'outdated' : ''} aria-busy={loading}>
+      <!-- With the keyboard, a book moves from its own page. -->
+      <div
+        class={loading ? 'outdated' : ''}
+        aria-busy={loading}
+        role="presentation"
+        onpointerdown={onGrab}
+        ondragstart={(e) => e.preventDefault()}
+      >
         {#if librariesLoaded && !browse.libraries.length}
           <p class="muted">{$t(libraries.length ? 'catalogue_empty' : 'no_libraries')}</p>
         {:else if shownQuery}
@@ -805,6 +866,14 @@
   <Footer />
 
   {#if hint}<p class={['drop-hint', !hint.allowed && 'refused']} role="status">{hint.text}</p>{/if}
+
+  {#if carried}
+    <p class="carried" style:left="{carried.x}px" style:top="{carried.y}px" role="status">
+      {goal
+        ? $fill($t('move_here'), { title: carried.book.title, name: goal.name })
+        : carried.book.title}
+    </p>
+  {/if}
 
   <!-- Closes the sidebar on a small screen. -->
   <button class="nav-scrim" aria-label={$t('cancel')} onclick={() => (navOpen = false)}></button>
@@ -1213,6 +1282,31 @@
     font-weight: var(--weight-bold);
     overflow-wrap: anywhere;
     transform: translateX(-50%);
+    pointer-events: none;
+  }
+  .carrying {
+    cursor: grabbing;
+    user-select: none;
+  }
+  .carrying .nav > :global(*):not(.accepts) {
+    opacity: 0.45;
+  }
+  .accepts {
+    outline: 2px dashed var(--accent);
+    outline-offset: -2px;
+  }
+  .carried {
+    position: fixed;
+    z-index: 35;
+    max-width: 20rem;
+    margin: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
     pointer-events: none;
   }
   .drop-hint.refused {

@@ -3,6 +3,7 @@
 - [Créer une bibliothèque](#créer-une-bibliothèque)
 - [La partager](#la-partager)
 - [Combiner plusieurs bibliothèques](#combiner-plusieurs-bibliothèques)
+- [Déplacer un livre vers une autre bibliothèque](#déplacer-un-livre-vers-une-autre-bibliothèque)
 - [La corbeille](#la-corbeille)
 
 ## Créer une bibliothèque
@@ -45,6 +46,21 @@ catalogue et reste dans la barre de gauche.
 
 Un catalogue est personnel. Le crayon à côté de son nom permet de le modifier ou de le
 supprimer, ce qui ne touche pas aux livres.
+
+## Déplacer un livre vers une autre bibliothèque
+
+Avec une souris, faites glisser le livre depuis la liste, les couvertures ou les étagères,
+et déposez-le sur une bibliothèque de la barre de gauche. Celles qui l'acceptent sont
+entourées. Au clavier ou sur un écran tactile, choisissez **Déplacer vers…** sur la fiche
+du livre.
+
+Il faut pouvoir modifier les livres des deux bibliothèques. Tout suit le livre : sa fiche,
+ses fichiers, sa date d'ajout, et les annotations, les notes et les positions de lecture de
+chacun. Les informations proposées qui attendaient votre avis sont en revanche écartées.
+
+Si des personnes n'ont pas accès à la nouvelle bibliothèque, Rayonne dit combien ne verront
+plus le livre et vous demande votre accord. Après le déplacement, **Annuler** le remet où il
+était.
 
 ## La corbeille
 

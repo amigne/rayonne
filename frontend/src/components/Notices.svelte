@@ -1,10 +1,13 @@
 <script lang="ts">
   import { notices } from '../lib/notices.svelte';
   import NoticeCard from './NoticeCard.svelte';
+
+  /** Opens a book that a message is about. */
+  let { onOpen }: { onOpen?: (bookId: string) => void } = $props();
 </script>
 
 <div class="notices">
-  {#each notices.list as notice (notice.id)}<NoticeCard {notice} />{/each}
+  {#each notices.list as notice (notice.id)}<NoticeCard {notice} {onOpen} />{/each}
 </div>
 
 <style>

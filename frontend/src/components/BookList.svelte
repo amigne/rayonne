@@ -400,7 +400,7 @@
       style:grid-template-columns={template}
     >
       {#if book}
-        <div class="name" role="cell">
+        <div class="name" role="cell" data-carry={book.id}>
           <Cover bookId={book.id} hasCover={book.has_cover} alt="" title={$cardTitle(book)} />
           <button
             class="card__title"
@@ -433,6 +433,7 @@
         {const by = $derived($byline(book))}
         <button
           data-book={book.id}
+          data-carry={book.id}
           class={[
             'spine',
             selected?.has(book.id) && 'selected',
@@ -447,8 +448,8 @@
           style:max-width="{look.width * 1.6}px"
           onclick={() => onOpen(book.id)}
           onpointerenter={(e) => {
-            // A finger opens the book at once.
-            if (e.pointerType !== 'touch') take(book, e.currentTarget);
+            // A finger opens the book at once, and another book may be carried over this one.
+            if (e.pointerType !== 'touch' && !e.buttons) take(book, e.currentTarget);
           }}
           onpointerleave={(e) => putBack(e.relatedTarget)}
           onfocus={(e) => {
@@ -538,6 +539,7 @@
           {#if book}
             <button
               data-book={book.id}
+              data-carry={book.id}
               class={['card', selected?.has(book.id) && 'selected']}
               aria-pressed={selected?.has(book.id)}
               onclick={() => onOpen(book.id)}
