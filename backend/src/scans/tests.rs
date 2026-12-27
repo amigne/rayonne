@@ -1,18 +1,22 @@
-//! These tests need Tesseract, with French and German, and `poppler-utils`.
+//! These tests need Tesseract, with French and German, `poppler-utils`, and the models of
+//! PP-OCR in the folder of `RAYONNE_PPOCR_DIR` (`.github/get-models.sh`).
 
 use axum::http::StatusCode;
 use serde_json::{json, Value};
+use sqlx::types::Json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::job::Reader;
-use super::tesseract::Engine;
+use super::tesseract::{self, Engine, Reading};
+use super::{judge, paddle, straight};
 use crate::clean::job::Cleaner;
 use crate::indexer::Indexer;
 use crate::test_support::{mixed_pdf, zip, Sheet, TestApp, Token};
 
 const FRENCH: &[u8] = include_bytes!("../../testdata/scan-french.png");
 const GERMAN: &[u8] = include_bytes!("../../testdata/scan-german.png");
+const BENT: &[u8] = include_bytes!("../../testdata/scan-bent.png");
 const RIGHTS: &[u8] = include_bytes!("../../testdata/scan-rights.png");
 const TEXT: &str = "The weary horses were running along the river when the summer ended, and\n\
     nobody could remember the name of that forgotten little town, where the old\n\
@@ -135,7 +139,7 @@ async fn only_the_scans_of_a_pdf_are_read(pool: PgPool) {
     }
     let scan = app.get_json(&admin, &path).await["scan"].clone();
     let expected = json!({ "format": "PDF", "state": "done", "missing": null, "pages": 2,
-        "read": 2, "failed": 0, "has_text": true, "languages": ["fra"] });
+        "read": 2, "failed": 0, "poor": 0, "again": 0, "can_again": true, "has_text": true, "languages": ["fra"] });
     assert_eq!(scan, expected);
     // Its number is right, but one digit can be taken for another.
     let isbns: sqlx::types::Json<Value> =
@@ -477,6 +481,232 @@ fn the_direction_of_the_text_is_not_a_language() {
     let engine = Engine {
         version: "5.5.0".into(),
         languages: ["eng", "fra", "osd"].map(String::from).to_vec(),
+        data: Default::default(),
     };
     assert!(engine.has("fra") && !engine.has("osd") && !engine.has("deu"));
+}
+
+/// Engine of each page, and whether it waits for a second reading.
+async fn engines(app: &TestApp, book: Uuid) -> Vec<(i32, String, bool)> {
+    let query = format!(
+        "SELECT page, engine, {} FROM scan_pages p WHERE book_id = $1 ORDER BY page",
+        super::second::AWAITED
+    );
+    let query = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(book);
+    query.fetch_all(&app.pool).await.unwrap()
+}
+
+#[sqlx::test]
+async fn a_bent_page_is_read_again(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    let sheets = [Sheet::Scan(BENT), Sheet::Scan(RIGHTS), Sheet::Scan(FRENCH)];
+    let book = app.book(library, "PDF", &mixed_pdf(&sheets)).await;
+    languages(&app, &admin, book, &["fra"]).await;
+    read_all(&app).await;
+    // The first text is there at once, and only the bent page waits.
+    let page = |page, engine: &str, waits| (page, engine.to_string(), waits);
+    let tesseract = |n, waits| page(n, "tesseract", waits);
+    let expected = [tesseract(1, true), tesseract(2, false), tesseract(3, false)];
+    assert_eq!(engines(&app, book).await, expected);
+    assert_eq!(found(&app, &admin, library, "phare").await, [book]);
+    let before = passages(&app, book).await;
+    let (path, scans) = (
+        format!("/books/{book}"),
+        format!("/libraries/{library}/scans"),
+    );
+    let scan = app.get_json(&admin, &path).await["scan"].clone();
+    assert_eq!(
+        (&scan["state"], &scan["again"]),
+        (&json!("done"), &json!(1))
+    );
+    let progress = app.get_json(&admin, &scans).await;
+    assert_eq!(progress["second"]["pages"], 1);
+
+    // A new book goes first.
+    let new = app
+        .book(library, "PDF", &mixed_pdf(&[Sheet::Scan(GERMAN)]))
+        .await;
+    index(&app).await;
+    let mut reader = reader(&app).await;
+    assert!(reader.next().await.unwrap());
+    while reader.next().await.unwrap() {}
+    assert_eq!(app.get_json(&admin, &scans).await["waiting"], 0);
+    app.delete(&admin, &format!("/books/{new}")).await;
+
+    let answered: Option<String> =
+        sqlx::query_scalar("SELECT state FROM completions WHERE book_id = $1")
+            .bind(book)
+            .fetch_optional(&app.pool)
+            .await
+            .unwrap();
+    assert!(reader.next_second().await.unwrap());
+    assert!(!reader.next_second().await.unwrap());
+    index(&app).await;
+    let after = passages(&app, book).await;
+    for words in [
+        "l'extrémité du bourg",
+        "histoire fidèle",
+        "des œufs, du pain",
+    ] {
+        let has = |text: &[(Value, String, bool)]| text[0].1.replace('’', "'").contains(words);
+        assert!(has(&after), "{words}: {}", after[0].1);
+    }
+    assert_ne!(before[0].1, after[0].1);
+    assert_eq!(before[1..], after[1..]);
+    let pages: Vec<(i32, String, bool)> = engines(&app, book).await;
+    assert_eq!(pages[0], page(1, "pp-ocr", false));
+    let scan = app.get_json(&admin, &path).await["scan"].clone();
+    assert_eq!((&scan["again"], &scan["poor"]), (&json!(0), &json!(0)));
+    // The positions are those of the image, as for the other engine.
+    let words: Vec<Json<Reading>> =
+        sqlx::query_scalar("SELECT words FROM scan_pages WHERE book_id = $1 ORDER BY page")
+            .bind(book)
+            .fetch_all(&app.pool)
+            .await
+            .unwrap();
+    let place = |reading: &Reading| {
+        let words = reading.lines.iter().flat_map(|line| &line.1);
+        let word = words.into_iter().find(|word| word.5 == "registre").unwrap();
+        (word.0, word.1, word.2, word.3)
+    };
+    let (bent, straight) = (place(&words[0]), place(&words[2]));
+    for (one, other, margin) in [
+        (bent.0, straight.0, 40),
+        (bent.1, straight.1, 90),
+        (bent.2, straight.2, 40),
+        (bent.3, straight.3, 40),
+    ] {
+        assert!((one - other).abs() < margin, "{bent:?} {straight:?}");
+    }
+    // The sources are not asked again.
+    let state: Option<String> =
+        sqlx::query_scalar("SELECT state FROM completions WHERE book_id = $1")
+            .bind(book)
+            .fetch_optional(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(state, answered);
+
+    // Nor after a restart, but once for a new version of the engine.
+    reader.look_for_engine().await.unwrap();
+    assert!(!reader.next_second().await.unwrap());
+    sqlx::query("UPDATE ocr_engines SET version = '9' WHERE name = 'pp-ocr'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert!(engines(&app, book).await[0].2);
+}
+
+#[sqlx::test]
+async fn a_second_reading_can_be_asked_for(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    let writer = app.member(library, "read_write", false).await;
+    let sheets = [Sheet::Scan(RIGHTS)];
+    let book = app.book(library, "PDF", &mixed_pdf(&sheets)).await;
+    languages(&app, &admin, book, &["fra"]).await;
+    let path = format!("/libraries/{library}/scans");
+    let ask = json!({ "books": [book], "second": true });
+    let answer = app.post_any(&admin, &path, ask.clone()).await;
+    assert_eq!(answer.1["code"], "scans_unavailable");
+    read_all(&app).await;
+    let mut reader = reader(&app).await;
+    assert!(!reader.next_second().await.unwrap());
+
+    let status = app.post(&writer, &path, ask.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(app.post_any(&admin, &path, ask.clone()).await.1["books"], 1);
+    assert!(engines(&app, book).await[0].2);
+    // It can be stopped.
+    let stop = format!("{path}/stop");
+    assert_eq!(app.post_any(&admin, &stop, json!({})).await.1["books"], 1);
+    assert!(!reader.next_second().await.unwrap());
+
+    // The first text was as good: it stays.
+    let before = passages(&app, book).await;
+    app.post_any(&admin, &path, ask.clone()).await;
+    assert!(reader.next_second().await.unwrap());
+    index(&app).await;
+    assert_eq!(
+        engines(&app, book).await,
+        [(1, "tesseract".to_string(), false)]
+    );
+    assert_eq!(passages(&app, book).await, before);
+
+    // Without the engine, nothing waits and nothing is wrong.
+    sqlx::query("UPDATE scan_pages SET is_doubtful = true, is_poor = true, second_version = NULL")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert!(engines(&app, book).await[0].2);
+    super::second::tell(&app.pool, None).await.unwrap();
+    assert!(!engines(&app, book).await[0].2);
+    let progress = app.get_json(&admin, &path).await;
+    assert_eq!(progress["second"], Value::Null);
+    assert_eq!(progress["waiting"], 0);
+    assert_eq!(progress["problems"][0]["poor"], 1);
+    let answer = app.post_any(&admin, &path, ask).await;
+    assert_eq!(answer.1["code"], "scans_unavailable");
+    let scan = app.get_json(&admin, &format!("/books/{book}")).await["scan"].clone();
+    assert_eq!((&scan["again"], &scan["poor"]), (&json!(0), &json!(1)));
+}
+
+/// Reads the pages of a folder in all ways, for the measures of `docs/search.md`: for each
+/// `fr-name.png` or `.img`, writes what was read in `fr-name.json`.
+#[tokio::test]
+#[ignore = "a measure, with RAYONNE_TEST_PAGES"]
+async fn measure_pages() {
+    let engine = tesseract::installed().await.unwrap();
+    let paddle = paddle::Paddle::installed().unwrap();
+    let mut pages: Vec<_> = std::fs::read_dir(std::env::var("RAYONNE_TEST_PAGES").unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "png" || e == "img"))
+        .collect();
+    pages.sort();
+    for path in pages {
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        let language = match &name[..2] {
+            "fr" => "fra",
+            "en" => "eng",
+            "de" => "deu",
+            _ => "spa",
+        };
+        let image = image::load_from_memory(&std::fs::read(&path).unwrap()).unwrap();
+        let image = image
+            .resize(3508, 3508, image::imageops::FilterType::Triangle)
+            .into_luma8();
+        let page = straight::Grey {
+            width: image.width() as usize,
+            height: image.height() as usize,
+            pixels: image.into_raw(),
+        };
+        if std::env::var("ONLY_ANGLE").is_ok() {
+            println!("{name} {}", straight::correct(&page).1);
+            continue;
+        }
+        let clock = std::time::Instant::now();
+        let raw = engine.read(&page.to_pnm(), language).await.unwrap();
+        let first = clock.elapsed().as_secs_f32();
+        let (corrected, angle) = straight::correct(&page);
+        let second = clock.elapsed().as_secs_f32();
+        let straightened = engine.read(&corrected.to_pnm(), language).await.unwrap();
+        let doubt = straight::is_doubtful(&straightened, &straight::letters(&corrected));
+        let third = clock.elapsed().as_secs_f32();
+        let other = paddle.read(&corrected.to_pnm()).await.unwrap();
+        let fourth = clock.elapsed().as_secs_f32();
+        let words = judge::Words::load(&engine.data, language).await.unwrap();
+        let answer = serde_json::json!({
+            "angle": angle, "doubt": doubt, "prefers": words.prefers(&straightened, &other),
+            "raw": raw.text(), "straight": straightened.text(), "paddle": other.text(),
+            "poor": words.share(&straightened).is_poor(),
+            "seconds": [first, second - first, fourth - third],
+            "confidence": [raw.confidence(), straightened.confidence(), other.confidence()],
+        });
+        std::fs::write(path.with_extension("json"), answer.to_string()).unwrap();
+        println!("{name} {angle} {doubt}");
+    }
 }

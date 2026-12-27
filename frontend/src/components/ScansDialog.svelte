@@ -26,6 +26,7 @@
 
   let scans = $state.raw<ScansState | null>(null);
   let again = $state(false);
+  let second = $state(false);
   let busy = $state(false);
   let error = $state('');
 
@@ -87,10 +88,16 @@
       <input type="checkbox" bind:checked={again} />
       {$t('scans_again')}
     </label>
+    {#if scans.second}
+      <label class="switch">
+        <input type="checkbox" bind:checked={second} />
+        {$t('scans_second')}
+      </label>
+    {/if}
     <div class="actions">
       <button
         disabled={busy || !count || !scans.engine}
-        onclick={() => change(() => api.startScans(libraryId, filters, chosen, again))}
+        onclick={() => change(() => api.startScans(libraryId, filters, chosen, { again, second }))}
       >
         {$t(chosen ? 'scans_start_chosen' : 'scans_start_shown')} ({$countBooks(count)})
       </button>
@@ -105,6 +112,11 @@
         </span>
         <progress value={scans.pages.done} max={scans.pages.total || 1}></progress>
       </label>
+    {/if}
+    {#if scans.second?.pages}
+      <p>{$fill($t('scan_second_waiting'), { count: scans.second.pages })}</p>
+    {/if}
+    {#if scans.waiting || scans.second?.pages}
       <button disabled={busy} onclick={() => change(() => api.stopScans(libraryId))}>
         {$t('scans_stop')}
       </button>
@@ -121,7 +133,10 @@
             <span class="muted">
               {problem.missing
                 ? $fill($t('scan_language'), { language: $languageName(problem.missing) })
-                : $fill($t('scan_failed'), { count: problem.failed })}
+                : (['failed', 'poor'] as const)
+                    .filter((what) => problem[what])
+                    .map((what) => $fill($t(`scan_${what}`), { count: problem[what] }))
+                    .join(' ')}
             </span>
           </li>
         {/each}

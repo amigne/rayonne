@@ -40,7 +40,8 @@ What 0.0.0, the first release, will contain.
   embeddings computed locally.
 - The text of scanned PDF and EPUB files is recognised by the server with Tesseract, in French,
   English, German, Spanish and Italian, so that they are searched and completed like the others.
-  Files do not change, and nothing leaves the server. Libraries can turn it off.
+  Files do not change, and nothing leaves the server. Libraries can turn it off. Pages that are bent,
+  old or badly printed are read again by a second engine, PP-OCR, and the better text is kept.
 - New books and comics are completed by themselves from public sources. What is not sure is marked
   "To check", with a filter and the values to choose from. The record tells where each value comes
   from, and all this can be undone or turned off. An AI, if there is one, chooses between the

@@ -8,6 +8,9 @@ const scan: Scan = {
   pages: 10,
   read: 10,
   failed: 0,
+  poor: 0,
+  again: 0,
+  can_again: true,
   has_text: true,
   languages: ['fra'],
 };
@@ -20,6 +23,12 @@ describe('what is told of scanned pages', () => {
       'scan_recognised',
     ]);
     expect(scanTexts({ ...scan, read: 9, failed: 1 })).toEqual(['scan_recognised', 'scan_failed']);
+  });
+
+  it('follows the second reading', () => {
+    expect(scanTexts({ ...scan, again: 2 })).toEqual(['scan_recognised', 'scan_second_waiting']);
+    expect(scanTexts({ ...scan, state: 'waiting', again: 2 })).not.toContain('scan_second_waiting');
+    expect(scanTexts({ ...scan, poor: 1 })).toEqual(['scan_recognised', 'scan_poor']);
   });
 
   it('tells why there is none', () => {

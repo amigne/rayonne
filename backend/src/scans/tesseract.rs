@@ -1,6 +1,7 @@
 //! Recognises the text of an image with Tesseract, in a process of its own whose memory,
 //! time and priority are limited.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -19,6 +20,8 @@ const LIMITS: &str = "ulimit -v 2000000 2>/dev/null; ulimit -t 120; exec nice -n
 pub struct Engine {
     pub version: String,
     pub languages: Vec<String>,
+    /// Where its languages are.
+    pub data: PathBuf,
 }
 
 /// Position in the image, confidence from 0 to 100, and text.
@@ -33,7 +36,15 @@ pub struct Line(pub u32, pub Vec<Word>);
 pub struct Reading {
     pub width: u32,
     pub height: u32,
+    /// By how much the page was turned around its middle before, in degrees: its lines
+    /// leaned down to the right by this angle.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub angle: f32,
     pub lines: Vec<Line>,
+}
+
+fn is_zero(angle: &f32) -> bool {
+    *angle == 0.0
 }
 
 impl Reading {
@@ -86,6 +97,8 @@ pub async fn installed() -> Option<Engine> {
         .lines()
         .find_map(|line| line.strip_prefix("tesseract "))?;
     let languages = ask("--list-langs").await?;
+    // List of available languages in "/usr/share/tessdata/" (6):
+    let data = languages.split('"').nth(1).unwrap_or_default().into();
     let languages = languages.lines().skip(1).map(str::trim);
     let languages: Vec<String> = languages
         .filter(|name| !name.is_empty() && !name.contains(' '))
@@ -94,6 +107,7 @@ pub async fn installed() -> Option<Engine> {
     let engine = Engine {
         version: version.trim().to_string(),
         languages,
+        data,
     };
     let can_read = engine.reads().next().is_some();
     can_read.then_some(engine)

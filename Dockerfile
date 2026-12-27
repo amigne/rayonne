@@ -35,7 +35,20 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libjpeg-turbo-progs \
         poppler-utils tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng tesseract-ocr-fra \
         tesseract-ocr-ita tesseract-ocr-spa \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /usr/share/rayonne/pp-ocr
+# The models that read difficult scans again, published by PaddlePaddle under the licence
+# Apache 2.0. The server checks them too (`backend/src/scans/paddle.rs`), and
+# `.github/get-models.sh` reads these lines. `ADD` would give their mode to a new folder too.
+ADD --chmod=644 --checksum=sha256:d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e \
+    https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx \
+    /usr/share/rayonne/pp-ocr/det.onnx
+ADD --chmod=644 --checksum=sha256:5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634 \
+    https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx \
+    /usr/share/rayonne/pp-ocr/rec.onnx
+ADD --chmod=644 --checksum=sha256:ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1 \
+    https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml \
+    /usr/share/rayonne/pp-ocr/rec.yml
 COPY --from=backend /app/backend/target/release/rayonne /usr/local/bin/rayonne
 COPY --from=frontend /app/frontend/dist ./frontend/dist
 # With a fixed number, so that volumes keep their owner from one image to the next.

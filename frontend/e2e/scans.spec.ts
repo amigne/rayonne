@@ -19,6 +19,12 @@ test('a scanned book is read by the server', async ({ person, page }) => {
   const record = page.getByRole('dialog').first();
   const [warning] = person.t('scan_recognised').split(' (');
   await expect(record.getByText(warning!)).toBeVisible();
+  // The text of a clean page is as good: it stays.
+  await record.getByRole('button', { name: person.t('scan_second') }).click();
+  const [waiting] = person.t('scan_second_waiting').split('{count}');
+  await expect(record.getByText(waiting!)).toBeVisible();
+  await expect(record.getByText(waiting!)).toBeHidden({ timeout: 60_000 });
+  await expect(record.getByText(warning!)).toBeVisible();
   await page.keyboard.press('Escape');
 
   // It can be turned off, then asked for.

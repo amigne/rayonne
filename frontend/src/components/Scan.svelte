@@ -20,16 +20,17 @@
     }
   }
   $effect(() => {
-    if (now.state !== 'waiting') return;
+    const isWaiting = now.state === 'waiting' || (now.state === 'done' && now.again > 0);
+    if (!isWaiting) return;
     const timer = setInterval(() => void load(), 5000);
     return () => clearInterval(timer);
   });
 
-  async function start(): Promise<void> {
+  async function start(second = false): Promise<void> {
     busy = true;
     error = '';
     try {
-      await api.startScans(book.library_id, [], [book.id], now.state === 'done');
+      await api.startScans(book.library_id, [], [book.id], { again: now.state === 'done', second });
       await load();
     } catch (e) {
       error = $explain(e);
@@ -44,16 +45,26 @@
       {$fill($t(text), {
         done: now.read,
         all: now.pages,
-        count: now.failed,
+        count: { scan_failed: now.failed, scan_poor: now.poor }[text] ?? now.again,
         language: now.missing ? $languageName(now.missing) : '',
       })}
     </p>
   {/each}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if book.can_manage && ['done', 'left', 'language'].includes(now.state)}
-    <button class="link" disabled={busy} onclick={start}>
+    <button class="link" disabled={busy} onclick={() => start()}>
       {$t(now.state === 'done' ? 'scan_again' : 'scan_start')}
     </button>
+    {#if now.state === 'done' && now.can_again && !now.again}
+      <button
+        class="link"
+        disabled={busy}
+        title={$t('scan_second_about')}
+        onclick={() => start(true)}
+      >
+        {$t('scan_second')}
+      </button>
+    {/if}
   {/if}
 </div>
 
@@ -63,6 +74,7 @@
     font-size: var(--text-sm);
   }
   .link {
+    margin-right: var(--space-4);
     padding: 0;
     border: none;
     background: none;

@@ -100,6 +100,8 @@ export class Person {
 
   /** The list of libraries slides over the page on a small screen. */
   async openSidebar(): Promise<void> {
+    // Right after a reload, nothing is there yet.
+    await this.page.locator('.sidebar').waitFor({ state: 'attached' });
     const toggle = this.page.locator('.nav-toggle');
     if (await toggle.isVisible()) await toggle.click();
   }

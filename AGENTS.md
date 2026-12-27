@@ -31,6 +31,13 @@ given by `frontend/package.json`; Docker; the tools of `poppler-utils`; `jpegtra
 `libjpeg-turbo-progs`; `tesseract-ocr` with `tesseract-ocr-fra` and `tesseract-ocr-deu`; and
 `unzip`.
 
+Get the models that read difficult scans, 31 MB, which the tests need too:
+
+```bash
+.github/get-models.sh ~/.cache/rayonne-pp-ocr
+export RAYONNE_PPOCR_DIR=~/.cache/rayonne-pp-ocr
+```
+
 Start a database for development and tests:
 
 ```bash

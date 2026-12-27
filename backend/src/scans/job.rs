@@ -10,8 +10,10 @@ use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::pages;
+use super::paddle::Paddle;
+use super::second::{self, straightened, Known};
 use super::tesseract::{self, Engine, Reading};
+use super::{pages, straight};
 use crate::passages;
 use crate::poppler::PdfError;
 use crate::storage::EncryptedStore;
@@ -21,20 +23,22 @@ const POLL: Duration = Duration::from_secs(10);
 /// How long to leave files alone after a problem that is not theirs.
 const RETRY: Duration = Duration::from_secs(600);
 /// Pages for one reading of the file, for each page read at once.
-const BATCH: usize = 4;
+pub(super) const BATCH: usize = 4;
 const MAX_TRIES: i16 = 3;
 /// Languages used together: each one takes more time.
 const MAX_LANGUAGES: usize = 3;
 /// The search gets the new pages by groups, since it takes the whole text of the file.
-const GROUP: i64 = 40;
+pub(super) const GROUP: i64 = 40;
 
 pub struct Reader {
-    pool: PgPool,
-    store: Arc<EncryptedStore>,
-    engine: Option<Engine>,
+    pub(super) pool: PgPool,
+    pub(super) store: Arc<EncryptedStore>,
+    pub(super) engine: Option<Engine>,
+    pub(super) paddle: Option<Paddle>,
+    pub(super) known: Option<Known>,
     at_once: usize,
     /// Objects that could not be read from storage.
-    unavailable: Vec<String>,
+    pub(super) unavailable: Vec<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -55,7 +59,8 @@ struct Page {
 }
 
 enum Outcome {
-    Read(Reading),
+    /// With whether another engine may do better.
+    Read(Reading, bool),
     /// An illustration.
     Picture,
     Failed,
@@ -77,6 +82,8 @@ impl Reader {
             pool,
             store,
             engine: None,
+            paddle: None,
+            known: None,
             at_once: usize::clamp(at_once, 1, 64),
             unavailable: Vec::new(),
         }
@@ -93,7 +100,14 @@ impl Reader {
             while tokio::time::Instant::now() < retry {
                 match self.next().await {
                     Ok(true) => continue,
-                    Ok(false) => {}
+                    Ok(false) => match self.next_second().await {
+                        // New pages go first.
+                        Ok(true) => continue,
+                        Ok(false) => {}
+                        Err(e) => {
+                            tracing::error!(error = %format!("{e:#}"), "reading scans again");
+                        }
+                    },
                     Err(e) => tracing::error!(error = %format!("{e:#}"), "reading scans"),
                 }
                 tokio::time::sleep(POLL).await;
@@ -112,6 +126,11 @@ impl Reader {
             _ => {}
         }
         self.engine = engine;
+        self.known = None;
+        let paddle = tokio::task::spawn_blocking(Paddle::installed).await?;
+        // The first reading comes from the other one.
+        self.paddle = paddle.filter(|_| self.engine.is_some());
+        second::tell(&self.pool, self.paddle.as_ref()).await?;
         let Some(engine) = &self.engine else {
             sqlx::query("DELETE FROM ocr_engines WHERE name = $1")
                 .bind(tesseract::NAME)
@@ -293,10 +312,18 @@ impl Reader {
                     Some(image) => image?,
                     None => pages::draw(file, page.page, page.side).await?,
                 };
-                if page.may_be_picture && !pages::looks_like_page(&image) {
+                let is_page = pages::looks_like_page(&image);
+                if page.may_be_picture && !is_page {
                     return Ok(Outcome::Picture);
                 }
-                Ok::<_, PdfError>(Outcome::Read(engine.read(&image, language).await?))
+                let (image, angle) = straightened(image).await.map_err(PdfError::File)?;
+                let reading = engine.read(&image.to_pnm(), language).await?;
+                let reading = Reading { angle, ..reading };
+                // An illustration may have a few words.
+                let has_words = is_page || reading.lines.len() > 5;
+                let is_doubtful =
+                    has_words && straight::is_doubtful(&reading, &straight::letters(&image));
+                Ok::<_, PdfError>(Outcome::Read(reading, is_doubtful))
             }
         });
         let work: Vec<_> = work.collect();
@@ -311,13 +338,18 @@ impl Reader {
     }
 
     async fn save(
-        &self,
+        &mut self,
         engine: &Engine,
         job: &Job,
         known: Option<&str>,
         used: &str,
         read: Vec<(i32, Outcome)>,
     ) -> Result<()> {
+        let is_text = |o: &(i32, Outcome)| matches!(o.1, Outcome::Read(..));
+        let words = match read.iter().any(is_text) {
+            true => self.words(used).await,
+            false => None,
+        };
         let mut tx = self.pool.begin().await?;
         // Not if the file was replaced or deleted in the meantime.
         let has_text: Option<bool> = sqlx::query_scalar(
@@ -335,14 +367,21 @@ impl Reader {
         };
         let before = self.done(&mut tx, job).await?;
         for (page, outcome) in read {
-            let (state, reading) = match outcome {
-                Outcome::Read(reading) => ("read", Some(reading)),
-                Outcome::Picture => ("picture", None),
+            let (state, reading, is_doubtful) = match outcome {
+                Outcome::Read(reading, is_doubtful) => ("read", Some(reading), is_doubtful),
+                Outcome::Picture => ("picture", None, false),
                 Outcome::Failed => continue,
             };
+            let share = words.as_ref().zip(reading.as_ref());
+            let share = share.map(|(words, reading)| words.share(reading));
+            // The engine can be sure of words that do not exist. A few lines are no text.
+            let has_lines = reading.as_ref().is_some_and(|r| r.lines.len() > 5);
+            let is_poor = (is_doubtful || has_lines) && share.is_some_and(|share| share.is_poor());
+            let is_doubtful = is_doubtful || is_poor;
             sqlx::query(
                 "UPDATE scan_pages SET state = $4, engine = $5, engine_version = $6, \
-                 language = $7, confidence = $8, words = $9 \
+                 language = $7, confidence = $8, words = $9, is_doubtful = $10, is_poor = $11, \
+                 second_asked = false, second_tries = 0, second_version = NULL \
                  WHERE book_id = $1 AND format = $2 AND page = $3",
             )
             .bind(job.book_id)
@@ -354,6 +393,8 @@ impl Reader {
             .bind(used)
             .bind(reading.as_ref().map(Reading::confidence))
             .bind(reading.map(Json))
+            .bind(is_doubtful)
+            .bind(is_poor)
             .execute(&mut *tx)
             .await?;
         }
@@ -453,7 +494,7 @@ fn guess(outcomes: &[Outcome]) -> Option<&'static str> {
     let text: String = outcomes
         .iter()
         .filter_map(|outcome| match outcome {
-            Outcome::Read(reading) if reading.confidence() >= 60.0 => Some(reading.text()),
+            Outcome::Read(reading, _) if reading.confidence() >= 60.0 => Some(reading.text()),
             _ => None,
         })
         .collect();

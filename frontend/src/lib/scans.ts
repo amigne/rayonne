@@ -8,6 +8,11 @@ export interface Scan {
   pages: number;
   read: number;
   failed: number;
+  /** Pages whose text is bad, whatever reads them. */
+  poor: number;
+  /** Pages that wait for the second engine, and whether the server has it. */
+  again: number;
+  can_again: boolean;
   /** Some of them were read. */
   has_text: boolean;
   /** As Tesseract names them. */
@@ -19,6 +24,8 @@ export interface ScansState {
   enabled: boolean;
   /** Null if the server cannot read images. */
   engine: { version: string; languages: string[] } | null;
+  /** The one that reads difficult pages again, and how many wait for it. Null without it. */
+  second: { version: string; pages: number } | null;
   /** Documents that have such pages. */
   files: number;
   waiting: number;
@@ -31,6 +38,7 @@ export interface ScansState {
     format: string;
     missing: string | null;
     failed: number;
+    poor: number;
   }[];
 }
 
@@ -41,6 +49,8 @@ export function scanTexts(scan: Scan): string[] {
     texts.push(`scan_${scan.state}`);
   }
   if (scan.has_text) texts.push('scan_recognised');
+  if (scan.again && scan.state === 'done') texts.push('scan_second_waiting');
   if (scan.failed) texts.push('scan_failed');
+  if (scan.poor) texts.push('scan_poor');
   return texts;
 }

@@ -99,6 +99,7 @@ export default async function start(): Promise<() => Promise<void>> {
     cwd: folder,
     env: {
       PATH: process.env.PATH,
+      RAYONNE_PPOCR_DIR: process.env.RAYONNE_PPOCR_DIR,
       DATABASE_URL: address.href,
       RAYONNE_ADMIN_EMAIL: email,
       RAYONNE_ADMIN_PASSWORD: password,

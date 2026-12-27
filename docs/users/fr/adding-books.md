@@ -240,6 +240,11 @@ La page du livre montre l'avancement. Elle dit aussi que le texte a été reconn
 des erreurs : la recherche peut manquer un mot. La langue vient de la fiche : si le résultat est
 mauvais, indiquez la bonne, puis choisissez **Relire ces pages**.
 
+Les pages courbées, anciennes ou mal imprimées sont relues une seconde fois d'elles-mêmes, plus tard
+et plus lentement. Rayonne garde le meilleur des deux textes de chaque page. Les administrateurs de la
+bibliothèque peuvent le demander pour n'importe quel livre avec **Tenter une meilleure lecture**. La
+page du livre indique aussi combien de pages n'ont pas pu être bien lues.
+
 Les administrateurs d'une bibliothèque trouvent **Documents numérisés** dans **Gérer**. Ils peuvent
 désactiver cette lecture, lire les documents déjà présents, arrêter, et voir les problèmes. Pour
 choisir certains documents, utilisez d'abord **Choisir des documents**.
