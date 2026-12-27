@@ -27,8 +27,8 @@ Commands:
   rotate-master-key      Protect everything with RAYONNE_NEW_MASTER_KEY
   recover-files          Protect the files with a new RAYONNE_MASTER_KEY, given
                          the recovery private key on standard input
-  update-migrations      Accept the translated migrations, for a database created
-                         before the first release (see docs/deployment.md)
+  update-migrations      Accept a database created before the first release
+                         (see docs/deployment.md)
 
 Stop the server before running the last four. See docs/encryption.md.";
 
@@ -87,8 +87,11 @@ async fn update_migrations() -> Result<()> {
     let pool = crate::db::connect(&config)
         .await
         .context("connecting to the database")?;
-    let updated = crate::migrations::update_checksums(&pool).await?;
-    println!("Migrations updated: {updated}");
+    if crate::migrations::update_history(&pool).await? {
+        println!("This database is now one of the first release.");
+    } else {
+        println!("There is nothing to update.");
+    }
     Ok(())
 }
 

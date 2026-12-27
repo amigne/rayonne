@@ -365,49 +365,4 @@ mod tests {
         app.put_json(&admin, &path, json!({ "rating": 5 })).await;
         assert_eq!(found().await, [json!(other)]);
     }
-
-    #[sqlx::test(migrations = false)]
-    async fn existing_ratings_become_overall_ratings(pool: PgPool) {
-        let migrations = sqlx::migrate!("./migrations");
-        let apply = |from: i64, to: i64| {
-            let sql: Vec<_> = migrations
-                .iter()
-                .filter(|m| (from..=to).contains(&m.version))
-                .map(|m| m.sql.clone())
-                .collect();
-            let pool = pool.clone();
-            async move {
-                for sql in sql {
-                    sqlx::raw_sql(sql).execute(&pool).await.unwrap();
-                }
-            }
-        };
-        apply(1, 13).await;
-        sqlx::raw_sql(
-            "INSERT INTO users (email, password_hash) VALUES ('a@example.org', ''), \
-             ('b@example.org', ''); \
-             INSERT INTO libraries (name) VALUES ('L'); \
-             INSERT INTO books (library_id, title) SELECT id, 'B' FROM libraries; \
-             INSERT INTO appreciations (user_id, book_id, rating, review) \
-             SELECT u.id, b.id, CASE WHEN u.email = 'a@example.org' THEN 5 ELSE 2 END, \
-             CASE WHEN u.email = 'a@example.org' THEN 'Kept' END FROM users u, books b",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        apply(14, 14).await;
-        let rows: Vec<(String, Option<String>, i16, Option<String>)> = sqlx::query_as(
-            "SELECT criterion, format, rating, review FROM appreciations ORDER BY rating",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            rows,
-            [
-                ("overall".to_string(), None, 2, None),
-                ("overall".to_string(), None, 5, Some("Kept".to_string())),
-            ]
-        );
-    }
 }

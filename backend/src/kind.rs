@@ -109,46 +109,6 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn existing_documents_follow_the_rule_for_new_ones(pool: PgPool) {
-        let app = TestApp::new(pool);
-        let library = app.library().await;
-        let mut books = Vec::new();
-        for formats in [&["CBZ"][..], &["CBR", "CBZ"], &["CBZ", "PDF"], &["EPUB"]] {
-            let book = app.book(library, formats[0], b"x").await;
-            for format in &formats[1..] {
-                sqlx::query(
-                    "INSERT INTO book_formats (book_id, format, original_name) VALUES ($1, $2, 'x')",
-                )
-                .bind(book)
-                .bind(format)
-                .execute(&app.pool)
-                .await
-                .unwrap();
-            }
-            books.push(book);
-        }
-        sqlx::query("DELETE FROM book_formats WHERE book_id = $1")
-            .bind(books[3])
-            .execute(&app.pool)
-            .await
-            .unwrap();
-        // As before the migration.
-        sqlx::query("ALTER TABLE books DROP COLUMN kind CASCADE")
-            .execute(&app.pool)
-            .await
-            .unwrap();
-        let migration = include_str!("../migrations/0032_document_types.sql");
-        sqlx::raw_sql(migration).execute(&app.pool).await.unwrap();
-        let kinds: Vec<Kind> =
-            sqlx::query_scalar("SELECT kind FROM books ORDER BY array_position($1, id)")
-                .bind(&books)
-                .fetch_all(&app.pool)
-                .await
-                .unwrap();
-        assert_eq!(kinds, [Kind::Comic, Kind::Comic, Kind::Book, Kind::Book]);
-    }
-
-    #[sqlx::test]
     async fn files_choose_the_type_of_new_documents_only(pool: PgPool) {
         let app = TestApp::new(pool);
         let library = app.library().await;

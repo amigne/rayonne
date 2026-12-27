@@ -172,8 +172,8 @@ fn isbns(text: &str) -> Vec<String> {
     [Some(long), short].into_iter().flatten().collect()
 }
 
-/// Books are sorted without their leading article. The indexes of migration
-/// 0022 have the same expressions.
+/// Books are sorted without their leading article. The indexes of the
+/// database have the same expressions.
 const TITLE: &str = "left(COALESCE(NULLIF(b.title_sort, ''), b.title), 200)";
 /// Order of the issues of a day.
 const ISSUES: &str = "b.issue_number COLLATE natural_order, \
