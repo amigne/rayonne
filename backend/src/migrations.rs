@@ -1,61 +1,82 @@
 //! Changes of the database, applied when the server starts.
 //!
 //! `sqlx` stores the checksum of each migration, and refuses to start when one is no
-//! longer the same. The comments of the first ones were translated into English before
-//! the first release: `rayonne update-migrations` corrects the checksums of databases
-//! created before that.
+//! longer the same. The first release has one migration, which stands for the 50 that made
+//! its database until then: `rayonne update-migrations` gives a database that applied all of
+//! them the history of the new one.
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{bail, ensure, Result};
 use sqlx::migrate::Migrator;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 static MIGRATIONS: Migrator = sqlx::migrate!("./migrations");
 
-/// SHA-384 of the migrations before their comments were translated. Their statements
-/// are the same. Never add one whose statements changed.
-const TRANSLATED: [(i64, &str); 11] = [
-    (1, "790510a725cee54a5f45f9d0fa94d530441b6152bf7fbffd30f6d54e513d40b97938a86e0d281801e94bd8dbafcd4fb9"),
-    (2, "6ed32031f301aad8af4fb4fd18b0f6d036c09c6a8b45fd4021d7141fcf88a9136ddfc4f4ab47ccb98f0c186637c53406"),
-    (3, "871a3068095fd95e2e974ad6120da5d30f04ced56c1036573b64b54323bfdc91ca7e7e180b55869a3981a20bc7e784e7"),
-    (4, "8ae7afdf639f32f9f064fef55c26faf06a34c15601a84b1694b52ef4e5431fd730e6b7f0af67b9b31fd19f9a6d9860c1"),
-    (5, "8fb20f1c4da5243c6dc47901d6637d241a389ba8dc3bc1fc68be3e98e4c9e28283072af4899534902562aa60b148f9c6"),
-    (6, "df69aee166b070cd751c1cdff703cadc10c67074de01b5a35d80d71ed48e05a8ea742bc3889f2538bb62a5d1a4c7da72"),
-    (7, "8d743e9bc7c18913afc00f45751964716791d72d72f480a24bdfbbcf675bf486958408198dee74de2de19343e8bd7c16"),
-    (8, "1de1a9dd6fcb7c61044205168a51a828b8f97ee5202d1d4f5a9557999a3e0944cb6aaebd63a0b71a72d6924d5825488b"),
-    (9, "8496fee3a59a5ec1eca4dbb8573951636bea58cfe8726e423615cc1e32029fcb6a2f8c1a576bf13e0e4c213b2b49cb4a"),
-    (10, "4ef162c921fe8cd1d287a51345bf43ef0b5c9e0840ac8860143c10747761c9f8717cdb3268454a40f4cc04fb3d532153"),
-    (11, "85eaeaf630f1e4afba35275868187399ab5b080dc4d93498f9203a21ead979899303016e2af3a9e1b7b7c0db73c05a16"),
-];
+/// The version of each migration before the first release, and its SHA-384.
+const FORMER: &str = include_str!("former_migrations.txt");
 
 /// Applies the migrations, which are part of the program.
 pub async fn run(pool: &PgPool) -> Result<()> {
-    if created(pool).await? && !outdated(&mut *pool.acquire().await?).await?.is_empty() {
-        bail!(
-            "this database is older than the translation of the migrations: see docs/deployment.md"
-        );
+    if created(pool).await? && !is_current(&mut *pool.acquire().await?).await? {
+        bail!("this database is older than the first release: see docs/deployment.md");
     }
     MIGRATIONS.run(pool).await?;
     Ok(())
 }
 
-/// Corrects the checksums of the translated migrations. Changes nothing if a migration
-/// is not one that the program knows.
-pub async fn update_checksums(pool: &PgPool) -> Result<usize> {
+/// Replaces the history of a database that applied all the former migrations. Changes nothing
+/// if it applied others, or only some. Returns false if there was nothing to do.
+pub async fn update_history(pool: &PgPool) -> Result<bool> {
     ensure!(created(pool).await?, "this database is empty");
     let mut tx = pool.begin().await?;
     sqlx::query("LOCK TABLE _sqlx_migrations IN EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
-    let outdated = outdated(&mut tx).await?;
-    for (version, checksum) in &outdated {
-        sqlx::query("UPDATE _sqlx_migrations SET checksum = $2 WHERE version = $1")
-            .bind(version)
-            .bind(checksum)
-            .execute(&mut *tx)
-            .await?;
+    if is_current(&mut tx).await? {
+        return Ok(false);
     }
+    let applied: Vec<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations WHERE success")
+            .fetch_all(&mut *tx)
+            .await?;
+    for (version, checksum) in former() {
+        ensure!(
+            applied
+                .iter()
+                .any(|(v, c)| *v == version && hex::encode(c) == checksum),
+            "this database did not apply migration {version} as it was just before the first \
+             release: see docs/deployment.md"
+        );
+    }
+    ensure!(
+        applied.len() == former().count(),
+        "this database applied migrations that are unknown"
+    );
+    sqlx::query("DELETE FROM _sqlx_migrations")
+        .execute(&mut *tx)
+        .await?;
+    let first = first();
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES ($1, $2, true, $3, 0)",
+    )
+    .bind(first.version)
+    .bind(&*first.description)
+    .bind(&*first.checksum)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
-    Ok(outdated.len())
+    Ok(true)
+}
+
+fn first() -> &'static sqlx::migrate::Migration {
+    MIGRATIONS.iter().next().expect("there is a migration")
+}
+
+fn former() -> impl Iterator<Item = (i64, &'static str)> {
+    FORMER.lines().map(|line| {
+        let (version, checksum) = line.split_once(' ').expect("a version and a checksum");
+        (version.parse().expect("a number"), checksum)
+    })
 }
 
 async fn created(pool: &PgPool) -> Result<bool> {
@@ -63,90 +84,84 @@ async fn created(pool: &PgPool) -> Result<bool> {
     Ok(sqlx::query_scalar(table).fetch_one(pool).await?)
 }
 
-/// Translated migrations that the database knows by their former checksum, with the
-/// current one. Fails if another migration differs.
-async fn outdated(db: &mut sqlx::PgConnection) -> Result<Vec<(i64, Vec<u8>)>> {
-    let applied: Vec<(i64, Vec<u8>)> =
-        sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version")
-            .fetch_all(db)
+/// Whether the database started with the migration of the first release, or is still empty.
+async fn is_current(db: &mut PgConnection) -> Result<bool> {
+    let started: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT checksum FROM _sqlx_migrations ORDER BY version LIMIT 1")
+            .fetch_optional(db)
             .await?;
-    let mut outdated = Vec::new();
-    for (version, checksum) in applied {
-        let current = MIGRATIONS
-            .iter()
-            .find(|migration| migration.version == version)
-            .with_context(|| format!("migration {version} is unknown: is Rayonne too old?"))?;
-        if *current.checksum == *checksum {
-            continue;
-        }
-        let known = (version, hex::encode(checksum));
-        ensure!(
-            TRANSLATED
-                .iter()
-                .any(|(v, c)| (*v, *c) == (known.0, &known.1)),
-            "migration {version} is not the one that was applied to this database"
-        );
-        outdated.push((version, current.checksum.to_vec()));
-    }
-    Ok(outdated)
+    Ok(started.is_none_or(|checksum| *checksum == *first().checksum))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    async fn set(pool: &PgPool, version: i64, checksum: &str) {
-        let done = sqlx::query("UPDATE _sqlx_migrations SET checksum = $2 WHERE version = $1")
-            .bind(version)
-            .bind(hex::decode(checksum).unwrap())
+    type Row = (i64, String, bool, Vec<u8>);
+
+    async fn history(pool: &PgPool) -> Vec<Row> {
+        sqlx::query_as(
+            "SELECT version, description, success, checksum FROM _sqlx_migrations ORDER BY version",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    /// The history of a database made by the former migrations: its tables are the same.
+    async fn make_former(pool: &PgPool) {
+        sqlx::query("DELETE FROM _sqlx_migrations")
             .execute(pool)
             .await
             .unwrap();
-        assert_eq!(done.rows_affected(), 1);
-    }
-
-    async fn checksums(pool: &PgPool) -> Vec<Vec<u8>> {
-        sqlx::query_scalar("SELECT checksum FROM _sqlx_migrations ORDER BY version")
-            .fetch_all(pool)
-            .await
-            .unwrap()
+        for (version, checksum) in former() {
+            sqlx::query("INSERT INTO _sqlx_migrations VALUES ($1, 'former', now(), true, $2, 1)")
+                .bind(version)
+                .bind(hex::decode(checksum).unwrap())
+                .execute(pool)
+                .await
+                .unwrap();
+        }
     }
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn a_database_older_than_the_translation_is_updated(pool: PgPool) {
-        let current = checksums(&pool).await;
-        for (version, checksum) in TRANSLATED {
-            set(&pool, version, checksum).await;
-        }
+    async fn a_database_older_than_the_first_release_is_updated(pool: PgPool) {
+        let current = history(&pool).await;
+        make_former(&pool).await;
+        assert_eq!(history(&pool).await.len(), 50);
         let refused = run(&pool).await.unwrap_err().to_string();
         assert!(refused.contains("docs/deployment.md"), "{refused}");
 
-        assert_eq!(update_checksums(&pool).await.unwrap(), TRANSLATED.len());
-        assert_eq!(checksums(&pool).await, current);
+        assert!(update_history(&pool).await.unwrap());
+        assert_eq!(history(&pool).await, current);
         run(&pool).await.unwrap();
         // Once more does no harm.
-        assert_eq!(update_checksums(&pool).await.unwrap(), 0);
-        assert_eq!(checksums(&pool).await, current);
+        assert!(!update_history(&pool).await.unwrap());
+        assert_eq!(history(&pool).await, current);
     }
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn a_migration_that_differs_is_refused(pool: PgPool) {
-        set(&pool, 1, TRANSLATED[0].1).await;
-        // The former checksum of another migration is not good either.
-        for wrong in ["00", TRANSLATED[0].1] {
-            set(&pool, 2, wrong).await;
-            let before = checksums(&pool).await;
-            let refused = update_checksums(&pool).await.unwrap_err().to_string();
-            assert!(refused.contains("migration 2"), "{refused}");
-            assert_eq!(checksums(&pool).await, before);
+    async fn a_database_with_another_history_is_left_as_it_is(pool: PgPool) {
+        for change in [
+            "DELETE FROM _sqlx_migrations WHERE version = 51",
+            "UPDATE _sqlx_migrations SET checksum = '\\x00' WHERE version = 7",
+            "UPDATE _sqlx_migrations SET success = false WHERE version = 51",
+            "INSERT INTO _sqlx_migrations VALUES (99, 'other', now(), true, '\\x00', 1)",
+        ] {
+            make_former(&pool).await;
+            sqlx::query(change).execute(&pool).await.unwrap();
+            let before = history(&pool).await;
+            assert!(update_history(&pool).await.is_err(), "{change}");
+            assert_eq!(history(&pool).await, before);
             assert!(run(&pool).await.is_err());
         }
     }
 
     #[sqlx::test(migrations = false)]
     async fn an_empty_database_only_needs_to_start(pool: PgPool) {
-        assert!(update_checksums(&pool).await.is_err());
+        assert!(update_history(&pool).await.is_err());
         run(&pool).await.unwrap();
-        assert_eq!(update_checksums(&pool).await.unwrap(), 0);
+        assert!(!update_history(&pool).await.unwrap());
+        run(&pool).await.unwrap();
     }
 }

@@ -29,18 +29,20 @@ no size limit.
 
 ### Databases created before the first release
 
-The comments of the first migrations were translated just before the first release.
-Their statements are the same, but a server refuses to start with a database that
-applied the former files. To update such a database:
+The first release creates its database with one migration, which stands for the 50 that made
+it until then. The tables are the same, but a server refuses to start with a database that
+applied the former ones. To update such a database, without losing anything:
 
-1. Stop the server, and make a backup of the database.
-2. Run `rayonne update-migrations`, with the settings of the server. With Docker:
-   `docker compose run --rm app rayonne update-migrations`. From the sources:
+1. Start the last version from before that change once: commit `9d2c922`. It applies the former
+   migrations that are missing.
+2. Stop the server, and make a backup of the database.
+3. With the new version, run `rayonne update-migrations`, with the settings of the server. With
+   Docker: `docker compose run --rm app rayonne update-migrations`. From the sources:
    `cargo run -- update-migrations`, in `backend/`.
-3. Start the server.
+4. Start the server.
 
-The command only accepts the exact files that were translated. It changes nothing if
-another migration differs, and can be run again without harm.
+The command only changes the list of the migrations that were applied. It refuses a database
+that applied others, or only some, and can be run again without harm.
 
 ### Volumes from before 0.0.0
 
