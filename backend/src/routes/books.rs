@@ -24,6 +24,7 @@ use crate::comic::blocking;
 use crate::complete::{self, TO_CHECK};
 use crate::error::AppError;
 use crate::filters::{self, Order, Scope, Sort, Status};
+use crate::form::Form;
 use crate::issues::{ISSUE, PERIODICAL};
 use crate::kind::Kind;
 use crate::roles::{self, Roles};
@@ -121,7 +122,7 @@ async fn upload_book(
     State(state): State<AppState>,
     user: AuthUser,
     Path(library_id): Path<Uuid>,
-    multipart: Multipart,
+    Form(multipart): Form,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_write(&state.pool, &user, library_id).await?;
 
@@ -201,7 +202,7 @@ async fn put_format(
     user: AuthUser,
     Path(book_id): Path<Uuid>,
     Query(query): Query<FormatQuery>,
-    multipart: Multipart,
+    Form(multipart): Form,
 ) -> Result<Json<Value>, AppError> {
     let library_id = book_library(&state.pool, book_id).await?;
     auth::ensure_library_write(&state.pool, &user, library_id).await?;
