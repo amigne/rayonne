@@ -13,6 +13,11 @@ use crate::content::Content;
 /// What these tools need to know of the environment.
 const KEPT: [&str; 3] = ["PATH", "LD_LIBRARY_PATH", "TESSDATA_PREFIX"];
 
+/// Kilobytes. A few images of a small file can ask for much more.
+const LIMITS: &str = "ulimit -v 2000000 2>/dev/null; exec \"$@\"";
+/// What the shell answers when it does not find a program.
+const NOT_FOUND: i32 = 127;
+
 /// A file given to a tool.
 #[derive(Clone, Copy)]
 pub enum Input<'a> {
@@ -100,7 +105,15 @@ pub async fn execute(
             (file.into(), &[])
         }
     };
-    let mut child = tokio::process::Command::new(tool)
+    // Those that start with a shell set their own limits.
+    let has_limits = tool == "sh";
+    let limits: &[&str] = if has_limits {
+        &[]
+    } else {
+        &["-c", LIMITS, "sh", tool]
+    };
+    let mut child = tokio::process::Command::new("sh")
+        .args(limits)
         .args(arguments)
         .env_clear()
         .envs(std::env::vars_os().filter(|(name, _)| KEPT.iter().any(|kept| name == kept)))
@@ -132,6 +145,9 @@ pub async fn execute(
         Ok::<_, std::io::Error>((output, child.wait().await?))
     };
     match tokio::time::timeout(timeout, work).await {
+        Ok(Ok((_, status))) if !has_limits && status.code() == Some(NOT_FOUND) => {
+            Err(PdfError::NoTool)
+        }
         Ok(Ok(done)) => Ok(done),
         Ok(Err(e)) => Err(PdfError::File(e.into())),
         Err(_) => Err(PdfError::File(anyhow!("reading the file takes too long"))),
@@ -142,6 +158,24 @@ pub async fn execute(
 mod tests {
     use super::*;
     use crate::test_support::pdf;
+
+    #[tokio::test]
+    async fn a_missing_tool_is_not_the_fault_of_the_file() {
+        let time = Duration::from_secs(60);
+        let found = run("rayonne-no-such-tool", &["-"], &[][..], 1 << 20, time).await;
+        assert!(matches!(found, Err(PdfError::NoTool)), "{found:?}");
+    }
+
+    #[tokio::test]
+    async fn tools_cannot_take_all_the_memory() {
+        let time = Duration::from_secs(60);
+        // It keeps in memory the line that it reads, which has no end.
+        let arguments = ["-c", "head -c 3000000000 /dev/zero | tail -n 1 | wc -c"];
+        let (output, _) = execute("bash", &arguments, &[][..], 1 << 20, time)
+            .await
+            .unwrap();
+        assert_ne!(String::from_utf8_lossy(&output).trim(), "3000000000");
+    }
 
     #[tokio::test]
     async fn tools_read_a_large_file_from_the_disk() {
