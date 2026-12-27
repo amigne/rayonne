@@ -396,6 +396,12 @@
               </dd>
             </div>
           {/if}
+          {#if issue.issn}
+            <div>
+              <dt>{$t('issn')}</dt>
+              <dd>{issue.issn}</dd>
+            </div>
+          {/if}
           {#if issue.frequency}
             <div>
               <dt>{$t('frequency')}</dt>

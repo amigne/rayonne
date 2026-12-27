@@ -37,8 +37,9 @@ knows the book.
 ## New books, by themselves
 
 Once a new book or comic is cleaned and its ISBN looked for, the server asks the public sources
-about it in the background, and fills in its record. Newspapers and magazines are left out, and so
-is Google Books, whose answers may not be kept. An AI only takes part
+about it in the background, and fills in its record. Newspapers and magazines have
+[rules of their own](#newspapers-and-magazines). Google Books is left out, since its answers may not
+be kept. An AI only takes part
 [to choose](#when-the-ai-chooses). The administrators of a library can
 turn this off, in "Automatic completion", under "Manage".
 
@@ -82,6 +83,10 @@ values of each source, for someone to choose one, write another, and confirm. Th
 | `several` | The file names several ISBNs |
 | `missing` | No source has what every book should have |
 | `not_found`, `unanswered` | No source knows the book, or some never answered. This is about the whole record |
+| `periodical` | It seems to be an issue of a newspaper or a magazine |
+| `publications` | Several publications have this name |
+| `order` | The number and the date do not follow those of the other issues |
+| `duplicate` | The library already has this issue |
 
 The record tells where each value comes from: the file, the sources with the day, or a person. The
 values from before are kept, and can be brought back for a book, or for all those of an import,
@@ -269,16 +274,51 @@ which one, but not which book had which.
 
 ## Newspapers and magazines
 
-The public sources are catalogues of books: they are not asked about issues of
-newspapers and magazines, for which they would give a book with the same title. The AI is,
-and gets the type of the document. It is not asked for the authors nor for an ISBN of an
-issue.
+No public catalogue describes each issue: they only know the publication. A new issue is therefore
+described from what it says of itself, by the same background work as books, in
+`backend/src/periodicals/`.
+
+**Recognising it.** These signs are looked for in each new PDF and EPUB:
+
+- an ISSN, whose control digit must be right, or a barcode that starts with 977;
+- the name of a publication that the library already has, or its ISSN;
+- a date or a marked number in the name of the file, such as `n° 4123`;
+- a line of the first page with the date or the number of the issue. Dates in sentences are those of
+  articles, and do not count.
+
+The type changes by itself if there is an ISSN or a known publication, and another sign. The same goes
+for a file whose metadata name a publication, or that has such a barcode, and for one whose first page
+has the name and the date of the name of its file. One sign alone leaves a book, to check. A document
+with an ISBN stays a book, unless it has a known name and a date. So does an article with a DOI.
+A type that someone chose, or that comes from the column of Rayonne in Calibre, never changes.
+
+**Finding the publication.** Its ISSN, or else its name, is compared with those of the library. A
+publication that is there is used as it is, and nothing is asked. For another one, the national
+libraries, the ZDB and Wikidata are asked once, by ISSN, then by name and language. What they say of the
+publication is kept with it: its ISSN, its frequency, and the publisher and the language of the issue. A
+new publication is always to check.
+
+**Describing the issue.** The number, the date and the edition come from the names of the files, the
+metadata and the first page, in French, English, German and Spanish.
+
+- The date must suit the frequency. `2026-12` is a month for a monthly, and a number otherwise.
+- When there is none, the date stays empty, to check: that of the making of the file is never used.
+- Values that differ are to check. An AI may choose between them, and gets the names of the files, their
+  metadata and these values, never the text.
+- A number and a date that do not follow those of the other issues are to check, and so is an issue that
+  the library already has. Numbers can start again each year.
+- No author and no ISBN is given to an issue.
+
+**By hand**, "Complete the record" only offers the AI for an issue: the sources are catalogues of books,
+and would give one with the same title. The AI is not asked for authors nor for an ISBN.
 
 ## What is sent
 
 - To public sources: the ISBN, or the title, the first author and the language.
   The Grand Comics Database gets the ISBN, or the series, the number and the language, or the
   title.
+  For a newspaper or a magazine that is new in the library, the libraries and the ZDB get its ISSN, or
+  its name and its language, and Wikidata its ISSN.
   Recommendations also ask Open Library about authors and tags, see
   [recommendations.md](recommendations.md#what-is-sent).
 - To the AI: the type, title, authors, series, publisher, date, languages, tags, ISBN
@@ -366,10 +406,22 @@ read -rp 'User name: ' name && read -rsp 'Password: ' password && echo &&
 
 It is encrypted in the database, and never shown again.
 
-In December 2026, the search was tried on 11 known albums in French, German and Spanish. It found
-the album and its authors for 8 of them, the album without its authors for one, and nothing for two
-older German series. Each new album takes several requests, so without a token the limit of 30 an
-hour is soon reached: a large library needs one.
+In December 2026, the search was tried on the 20 known albums of
+`backend/src/sources/known_comics.json`, in French, German, Spanish and English. It found 14 of them
+with the right authors, 2 without their authors, and 4 not at all: two German series, a Spanish album,
+and one that was looked for by the title of a chapter. Each new album takes several requests, so
+without a token the limit of 30 an hour is soon reached: a large library needs one.
+
+**The Zeitschriftendatenbank** (ZDB) and **Wikidata** are only for newspapers and magazines. Both are
+on by default, and need no account.
+
+- The ZDB describes the periodicals of the world that German and Austrian libraries have. It is asked
+  through SRU, as the DNB, which publishes it. Its data are
+  [under CC0](https://www.dnb.de/businessmodel.html).
+- German libraries call weekly magazines newspapers: this is only believed of dailies.
+- Wikidata tells how often a publication comes out, when no library does. Its data are
+  [under CC0](https://www.wikidata.org/wiki/Wikidata:Licensing). It is asked through its Action API,
+  since its query service announces changes for 2027.
 
 **Google Books** needs an API key, created in the Google Cloud console. Its terms
 [forbid permanent copies](https://developers.google.com/terms) of its content and

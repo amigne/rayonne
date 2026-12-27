@@ -1,4 +1,5 @@
-import { comic, epub } from './books';
+import type { Locator } from '@playwright/test';
+import { comic, epub, pdf } from './books';
 import { expect, test } from './fixtures';
 import { KNOWN } from './server';
 
@@ -146,5 +147,53 @@ test('a book without a cover has one made from its title', async ({ person, page
   await expect(record.locator('.made')).toContainText('Василий Гроссман');
   await expect(record.getByText(person.t('cover_made'))).toBeVisible();
   await expect(record.getByRole('button', { name: person.t('cover_previous') })).toBeHidden();
+  expect(person.refused).toEqual([]);
+});
+
+test('issues of a magazine are recognised', async ({ person, page }) => {
+  await person.createLibrary('Periodicals');
+  await person.menu('manage', 'completion');
+  const enabled = person.dialog(person.t('completion')).getByLabel(person.t('completion_enabled'));
+  await enabled.click();
+  await expect(enabled).toBeChecked();
+  await page.keyboard.press('Escape');
+
+  /** Waits for what happens in the background. */
+  const wait = (sign: Locator) =>
+    expect(async () => {
+      await page.reload();
+      await expect(sign).toBeVisible({ timeout: 2000 });
+    }).toPass({ timeout: 60_000 });
+  const mark = page.getByRole('button', { name: `${person.t('to_check')} (1)` });
+  const record = page.getByRole('dialog').first();
+  const confirm = record.getByRole('button', { name: person.t('check_confirm'), exact: true });
+
+  // A date alone is not enough.
+  await person.addBooks(pdf('Le Phare 2026-12-19'));
+  await wait(mark);
+  await person.books.first().click();
+  await expect(record.getByText(person.t('check_reason_periodical'))).toBeVisible();
+  const type = record.getByRole('group', { name: person.t('type'), exact: true });
+  await type.getByLabel(person.t('type_magazine')).check();
+  await expect(record.getByText(person.t('check_type_changes'))).toBeVisible();
+  await confirm.click();
+  await expect(record.getByText(person.t('check_type_changes'))).toBeHidden();
+  await page.keyboard.press('Escape');
+
+  // No catalogue knows it.
+  await wait(mark);
+  await person.books.first().click();
+  await expect(record.getByText(person.t('check_reason_issue_not_found'))).toBeVisible();
+  await expect(record.locator('.facts')).toContainText('Le Phare');
+  await expect(record.locator('.facts')).toContainText('19');
+  await confirm.click();
+  await expect(record.getByText(person.t('check_reason_issue_not_found'))).toBeHidden();
+  await page.keyboard.press('Escape');
+
+  // The next one is known: there is nothing left to check.
+  await person.addBooks(pdf('Le Phare 2026-12-26'));
+  await wait(person.books.filter({ hasText: /26/ }).filter({ hasNotText: '2026-12-26' }));
+  await expect(person.books).toHaveCount(2);
+  await expect(mark).toBeHidden();
   expect(person.refused).toEqual([]);
 });

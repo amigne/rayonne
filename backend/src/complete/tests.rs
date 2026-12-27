@@ -125,6 +125,8 @@ async fn shelves(app: &TestApp, entries: &[Entry]) -> Shelves {
         settings::OPEN_LIBRARY,
         settings::BNE,
         settings::GRAND_COMICS,
+        settings::ZDB,
+        settings::WIKIDATA,
     ] {
         s.set_bool(off, false).await.unwrap();
     }
@@ -132,7 +134,7 @@ async fn shelves(app: &TestApp, entries: &[Entry]) -> Shelves {
 }
 
 /// Does all the work that waits in the background.
-async fn work(app: &TestApp) {
+pub(crate) async fn work(app: &TestApp) {
     let mut cleaner = Cleaner::new(app.pool.clone(), app.store.clone());
     while cleaner.next().await.unwrap() {}
     index(app).await.unwrap();
@@ -459,7 +461,7 @@ async fn books_brought_together_only_get_what_they_lack(pool: PgPool) {
         before.push(record(&app, &admin, path).await);
     }
     let start = format!("/libraries/{library}/completion");
-    assert_eq!(app.post_json(&admin, &start, json!({})).await["books"], 2);
+    assert_eq!(app.post_json(&admin, &start, json!({})).await["books"], 3);
     work(&app).await;
     let first = app.get_json(&admin, &paths[0]).await;
     assert_eq!(
@@ -477,14 +479,14 @@ async fn books_brought_together_only_get_what_they_lack(pool: PgPool) {
     let run = &progress["runs"][0];
     assert_eq!(
         (&run["kind"], &run["undoable"]),
-        (&json!("books"), &json!(2))
+        (&json!("books"), &json!(3))
     );
     let undo = format!("{start}/undo");
     let elsewhere = app.member(app.library().await, "admin", false).await;
     let body = json!({ "run": run["id"] });
     let refused = app.post(&elsewhere, &undo, body.clone()).await;
     assert_ne!(refused, StatusCode::OK);
-    assert_eq!(app.post_json(&admin, &undo, body).await["books"], 2);
+    assert_eq!(app.post_json(&admin, &undo, body).await["books"], 3);
     work(&app).await;
     assert_eq!(record(&app, &admin, &paths[0]).await, before[0]);
     let second = app.get_json(&admin, &paths[1]).await;
@@ -988,6 +990,8 @@ async fn open_library(app: &TestApp, is_exact: bool, cover: Vec<u8>) -> Arc<Mute
         settings::DNB,
         settings::BNE,
         settings::GRAND_COMICS,
+        settings::ZDB,
+        settings::WIKIDATA,
     ] {
         s.set_bool(off, false).await.unwrap();
     }

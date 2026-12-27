@@ -205,6 +205,9 @@ async fn get_sources(
             }),
             None => Value::Null,
         },
+        // For newspapers and magazines.
+        "zdb": s.get_bool(settings::ZDB, true).await?,
+        "wikidata": s.get_bool(settings::WIKIDATA, true).await?,
         "google_books_key_set": s.is_secret_set(settings::GOOGLE_BOOKS_KEY).await?,
         // The key may also come from the environment.
         "google_books": sources.iter().any(|source| source.id() == "google_books"),
@@ -226,6 +229,10 @@ struct Sources {
     /// Empty to ask without an account.
     #[serde(default)]
     grand_comics_token: Option<String>,
+    #[serde(default)]
+    zdb: Option<bool>,
+    #[serde(default)]
+    wikidata: Option<bool>,
     /// Empty to stop using Google Books.
     #[serde(default)]
     google_books_key: Option<String>,
@@ -243,6 +250,8 @@ async fn set_sources(
         ("bne", req.bne.is_some()),
         ("grand_comics", req.grand_comics.is_some()),
         ("grand_comics_token", req.grand_comics_token.is_some()),
+        ("zdb", req.zdb.is_some()),
+        ("wikidata", req.wikidata.is_some()),
         ("google_books_key", req.google_books_key.is_some()),
     ]);
     auth::ensure_global_admin(&user)?;
@@ -253,6 +262,8 @@ async fn set_sources(
         (settings::DNB, req.dnb),
         (settings::BNE, req.bne),
         (settings::GRAND_COMICS, req.grand_comics),
+        (settings::ZDB, req.zdb),
+        (settings::WIKIDATA, req.wikidata),
     ] {
         if let Some(on) = on {
             s.set_bool(setting, on).await?;

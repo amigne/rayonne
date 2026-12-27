@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::covers::Proposed;
+use crate::issues::Frequency;
 use crate::languages;
 use crate::names;
 use crate::sources::{main_title, plain};
@@ -20,11 +21,16 @@ use crate::sources::{main_title, plain};
 pub enum Field {
     /// The book as a whole, that no source knows.
     Record,
+    Type,
     Title,
     Authors,
     Roles,
-    /// With the number of the book: `{"name", "index"}`.
+    /// With the number of the book: `{"name", "index"}`. It is the publication of an
+    /// issue.
     Series,
+    /// Of an issue, as is the edition.
+    Number,
+    Edition,
     Publisher,
     Pubdate,
     Languages,
@@ -37,11 +43,14 @@ pub enum Field {
 
 impl Field {
     /// Those that have a value to compare.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 13] = [
+        Self::Type,
         Self::Title,
         Self::Authors,
         Self::Roles,
         Self::Series,
+        Self::Number,
+        Self::Edition,
         Self::Publisher,
         Self::Pubdate,
         Self::Languages,
@@ -50,13 +59,21 @@ impl Field {
         Self::Tags,
     ];
 
+    /// Whether sources tell it about books.
+    fn is_of_book(self) -> bool {
+        !matches!(self, Self::Type | Self::Number | Self::Edition)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Record => "record",
+            Self::Type => "type",
             Self::Title => "title",
             Self::Authors => "authors",
             Self::Roles => "roles",
             Self::Series => "series",
+            Self::Number => "number",
+            Self::Edition => "edition",
             Self::Publisher => "publisher",
             Self::Pubdate => "pubdate",
             Self::Languages => "languages",
@@ -115,6 +132,10 @@ pub struct Case {
     pub candidates: Vec<String>,
     /// Some sources gave no answer, even later.
     pub unanswered: bool,
+    /// The title of an issue is already made from the rest.
+    pub title_built: bool,
+    /// What the file of an issue says of it, for the AI.
+    pub about: Option<Value>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
@@ -133,6 +154,14 @@ pub enum Reason {
     Missing,
     NotFound,
     Unanswered,
+    /// It can be an issue of a newspaper or a magazine.
+    Periodical,
+    /// Several publications have this name.
+    Publications,
+    /// The number and the date do not follow those of the other issues.
+    Order,
+    /// The library already has this issue.
+    Duplicate,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -150,7 +179,7 @@ pub struct Change {
     pub origin: Origin,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Doubt {
     pub field: Field,
     pub reason: Reason,
@@ -167,6 +196,8 @@ pub struct Decision {
     pub chosen: BTreeMap<Field, Vec<Choice>>,
     /// The best ones first.
     pub covers: Vec<Proposed>,
+    /// Of the publication of an issue, if nobody told it.
+    pub frequency: Option<Frequency>,
 }
 
 /// Values that do not contradict each other.
@@ -183,6 +214,19 @@ struct Member<'a> {
 
 pub const FILE: &str = "file";
 
+/// Whether a value comes from the document, and not from a source.
+pub fn is_own(source: &str) -> bool {
+    use crate::periodicals::clues;
+    [
+        FILE,
+        clues::FILE_NAME,
+        clues::TITLE,
+        clues::METADATA,
+        clues::FIRST_PAGE,
+    ]
+    .contains(&source)
+}
+
 impl Case {
     fn is_settled(&self, field: Field) -> bool {
         let origin = self.origins.get(&field);
@@ -192,7 +236,10 @@ impl Case {
     /// Whether the procedure can write a field.
     pub fn is_open(&self, field: Field) -> bool {
         !self.is_settled(field)
-            && (self.origins.contains_key(&field) || !self.current.contains_key(&field))
+            && (self.origins.contains_key(&field)
+                || !self.current.contains_key(&field)
+                // Those of Calibre are only guessed.
+                || field == Field::Type)
     }
 
     pub fn decide(&self) -> Decision {
@@ -230,7 +277,7 @@ impl Case {
             decision.covers.sort_by_key(|cover| !cover.is_exact);
         }
         for field in Field::ALL {
-            if !self.is_open(field) {
+            if !field.is_of_book() || !self.is_open(field) {
                 continue;
             }
             match field {

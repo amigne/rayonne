@@ -102,6 +102,13 @@
     {:else}
       <p class="muted">{$t('completion_no_source')}</p>
     {/if}
+    {#if completion.periodical_sources.length}
+      <p class="muted">
+        {$t('src_sent_issues')}
+        {$t('src_sources')}{$t('colon')}
+        {completion.periodical_sources.map(({ name, server }) => `${name} (${server})`).join(', ')}.
+      </p>
+    {/if}
     {#if completion.ai}
       <label class="switch">
         <input
@@ -145,7 +152,9 @@
     {/if}
     <div class="actions">
       <button
-        disabled={busy || !count || !completion.sources.length}
+        disabled={busy ||
+          !count ||
+          !(completion.sources.length || completion.periodical_sources.length)}
         onclick={() => change(() => api.startCompletion(libraryId, filters, chosen))}
       >
         {$t(chosen ? 'completion_start_chosen' : 'completion_start_shown')} ({$countBooks(count)})

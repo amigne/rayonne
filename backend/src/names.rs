@@ -284,7 +284,13 @@ pub async fn merge(
         sqlx::query(
             "UPDATE series SET frequency = COALESCE(frequency, \
              (SELECT frequency FROM series WHERE id = ANY($1) AND frequency IS NOT NULL \
-              ORDER BY name LIMIT 1)) WHERE id = $2",
+              ORDER BY name LIMIT 1)), \
+             other_issns = ARRAY(SELECT DISTINCT i FROM series s, \
+              unnest(s.other_issns || s.issn) i WHERE (s.id = $2 OR s.id = ANY($1)) \
+              AND i <> COALESCE(series.issn, (SELECT issn FROM series WHERE id = ANY($1) \
+                AND issn IS NOT NULL ORDER BY name LIMIT 1)) ORDER BY i), \
+             issn = COALESCE(issn, (SELECT issn FROM series WHERE id = ANY($1) \
+              AND issn IS NOT NULL ORDER BY name LIMIT 1)) WHERE id = $2",
         )
         .bind(&old)
         .bind(new)

@@ -1,0 +1,107 @@
+<searchRetrieveResponse><records>
+<record><leader>00000nai a2200000 c 4500</leader>
+<controlfield tag="001">988016613</controlfield>
+<controlfield tag="003">DE-101</controlfield>
+<controlfield tag="008">080325c20089999gw z||d|o ||| 0||||1ger c</controlfield>
+<datafield tag="041" ind1=" " ind2=" "><subfield code="a">ger</subfield></datafield>
+<datafield tag="245" ind1="0" ind2="0"><subfield code="a">Der Spiegel online Themen</subfield></datafield>
+<datafield tag="264" ind1="3" ind2="1"><subfield code="a">Hamburg</subfield><subfield code="b">Spiegel Online</subfield><subfield code="c">2008-</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">Druck-Ausgabe</subfield><subfield code="t">Der Spiegel &lt;Hamburg&gt;</subfield><subfield code="d">Hamburg : Spiegel-Verlag Rudolf Augstein, 1946-</subfield><subfield code="x">0038-7452</subfield></datafield>
+</record>
+<record><leader>00000nas a2200000 c 4500</leader>
+<controlfield tag="001">1133051154</controlfield>
+<controlfield tag="003">DE-101</controlfield>
+<controlfield tag="008">170529d20172018gw d||n|o ||| 0||||1ger c</controlfield>
+<datafield tag="041" ind1=" " ind2=" "><subfield code="a">ger</subfield></datafield>
+<datafield tag="245" ind1="1" ind2="0"><subfield code="a">Spiegel daily</subfield><subfield code="b">nur, was heute wichtig ist</subfield></datafield>
+<datafield tag="264" ind1="3" ind2="1"><subfield code="a">Hamburg</subfield><subfield code="b">SPIEGEL-Verlag Rudolf Augstein GmbH &amp; Co. KG</subfield><subfield code="c">[16. Mai 2017-25. Mai 2018]</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">Druck-Ausgabe</subfield><subfield code="t">Der Spiegel &lt;Hamburg&gt;</subfield><subfield code="d">Hamburg : Spiegel-Verlag Rudolf Augstein, 1946-</subfield><subfield code="x">0038-7452</subfield></datafield>
+</record>
+<record><leader>00000nas a2200000 c 4500</leader>
+<controlfield tag="001">021528632</controlfield>
+<controlfield tag="003">DE-101</controlfield>
+<controlfield tag="008">010306d20002006gw a||p|q ||| 0||||1ger c</controlfield>
+<datafield tag="041" ind1=" " ind2=" "><subfield code="a">ger</subfield></datafield>
+<datafield tag="245" ind1="0" ind2="0"><subfield code="a">Der Spiegel</subfield><subfield code="b">die kompletten Spiegel-Jahrgänge ...; sowie die Jahreschroniken und Sonderhefte ; alle Ausgaben im Volltext mit Register</subfield><subfield code="n">[...]</subfield><subfield code="p">[Mehrjahresausgabe]</subfield></datafield>
+<datafield tag="264" ind1="3" ind2="1"><subfield code="a">Hamburg</subfield><subfield code="b">Spiegel-Verl. Augstein</subfield><subfield code="c">2000-2006</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">Druck-Ausgabe</subfield><subfield code="t">Der Spiegel &lt;Hamburg&gt;</subfield><subfield code="d">Hamburg : Spiegel-Verlag Rudolf Augstein, 1946-</subfield><subfield code="x">0038-7452</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">Online-Ausgabe</subfield><subfield code="t">Der Spiegel &lt;Hamburg&gt;</subfield><subfield code="d">Hamburg : Spiegel-Verl. Augstein, 1947-</subfield><subfield code="h">Online-Ressource</subfield><subfield code="x">2195-1349</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">Druck-Ausgabe</subfield><subfield code="t">Der Spiegel &lt;Hamburg&gt; / Sonderausgabe Jahreschronik. Sonderausgabe Jahreschronik</subfield><subfield code="d">Hamburg : [Spiegel-Verl.], 1998-1998</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">Druck-Ausgabe</subfield><subfield code="t">Der Spiegel &lt;Hamburg&gt; / Jahreschronik. Jahreschronik</subfield><subfield code="d">Hamburg : Spiegel-Verl. Augstein, 1998-2009</subfield><subfield code="x">1865-8636</subfield></datafield>
+</record>
+<record><leader>00000nas a2200000 c 4500</leader>
+<controlfield tag="001">017415713</controlfield>
+<controlfield tag="003">DE-101</controlfield>
+<controlfield tag="008">991121d19892006gw a||p|q ||| 0||||1ger c</controlfield>
+<datafield tag="041" ind1=" " ind2=" "><subfield code="a">ger</subfield></datafield>
+<datafield tag="245" ind1="0" ind2="0"><subfield code="a">Der Spiegel</subfield><subfield code="n">[...]</subfield><subfield code="p">[Jahresausgabe]</subfield></datafield>
+<datafield tag="264" ind1="3" ind2="1"><subfield code="a">Hamburg</subfield><subfield code="b">Spiegel-Verl. Augstein</subfield><subfield code="c">1989-2006</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">Druck-Ausgabe</subfield><subfield code="t">Der Spiegel &lt;Hamburg&gt;</subfield><subfield code="d">Hamburg : Spiegel-Verlag Rudolf Augstein, 1946-</subfield><subfield code="x">0038-7452</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">Online-Ausgabe</subfield><subfield code="t">Der Spiegel &lt;Hamburg&gt;</subfield><subfield code="d">Hamburg : Spiegel-Verl. Augstein, 1947-</subfield><subfield code="h">Online-Ressource</subfield><subfield code="x">2195-1349</subfield></datafield>
+</record>
+<record><leader>00000nas a2200000 c 4500</leader>
+<controlfield tag="001">025459988</controlfield>
+<controlfield tag="003">DE-101</controlfield>
+<controlfield tag="008">031230c19479999gw w||n|o ||| 0||||1ger c</controlfield>
+<datafield tag="022" ind1=" " ind2=" "><subfield code="a">2195-1349</subfield></datafield>
+<datafield tag="022" ind1=" " ind2=" "><subfield code="a">2195-1349</subfield></datafield>
+<datafield tag="041" ind1=" " ind2=" "><subfield code="a">ger</subfield></datafield>
+<datafield tag="210" ind1="0" ind2="0"><subfield code="a">Spiegel</subfield></datafield>
+<datafield tag="245" ind1="0" ind2="0"><subfield code="a">Der Spiegel</subfield></datafield>
+<datafield tag="264" ind1="3" ind2="1"><subfield code="a">Hamburg</subfield><subfield code="b">Spiegel-Verl. Augstein</subfield><subfield code="c">1947-</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">Druck-Ausgabe</subfield><subfield code="t">Der Spiegel &lt;Hamburg&gt;</subfield><subfield code="d">Hamburg : Spiegel-Verlag Rudolf Augstein, 1946-</subfield><subfield code="x">0038-7452</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">CD-ROM-Ausgabe</subfield><subfield code="t">Der Spiegel &lt;Hamburg&gt; / Jahresausgabe. [Jahresausgabe]</subfield><subfield code="d">Hamburg : Spiegel-Verl. Augstein, 1989-2006</subfield><subfield code="h">CD-ROMs + DVDs</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">DVD-ROM-Ausgabe</subfield><subfield code="t">Der Spiegel &lt;Hamburg&gt; / Mehrjahresausgabe. [Mehrjahresausgabe]</subfield><subfield code="d">Hamburg : Spiegel-Verl. Augstein, 2000-2006</subfield><subfield code="h">DVDs</subfield></datafield>
+</record>
+<record><leader>00000nas a2200000 c 4500</leader>
+<controlfield tag="001">011172355</controlfield>
+<controlfield tag="003">DE-101</controlfield>
+<controlfield tag="008">991119c19469999gw w||n   ||| 0||||1ger c</controlfield>
+<datafield tag="022" ind1=" " ind2=" "><subfield code="a">0038-7452</subfield></datafield>
+<datafield tag="022" ind1=" " ind2=" "><subfield code="a">0038-7452</subfield></datafield>
+<datafield tag="041" ind1=" " ind2=" "><subfield code="a">ger</subfield></datafield>
+<datafield tag="210" ind1="0" ind2="0"><subfield code="a">Spiegel</subfield></datafield>
+<datafield tag="245" ind1="0" ind2="0"><subfield code="a">Der Spiegel</subfield></datafield>
+<datafield tag="264" ind1="3" ind2="1"><subfield code="a">Hamburg</subfield><subfield code="b">Spiegel-Verlag Rudolf Augstein</subfield><subfield code="c">1946-</subfield></datafield>
+<datafield tag="264" ind1=" " ind2="1"><subfield code="3">1946-1952</subfield><subfield code="a">Hannover</subfield><subfield code="b">[Verlag nicht ermittelbar]</subfield></datafield>
+<datafield tag="264" ind1="2" ind2="1"><subfield code="3">früher</subfield><subfield code="a">Hamburg</subfield><subfield code="b">Spiegel-Verl. Augstein</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">CD-ROM- u. DVD-Ausg.</subfield><subfield code="t">Der Spiegel &lt;Hamburg&gt; / Jahresausgabe. [Jahresausgabe]</subfield><subfield code="d">Hamburg : Spiegel-Verl. Augstein, 1989-2006</subfield><subfield code="h">CD-ROMs + DVDs</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">DVD-Ausgabe</subfield><subfield code="t">Der Spiegel &lt;Hamburg&gt; / Mehrjahresausgabe. [Mehrjahresausgabe]</subfield><subfield code="d">Hamburg : Spiegel-Verl. Augstein, 2000-2006</subfield><subfield code="h">DVDs</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">Online-Ausgabe</subfield><subfield code="t">Der Spiegel &lt;Hamburg&gt;</subfield><subfield code="d">Hamburg : Spiegel-Verl. Augstein, 1947-</subfield><subfield code="h">Online-Ressource</subfield><subfield code="x">2195-1349</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">Online-Ausgabe</subfield><subfield code="t">Spiegel daily</subfield><subfield code="d">Hamburg : SPIEGEL-Verlag Rudolf Augstein GmbH &amp; Co. KG, [16. Mai 2017-25. Mai 2018]</subfield><subfield code="h">Online-Ressource</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">Datenbank</subfield><subfield code="t">Der Spiegel online Themen</subfield><subfield code="d">Hamburg : Spiegel Online, 2008-</subfield><subfield code="h">Online-Ressource</subfield></datafield>
+<datafield tag="776" ind1="0" ind2="8"><subfield code="i">Erscheint auch als</subfield><subfield code="n">Blindenhörbuch-Ausg. als CD-Ausg.</subfield><subfield code="t">Der Spiegel &lt;Marburg&gt;</subfield><subfield code="d">Hamburg : Spiegel-Verl. Augstein, 1946-</subfield><subfield code="h">CDs</subfield></datafield>
+</record>
+<record><leader>00000nas a2200000 c 4500</leader>
+<controlfield tag="001">019766408</controlfield>
+<controlfield tag="003">DE-101</controlfield>
+<controlfield tag="008">991122d18101810xx c||n|  ||| 0||||1ger c</controlfield>
+<datafield tag="041" ind1=" " ind2=" "><subfield code="a">ger</subfield></datafield>
+<datafield tag="245" ind1="0" ind2="0"><subfield code="a">Der Spiegel</subfield></datafield>
+<datafield tag="264" ind1="3" ind2="1"><subfield code="a">Königsberg</subfield><subfield code="b">Degen</subfield><subfield code="c">1810-1810</subfield></datafield>
+</record>
+<record><leader>00000nas a2200000 c 4500</leader>
+<controlfield tag="001">992248841</controlfield>
+<controlfield tag="003">DE-101</controlfield>
+<controlfield tag="008">090123d19851991gw u||p|  ||| 0||||1ger c</controlfield>
+<datafield tag="041" ind1=" " ind2=" "><subfield code="a">ger</subfield></datafield>
+<datafield tag="245" ind1="0" ind2="0"><subfield code="a">Der Spiegel</subfield><subfield code="b">das deutsche Nachrichten-Magazin</subfield><subfield code="n">[...]</subfield><subfield code="p">RA : Entwicklungstrends ... ; Rangreihen-Zählungen</subfield></datafield>
+<datafield tag="264" ind1="3" ind2="1"><subfield code="a">Hamburg</subfield><subfield code="b">Spiegel-Verl. Augstein</subfield><subfield code="c">1985-1991</subfield></datafield>
+</record>
+<record><leader>00000nas a2200000 c 4500</leader>
+<controlfield tag="001">011984910</controlfield>
+<controlfield tag="003">DE-101</controlfield>
+<controlfield tag="008">991119d19671967gw u||p|  o|| 0||||1ger c</controlfield>
+<datafield tag="041" ind1=" " ind2=" "><subfield code="a">ger</subfield></datafield>
+<datafield tag="245" ind1="0" ind2="0"><subfield code="a">Der Spiegel</subfield><subfield code="b">das dt. Nachrichten-Magazin</subfield><subfield code="n">Facsimile-Querschnitt durch den Spiegel</subfield></datafield>
+<datafield tag="264" ind1="3" ind2="1"><subfield code="a">München</subfield><subfield code="a">Bern</subfield><subfield code="a">Wien</subfield><subfield code="b">Scherz</subfield><subfield code="c">1967-1967</subfield></datafield>
+</record>
+<record><leader>00000nas a2200000 c 4500</leader>
+<controlfield tag="001">011953683</controlfield>
+<controlfield tag="003">DE-101</controlfield>
+<controlfield tag="008">991119d18471847|||u||p|  ||| 0||||1ger c</controlfield>
+<datafield tag="041" ind1=" " ind2=" "><subfield code="a">ger</subfield></datafield>
+<datafield tag="245" ind1="0" ind2="0"><subfield code="a">Der Spiegel</subfield><subfield code="b">Zeitschr. für d. elegante Welt ; Mode, Literatur, Kunst, Theater</subfield></datafield>
+<datafield tag="264" ind1="3" ind2="1"><subfield code="a">Pesth [u.a.]</subfield><subfield code="b">Wiesen</subfield><subfield code="c">1847-1847</subfield></datafield>
+</record>
+</records></searchRetrieveResponse>

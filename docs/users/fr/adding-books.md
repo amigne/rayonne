@@ -122,8 +122,9 @@ langues du document : retirez-la alors, ou remplacez-la.
 
 Chaque document est un **Livre**, une **Bande dessinée**, un **Journal** ou un **Magazine**. Les
 mangas sont des bandes dessinées. Un fichier CBZ ou CBR est ajouté comme bande dessinée, et tout
-autre fichier comme livre : Rayonne ne peut pas reconnaître un journal ou un magazine dans un PDF
-ou un EPUB.
+autre fichier comme livre. Quelques minutes plus tard, Rayonne reconnaît les journaux et les magazines
+parmi les PDF et les EPUB, si la bibliothèque
+[complète ses nouveaux documents](#les-nouveaux-livres-complétés-tout-seuls).
 
 - Pour un document, choisissez son **Type** dans **Modifier les métadonnées**.
 - Pour plusieurs, filtrez-les ou désignez-les avec **Choisir des documents**, puis choisissez
@@ -153,6 +154,7 @@ Un numéro n'a ni auteur ni tome. **Modifier les métadonnées** demande à la p
 - le **Titre du journal** ou le **Titre du magazine**, seul obligatoire. Ceux de la bibliothèque
   sont proposés ;
 - la **Périodicité**, à indiquer une fois : elle vaut pour tous les numéros du même titre ;
+- l'**ISSN de la publication (facultatif)**, imprimé près du code-barres ou de l'éditeur ;
 - le **Numéro**, qui peut contenir du texte, comme `12-13` ou `Hors-série 5` ;
 - la **Date de publication**, sous la forme qui convient à la périodicité : par exemple une semaine
   et une année pour un hebdomadaire, un mois et une année pour un mensuel. Elle est toujours
@@ -213,6 +215,20 @@ Les administrateurs d'une bibliothèque trouvent **Complétion automatique** dan
 peuvent la désactiver, se passer de l'IA, compléter les livres déjà présents, suivre l'avancement, l'arrêter, et annuler
 ce qui a été fait à tous les livres d'un import.
 
+### Les journaux et les magazines
+
+Rayonne reconnaît aussi les numéros de journaux et de magazines, les range avec ceux du même nom, et
+lit leur numéro, leur date et leur édition dans le nom du fichier et sur sa première page. Un nom clair
+aide, comme `Le Monde 2026-12-26` ou `Science n° 4123`.
+
+Un numéro est marqué **À vérifier** quand son nom est nouveau dans la bibliothèque, quand sa date n'a
+pas été trouvée, quand son numéro et sa date ne suivent pas ceux des autres, ou quand la bibliothèque
+l'a déjà. Si un livre ressemble seulement à un numéro, il reste un livre : choisissez son **Type** pour
+dire ce qu'il est.
+
+Le nom d'une nouvelle publication, ou son ISSN, est envoyé à des catalogues de périodiques. Les numéros
+suivants ne demandent plus rien.
+
 ## Compléter une fiche
 
 **Compléter la fiche** cherche ce qui manque auprès de sources publiques et, si
@@ -227,8 +243,8 @@ Une valeur marquée « IA seule, à vérifier » ne vient d'aucune source publiq
 peut se tromper, surtout sur les dates, les éditeurs et les ISBN. Le texte de vos livres
 n'est jamais envoyé.
 
-Les sources publiques ne connaissent que les livres et les bandes dessinées : pour les journaux
-et les magazines, seule l'IA est proposée.
+Les sources publiques ne connaissent que les livres et les bandes dessinées : ici, seule l'IA est
+proposée pour les journaux et les magazines.
 
 ## Compléter plusieurs livres
 

@@ -8,7 +8,7 @@ pub mod decide;
 pub mod job;
 pub mod judge;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -20,14 +20,15 @@ use uuid::Uuid;
 
 use crate::ai::Usage;
 use crate::error::AppError;
+use crate::issues::{IssueEdit, PERIODICAL};
+use crate::metadata::is_date;
 use crate::roles;
 use crate::routes::edit::{self, BookEdit, Taken};
 use crate::sources;
 use decide::{Choice, Decision, Field, Origin, Reason, Values};
 
 /// Whether the book `b` has something to check.
-pub const TO_CHECK: &str = "(b.kind IN ('book', 'comic') \
-     AND EXISTS (SELECT FROM book_doubts d WHERE d.book_id = b.id))";
+pub const TO_CHECK: &str = "EXISTS (SELECT FROM book_doubts d WHERE d.book_id = b.id)";
 
 /// Tokens for a book, until enough of them were asked about.
 const TYPICAL: Usage = Usage {
@@ -39,14 +40,16 @@ const ENOUGH_BOOKS: i64 = 10;
 /// The values of a book.
 pub async fn current(db: &mut PgConnection, book: Uuid) -> sqlx::Result<Values> {
     let values: Json<BTreeMap<Field, Value>> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT jsonb_build_object('title', b.title, \
+        "SELECT jsonb_build_object('type', b.kind, 'title', b.title, \
+         'number', b.issue_number, 'edition', b.issue_edition, \
          'authors', COALESCE((SELECT jsonb_agg(a.name ORDER BY l.position) FROM book_authors l \
            JOIN authors a ON a.id = l.author_id WHERE l.book_id = b.id AND l.main), '[]'), \
          'roles', {}, \
          'series', (SELECT jsonb_build_object('name', s.name, 'index', b.series_index) \
            FROM series s WHERE s.id = b.series_id), \
          'publisher', (SELECT p.name FROM publishers p WHERE p.id = b.publisher_id), \
-         'pubdate', to_char(b.pubdate AT TIME ZONE 'UTC', 'YYYY-MM-DD'), \
+         'pubdate', issue_date(b.pubdate, \
+           CASE WHEN {PERIODICAL} THEN b.date_precision END), \
          'languages', COALESCE((SELECT jsonb_agg(v.code ORDER BY l.position) \
            FROM book_languages l JOIN languages v ON v.id = l.language_id \
            WHERE l.book_id = b.id), '[]'), \
@@ -169,7 +172,7 @@ pub async fn enqueue_new(db: &mut PgConnection, book: Uuid, run: Option<Uuid>) -
     sqlx::query(
         "INSERT INTO completions (book_id, run_id) \
          SELECT b.id, $2 FROM books b JOIN libraries l ON l.id = b.library_id \
-         WHERE b.id = $1 AND l.completes AND b.kind IN ('book', 'comic') \
+         WHERE b.id = $1 AND l.completes \
          ON CONFLICT DO NOTHING",
     )
     .bind(book)
@@ -208,6 +211,11 @@ pub async fn edit_by_person(
             .execute(&mut *db)
             .await?;
     }
+    if changed.contains(&Field::Type) {
+        chosen_types(&mut *db, library, &[book], None).await?;
+    } else if change.kind().is_some() {
+        told_type(&mut *db, book).await?;
+    }
     if changed.contains(&Field::Isbn) {
         // The cover can now be found.
         sqlx::query(
@@ -220,6 +228,55 @@ pub async fn edit_by_person(
         .execute(db)
         .await?;
     }
+    Ok(())
+}
+
+/// Someone said that the type of a document is right.
+pub async fn told_type(db: &mut PgConnection, book: Uuid) -> sqlx::Result<()> {
+    set_origin(&mut *db, book, &[Field::Type], Origin::Person, &[]).await?;
+    sqlx::query("DELETE FROM book_doubts WHERE book_id = $1 AND field = 'type'")
+        .bind(book)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Someone gave these documents their type: it is not questioned any more, what was
+/// doubtful in the old one does not matter, and they are completed as what they are.
+pub async fn chosen_types(
+    db: &mut PgConnection,
+    library: Uuid,
+    books: &[Uuid],
+    user: Option<Uuid>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO book_origins (book_id, field, origin) SELECT unnest($1::uuid[]), 'type', \
+         'person' ON CONFLICT (book_id, field) DO UPDATE SET origin = 'person', sources = '{}', \
+         at = now(), among = NULL",
+    )
+    .bind(books)
+    .execute(&mut *db)
+    .await?;
+    sqlx::query("DELETE FROM book_doubts WHERE book_id = ANY($1)")
+        .bind(books)
+        .execute(&mut *db)
+        .await?;
+    let run = match books.len() > 1 {
+        true => Some(new_run(&mut *db, library, "books", user).await?),
+        false => None,
+    };
+    sqlx::query(
+        "INSERT INTO completions (book_id, run_id) \
+         SELECT b.id, $2 FROM books b JOIN libraries l ON l.id = b.library_id \
+         WHERE b.id = ANY($1) AND l.completes \
+         ON CONFLICT (book_id) DO UPDATE SET run_id = $2, state = 'waiting', \
+         queued_at = now(), ended_at = NULL, answers = '{}', tries = 0, resume_at = NULL, \
+         verdict = NULL WHERE completions.state NOT IN ('waiting', 'undoing')",
+    )
+    .bind(books)
+    .bind(run)
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -286,14 +343,11 @@ pub struct Marked {
 }
 
 pub async fn doubts(db: &mut PgConnection, book: Uuid) -> sqlx::Result<Vec<Marked>> {
-    let mut doubts: Vec<Marked> = sqlx::query_as(
-        "SELECT d.field, d.reason, d.choices FROM book_doubts d \
-         JOIN books b ON b.id = d.book_id \
-         WHERE d.book_id = $1 AND b.kind IN ('book', 'comic')",
-    )
-    .bind(book)
-    .fetch_all(db)
-    .await?;
+    let mut doubts: Vec<Marked> =
+        sqlx::query_as("SELECT field, reason, choices FROM book_doubts WHERE book_id = $1")
+            .bind(book)
+            .fetch_all(db)
+            .await?;
     doubts.sort_by_key(|doubt| doubt.field);
     Ok(doubts)
 }
@@ -366,6 +420,9 @@ struct Before {
     origins: BTreeMap<Field, Option<Provenance>>,
     title_sort: Option<String>,
     author_sort: Option<String>,
+    /// The title was made from the rest.
+    #[serde(default)]
+    title_built: bool,
 }
 
 /// Writes a decision, and keeps what it replaces. The book is locked. Returns the
@@ -378,14 +435,18 @@ async fn write(
 ) -> Result<Vec<Field>, AppError> {
     let old = current(&mut *tx, book).await?;
     let old_origins = origins(&mut *tx, book).await?;
-    let sorts: (Option<String>, Option<String>) =
-        sqlx::query_as("SELECT title_sort, author_sort FROM books WHERE id = $1")
+    let sorts: (Option<String>, Option<String>, bool) =
+        sqlx::query_as("SELECT title_sort, author_sort, title_built FROM books WHERE id = $1")
             .bind(book)
             .fetch_one(&mut **tx)
             .await?;
     let mut change = BookEdit::default();
     for changed in &decision.changes {
         fill(&mut change, changed.field, &changed.value);
+    }
+    if let Some(frequency) = decision.frequency {
+        let issue = change.issue.get_or_insert_with(IssueEdit::default);
+        issue.frequency = Some(frequency.name().to_string());
     }
     edit::apply(&mut *tx, library, book, &change).await?;
     let new = current(&mut *tx, book).await?;
@@ -400,7 +461,12 @@ async fn write(
             .iter()
             .find(|c| c.field == *field || c.field == Field::Roles && *field == Field::Authors);
         let sources = from.map(|c| c.sources.clone()).unwrap_or_default();
-        let origin = from.map_or(Origin::Source, |c| c.origin);
+        let origin = match from {
+            Some(change) => change.origin,
+            // Made again from the rest.
+            None if *field == Field::Title => Origin::File,
+            None => Origin::Source,
+        };
         set_origin(&mut *tx, book, &[*field], origin, &sources).await?;
     }
     for (field, among) in &decision.chosen {
@@ -422,6 +488,7 @@ async fn write(
             || Before {
                 title_sort: sorts.0,
                 author_sort: sorts.1,
+                title_built: sorts.2,
                 ..Before::default()
             },
             |before| before.0,
@@ -468,17 +535,19 @@ async fn write_cover(
     book: Uuid,
     origin: Option<Provenance>,
 ) -> sqlx::Result<()> {
-    let (before, title_sort, author_sort): (Option<Json<Before>>, _, _) = sqlx::query_as(
-        "SELECT c.before, b.title_sort, b.author_sort FROM completions c \
+    let (before, title_sort, author_sort, title_built): (Option<Json<Before>>, _, _, _) =
+        sqlx::query_as(
+            "SELECT c.before, b.title_sort, b.author_sort, b.title_built FROM completions c \
          JOIN books b ON b.id = c.book_id WHERE c.book_id = $1",
-    )
-    .bind(book)
-    .fetch_one(&mut *db)
-    .await?;
+        )
+        .bind(book)
+        .fetch_one(&mut *db)
+        .await?;
     let mut before = before.map_or_else(
         || Before {
             title_sort,
             author_sort,
+            title_built,
             ..Before::default()
         },
         |before| before.0,
@@ -499,6 +568,7 @@ fn fill(edit: &mut BookEdit, field: Field, value: &Value) {
     match field {
         // The ISBN is never written here.
         Field::Record | Field::Isbn | Field::Cover => {}
+        Field::Type => edit.set_kind(serde_json::from_value(value.clone()).ok()),
         Field::Title => edit.title = text(),
         Field::Authors => edit.authors = list(),
         Field::Roles => {
@@ -507,9 +577,19 @@ fn fill(edit: &mut BookEdit, field: Field, value: &Value) {
         Field::Series => {
             edit.series = Some(value["name"].as_str().unwrap_or_default().to_string());
             edit.series_index = value["index"].as_f64();
+            if let Some(issn) = value["issn"].as_str() {
+                let issue = edit.issue.get_or_insert_with(IssueEdit::default);
+                issue.issn = Some(issn.to_string());
+            }
         }
         Field::Publisher => edit.publisher = text(),
-        Field::Pubdate => edit.pubdate = text(),
+        Field::Number => edit.issue.get_or_insert_with(IssueEdit::default).number = text(),
+        Field::Edition => edit.issue.get_or_insert_with(IssueEdit::default).edition = text(),
+        Field::Pubdate => match value.as_str().filter(|date| !is_date(date)) {
+            // A week or a month, for an issue.
+            Some(_) => edit.issue.get_or_insert_with(IssueEdit::default).date = text(),
+            None => edit.pubdate = text(),
+        },
         Field::Languages => edit.languages = list(),
         Field::Comments => edit.comments = text(),
         Field::Tags => edit.tags = list(),
@@ -555,7 +635,7 @@ pub async fn undo(
     let origins = origins(&mut *tx, book).await?;
     let is_ours = |field: &Field| {
         let origin = origins.get(field).map(|o| o.origin);
-        matches!(origin, Some(Origin::Source | Origin::Ai))
+        matches!(origin, Some(Origin::Source | Origin::Ai | Origin::File))
     };
     let mut fields: HashSet<Field> = before.values.keys().copied().filter(is_ours).collect();
     // These two only make sense together.
@@ -568,7 +648,10 @@ pub async fn undo(
     }
     let mut change = BookEdit::default();
     for field in &fields {
-        fill(&mut change, *field, &before.values[field]);
+        match *field == Field::Title && before.title_built {
+            true => fill(&mut change, *field, &json!("")),
+            false => fill(&mut change, *field, &before.values[field]),
+        }
     }
     if fields.contains(&Field::Roles) && !fields.contains(&Field::Authors) {
         let authors = current(&mut *tx, book).await?.remove(&Field::Authors);
@@ -605,6 +688,10 @@ pub async fn undo(
     for field in &fields {
         let origin = before.origins.get(field).and_then(Option::as_ref);
         put_origin(&mut *tx, book, *field, origin).await?;
+    }
+    if fields.contains(&Field::Type) {
+        // It was not an issue.
+        set_origin(&mut *tx, book, &[Field::Type], Origin::Person, &[]).await?;
     }
     sqlx::query("UPDATE books SET last_modified = now() WHERE id = $1")
         .bind(book)

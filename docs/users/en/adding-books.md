@@ -119,8 +119,9 @@ or replace it.
 ## Choosing the type
 
 Each document is a **Book**, a **Comic**, a **Newspaper** or a **Magazine**. Manga are comics.
-A CBZ or CBR file is added as a comic, and any other one as a book: Rayonne cannot recognise a
-newspaper or a magazine in a PDF or an EPUB.
+A CBZ or CBR file is added as a comic, and any other one as a book. A few minutes
+later, Rayonne recognises newspapers and magazines among PDF and EPUB files, if the library
+[completes its new documents](#new-books-completed-by-themselves).
 
 - For one document, choose its **Type** in **Edit metadata**.
 - For several, filter them or pick them with **Choose documents**, then choose
@@ -149,6 +150,7 @@ An issue has no author and no volume. **Edit metadata** asks for this instead:
 - the **Name of the newspaper** or the **Name of the magazine**, the only one that is needed.
   Those of the library are suggested;
 - the **Frequency**, to be given once: it applies to all the issues with the same name;
+- the **ISSN of the publication (optional)**, printed next to the barcode or the publisher;
 - the **Issue number**, which can be a text, such as `12-13` or `Special 5`;
 - the date, under **Published**, in the form that suits the frequency: for instance a week and a
   year for a weekly, a month and a year for a monthly. It is always shown as you gave it;
@@ -207,6 +209,19 @@ Administrators of a library find **Automatic completion** in **Manage**. There t
 without the AI, complete the books that were already there, follow the progress, stop it, and undo
 what was done to all the books of an import.
 
+### Newspapers and magazines
+
+Rayonne also recognises issues of newspapers and magazines, puts them with the others of the same
+name, and reads their number, date and edition in the name of the file and on its first page. A clear
+name helps, such as `Le Monde 2026-12-26` or `Science n° 4123`.
+
+An issue is marked **To check** when its name is new in the library, when its date was not
+found, when its number and its date do not follow those of the others, or when the library already has
+it. If a book only looks like an issue, it stays a book: choose its **Type** to say what it is.
+
+The name of a new publication, or its ISSN, is sent to catalogues of periodicals. The next issues need
+no request.
+
 ## Completing a record
 
 **Complete the record** looks for what is missing in public sources and, if the administrator
@@ -219,8 +234,8 @@ has set one up, with an AI.
 A value marked as coming from the AI alone is in no public source: an AI can be wrong,
 above all about dates, publishers and ISBNs. The text of your books is never sent.
 
-Public sources only know books and comics: for newspapers and magazines, only the AI is
-offered.
+Public sources only know books and comics: here, only the AI is offered for newspapers and
+magazines.
 
 ## Completing several books
 

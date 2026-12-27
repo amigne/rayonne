@@ -48,6 +48,7 @@
         date: original.issue.date ?? '',
         edition: original.issue.edition ?? '',
         frequency: original.issue.frequency ?? ('' as Frequency | ''),
+        issn: original.issue.issn ?? '',
       },
       publisher: original.publisher ?? '',
       pubdate: (original.pubdate ?? '').slice(0, 10),
@@ -86,7 +87,12 @@
     const known = publications.find((p) => p.name === name.trim());
     return (known ? known.frequency : name === before.series && before.issue.frequency) || '';
   }
+  function knownIssn(name: string): string {
+    const known = publications.find((p) => p.name === name.trim());
+    return (known ? known.issn : name === before.series && before.issue.issn) || '';
+  }
   function setPublication(name: string): void {
+    form.issue.issn = knownIssn(name);
     form.series = name;
     form.issue.frequency = knownFrequency(name) || form.issue.frequency;
   }
@@ -102,6 +108,7 @@
             number: form.issue.number.trim(),
             date: form.issue.date,
             edition: form.issue.edition.trim(),
+            issn: null,
             title_built: true,
           },
         })
@@ -180,7 +187,11 @@
     if (periodical) {
       // What is not on screen is kept as it is.
       for (const key of ['authors', 'roles', 'series_index', 'pubdate']) delete out[key];
-      const from = { ...oldIssue, frequency: knownFrequency(now.series) };
+      const from = {
+        ...oldIssue,
+        frequency: knownFrequency(now.series),
+        issn: knownIssn(now.series),
+      };
       const issue = Object.entries(nowIssue).filter(
         ([key, value]) => value !== from[key as keyof typeof from],
       );
@@ -253,6 +264,10 @@
         </select>
       </label>
       <p class="hint full" id="edit-frequency">{$t('frequency_hint')}</p>
+      <label>
+        {$t('issn_optional')}
+        <input bind:value={form.issue.issn} autocomplete="off" placeholder="1234-567X" />
+      </label>
       <label>
         {$t('issue_number')}
         <input bind:value={form.issue.number} autocomplete="off" />

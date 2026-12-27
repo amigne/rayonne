@@ -29,6 +29,7 @@ struct Publication {
     name: String,
     /// Libraries may not agree: that of the one with the most issues.
     frequency: Option<Frequency>,
+    issn: Option<String>,
     issues: i64,
 }
 
@@ -38,8 +39,9 @@ async fn publications(
 ) -> Result<Json<Value>, AppError> {
     let mut query = QueryBuilder::new(
         "SELECT name, (array_agg(frequency ORDER BY issues DESC) \
-           FILTER (WHERE frequency IS NOT NULL))[1] AS frequency, sum(issues)::int8 AS issues \
-         FROM (SELECT s.name, s.frequency, count(*) AS issues FROM books b \
+           FILTER (WHERE frequency IS NOT NULL))[1] AS frequency, (array_agg(issn ORDER BY issues DESC) \
+           FILTER (WHERE issn IS NOT NULL))[1] AS issn, sum(issues)::int8 AS issues \
+         FROM (SELECT s.name, s.frequency, s.issn, count(*) AS issues FROM books b \
                JOIN series s ON s.id = b.series_id WHERE ",
     );
     query.push(PERIODICAL).push(" AND ");
@@ -304,7 +306,7 @@ mod tests {
         let path = format!("/libraries/{library}/books?publication=Science");
         let found = app.get_json(&writer, &path).await;
         assert_eq!(found["books"][0]["authors"], json!([]));
-        let described = json!({ "publication": "Science", "frequency": "monthly",
+        let described = json!({ "publication": "Science", "frequency": "monthly", "issn": null,
             "number": "Special 5", "date": "2025-07", "edition": null, "title_built": false });
         assert_eq!(found["books"][0]["issue"], described);
         let found = app
@@ -323,8 +325,8 @@ mod tests {
             .get_json(&writer, &format!("/libraries/{library}/publications"))
             .await;
         let expected = json!([
-            { "name": "Le Temps", "frequency": null, "issues": 9 },
-            { "name": "Science", "frequency": "monthly", "issues": 1 }
+            { "name": "Le Temps", "frequency": null, "issn": null, "issues": 9 },
+            { "name": "Science", "frequency": "monthly", "issn": null, "issues": 1 }
         ]);
         assert_eq!(found["publications"], expected);
         // The period itself does not count, so that others can be chosen.

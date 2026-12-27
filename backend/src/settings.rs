@@ -34,6 +34,11 @@ pub const OPEN_LIBRARY: &str = "open_library";
 pub const BNF: &str = "bnf";
 pub const DNB: &str = "dnb";
 pub const BNE: &str = "bne";
+/// The German union catalogue of periodicals, for newspapers and magazines.
+pub const ZDB: &str = "zdb";
+/// Whether Wikidata can be asked how often they come out.
+pub const WIKIDATA: &str = "wikidata";
+pub const WIKIDATA_URL: &str = "wikidata_url";
 pub const OPEN_LIBRARY_URL: &str = "open_library_url";
 pub const GOOGLE_BOOKS_KEY: &str = "google_books_key";
 pub const GOOGLE_BOOKS_URL: &str = "google_books_url";

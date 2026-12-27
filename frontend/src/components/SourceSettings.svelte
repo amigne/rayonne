@@ -11,6 +11,8 @@
     ['dnb', 'Deutsche Nationalbibliothek'],
     ['bne', 'Biblioteca Nacional de España'],
     ['grand_comics', 'Grand Comics Database'],
+    ['zdb', 'Zeitschriftendatenbank'],
+    ['wikidata', 'Wikidata'],
   ] as const;
   type Free = (typeof FREE)[number][0];
   let on = $state<Free[]>([]);

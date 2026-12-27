@@ -4,6 +4,7 @@ import type { BookRecord } from '../src/lib/api';
 import {
   currentValue,
   editFor,
+  reasonText,
   sameValue,
   sourceNames,
   takenFrom,
@@ -14,6 +15,7 @@ import {
 import { locale } from '../src/lib/i18n';
 
 const book = {
+  type: 'book',
   title: 'Dune',
   authors: ['Frank Herbert'],
   roles: {},
@@ -28,6 +30,53 @@ const book = {
     { type: 'goodreads', val: '1' },
   ],
 } as unknown as BookRecord;
+
+const issue = {
+  type: 'magazine',
+  series: 'Science',
+  series_index: 1,
+  pubdate: '2026-03-01T00:00:00Z',
+  identifiers: [],
+  issue: { publication: 'Science', issn: null, number: null, date: '2026-03', edition: null },
+} as unknown as BookRecord;
+
+describe('the values of an issue', () => {
+  it('are about the issue and its publication', () => {
+    expect(currentValue(issue, 'pubdate')).toBe('2026-03');
+    expect(currentValue(issue, 'number')).toBeNull();
+    const now = currentValue(issue, 'series');
+    expect(sameValue(now, { name: 'Science', index: null })).toBe(true);
+    // Another publication with the same name.
+    const other = { name: 'Science', index: null, issn: '0036-8075' };
+    expect(sameValue(now, other)).toBe(false);
+    const values: [CheckedField, FieldValue][] = [
+      ['series', other],
+      ['number', '12'],
+      ['pubdate', '2026-W11'],
+      ['type', 'newspaper'],
+    ];
+    expect(editFor(issue, new Map(values))).toEqual({
+      type: 'newspaper',
+      series: 'Science',
+      issue: { issn: '0036-8075', number: '12', date: '2026-W11' },
+    });
+  });
+
+  it('are explained in other words than those of a book', () => {
+    locale.set('en');
+    expect(get(valueText)('pubdate', '2026-03')).toBe('March 2026');
+    expect(get(valueText)('type', 'magazine')).toBe('Magazine');
+    const series = { name: 'Science', index: null, issn: '0036-8075' };
+    expect(get(valueText)('series', series)).toBe('Science (ISSN 0036-8075)');
+    const why = get(reasonText);
+    expect(why(issue, 'missing')).toBe('The document does not give this information.');
+    expect(why(book, 'missing')).toBe('No source has this information.');
+    expect(why(issue, 'order')).toContain('do not follow');
+    // Neither the name of the file nor its first page has to be named as a source.
+    const read = [{ field: 'number' as const, sources: ['file_name', 'first_page', 'zdb'] }];
+    expect(takenFrom(read)).toEqual([{ source: 'zdb', fields: ['number'] }]);
+  });
+});
 
 describe('the values to check', () => {
   it('are those of the book, in the form of the choices', () => {

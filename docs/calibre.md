@@ -181,6 +181,8 @@ _Issue date_ and _Edition_. The date has the forms described in
 [browsing.md](browsing.md#newspapers-and-magazines), and wins over that of Calibre, which always has
 a day. An import leaves out a value that is not one of these.
 
+The ISSN of the publication is the identifier `issn` of each issue. An import reads it back.
+
 An import keeps the frequency that the publication already has in Rayonne, if any. A title made by
 Rayonne goes on following the rest of the record, unless you changed it in Calibre.
 

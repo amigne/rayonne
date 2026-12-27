@@ -12,6 +12,7 @@ export interface Issue {
   publication: string | null;
   /** That of all the issues of the publication. */
   frequency: Frequency | null;
+  issn: string | null;
   number: string | null;
   /** YYYY-MM-DD, YYYY-Www, YYYY-MM or YYYY: only what is known. */
   date: string | null;

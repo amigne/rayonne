@@ -1,0 +1,125 @@
+<searchRetrieveResponse><records>
+<record><leader>     cas  22        450 </leader>
+<controlfield tag="001">FRBNF343788250000003</controlfield>
+<controlfield tag="003">http://catalogue.bnf.fr/ark:/12148/cb34378825c</controlfield>
+<datafield tag="011" ind1="0" ind2=" "><subfield code="a">0395-2037</subfield><subfield code="f">0395-2037</subfield></datafield>
+<datafield tag="100" ind1=" " ind2=" "><subfield code="a">19900523a1944    m  y0frey50      ba</subfield></datafield>
+<datafield tag="101" ind1="0" ind2=" "><subfield code="a">fre</subfield></datafield>
+<datafield tag="110" ind1=" " ind2=" "><subfield code="a">ca|z|||||||</subfield></datafield>
+<datafield tag="200" ind1="1" ind2=" "><subfield code="a">Le Monde</subfield><subfield code="b">Texte imprimé</subfield><subfield code="f">directeur Hubert Beuve-Méry</subfield></datafield>
+<datafield tag="210" ind1=" " ind2=" "><subfield code="a">Paris</subfield><subfield code="b">7 rue des Italiens</subfield><subfield code="c">Le Monde</subfield><subfield code="d">1944-</subfield></datafield>
+<datafield tag="210" ind1="0" ind2=" "><subfield code="a">Paris</subfield><subfield code="b">15 rue Falguière, 75501 Cedex 15</subfield><subfield code="c">Le Monde</subfield><subfield code="d">1990-1996</subfield></datafield>
+<datafield tag="210" ind1="1" ind2=" "><subfield code="a">Paris</subfield><subfield code="b">21bis rue Claude-Bernard, 75242 cedex 05</subfield><subfield code="c">Société éditrice du Monde</subfield><subfield code="d">1996-</subfield></datafield>
+<datafield tag="326" ind1=" " ind2=" "><subfield code="a">Quotidien</subfield></datafield>
+</record>
+<record><leader>     cas  22      i 450 </leader>
+<controlfield tag="001">FRBNF444934220000008</controlfield>
+<controlfield tag="003">http://catalogue.bnf.fr/ark:/12148/cb44493422q</controlfield>
+<datafield tag="011" ind1="1" ind2=" "><subfield code="a">2491-4282</subfield><subfield code="f">0014-5270</subfield></datafield>
+<datafield tag="100" ind1=" " ind2=" "><subfield code="a">20160125a199.    m  y0frey50      ba</subfield></datafield>
+<datafield tag="101" ind1="0" ind2=" "><subfield code="a">fre</subfield></datafield>
+<datafield tag="110" ind1=" " ind2=" "><subfield code="a">mc|z|||||||</subfield></datafield>
+<datafield tag="200" ind1="1" ind2=" "><subfield code="a">L'Express</subfield><subfield code="b">Texte électronique</subfield><subfield code="f">[directeur de la publication Christophe Barbier]</subfield></datafield>
+<datafield tag="210" ind1=" " ind2=" "><subfield code="a">Paris</subfield><subfield code="b">29 rue de Châteaudun ; 75009</subfield><subfield code="c">Groupe Altice média</subfield><subfield code="d">[199.]-</subfield></datafield>
+<datafield tag="210" ind1="0" ind2=" "><subfield code="a">Paris</subfield><subfield code="b">2 rue du Général Boissieu ; 75015</subfield><subfield code="c">Groupe l'Express</subfield></datafield>
+<datafield tag="210" ind1="1" ind2=" "><subfield code="a">Paris</subfield><subfield code="b">112 av. Kléber ; 75116</subfield><subfield code="c">Groupe L'Express</subfield></datafield>
+<datafield tag="326" ind1=" " ind2=" "><subfield code="a">Hebdomadaire</subfield></datafield>
+</record>
+<record><leader>     cli  22      i 450 </leader>
+<controlfield tag="001">FRBNF437302600000009</controlfield>
+<controlfield tag="003">http://catalogue.bnf.fr/ark:/12148/cb437302604</controlfield>
+<datafield tag="011" ind1="1" ind2=" "><subfield code="a">2271-0795</subfield><subfield code="f">2271-0795</subfield></datafield>
+<datafield tag="100" ind1=" " ind2=" "><subfield code="a">20131216a199.    m  y0frey50      ba</subfield></datafield>
+<datafield tag="101" ind1="0" ind2=" "><subfield code="a">fre</subfield></datafield>
+<datafield tag="110" ind1=" " ind2=" "><subfield code="a">g||||||||||</subfield></datafield>
+<datafield tag="200" ind1="1" ind2=" "><subfield code="a">L'Express</subfield><subfield code="b">Ressource électronique</subfield><subfield code="f">[directeur de la publication Christophe Barbier]</subfield></datafield>
+<datafield tag="210" ind1=" " ind2=" "><subfield code="a">Paris</subfield><subfield code="b">29 rue de Châteaudun ; 75009</subfield><subfield code="c">Groupe Express-Roularta</subfield><subfield code="d">[199.]-</subfield></datafield>
+<datafield tag="210" ind1="0" ind2=" "><subfield code="a">Paris</subfield><subfield code="b">2 rue du Général Boissieu ; 75015</subfield><subfield code="c">Groupe L'Express</subfield></datafield>
+<datafield tag="210" ind1="1" ind2=" "><subfield code="a">Paris</subfield><subfield code="b">112 av. Kléber ; 75116</subfield><subfield code="c">Groupe L'Express</subfield></datafield>
+<datafield tag="326" ind1=" " ind2=" "><subfield code="a">Mise à jour en continu</subfield></datafield>
+</record>
+<record><leader>     cas  22        450 </leader>
+<controlfield tag="001">FRBNF444311760000001</controlfield>
+<controlfield tag="003">http://catalogue.bnf.fr/ark:/12148/cb444311763</controlfield>
+<datafield tag="011" ind1="1" ind2=" "><subfield code="a">2430-7890</subfield><subfield code="f">2430-7890</subfield><subfield code="d">le n° 7,90 EUR</subfield></datafield>
+<datafield tag="100" ind1=" " ind2=" "><subfield code="a">20151012u201.    m  y0frey50      ba</subfield></datafield>
+<datafield tag="101" ind1="0" ind2=" "><subfield code="a">fre</subfield></datafield>
+<datafield tag="110" ind1=" " ind2=" "><subfield code="a">mu|z0||||||</subfield></datafield>
+<datafield tag="200" ind1="1" ind2=" "><subfield code="a">L'Express BD</subfield><subfield code="b">Texte imprimé</subfield><subfield code="f">[directeur de la publication Christophe Barbier]</subfield></datafield>
+<datafield tag="210" ind1=" " ind2=" "><subfield code="a">Paris</subfield><subfield code="b">29 rue de Chateaudun ; 75608 Cedex 09</subfield><subfield code="c">L'Express/SA Groupe express roularta</subfield><subfield code="d">(201.]-</subfield></datafield>
+</record>
+<record><leader>     nas  22        450 </leader>
+<controlfield tag="001">FRBNF344336160000009</controlfield>
+<controlfield tag="003">http://catalogue.bnf.fr/ark:/12148/cb344336160</controlfield>
+<datafield tag="011" ind1="0" ind2=" "><subfield code="a">1155-6536</subfield><subfield code="f">1155-6536</subfield></datafield>
+<datafield tag="100" ind1=" " ind2=" "><subfield code="a">19901211b19601960m  y0frey50      ba</subfield></datafield>
+<datafield tag="101" ind1="0" ind2=" "><subfield code="a">fre</subfield></datafield>
+<datafield tag="110" ind1=" " ind2=" "><subfield code="a">ay|z|||||z|</subfield></datafield>
+<datafield tag="200" ind1="1" ind2=" "><subfield code="a">[L'Express]</subfield><subfield code="b">Texte imprimé</subfield></datafield>
+<datafield tag="210" ind1=" " ind2=" "><subfield code="a">Paris</subfield><subfield code="c">L'Express</subfield><subfield code="d">1960</subfield></datafield>
+</record>
+<record><leader>     cas  22      i 450 </leader>
+<controlfield tag="001">FRBNF343854630000002</controlfield>
+<controlfield tag="003">http://catalogue.bnf.fr/ark:/12148/cb343854639</controlfield>
+<datafield tag="011" ind1="0" ind2=" "><subfield code="a">0753-1249</subfield><subfield code="f">0753-1249</subfield></datafield>
+<datafield tag="100" ind1=" " ind2=" "><subfield code="a">19901211b1984199?m  y0frey50      ba</subfield></datafield>
+<datafield tag="101" ind1="0" ind2=" "><subfield code="a">fre</subfield></datafield>
+<datafield tag="110" ind1=" " ind2=" "><subfield code="a">ac|z|||||z|</subfield></datafield>
+<datafield tag="200" ind1="1" ind2=" "><subfield code="a">L'Express</subfield><subfield code="b">Texte imprimé</subfield></datafield>
+<datafield tag="210" ind1=" " ind2=" "><subfield code="a">Paris</subfield><subfield code="c">L'Express</subfield><subfield code="d">1984-[199?]</subfield></datafield>
+<datafield tag="422" ind1=" " ind2="1"><subfield code="3">34348618</subfield><subfield code="t">L'Express (Paris)</subfield><subfield code="x">0014-5270</subfield></datafield>
+</record>
+<record><leader>     cas  22        450 </leader>
+<controlfield tag="001">FRBNF389705790000005</controlfield>
+<controlfield tag="003">http://catalogue.bnf.fr/ark:/12148/cb389705794</controlfield>
+<datafield tag="011" ind1="1" ind2=" "><subfield code="a">1760-4192</subfield><subfield code="f">1760-4192</subfield><subfield code="d">le n° 4,90 EUR</subfield></datafield>
+<datafield tag="100" ind1=" " ind2=" "><subfield code="a">20030314a200?    m  y0frey50      ba</subfield></datafield>
+<datafield tag="101" ind1="0" ind2=" "><subfield code="a">fre</subfield></datafield>
+<datafield tag="110" ind1=" " ind2=" "><subfield code="a">mu|z0||||||</subfield></datafield>
+<datafield tag="200" ind1="1" ind2=" "><subfield code="a">L'Express</subfield><subfield code="i">Hors-série</subfield><subfield code="b">Texte imprimé</subfield><subfield code="f">[dir. publ. Denis Jeambar]</subfield></datafield>
+<datafield tag="210" ind1=" " ind2=" "><subfield code="a">Paris</subfield><subfield code="b">27 rue du Chemin-Vert, 75543 Cedex 11</subfield><subfield code="c">l'Etudiant</subfield><subfield code="b">17 rue de l'Arrivée, 75733 Cedex 15</subfield><subfield code="c">L'Express</subfield><subfield code="d">[200.]-</subfield></datafield>
+<datafield tag="422" ind1=" " ind2="1"><subfield code="3">34348618</subfield><subfield code="t">L'Express (Paris)</subfield><subfield code="x">0014-5270</subfield></datafield>
+</record>
+<record><leader>     cas  22      n 450 </leader>
+<controlfield tag="001">FRBNF327722870000003</controlfield>
+<controlfield tag="003">http://catalogue.bnf.fr/ark:/12148/cb327722877</controlfield>
+<datafield tag="011" ind1="1" ind2=" "><subfield code="a">2127-7281</subfield><subfield code="f">2127-7281</subfield></datafield>
+<datafield tag="100" ind1=" " ind2=" "><subfield code="a">19970701b18661866m  y0frey50      ba</subfield></datafield>
+<datafield tag="101" ind1="0" ind2=" "><subfield code="a">fre</subfield></datafield>
+<datafield tag="110" ind1=" " ind2=" "><subfield code="a">au|z|||||||</subfield></datafield>
+<datafield tag="200" ind1="1" ind2=" "><subfield code="a">L'Express</subfield><subfield code="b">Texte imprimé</subfield><subfield code="e">Guide et itinéraire</subfield></datafield>
+<datafield tag="210" ind1=" " ind2=" "><subfield code="a">Toulon</subfield><subfield code="c">[s.n.]</subfield><subfield code="d">1866</subfield><subfield code="e">impr. à Bordeaux</subfield></datafield>
+</record>
+<record><leader>     cas  22      i 450 </leader>
+<controlfield tag="001">FRBNF343854660000004</controlfield>
+<controlfield tag="003">http://catalogue.bnf.fr/ark:/12148/cb34385466b</controlfield>
+<datafield tag="011" ind1="0" ind2=" "><subfield code="a">0753-1281</subfield><subfield code="f">0753-1281</subfield></datafield>
+<datafield tag="100" ind1=" " ind2=" "><subfield code="a">19901211b19841986m  y0frey50      ba</subfield></datafield>
+<datafield tag="101" ind1="0" ind2=" "><subfield code="a">fre</subfield></datafield>
+<datafield tag="110" ind1=" " ind2=" "><subfield code="a">af|z|||||z|</subfield></datafield>
+<datafield tag="200" ind1="1" ind2=" "><subfield code="a">L'Express</subfield><subfield code="i">Ed. Nord-Picardie</subfield><subfield code="b">Texte imprimé</subfield></datafield>
+<datafield tag="210" ind1=" " ind2=" "><subfield code="a">Paris</subfield><subfield code="c">L'Express</subfield><subfield code="d">1984-1986</subfield></datafield>
+</record>
+<record><leader>     cas  22        450 </leader>
+<controlfield tag="001">FRBNF377235220000000</controlfield>
+<controlfield tag="003">http://catalogue.bnf.fr/ark:/12148/cb37723522c</controlfield>
+<datafield tag="011" ind1="1" ind2=" "><subfield code="a">1632-2665</subfield><subfield code="f">1632-2665</subfield></datafield>
+<datafield tag="100" ind1=" " ind2=" "><subfield code="a">20020204b19992004m  h0frey50      ba</subfield></datafield>
+<datafield tag="101" ind1="0" ind2=" "><subfield code="a">fre</subfield></datafield>
+<datafield tag="110" ind1=" " ind2=" "><subfield code="a">nu|z0||||||</subfield></datafield>
+<datafield tag="200" ind1="1" ind2=" "><subfield code="a">L'Express</subfield><subfield code="b">Texte imprimé</subfield><subfield code="f">DCN, Établissement de Brest</subfield><subfield code="g">[dir. publ. Gilbert Bellec]</subfield></datafield>
+<datafield tag="210" ind1=" " ind2=" "><subfield code="a">[Brest]</subfield><subfield code="b">[BP 26, 29240 Brest naval]</subfield><subfield code="c">DCN-Établissement de Brest</subfield><subfield code="d">[1999?]-2004</subfield></datafield>
+</record>
+<record><leader>     cas  22        450 </leader>
+<controlfield tag="001">FRBNF343486180000007</controlfield>
+<controlfield tag="003">http://catalogue.bnf.fr/ark:/12148/cb34348618x</controlfield>
+<datafield tag="011" ind1="0" ind2=" "><subfield code="a">0014-5270</subfield><subfield code="f">0014-5270</subfield></datafield>
+<datafield tag="100" ind1=" " ind2=" "><subfield code="a">19860728a1953    m  y0frey50      ba</subfield></datafield>
+<datafield tag="101" ind1="0" ind2=" "><subfield code="a">fre</subfield><subfield code="c">fre</subfield></datafield>
+<datafield tag="110" ind1=" " ind2=" "><subfield code="a">mc|z|||||||</subfield></datafield>
+<datafield tag="200" ind1="1" ind2=" "><subfield code="a">L'Express</subfield></datafield>
+<datafield tag="210" ind1=" " ind2=" "><subfield code="a">Paris</subfield><subfield code="c">L'Express</subfield><subfield code="d">1953-</subfield></datafield>
+<datafield tag="326" ind1=" " ind2=" "><subfield code="a">Hebdomadaire</subfield></datafield>
+<datafield tag="326" ind1=" " ind2=" "><subfield code="a">puis quotidien</subfield><subfield code="b">13 oct. 1955-1er mars 1956</subfield></datafield>
+</record>
+</records></searchRetrieveResponse>

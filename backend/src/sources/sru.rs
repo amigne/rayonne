@@ -20,7 +20,7 @@ use crate::roles::{Role, Roles};
 use crate::xml;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Format {
+pub(super) enum Format {
     Unimarc,
     Marc21,
 }
@@ -36,14 +36,16 @@ pub struct Library {
     pub language: &'static str,
     version: &'static str,
     schema: &'static str,
-    format: Format,
+    pub(super) format: Format,
     /// Queries, where `{}` is what is looked for.
     isbn: &'static str,
     title: &'static str,
     author: &'static str,
-    spoken: &'static str,
+    pub(super) spoken: &'static str,
     /// Address of the page of a record, from its number.
     page: &'static str,
+    /// Queries about publications, by ISSN then by name, if it knows them.
+    pub(super) periodicals: Option<(&'static str, &'static str)>,
 }
 
 pub static LIBRARIES: [Library; 3] = [
@@ -62,6 +64,10 @@ pub static LIBRARIES: [Library; 3] = [
         author: "bib.author all \"{}\"",
         spoken: "bib.language any \"{}\"",
         page: "https://catalogue.bnf.fr/",
+        periodicals: Some((
+            "bib.issn all \"{}\"",
+            "bib.recordtype any \"per\" and bib.title adj \"{}\"",
+        )),
     },
     Library {
         id: settings::DNB,
@@ -78,6 +84,8 @@ pub static LIBRARIES: [Library; 3] = [
         author: "per=\"{}\"",
         spoken: "spr=\"{}\"",
         page: "https://d-nb.info/",
+        // They are in the ZDB.
+        periodicals: None,
     },
     Library {
         id: settings::BNE,
@@ -94,10 +102,34 @@ pub static LIBRARIES: [Library; 3] = [
         author: "alma.creator=\"{}\"",
         spoken: "alma.language=\"{}\"",
         page: "https://catalogo.bne.es/discovery/fulldisplay?context=L&vid=34BNE_INST:CATALOGO&docid=alma",
+        periodicals: Some((
+            "alma.issn=\"{}\"",
+            "alma.bib_level=\"s\" and alma.title==\"{}\"",
+        )),
     },
 ];
 
-const MAX_RECORDS: &str = "10";
+/// The newspapers and magazines of the world that German libraries have, not only those
+/// of Germany. It has no books.
+pub static ZDB: Library = Library {
+    id: settings::ZDB,
+    name: "Zeitschriftendatenbank",
+    url: "https://services.dnb.de/sru/zdb",
+    url_setting: "zdb_url",
+    url_variable: "RAYONNE_ZDB_URL",
+    language: "deu",
+    version: "1.1",
+    schema: "MARC21-xml",
+    format: Format::Marc21,
+    isbn: "",
+    title: "",
+    author: "",
+    spoken: "spr=\"{}\"",
+    page: "https://d-nb.info/",
+    periodicals: Some(("iss=\"{}\"", "tst=\"{}\"")),
+};
+
+const MAX_RECORDS: usize = 10;
 /// The BnF often needs more than ten seconds.
 const TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_SUMMARY_CHARS: usize = 5000;
@@ -184,7 +216,7 @@ fn this_year() -> String {
 }
 
 /// A text that stays between its quotes, whatever it holds, and has no wildcard.
-fn quotable(text: &str) -> String {
+pub(super) fn quotable(text: &str) -> String {
     let special = |c: char| matches!(c, '"' | '\\' | '*' | '?' | '^') || c.is_control();
     let text: String = text
         .chars()
@@ -200,6 +232,19 @@ async fn search(
     lookup: &Lookup<'_>,
     query: &str,
 ) -> Result<Vec<Entry>, Failure> {
+    let read = |answer: &str| read_answer(library, answer);
+    let (pool, pace) = (lookup.pool, lookup.pace);
+    ask(library, url, (pool, pace), (query, MAX_RECORDS), read).await
+}
+
+/// Sends a query, and reads the answer with `read`.
+pub(super) async fn ask<T>(
+    library: &Library,
+    url: &str,
+    (pool, pace): (&PgPool, &Pace),
+    (query, most): (&str, usize),
+    read: impl Fn(&str) -> Result<Vec<T>, Failure>,
+) -> Result<Vec<T>, Failure> {
     let mut address =
         Url::parse(url).map_err(|e| Failure::Other(format!("address of {}: {e}", library.name)))?;
     address
@@ -207,7 +252,7 @@ async fn search(
         .append_pair("version", library.version)
         .append_pair("operation", "searchRetrieve")
         .append_pair("recordSchema", library.schema)
-        .append_pair("maximumRecords", MAX_RECORDS)
+        .append_pair("maximumRecords", &most.to_string())
         .append_pair("query", query);
     let request = Request {
         source: library.id,
@@ -216,15 +261,23 @@ async fn search(
         gate: None,
     };
     let read = |answer: &str| {
-        let entries = read_answer(library, answer)?;
+        let entries = read(answer)?;
         let is_empty = entries.is_empty();
         Ok((entries, is_empty))
     };
-    request.get(lookup.pool, lookup.pace, read).await
+    request.get(pool, pace, read).await
 }
 
 /// The books of an answer.
 fn read_answer(library: &Library, answer: &str) -> Result<Vec<Entry>, Failure> {
+    read_records(answer, |record| Entry::read(library, record))
+}
+
+/// The records of an answer that `read` accepts.
+pub(super) fn read_records<T>(
+    answer: &str,
+    read: impl Fn(Node) -> Option<T>,
+) -> Result<Vec<T>, Failure> {
     let answer = answer.trim_start_matches('\u{feff}');
     // Documents that declare entities are refused.
     let document = xml::parse(answer).map_err(|e| Failure::Other(e.to_string()))?;
@@ -237,9 +290,7 @@ fn read_answer(library: &Library, answer: &str) -> Result<Vec<Entry>, Failure> {
         return Err(Failure::Other("not an answer to a search".to_string()));
     }
     let records = named("leader").filter_map(|leader| leader.parent());
-    let entries: Vec<Entry> = records
-        .filter_map(|record| Entry::read(library, record))
-        .collect();
+    let entries: Vec<T> = records.filter_map(read).collect();
     if entries.is_empty() {
         if let Some(problem) = named("diagnostic").next() {
             let texts = problem.descendants().filter_map(|n| n.text());
@@ -250,23 +301,80 @@ fn read_answer(library: &Library, answer: &str) -> Result<Vec<Entry>, Failure> {
     Ok(entries)
 }
 
+/// A record, as it comes.
+pub(super) struct Marc<'a> {
+    pub leader: &'a str,
+    controls: Vec<(&'a str, &'a str)>,
+    pub fields: Vec<Field>,
+}
+
+impl<'a> Marc<'a> {
+    pub fn read(record: Node<'a, '_>) -> Self {
+        let mut marc = Self {
+            leader: "",
+            controls: Vec::new(),
+            fields: Vec::new(),
+        };
+        for node in record.children().filter(Node::is_element) {
+            let tag = node.attribute("tag").unwrap_or_default();
+            match node.tag_name().name() {
+                "leader" => marc.leader = node.text().unwrap_or_default(),
+                "controlfield" => marc.controls.push((tag, node.text().unwrap_or_default())),
+                "datafield" => {
+                    let parts = node.children().filter(Node::is_element).map(|part| {
+                        let code = part.attribute("code").unwrap_or_default();
+                        (code.to_string(), clean(part.text().unwrap_or_default()))
+                    });
+                    marc.fields.push(Field {
+                        tag: tag.to_string(),
+                        first_indicator: node.attribute("ind1").unwrap_or_default().to_string(),
+                        indicator: node.attribute("ind2").unwrap_or_default().to_string(),
+                        parts: parts.collect(),
+                    });
+                }
+                _ => {}
+            }
+        }
+        marc
+    }
+
+    pub fn control(&self, tag: &str) -> Option<&'a str> {
+        let mut all = self.controls.iter();
+        all.find(|(t, _)| *t == tag).map(|(_, text)| *text)
+    }
+
+    /// The address of its page.
+    pub fn page(&self, library: &Library) -> Option<String> {
+        match library.format {
+            Format::Unimarc => (self.control("003"))
+                .and_then(|page| page.split_once("/ark:/"))
+                .filter(|(_, ark)| ark.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/'))
+                .map(|(_, ark)| format!("{}ark:/{ark}", library.page)),
+            Format::Marc21 => (self.control("001"))
+                .filter(|id| is_number(id))
+                .map(|id| format!("{}{id}", library.page)),
+        }
+    }
+}
+
 /// A field of a record, such as its title, in parts named by a character.
-struct Field {
-    tag: String,
-    /// The second indicator.
-    indicator: String,
+pub(super) struct Field {
+    pub tag: String,
+    pub first_indicator: String,
+    /// The second one.
+    pub indicator: String,
     parts: Vec<(String, String)>,
 }
 
 impl Field {
-    fn all<'a>(&'a self, code: &'a str) -> impl Iterator<Item = &'a str> {
+    pub fn all<'a>(&'a self, code: &'a str) -> impl Iterator<Item = &'a str> {
         let parts = self.parts.iter().filter(move |(c, _)| c == code);
         parts
             .map(|(_, text)| text.as_str())
             .filter(|t| !t.is_empty())
     }
 
-    fn get(&self, code: &str) -> Option<&str> {
+    pub fn get(&self, code: &str) -> Option<&str> {
         self.parts
             .iter()
             .find(|(c, text)| c == code && !text.is_empty())
@@ -308,52 +416,20 @@ struct Entry {
 
 impl Entry {
     fn read(library: &Library, record: Node) -> Option<Self> {
-        let mut leader = "";
-        let mut controls = Vec::new();
-        let mut fields = Vec::new();
-        for node in record.children().filter(Node::is_element) {
-            let tag = node.attribute("tag").unwrap_or_default();
-            match node.tag_name().name() {
-                "leader" => leader = node.text().unwrap_or_default(),
-                "controlfield" => controls.push((tag, node.text().unwrap_or_default())),
-                "datafield" => {
-                    let parts = node.children().filter(Node::is_element).map(|part| {
-                        let code = part.attribute("code").unwrap_or_default();
-                        (code.to_string(), clean(part.text().unwrap_or_default()))
-                    });
-                    fields.push(Field {
-                        tag: tag.to_string(),
-                        indicator: node.attribute("ind2").unwrap_or_default().to_string(),
-                        parts: parts.collect(),
-                    });
-                }
-                _ => {}
-            }
-        }
+        let record = Marc::read(record);
         // Printed text, published at once: neither a film, a recording nor a review.
-        if leader.get(6..8) != Some("am") {
+        if record.leader.get(6..8) != Some("am") {
             return None;
         }
-        let control = |tag: &str| {
-            let mut all = controls.iter();
-            all.find(|(t, _)| *t == tag).map(|(_, text)| *text)
-        };
+        let Marc { fields, .. } = &record;
         let mut entry = match library.format {
-            Format::Unimarc => Self::from_unimarc(&fields),
-            Format::Marc21 => Self::from_marc21(&fields, control("008").unwrap_or_default()),
+            Format::Unimarc => Self::from_unimarc(fields),
+            Format::Marc21 => Self::from_marc21(fields, record.control("008").unwrap_or_default()),
         };
         if plain(&entry.title).is_empty() {
             return None;
         }
-        entry.page = match library.format {
-            Format::Unimarc => control("003")
-                .and_then(|page| page.split_once("/ark:/"))
-                .filter(|(_, ark)| ark.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/'))
-                .map(|(_, ark)| format!("{}ark:/{ark}", library.page)),
-            Format::Marc21 => control("001")
-                .filter(|id| is_number(id))
-                .map(|id| format!("{}{id}", library.page)),
-        };
+        entry.page = record.page(library);
         Some(entry)
     }
 
@@ -556,7 +632,7 @@ impl Entry {
 }
 
 /// A text without the marks for sorting, nor the punctuation between two parts.
-fn clean(text: &str) -> String {
+pub(super) fn clean(text: &str) -> String {
     let text: String = text.nfc().filter(|c| !is_mark(*c)).collect();
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let end = |c: char| c == ' ' || matches!(c, '/' | ':' | ';' | ',' | '=');
@@ -586,7 +662,7 @@ fn person(name: &str, first: Option<&str>) -> Option<String> {
 }
 
 /// `Gallimard (Paris)`, or `[Gallimard]`.
-fn publisher_name(name: &str) -> Option<String> {
+pub(super) fn publisher_name(name: &str) -> Option<String> {
     let name = name.trim_start_matches('[');
     let name = name.split([']', '[', '(']).next().unwrap_or_default();
     let name = clean(name);
@@ -610,7 +686,7 @@ fn number(text: &str) -> Option<f64> {
     number.parse().ok().filter(|number| *number < 100_000.0)
 }
 
-fn spoken(field: Option<&Field>) -> Option<&'static str> {
+pub(super) fn spoken(field: Option<&Field>) -> Option<&'static str> {
     field?.get("a").and_then(languages::code)
 }
 

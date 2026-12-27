@@ -5,7 +5,8 @@
   import {
     currentValue,
     editFor,
-    FIELD_LABELS,
+    fieldLabel,
+    reasonText,
     sameValue,
     takenFrom,
     valueText,
@@ -14,6 +15,8 @@
     type FieldValue,
   } from '../lib/completion';
   import { explain, t } from '../lib/i18n';
+  import { isPeriodical } from '../lib/issues';
+  import IssueDate from './IssueDate.svelte';
   import LanguagesInput from './LanguagesInput.svelte';
   import ListInput from './ListInput.svelte';
   import SourceNames from './SourceNames.svelte';
@@ -38,6 +41,8 @@
     'title',
     'authors',
     'series',
+    'number',
+    'edition',
     'publisher',
     'pubdate',
     'languages',
@@ -67,6 +72,9 @@
   let answers = $state(untrack(() => book.completion.doubts.map(answer)));
   let busy = $state(false);
   let error = $state('');
+  const periodical = $derived(isPeriodical(book.type));
+  /** It is not what it seemed to be: the server then completes it again. */
+  const turned = $derived(answers.some((a) => a.doubt.field === 'type' && a.chosen > 0));
   let inputs: (ListInput | LanguagesInput | undefined)[] = $state([]);
 
   function written({ doubt, text, names, index }: Answer): FieldValue {
@@ -90,12 +98,16 @@
   async function confirm(next: boolean): Promise<void> {
     if (busy) return;
     // The text being typed counts too.
-    const wrong = answers.some((a, i) => a.chosen < 0 && inputs[i] && !inputs[i].commit());
+    const given = turned ? answers.filter((a) => a.doubt.field === 'type') : answers;
+    const wrong = given.some((a) => {
+      const input = inputs[answers.indexOf(a)];
+      return a.chosen < 0 && input && !input.commit();
+    });
     if (wrong) return;
     busy = true;
     error = '';
     try {
-      const values = answers.map((a): [CheckedField, FieldValue] => [
+      const values = given.map((a): [CheckedField, FieldValue] => [
         a.doubt.field,
         a.chosen < 0 ? written(a) : a.options[a.chosen].value,
       ]);
@@ -103,7 +115,7 @@
       const changes = editFor(book, new Map(values));
       // The first option is what the book has.
       const taken = takenFrom(
-        answers
+        given
           .filter((a) => a.chosen > 0)
           .map((a) => ({ field: a.doubt.field, sources: a.options[a.chosen].sources })),
       );
@@ -132,12 +144,22 @@
   <h3 id="{id}-title">{$t('to_check')}</h3>
   {#each answers as answer, i (answer.doubt.field)}
     {const { field, reason } = $derived(answer.doubt)}
-    <fieldset>
-      <legend>{$t(FIELD_LABELS[field])}</legend>
-      <p class="muted">{$t(`check_reason_${reason}`)}</p>
+    <fieldset hidden={turned && field !== 'type'}>
+      <legend>{$fieldLabel(book, field)}</legend>
+      <p class="muted">{$reasonText(book, reason)}</p>
       {#if field === 'cover'}
         <p>{$t('check_cover')}</p>
-      {:else if field !== 'record'}
+      {:else if field === 'record'}
+        {#each answer.doubt.choices as { value }, n (n)}
+          <button
+            type="button"
+            class="link"
+            onclick={() => onOpen((value as { book: string }).book)}
+          >
+            {$valueText(field, value)}
+          </button>
+        {/each}
+      {:else}
         {#each answer.options as { value, sources }, n (n)}
           <label>
             <input type="radio" name="{id}-{field}" value={n} bind:group={answer.chosen} />
@@ -161,7 +183,7 @@
           </label>
           {#if answer.chosen < 0}
             {const label = $derived(
-              `${$t(FIELD_LABELS[field])}${$t('colon')} ${$t('check_other')}`,
+              `${$fieldLabel(book, field)}${$t('colon')} ${$t('check_other')}`,
             )}
             <div class="own">
               {#if field === 'authors'}
@@ -178,11 +200,13 @@
                   {label}
                   bind:values={answer.names}
                 />
+              {:else if field === 'pubdate' && periodical}
+                <IssueDate bind:value={answer.text} frequency={book.issue.frequency} />
               {:else if field === 'pubdate'}
                 <input type="date" aria-label={label} bind:value={answer.text} />
               {:else}
                 <input aria-label={label} bind:value={answer.text} autocomplete="off" />
-                {#if field === 'series'}
+                {#if field === 'series' && !periodical}
                   <input
                     class="number"
                     type="number"
@@ -198,6 +222,7 @@
       {/if}
     </fieldset>
   {/each}
+  {#if turned}<p class="muted">{$t('check_type_changes')}</p>{/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <div class="actions">
     <button type="submit" class="primary" disabled={busy}>{$t('check_confirm')}</button>

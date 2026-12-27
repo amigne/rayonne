@@ -1,0 +1,36 @@
+{
+ "query": {
+  "search": [
+   {
+    "ns": 0,
+    "title": "Q131478"
+   }
+  ]
+ },
+ "entities": {
+  "Q131478": {
+   "claims": {
+    "P2896": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P2896",
+       "hash": "9db4d963b5bf239bf20d0c86e05aeada8d06870e",
+       "datavalue": {
+        "value": {
+         "amount": "+1",
+         "unit": "http://www.wikidata.org/entity/Q23387"
+        },
+        "type": "quantity"
+       },
+       "datatype": "quantity"
+      },
+      "type": "statement",
+      "id": "Q131478$8e416e8b-4b50-0cf3-18b7-887095e3c38e",
+      "rank": "normal"
+     }
+    ]
+   }
+  }
+ }
+}
