@@ -217,10 +217,11 @@ pub async fn edit_by_person(
         told_type(&mut *db, book).await?;
     }
     if changed.contains(&Field::Isbn) {
+        ask_again(&mut *db, &[book]).await?;
         // The cover can now be found.
         sqlx::query(
             "UPDATE completions c SET state = 'waiting', queued_at = now(), ended_at = NULL, \
-             answers = '{}', tries = 0, resume_at = NULL FROM books b \
+             answers = '{}', tries = 0, resume_at = NULL, verdict = NULL FROM books b \
              JOIN libraries l ON l.id = b.library_id WHERE b.id = c.book_id AND b.id = $1 \
              AND c.state IN ('done', 'failed') AND l.completes AND NOT b.has_cover",
         )
@@ -228,6 +229,40 @@ pub async fn edit_by_person(
         .execute(db)
         .await?;
     }
+    Ok(())
+}
+
+/// Forgets what the sources and the AI said of these documents, if they still wait: it was
+/// about others.
+async fn ask_again(db: &mut PgConnection, books: &[Uuid]) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE completions SET queued_at = clock_timestamp(), answers = '{}', tries = 0, \
+         resume_at = NULL, limited = false, verdict = NULL \
+         WHERE book_id = ANY($1) AND state = 'waiting'",
+    )
+    .bind(books)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Someone gave these documents a name: it is theirs, wherever the former one came from.
+pub async fn named_by_person(
+    db: &mut PgConnection,
+    books: &[Uuid],
+    fields: &[Field],
+) -> sqlx::Result<()> {
+    let fields: Vec<&str> = fields.iter().map(|field| field.name()).collect();
+    sqlx::query(
+        "INSERT INTO book_origins (book_id, field, origin) \
+         SELECT book, field, 'person' FROM unnest($1::uuid[]) book, unnest($2::text[]) field \
+         ON CONFLICT (book_id, field) DO UPDATE SET origin = 'person', sources = '{}', \
+         at = now(), among = NULL",
+    )
+    .bind(books)
+    .bind(fields)
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -261,6 +296,7 @@ pub async fn chosen_types(
         .bind(books)
         .execute(&mut *db)
         .await?;
+    ask_again(&mut *db, books).await?;
     let run = match books.len() > 1 {
         true => Some(new_run(&mut *db, library, "books", user).await?),
         false => None,

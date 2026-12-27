@@ -329,6 +329,7 @@ mod tests {
         let (headers, request) = fake.lock().unwrap().requests.remove(0);
         assert_eq!(headers["authorization"], "Bearer second-key");
         assert_eq!(request["response_format"]["json_schema"]["strict"], true);
+        assert_eq!(request["max_tokens"], 16_000);
 
         // Without a key, only a server of one's own is of use.
         let change = json!({ "openai_api_key": "", "openai_url": "" });
@@ -378,6 +379,20 @@ mod tests {
             fake.lock().unwrap().answers = answers;
             assert_eq!(code().await, expected);
             assert!(fake.lock().unwrap().answers.is_empty(), "{expected}");
+        }
+        // Whatever stands before the service gave up: the answer may be billed whole.
+        let counted = async || {
+            let sql = "SELECT sum(tokens)::bigint FROM ai_usage WHERE user_id IS NULL";
+            let counted: i64 = sqlx::query_scalar(sql).fetch_one(&app.pool).await.unwrap();
+            counted
+        };
+        for (status, least) in [(500, 0), (504, 16_000)] {
+            let before = counted().await;
+            fake.lock().unwrap().answers = vec![(status, json!({}))];
+            assert_eq!(code().await, "ai_busy");
+            let more = counted().await - before;
+            assert!((least..=least + 1_000).contains(&more), "{status}: {more}");
+            assert_eq!(more == 0, least == 0, "{status}");
         }
         fake.lock().unwrap().answers = vec![
             (200, stopped("schema_enforcement_failed")),
