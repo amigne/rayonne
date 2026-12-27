@@ -252,6 +252,7 @@ async fn add_text(
         return Err(Problem::Signed);
     }
     let input = memory(original)?;
+    // 2: it is not, or cannot be read, which the next command tells.
     if qpdf(&["--is-encrypted", &input.path]).await?.0 == Some(0) {
         return Err(Problem::Protected);
     }
@@ -262,7 +263,9 @@ async fn add_text(
         let place = pages.get(number.wrapping_sub(1));
         words.push((number, *place.context("the file has fewer pages")?, reading));
     }
-    ensure_whole(!words.is_empty())?;
+    if words.is_empty() {
+        return Err(anyhow!("no page has a text").into());
+    }
     let keys = [
         "--json=2",
         "--json-key=pages",
@@ -270,20 +273,20 @@ async fn add_text(
         "--json-stream-data=none",
     ];
     let (status, objects) = qpdf(&[&keys[..], &[&input.path]].concat()).await?;
-    ensure_whole(matches!(status, Some(0 | 3)))?;
+    ensure_done(status)?;
     let objects = serde_json::from_slice(&objects).context("objects of the file")?;
     let change = memory(layer::change(&objects, &words)?.to_string().as_bytes())?;
     let update = format!("--update-from-json={}", change.path);
     let (status, made) = qpdf(&[&input.path, &update, "-"]).await?;
-    // 3: something was repaired, or looks odd.
-    ensure_whole(matches!(status, Some(0 | 3)) && !made.is_empty())?;
+    ensure_done(status)?;
     let read: Vec<i32> = words.iter().map(|(page, ..)| *page as i32).collect();
     check(original, &made, &pages, &read).await?;
     Ok(made)
 }
 
-fn ensure_whole(is_right: bool) -> Result<()> {
-    ensure!(is_right, "the PDF with text could not be made");
+/// 3: something was repaired, or looks odd.
+fn ensure_done(status: Option<i32>) -> Result<()> {
+    ensure!(matches!(status, Some(0 | 3)), "qpdf failed: {status:?}");
     Ok(())
 }
 
@@ -343,10 +346,12 @@ struct Memory {
 }
 
 fn memory(content: &[u8]) -> Result<Memory> {
-    let file = memfd_create(c"rayonne", MFdFlags::MFD_CLOEXEC).context("file in memory")?;
+    // The programs that are started get it. They may not open the files of this process, which
+    // some systems protect, even from its own children.
+    let file = memfd_create(c"rayonne", MFdFlags::empty()).context("file in memory")?;
     let mut file = std::fs::File::from(file);
     file.write_all(content).context("file in memory")?;
-    let path = format!("/proc/{}/fd/{}", std::process::id(), file.as_raw_fd());
+    let path = format!("/dev/fd/{}", file.as_raw_fd());
     Ok(Memory { path, _file: file })
 }
 
