@@ -702,3 +702,45 @@ async fn the_access_follows_the_master_key(pool: PgPool) {
     s.work().await;
     assert_eq!(s.work().await["state"], "needs_access");
 }
+
+#[sqlx::test]
+async fn an_endless_file_does_not_fill_the_disk(pool: PgPool) {
+    use super::place::{Place, Trouble};
+    use std::sync::atomic::AtomicU64;
+
+    let s = Setting::new(pool).await;
+    let endless = || async {
+        let piece = axum::body::Bytes::from(vec![0; 1 << 20]);
+        let pieces = futures_util::stream::repeat_with(move || {
+            Ok::<_, std::convert::Infallible>(piece.clone())
+        });
+        axum::body::Body::from_stream(pieces)
+    };
+    let site = Router::new().fallback(endless);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, site).await.unwrap() });
+
+    let folder = s.folder.join("temporary");
+    std::fs::create_dir_all(&folder).unwrap();
+    let to = folder.join("file");
+    let came = AtomicU64::new(0);
+    // All but 40 MB of what is free is to be kept.
+    let reserve = crate::storage::room(&folder).unwrap() - (40 << 20);
+    let base = Url::parse(&format!("http://localhost:{port}")).unwrap();
+    let hosts = ["localhost".to_string()];
+    let place = Place::web_dav(base, s.source(), &hosts).await.unwrap();
+    let got = place
+        .get("a/cover.jpg", &to, u64::MAX, reserve, &came)
+        .await;
+    assert!(matches!(got, Err(Trouble::Local(_))), "{got:?}");
+    assert!(!to.exists());
+
+    // A file that announces more than there is room for is not even begun.
+    let large = std::fs::File::create(s.folder.join("site/large")).unwrap();
+    large.set_len(4 << 40).unwrap();
+    let place = Place::Folder(s.folder.join("site"));
+    let got = place.get("large", &to, u64::MAX, 0, &came).await;
+    assert!(matches!(got, Err(Trouble::Local(_))), "{got:?}");
+    assert!(!to.exists());
+}

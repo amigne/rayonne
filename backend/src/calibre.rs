@@ -5,12 +5,17 @@
 //! volumes and the duplicates **before anything is written**.
 #![allow(dead_code)] // not everything that is read is imported
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Deref;
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, ensure, Result};
+use rusqlite::limits::Limit;
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
+use tokio::sync::Semaphore;
 
 use crate::articles::{self, Article};
 use crate::calibre_marks;
@@ -194,6 +199,77 @@ fn author_name(name: String) -> String {
     name.replace('|', ",")
 }
 
+/// Much more than a library of 100,000 books needs.
+const MAX_TIME: Duration = Duration::from_secs(600);
+const MAX_READ_BYTES: usize = 512 << 20;
+/// Longest text or statement.
+const MAX_VALUE_BYTES: i32 = 32 << 20;
+/// What a value costs in memory besides its text.
+const VALUE_BYTES: usize = 32;
+
+/// A database that anyone can have made, read within limits.
+struct Database {
+    conn: Connection,
+    /// Bytes that may still be read.
+    left: Cell<usize>,
+}
+
+impl Deref for Database {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.conn
+    }
+}
+
+impl Database {
+    fn new(mut conn: Connection, time: Duration) -> Result<Self> {
+        let end = Instant::now() + time;
+        conn.progress_handler(10_000, Some(move || Instant::now() > end))?;
+        conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_VALUE_BYTES)?;
+        conn.pragma_update(None, "trusted_schema", false)?;
+        // A view can have the name of a table, and compute rows without an end.
+        let wrong: i64 = conn.query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE (type = 'view' OR type = 'table' \
+             AND rootpage = 0) AND (lower(name) IN ('books', 'authors', 'series', 'publishers', \
+               'tags', 'languages', 'ratings', 'comments', 'identifiers', 'data', \
+               'custom_columns') OR name LIKE 'books\\_%\\_link' ESCAPE '\\' \
+               OR name LIKE 'custom\\_column\\_%' ESCAPE '\\')",
+            [],
+            |r| r.get(0),
+        )?;
+        ensure!(wrong == 0, "a view replaces a table");
+        Ok(Self {
+            conn,
+            left: Cell::new(MAX_READ_BYTES),
+        })
+    }
+
+    /// Counts what a row has.
+    fn count(&self, row: &Row) -> rusqlite::Result<()> {
+        let mut size = 0;
+        for i in 0..row.as_ref().column_count() {
+            size += VALUE_BYTES
+                + match row.get_ref(i)? {
+                    ValueRef::Text(bytes) | ValueRef::Blob(bytes) => bytes.len(),
+                    _ => 0,
+                };
+        }
+        let left = self.left.get().checked_sub(size).ok_or_else(|| {
+            let code = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_TOOBIG);
+            rusqlite::Error::SqliteFailure(code, Some("too much to read".to_string()))
+        })?;
+        self.left.set(left);
+        Ok(())
+    }
+
+    /// The only text of a row.
+    fn text(&self, row: &Row, column: usize) -> rusqlite::Result<String> {
+        self.count(row)?;
+        row.get(column)
+    }
+}
+
 /// Whether a table has a column, which depends on the version of Calibre.
 fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
     let sql = "SELECT count(*) FROM pragma_table_info(?1) WHERE name = ?2";
@@ -201,9 +277,9 @@ fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
     Ok(stmt.query_row([table, column], |r| r.get::<_, i64>(0))? > 0)
 }
 
-fn collect_strings(conn: &Connection, sql: &str, book_id: i64) -> Result<Vec<String>> {
+fn collect_strings(conn: &Database, sql: &str, book_id: i64) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(sql)?;
-    let rows = stmt.query_map([book_id], |r| r.get::<_, String>(0))?;
+    let rows = stmt.query_map([book_id], |r| conn.text(r, 0))?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
@@ -248,6 +324,15 @@ impl CalibreLibrary {
         })
     }
 
+    /// Same as [`open_chosen`](Self::open_chosen), beside the requests: it can take long.
+    pub async fn open_apart(root: PathBuf) -> Result<Self, AppError> {
+        // Of all the people who ask at the same time.
+        static READING: Semaphore = Semaphore::const_new(2);
+        let _place = READING.acquire().await;
+        let read = tokio::task::spawn_blocking(move || Self::open_chosen(root));
+        read.await.map_err(|e| AppError::Internal(e.to_string()))?
+    }
+
     /// Opens and reads the Calibre library whose folder has this `metadata.db`.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
@@ -255,6 +340,7 @@ impl CalibreLibrary {
         // The error of SQLite has the whole path, which must not reach the log.
         let conn = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| anyhow!("opening metadata.db: {:?}", e.sqlite_error_code()))?;
+        let conn = Database::new(conn, MAX_TIME)?;
 
         let mut custom_columns = Self::read_custom_columns(&conn)?;
         let mut books = Self::read_books(&conn, &custom_columns)?;
@@ -270,7 +356,7 @@ impl CalibreLibrary {
         })
     }
 
-    fn read_names(conn: &Connection) -> Result<Vec<CalibreName>> {
+    fn read_names(conn: &Database) -> Result<Vec<CalibreName>> {
         let mut names = Vec::new();
         for table in ["authors", "series", "publishers", "tags"] {
             let column = |name, missing| match has_column(conn, table, name) {
@@ -281,6 +367,7 @@ impl CalibreLibrary {
             let (sort, link) = (column("sort", "NULL")?, column("link", "''")?);
             let mut stmt = conn.prepare(&format!("SELECT name, {sort}, {link} FROM {table}"))?;
             let rows = stmt.query_map([], |r| {
+                conn.count(r)?;
                 Ok(CalibreName {
                     table,
                     name: match table {
@@ -296,7 +383,7 @@ impl CalibreLibrary {
         Ok(names)
     }
 
-    fn read_custom_columns(conn: &Connection) -> Result<Vec<CalibreCustomColumn>> {
+    fn read_custom_columns(conn: &Database) -> Result<Vec<CalibreCustomColumn>> {
         let editable = match has_column(conn, "custom_columns", "editable")? {
             true => "editable",
             false => "1",
@@ -306,6 +393,7 @@ impl CalibreLibrary {
              FROM custom_columns ORDER BY id",
         ))?;
         let rows = stmt.query_map([], |r| {
+            conn.count(r)?;
             Ok(CalibreCustomColumn {
                 id: r.get(0)?,
                 label: r.get(1)?,
@@ -320,7 +408,7 @@ impl CalibreLibrary {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    fn read_books(conn: &Connection, columns: &[CalibreCustomColumn]) -> Result<Vec<CalibreBook>> {
+    fn read_books(conn: &Database, columns: &[CalibreCustomColumn]) -> Result<Vec<CalibreBook>> {
         // Calibre 9 removed this column: the ISBN is only among the identifiers.
         let isbn = match has_column(conn, "books", "isbn")? {
             true => "isbn",
@@ -334,6 +422,7 @@ impl CalibreLibrary {
         ))?;
         let cores = stmt
             .query_map([], |r| {
+                conn.count(r)?;
                 Ok((
                     r.get::<_, i64>(0)?,             // id
                     r.get::<_, Option<String>>(1)?,  // uuid
@@ -394,7 +483,7 @@ impl CalibreLibrary {
                     "SELECT s.name FROM books_series_link l JOIN series s ON s.id = l.series \
                      WHERE l.book = ?1",
                     [id],
-                    |r| r.get::<_, String>(0),
+                    |r| conn.text(r, 0),
                 )
                 .optional()?;
             let publisher = conn
@@ -402,7 +491,7 @@ impl CalibreLibrary {
                     "SELECT p.name FROM books_publishers_link l \
                      JOIN publishers p ON p.id = l.publisher WHERE l.book = ?1",
                     [id],
-                    |r| r.get::<_, String>(0),
+                    |r| conn.text(r, 0),
                 )
                 .optional()?;
             let rating = match has_ratings {
@@ -419,7 +508,7 @@ impl CalibreLibrary {
             };
             let comments = conn
                 .query_row("SELECT text FROM comments WHERE book = ?1", [id], |r| {
-                    r.get::<_, String>(0)
+                    conn.text(r, 0)
                 })
                 .optional()?;
 
@@ -427,6 +516,7 @@ impl CalibreLibrary {
                 conn.prepare("SELECT type, val FROM identifiers WHERE book = ?1 ORDER BY type")?;
             let identifiers = ident_stmt
                 .query_map([id], |r| {
+                    conn.count(r)?;
                     Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -436,6 +526,7 @@ impl CalibreLibrary {
             )?;
             let formats = data_stmt
                 .query_map([id], |r| {
+                    conn.count(r)?;
                     Ok(CalibreFormat {
                         format: r.get::<_, String>(0)?.to_uppercase(),
                         name: r.get::<_, String>(1)?,
@@ -490,7 +581,7 @@ impl CalibreLibrary {
     }
 
     fn read_custom_values(
-        conn: &Connection,
+        conn: &Database,
         col: &CalibreCustomColumn,
         book_id: i64,
     ) -> Result<Vec<(String, Option<f64>)>> {
@@ -512,6 +603,7 @@ impl CalibreLibrary {
         let mut rows = stmt.query([book_id])?;
         let mut values = Vec::new();
         while let Some(row) = rows.next()? {
+            conn.count(row)?;
             let value = match row.get_ref(0)? {
                 ValueRef::Null => continue,
                 ValueRef::Integer(n) => n.to_string(),
@@ -740,5 +832,55 @@ mod tests {
         assert!(r2.duplicates[0].contains("uuid-1"));
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// The library of the other tests, after a change.
+    fn changed(sql: &str) -> Result<CalibreLibrary> {
+        let folder = build_fixture();
+        let conn = Connection::open(folder.join("metadata.db")).unwrap();
+        conn.execute_batch(sql).unwrap();
+        drop(conn);
+        let read = CalibreLibrary::open(&folder);
+        std::fs::remove_dir_all(&folder).unwrap();
+        read
+    }
+
+    #[test]
+    fn a_view_cannot_replace_a_table() {
+        let endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n)";
+        for (table, view) in [
+            ("tags", "SELECT i AS id, 'x' AS name FROM n"),
+            (
+                "Books_Tags_Link",
+                "SELECT i AS id, 1 AS book, 1 AS tag FROM n",
+            ),
+            ("custom_column_1", "SELECT i AS id, 'x' AS value FROM n"),
+        ] {
+            let sql = format!("DROP TABLE {table}; CREATE VIEW {table} AS {endless} {view}");
+            let error = changed(&sql).err().unwrap().to_string();
+            assert!(error.contains("a view"), "{table}: {error}");
+        }
+        // Calibre has views of its own.
+        let own = format!("CREATE VIEW meta AS {endless} SELECT i FROM n");
+        assert!(changed(&own).is_ok());
+    }
+
+    #[test]
+    fn what_is_read_has_limits() {
+        // One long text that many rows name.
+        let sql = "UPDATE tags SET name = hex(zeroblob(5000000)); \
+            WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n WHERE i < 300) \
+            INSERT INTO books_tags_link (id, book, tag) \
+            SELECT i, (SELECT min(id) FROM books), (SELECT min(id) FROM tags) FROM n";
+        let error = format!("{:#}", changed(sql).err().unwrap());
+        assert!(error.contains("too much to read"), "{error}");
+
+        let conn = Connection::open_in_memory().unwrap();
+        let conn = Database::new(conn, Duration::from_millis(100)).unwrap();
+        let endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) \
+            SELECT count(*) FROM n";
+        let start = Instant::now();
+        assert!(conn.query_row(endless, [], |r| r.get::<_, i64>(0)).is_err());
+        assert!(start.elapsed() < Duration::from_secs(20));
     }
 }
