@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type Article, type BookContents, type BookRecord, type Chapter } from '../lib/api';
-  import { t } from '../lib/i18n';
+  import { explain, t } from '../lib/i18n';
   import { bySection, isPeriodical } from '../lib/issues';
   import type { Destination } from '../lib/search';
   import ArticlesDialog from './ArticlesDialog.svelte';
@@ -21,17 +21,30 @@
     onChanged: () => void;
   } = $props();
 
-  let contents = $state.raw<BookContents>({ chapters: [], articles: [] });
+  /** Null while it is not known: saving articles then would replace those that exist. */
+  let known = $state.raw<BookContents | null>(null);
+  const contents = $derived(known ?? { chapters: [], articles: [] });
+  let error = $state('');
   /** Lists that are shown whole. */
   let whole = $state({ articles: false, chapters: false });
 
   async function load(id: string): Promise<void> {
-    // Without it, the rest of the record is still useful.
-    const found = await api.contents(id).catch(() => null);
-    if (found && id === book.id) contents = found;
+    try {
+      const found = await api.contents(id);
+      if (id !== book.id) return;
+      known = found;
+      error = '';
+    } catch (e) {
+      if (id !== book.id) return;
+      known = null;
+      error = $explain(e);
+    }
   }
+  const id = $derived(book.id);
   $effect(() => {
-    void load(book.id);
+    known = null;
+    error = '';
+    void load(id);
   });
 
   const table = $derived(
@@ -67,7 +80,14 @@
   {/if}
 {/snippet}
 
-{#if contents.articles.length || (book.can_write && isPeriodical(book.type))}
+{#if error}
+  <div role="alert">
+    <p class="error">{$t('contents_missing')} {error}</p>
+    <button onclick={() => load(id)}>{$t('part_retry')}</button>
+  </div>
+{/if}
+
+{#if contents.articles.length || (known && book.can_write && isPeriodical(book.type))}
   <section>
     <h3>{$t('articles')}</h3>
     {#if contents.articles.length}
@@ -109,7 +129,7 @@
   </section>
 {/if}
 
-{#if editing}
+{#if editing && known}
   <ArticlesDialog
     bookId={book.id}
     articles={contents.articles}

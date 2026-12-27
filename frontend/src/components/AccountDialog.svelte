@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { api, ApiError, type Account, type Deletion } from '../lib/api';
   import { countBooks, explain, t } from '../lib/i18n';
+  import { draft } from '../lib/unsaved.svelte';
   import Modal from './Modal.svelte';
 
   let {
@@ -20,6 +21,7 @@
   let email = $state(untrack(() => account.email));
   let name = $state(untrack(() => account.name ?? ''));
   let admin = $state(untrack(() => account.is_global_admin));
+  const edited = draft(() => [email, name, admin]);
   let deletion = $state<Deletion | null>(null);
   let busy = $state(false);
   let error = $state('');
@@ -68,7 +70,7 @@
   }
 </script>
 
-<Modal title={$t(deletion ? 'account_delete' : 'account_edit')} {onClose}>
+<Modal title={$t(deletion ? 'account_delete' : 'account_edit')} {onClose} changed={edited.changed}>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if deletion}
     <p>{$t('account_delete_warning')} <strong>{account.email}</strong></p>

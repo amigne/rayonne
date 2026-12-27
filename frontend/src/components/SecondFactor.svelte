@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, ApiError, type SecondFactorSetup } from '../lib/api';
   import { explain, t } from '../lib/i18n';
+  import { holdDialog } from '../lib/unsaved.svelte';
   import CopyButton from './CopyButton.svelte';
 
   type Step = 'idle' | 'enable' | 'scan' | 'codes' | 'renew' | 'disable';
@@ -10,6 +11,9 @@
   let codesLeft = $state(0);
   let setup = $state<SecondFactorSetup | null>(null);
   let codes = $state<string[]>([]);
+  /** The codes on screen are kept elsewhere. */
+  let kept = $state(false);
+  holdDialog(() => codes.length > 0 && !kept && 'secret');
   let password = $state('');
   let code = $state('');
   let busy = $state(false);
@@ -57,6 +61,7 @@
           ? api.verifySecondFactor(code)
           : api.renewRecoveryCodes(password));
         go('codes');
+        kept = false;
         codes = r.recovery_codes;
       }
       await load();
@@ -73,6 +78,7 @@
     link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
     link.download = `rayonne-${$t('recovery_codes_file')}.txt`;
     link.click();
+    kept = true;
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
 
@@ -103,7 +109,7 @@
     </ul>
     <div class="row">
       <button type="button" onclick={saveCodes}>{$t('recovery_codes_download')}</button>
-      <CopyButton text={codes.join('\n')} />
+      <CopyButton text={codes.join('\n')} onCopied={() => (kept = true)} />
       <button type="button" class="primary" onclick={() => go('idle')}>
         {$t('recovery_codes_kept')}
       </button>

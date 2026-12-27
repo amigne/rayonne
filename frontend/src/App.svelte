@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { api, getToken, setToken, type User } from './lib/api';
-  import { fill, t } from './lib/i18n';
+  import { api, ApiError, getToken, setToken, type User } from './lib/api';
+  import { explain, fill, t } from './lib/i18n';
   import { browse, forgetBrowsing } from './lib/browse.svelte';
   import { isAdminAddress } from './lib/admin';
   import { dragEnded, dragStarted, ignoreDrop } from './lib/drop';
@@ -29,6 +29,8 @@
 
   let user = $state<User | null>(null);
   let ready = $state(false);
+  /** Why the server does not tell who is here: the session may still be good. */
+  let unreachable = $state('');
   let prefsOpen = $state(false);
   /** The book shown in the right-side drawer, over the browse grid. */
   let drawerBook = $state<string | null>(null);
@@ -68,16 +70,19 @@
       view = { name: 'browse' };
     });
 
-  $effect(() => {
-    if (getToken()) {
-      api
-        .me()
-        .then(onLogin)
-        .catch(() => setToken(null))
-        .finally(() => (ready = true));
-    } else {
-      ready = true;
+  async function start(): Promise<void> {
+    ready = false;
+    unreachable = '';
+    try {
+      if (getToken()) onLogin(await api.me());
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) setToken(null);
+      else unreachable = $explain(e);
     }
+    ready = true;
+  }
+  $effect(() => {
+    untrack(start);
   });
 
   // A book went to another library: it is no longer where the list and the drawer show it.
@@ -189,6 +194,11 @@
     <main class="content">
       {#if !ready}
         <p class="muted">{$t('loading')}</p>
+      {:else if unreachable}
+        <div class="why" role="alert">
+          <p class="error">{$t('server_missing')} {unreachable}</p>
+          <button class="primary" onclick={start}>{$t('part_retry')}</button>
+        </div>
       {:else if inviteToken && !user}
         <AcceptInvitation token={inviteToken} onDone={clearInvite} />
       {:else if !user}

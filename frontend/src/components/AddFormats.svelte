@@ -9,14 +9,11 @@
   let {
     book,
     busy = $bindable(false),
-    asking = $bindable(false),
     onChanged,
   }: {
     book: BookRecord;
     /** Files are being sent, or wait for an answer. */
     busy?: boolean;
-    /** A question is on screen. */
-    asking?: boolean;
     onChanged: () => void;
   } = $props();
 
@@ -33,12 +30,10 @@
 
   function ask(what: Omit<Question, 'answer'>): Promise<boolean> {
     return new Promise((resolve) => {
-      asking = true;
       question = {
         ...what,
         answer: (yes) => {
           question = null;
-          asking = false;
           resolve(yes);
         },
       };
@@ -128,7 +123,7 @@
 </script>
 
 <button class="link" onclick={() => input?.click()} disabled={busy}>
-  {busy && !asking ? $t('uploading') : $t('format_add')}
+  {busy && !question ? $t('uploading') : $t('format_add')}
 </button>
 <input
   bind:this={input}

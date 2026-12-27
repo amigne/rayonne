@@ -4,6 +4,7 @@ import {
   expect,
   type APIRequestContext,
   type BrowserContext,
+  type Locator,
   type Page,
 } from '@playwright/test';
 import { messages, type Locale } from '../src/lib/i18n';
@@ -220,4 +221,25 @@ export async function openRead(person: Person, title: string, entry: string) {
     });
   }).toPass();
   return record;
+}
+
+/** Presses Tab until it is back at the start: everything in a dialog must have been reached. */
+export async function goThrough(dialog: Locator): Promise<void> {
+  const page = dialog.page();
+  await expect(dialog.locator(':focus')).toHaveCount(1);
+  const at = () =>
+    dialog.evaluate((panel) => {
+      const all = [...panel.querySelectorAll('button, [href], input, select, textarea')];
+      const shown = all.filter((e) => e.getClientRects().length && !e.matches(':disabled'));
+      return { now: shown.indexOf(document.activeElement!), count: shown.length };
+    });
+  const { now: first, count } = await at();
+  const reached = new Set([first]);
+  for (let i = 1; i < count; i++) {
+    await page.keyboard.press('Tab');
+    reached.add((await at()).now);
+  }
+  expect([...reached].sort((a, b) => a - b)).toEqual([...Array(count).keys()]);
+  await page.keyboard.press('Tab');
+  expect((await at()).now).toBe(first);
 }

@@ -1,5 +1,5 @@
 import { epub } from './books';
-import { expect, test, unique, type Person } from './fixtures';
+import { expect, goThrough, test, unique, type Person } from './fixtures';
 
 const entry = (person: Person, name: string) =>
   person.page.locator('.nav').getByRole('button', { name, exact: true });
@@ -65,7 +65,16 @@ test('moving a book from its page, with the keyboard only', async ({ person }) =
   await person.button('move_to').focus();
   await page.keyboard.press('Enter');
   const dialog = person.dialog(person.t('move_to'));
-  await dialog.getByRole('button', { name: essays }).focus();
+  await goThrough(dialog);
+  // Only the dialog closes.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(person.button('move_to')).toBeFocused();
+  await page.keyboard.press('Enter');
+  const target = dialog.getByRole('button', { name: essays });
+  while (!(await target.evaluate((e) => e === document.activeElement))) {
+    await page.keyboard.press('Tab');
+  }
   await page.keyboard.press('Enter');
   await expect(told(person, 'moved_to', 'Emma', essays)).toBeVisible();
   await expect(person.books).toHaveCount(0);

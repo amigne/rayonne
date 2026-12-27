@@ -1,14 +1,44 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
+  import { dialogs } from '../lib/dialogs.svelte';
   import { focusables, keepFocus } from '../lib/focus';
   import { t } from '../lib/i18n';
+  import { losses } from '../lib/unsaved.svelte';
+  import Modal from './Modal.svelte';
 
   let {
     title,
     onClose,
     children,
     wide = false,
-  }: { title: string; onClose: () => void; children: Snippet; wide?: boolean } = $props();
+    changed = false,
+  }: {
+    title: string;
+    onClose: () => void;
+    children: Snippet;
+    wide?: boolean;
+    /** Closing would lose changes: it asks first. */
+    changed?: boolean;
+  } = $props();
+
+  const id = Symbol();
+  const held = losses();
+  const loss = $derived(
+    [...held.values()].includes('secret') ? 'secret' : (changed || held.size > 0) && 'changes',
+  );
+  let asking = $state(false);
+  /** The button of the mouse went down beside the dialog, not in it. */
+  let beside = false;
+
+  function close(): void {
+    if (loss) asking = true;
+    else onClose();
+  }
+
+  $effect(() => {
+    untrack(() => dialogs.add(id));
+    return () => dialogs.remove(id);
+  });
 
   let dialogEl = $state<HTMLDivElement>();
 
@@ -23,9 +53,10 @@
   });
 
   function onKeydown(e: KeyboardEvent): void {
+    if (e.defaultPrevented || !dialogs.isLast(id)) return;
     if (e.key === 'Escape') {
       e.preventDefault();
-      onClose();
+      close();
       return;
     }
     keepFocus(e, dialogEl);
@@ -38,8 +69,9 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="backdrop"
+  onpointerdown={(e) => (beside = e.target === e.currentTarget)}
   onclick={(e) => {
-    if (e.target === e.currentTarget) onClose();
+    if (beside && e.target === e.currentTarget) close();
   }}
 >
   <div
@@ -51,13 +83,34 @@
   >
     <div class="head">
       <h2>{title}</h2>
-      <button class="x" onclick={onClose} aria-label={$t('close')}>✕</button>
+      <button class="x" onclick={close} aria-label={$t('close')}>✕</button>
     </div>
     <div class="body">{@render children()}</div>
   </div>
 </div>
 
+{#if asking}
+  <Modal
+    title={$t(loss === 'secret' ? 'secret_shown' : 'unsaved')}
+    onClose={() => (asking = false)}
+  >
+    <p>{$t(loss === 'secret' ? 'secret_shown_hint' : 'unsaved_hint')}</p>
+    <div class="actions">
+      <button onclick={() => (asking = false)}>{$t('unsaved_stay')}</button>
+      <button class="danger" onclick={onClose}>
+        {$t(loss === 'secret' ? 'secret_shown_close' : 'unsaved_discard')}
+      </button>
+    </div>
+  </Modal>
+{/if}
+
 <style>
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
   .backdrop {
     position: fixed;
     inset: 0;

@@ -1,6 +1,6 @@
 import { epub, pdf } from './books';
 import { drop } from './drag';
-import { expect, openRead, test, unique } from './fixtures';
+import { expect, goThrough, openRead, test, unique } from './fixtures';
 
 test('giving a file to a book, then replacing it', async ({ person }) => {
   const { page } = person;
@@ -123,4 +123,9 @@ test('an owner cleans files again and reads what was decided', async ({ person }
   await expect(files).toHaveCount(1);
   await expect(files).toContainText('Emma');
   await expect(dialog.getByRole('button', { name: person.t('cleaning_book') })).toBeVisible();
+  await goThrough(dialog);
+  // Only the dialog closes.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(record).toBeVisible();
 });
