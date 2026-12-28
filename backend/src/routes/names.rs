@@ -113,9 +113,13 @@ async fn distinct(
     auth::ensure_library_write(&state.pool, &user, library).await?;
     let field = request.check()?;
     request.names.sort();
+    request.names.dedup();
+    if request.names.len() < 2 || request.names[0].is_empty() {
+        return Err(AppError::rejected("names_invalid", "invalid names"));
+    }
     // They are all read to look for names that are alike.
     let is_full: bool = sqlx::query_scalar(
-        "SELECT COALESCE(sum(octet_length(array_to_string(names, '')) + 100), 0) > $3 \
+        "SELECT COALESCE(sum(octet_length(array_to_string(names, '')) + 100 * cardinality(names)), 0) > $3 \
          FROM distinct_names WHERE library_id = $1 AND field = $2",
     )
     .bind(library)
@@ -191,6 +195,12 @@ mod tests {
         let distinct = json!({ "field": "tags", "names": ["Arts", "Art"] });
         app.post_json(&writer, &path("distinct"), distinct.clone())
             .await;
+        // A name alone, or none, is not different from anything.
+        for names in [json!(["Art"]), json!(["Art", "Art"]), json!(["", "Art"])] {
+            let wrong = json!({ "field": "tags", "names": names });
+            let status = app.post(&writer, &path("distinct"), wrong).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
         // Up to some size.
         sqlx::query(
             "INSERT INTO distinct_names (library_id, field, names) \

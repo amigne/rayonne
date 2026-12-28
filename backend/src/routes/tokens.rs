@@ -42,7 +42,7 @@ async fn create_token(
     Json(req): Json<CreateToken>,
 ) -> Result<Json<Value>, AppError> {
     let name = req.name.trim();
-    if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
+    if name.is_empty() || name.contains('\0') || name.chars().count() > MAX_NAME_CHARS {
         let message = "a name of up to 100 characters is needed".to_string();
         return Err(AppError::Rejected("token_name", message));
     }

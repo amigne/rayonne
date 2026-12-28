@@ -70,7 +70,25 @@ pub(super) async fn confirm(
     Ok(hash)
 }
 
-pub(super) fn wrong_password() -> AppError {
+/// Refuses if the password that was confirmed was changed since, for instance because someone
+/// else knew it. It stays the same until the end of the transaction.
+pub(super) async fn keep_password(
+    db: &mut PgConnection,
+    user: Uuid,
+    hash: &str,
+) -> Result<(), AppError> {
+    let same: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM users WHERE id = $1 AND password_hash = $2 AND deactivated_at IS NULL \
+         FOR UPDATE",
+    )
+    .bind(user)
+    .bind(hash)
+    .fetch_optional(db)
+    .await?;
+    same.map(drop).ok_or_else(wrong_password)
+}
+
+fn wrong_password() -> AppError {
     AppError::rejected("wrong_password", "wrong password")
 }
 
@@ -173,8 +191,9 @@ async fn disable(
     SessionUser(user): SessionUser,
     Json(req): Json<Confirmation>,
 ) -> Result<Json<Value>, AppError> {
-    confirm(&state, &user, &req.password).await?;
+    let password = confirm(&state, &user, &req.password).await?;
     let mut tx = state.pool.begin().await?;
+    keep_password(&mut tx, user.id, &password).await?;
     sqlx::query(
         "UPDATE users SET totp_secret = NULL, totp_pending_secret = NULL, totp_last_step = NULL \
          WHERE id = $1",
@@ -196,12 +215,13 @@ async fn renew_codes(
     SessionUser(user): SessionUser,
     Json(req): Json<Confirmation>,
 ) -> Result<Json<Value>, AppError> {
-    confirm(&state, &user, &req.password).await?;
+    let password = confirm(&state, &user, &req.password).await?;
     if !is_on(&state.pool, user.id).await? {
         let message = "the second factor is off".to_string();
         return Err(AppError::Rejected("second_factor_off", message));
     }
     let mut tx = state.pool.begin().await?;
+    keep_password(&mut tx, user.id, &password).await?;
     let codes = new_codes(&mut tx, user.id).await?;
     tx.commit().await?;
     Ok(Json(json!({ "recovery_codes": codes })))

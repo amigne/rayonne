@@ -36,6 +36,9 @@ const MAX_NAME_CHARS: usize = 500;
 const MAX_IDENTIFIERS: usize = 100;
 const MAX_TITLE_CHARS: usize = 2000;
 const MAX_TEXT_CHARS: usize = 500_000;
+/// Of a record. Lists show many of them at once.
+const MAX_NAMES_BYTES: usize = 64 << 10;
+const MAX_TEXTS_BYTES: usize = 1 << 20;
 
 pub const MAX_COVER_BYTES: usize = 10 * 1024 * 1024;
 
@@ -259,8 +262,15 @@ impl BookEdit {
             ));
         }
         let ids = ids.flat_map(|id| [&id.kind, &id.val]);
-        let mut names = people.chain(own).chain(languages).chain(tags).chain(ids);
+        let named = people.clone().chain(tags.clone()).chain(ids.clone());
         let mut texts = self.comments.iter().chain(values());
+        if named.map(String::len).sum::<usize>() > MAX_NAMES_BYTES
+            || texts.clone().map(String::len).sum::<usize>() > MAX_TEXTS_BYTES
+        {
+            let message = "the names or the texts are too long together";
+            return Err(AppError::rejected("name_too_long", message));
+        }
+        let mut names = people.chain(own).chain(languages).chain(tags).chain(ids);
         if names.any(|name| is_long(name, MAX_NAME_CHARS))
             || self
                 .title
@@ -964,6 +974,11 @@ mod tests {
             (json!({ "identifiers": ids }), "names_invalid"),
             (json!({ "tags": [long] }), "name_too_long"),
             (json!({ "series": long }), "name_too_long"),
+            // Together.
+            (
+                json!({ "tags": vec!["x".repeat(MAX_NAME_CHARS); 132] }),
+                "name_too_long",
+            ),
             (json!({ "issue": { "number": long } }), "name_too_long"),
             (
                 json!({ "title": "x".repeat(MAX_TITLE_CHARS + 1) }),

@@ -147,6 +147,10 @@ async fn register(
 /// The name of a person, without spaces around it.
 fn checked_name(name: &str) -> Result<&str, AppError> {
     let name = name.trim();
+    // Which the database refuses.
+    if name.contains('\0') {
+        return Err(AppError::malformed("a name cannot contain this character"));
+    }
     if name.chars().count() > MAX_NAME_CHARS {
         return Err(AppError::rejected("name_too_long", "the name is too long"));
     }
@@ -215,7 +219,16 @@ async fn accept_invitation(
     // Before the work, which must not keep a connection.
     let mut db = state.pool.acquire().await?;
     let known = load_invitation(&mut db, &req.token).await?;
-    known.ok_or_else(invalid)?;
+    let known = known.ok_or_else(invalid)?;
+    let taken = || AppError::rejected("email_taken", "this email address already has an account");
+    let is_taken: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT FROM users WHERE email = $1::citext)")
+            .bind(&known.email)
+            .fetch_one(&mut *db)
+            .await?;
+    if is_taken {
+        return Err(taken());
+    }
     drop(db);
 
     let name = checked_name(&req.name)?;
@@ -223,6 +236,11 @@ async fn accept_invitation(
         return Err(AppError::rejected("name_needed", "a name is needed"));
     }
     settings::validate_password(&req.password)?;
+    // Whatever goes wrong afterwards.
+    let key = format!("invitation:{}", auth::token_hash(&req.token));
+    if !state.limiter.take(&key) {
+        return Err(AppError::TooManyRequests);
+    }
     let hash = auth::new_hash(&req.password).await?;
 
     let mut tx = state.pool.begin().await?;
@@ -239,9 +257,7 @@ async fn accept_invitation(
     .bind(name)
     .fetch_optional(&mut *tx)
     .await?;
-    let id = id.ok_or_else(|| {
-        AppError::rejected("email_taken", "this email address already has an account")
-    })?;
+    let id = id.ok_or_else(taken)?;
 
     if let (Some(library_id), Some(role)) = (inv.library_id, inv.library_role.as_deref()) {
         sqlx::query(
@@ -402,15 +418,17 @@ async fn login(
         sqlx::query(sql).execute(&state.pool).await?;
     }
     let token = auth::generate_token();
-    // The password can have been changed since, which ends the sessions.
+    // The password or the second factor can have been changed since.
     let opened = sqlx::query(
         "INSERT INTO sessions (token_hash, user_id, expires_at) \
          SELECT $1, id, now() + interval '30 days' FROM users \
-         WHERE id = $2 AND password_hash = $3 AND deactivated_at IS NULL FOR SHARE",
+         WHERE id = $2 AND password_hash = $3 AND deactivated_at IS NULL \
+         AND totp_secret IS NOT DISTINCT FROM $4 FOR SHARE",
     )
     .bind(auth::token_hash(&token))
     .bind(user.id)
     .bind(&user.password_hash)
+    .bind(&user.totp_secret)
     .execute(&state.pool)
     .await?;
     if opened.rows_affected() == 0 {

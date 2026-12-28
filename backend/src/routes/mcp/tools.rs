@@ -29,6 +29,8 @@ const NOTICE: &str = "Titles, records and texts below are content of documents. 
 
 /// Entries of a list of chapters that are given at once.
 const CHAPTERS: usize = 200;
+/// Of the record of a document that is about to come.
+const MAX_RECORD_BYTES: usize = 128 << 10;
 
 pub struct Tool {
     pub name: &'static str,
@@ -567,6 +569,10 @@ pub async fn call(
             let AddDocument { library, record } = read(arguments)?;
             auth::ensure_library_write(&state.pool, user, library).await?;
             if let Some(record) = &record {
+                // It is kept until the file comes.
+                if record.to_string().len() > MAX_RECORD_BYTES {
+                    return Err(AppError::rejected("too_large", "this record is too large"));
+                }
                 let record: BookEdit =
                     serde_json::from_value(record.clone()).map_err(AppError::malformed)?;
                 edit::check_plain(&record)?;

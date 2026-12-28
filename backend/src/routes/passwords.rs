@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::second_factor::{confirm, wrong_password};
+use super::second_factor::{confirm, keep_password};
 use super::AppState;
 use crate::auth::{self, SessionUser};
 
@@ -81,15 +81,7 @@ async fn change(
     let hash = auth::new_hash(&req.new_password).await?;
     let mut tx = state.pool.begin().await?;
     // Another one may have been chosen since.
-    let same: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM users WHERE id = $1 AND password_hash = $2 AND deactivated_at IS NULL \
-         FOR UPDATE",
-    )
-    .bind(user.id)
-    .bind(former)
-    .fetch_optional(&mut *tx)
-    .await?;
-    same.ok_or_else(wrong_password)?;
+    keep_password(&mut tx, user.id, &former).await?;
     write(&mut tx, user.id, &hash).await?;
     let ended = end_sessions(&mut tx, user.id, auth::authorization(&parts, "Bearer")).await?;
     tx.commit().await?;

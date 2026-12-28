@@ -35,11 +35,12 @@ async fn lock_account(db: &mut PgConnection, id: Uuid) -> Result<(), AppError> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('rayonne accounts'))")
         .execute(&mut *db)
         .await?;
-    let email: String = sqlx::query_scalar("SELECT email::text FROM users WHERE id = $1")
-        .bind(id)
-        .fetch_optional(db)
-        .await?
-        .ok_or_else(no_account)?;
+    let email: String =
+        sqlx::query_scalar("SELECT email::text FROM users WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(db)
+            .await?
+            .ok_or_else(no_account)?;
     audit::target("user", Some(id), &email);
     Ok(())
 }
@@ -77,6 +78,9 @@ async fn change_account(
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_global_admin(&user)?;
     let name = change.name.as_deref().map(str::trim);
+    if name.is_some_and(|name| name.contains('\0')) {
+        return Err(AppError::malformed("a name cannot contain this character"));
+    }
     if name.is_some_and(|name| name.chars().count() > MAX_NAME) {
         return Err(AppError::rejected("name_too_long", "the name is too long"));
     }

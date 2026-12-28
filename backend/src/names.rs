@@ -188,12 +188,24 @@ pub async fn duplicates(
             .bind(field.name())
             .fetch_all(&mut *db)
             .await?;
-    let mut groups = group(field, names);
-    groups.retain(|group| {
-        let told = |names: &Vec<String>| group.iter().all(|(name, _)| names.contains(name));
-        !distinct.iter().any(told)
-    });
-    Ok(groups)
+    // Away from the threads that serve requests: there can be many names.
+    let compare = move || {
+        let mut by_name: HashMap<&str, Vec<&Vec<String>>> = HashMap::new();
+        for names in &distinct {
+            for name in names {
+                by_name.entry(name).or_default().push(names);
+            }
+        }
+        let mut groups = group(field, names);
+        groups.retain(|group| {
+            let told = |names: &&Vec<String>| group.iter().all(|(name, _)| names.contains(name));
+            let first = by_name.get(group[0].0.as_str());
+            !first.is_some_and(|lists| lists.iter().any(told))
+        });
+        groups
+    };
+    let groups = tokio::task::spawn_blocking(compare).await;
+    groups.map_err(|e| sqlx::Error::Io(std::io::Error::other(e)))
 }
 
 fn group(field: Field, names: Vec<(String, i64)>) -> Vec<Vec<(String, i64)>> {
