@@ -194,7 +194,7 @@ impl Reader {
         if let Ok(file) = &file {
             self.last = Some((key.to_string(), file.clone()));
         }
-        Ok(file.map_err(Into::into))
+        Ok(file)
     }
 
     /// Reads a few pages of one file. Returns false if there is none.
