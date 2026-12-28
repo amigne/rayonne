@@ -79,7 +79,10 @@ Nothing of this loses quality. Before it replaces the original, the new file is 
 with it: same text, chapters, table of contents, metadata and order of the pages, same
 pixels in each image, and references that lead to the same places. If anything differs, or
 if the new file is not smaller, the original stays. So do files that are signed,
-protected, damaged or larger than 512 MiB, and PDF and CBR files. In doubt about a part of a file, it is kept.
+protected, damaged or larger than 512 MiB, those whose files share their content, and PDF and CBR files. In doubt about a part of a file, it is kept.
+
+Each file is cleaned in a process of its own, with 4 GB of addresses beyond its size and six
+hours at most. A file that needs more is left as it is: the log says that it is too large.
 
 The original is removed from the storage about an hour later. The SHA-256 of both files are
 kept, so that either is recognised when it is added again.

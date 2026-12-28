@@ -20,21 +20,29 @@ use crate::cover::Flaw;
 use crate::error::{AppError, CODES};
 use crate::poppler::{self, Input, PdfError};
 use crate::scans::pages;
-use crate::{contents, cover, isbn, metadata, text};
+use crate::{clean, contents, cover, isbn, metadata, text};
 
 /// The command that reads one file.
 const COMMAND: &str = "read-file";
 /// Kilobytes of addresses beyond the file itself, and seconds of processor. A process that
-/// goes beyond them ends with another signal than SIGKILL, which comes from elsewhere.
-const LIMITS: &str = "ulimit -c 0; ulimit -v \"$1\" 2>/dev/null; ulimit -t $(($2 + 5)); ulimit -S -t \"$2\"; shift 2; exec \"$@\"";
+/// goes beyond them ends with another signal than SIGKILL, which comes from elsewhere: from
+/// the system, when no memory is left, which then stops it before the server.
+const LIMITS: &str = "{ echo 1000 >/proc/self/oom_score_adj; } 2>/dev/null; ulimit -c 0; ulimit -v \"$1\" 2>/dev/null; ulimit -t $(($2 + 5)); ulimit -S -t \"$2\"; shift 2; exec \"$@\"";
 const MAX_MEMORY: usize = 2_000_000;
+/// Large images are compared, and compressed in several ways at once.
+const MAX_MEMORY_TO_CLEAN: usize = 4_000_000;
 /// Far more than large files need on a small computer.
 const MAX_SECONDS: &str = "120";
 /// A page takes one of the few places of all who read.
 const MAX_SECONDS_OF_PAGE: &str = "20";
+/// Each of the images of a comic can take a while, on all the processors.
+const MAX_SECONDS_TO_CLEAN: &str = "86400";
 /// Others can use the processor too.
 const TIMEOUT: Duration = Duration::from_secs(1800);
+const TIMEOUT_TO_CLEAN: Duration = Duration::from_secs(6 * 3600);
 const MAX_ANSWER: u64 = 512 << 20;
+/// What was decided comes with the file.
+const MAX_CLEANED: u64 = clean::MAX_FILE + (64 << 20);
 /// The process ends with this code after it wrote a [`Refusal`].
 const REFUSED: i32 = 3;
 const SIGKILL: i32 = 9;
@@ -55,6 +63,10 @@ pub enum Task {
     Isbns { is_epub: bool },
     /// The pictures of an EPUB that are at these places, with their longest side.
     Pictures(Vec<(i32, i32)>),
+    /// The pictures of an EPUB that are pages to read: a list of [`pages::Found`].
+    Pages,
+    /// The file made smaller, for a format, as [`clean::pack`] gives it.
+    Clean(&'static str),
     /// The content of an entry of a comic, as it is.
     Entry(usize),
     /// The colour of a cover, if it can be read.
@@ -110,6 +122,8 @@ impl Task {
             Self::Isbns { is_epub: true } => ("isbns", "EPUB".to_string()),
             Self::Isbns { is_epub: false } => ("isbns", "CBZ".to_string()),
             Self::Pictures(wanted) => ("pictures", json!(wanted).to_string()),
+            Self::Pages => ("pages", String::new()),
+            Self::Clean(format) => ("clean", format.to_string()),
             Self::Entry(entry) => ("entry", entry.to_string()),
             Self::Color => ("color", String::new()),
             Self::Flaw => ("flaw", String::new()),
@@ -119,11 +133,11 @@ impl Task {
     }
 
     fn parse(name: &str, detail: &str) -> Result<Self> {
+        let format = || metadata::supported(detail).map_err(|_| anyhow!("unknown format"));
         Ok(match name {
-            "metadata" => {
-                let format = metadata::supported(detail);
-                Self::Metadata(format.map_err(|_| anyhow!("unknown format"))?)
-            }
+            "metadata" => Self::Metadata(format()?),
+            "clean" => Self::Clean(format()?),
+            "pages" => Self::Pages,
             "text" => Self::Text,
             "chapters" => Self::Chapters,
             "isbns" => Self::Isbns {
@@ -154,6 +168,11 @@ impl Task {
                     Err(e) => Err(format!("{e:#}")),
                 });
                 json(&drawn.collect::<Vec<Drawn>>())
+            }
+            Self::Pages => json(&pages::of_epub(&file)?),
+            Self::Clean(format) => {
+                let (outcome, log) = clean::clean(format, &file);
+                Ok(clean::pack(outcome, log).map_err(anyhow::Error::from)?)
             }
             Self::Entry(entry) => Ok(Comic::open(file)?.entry_here(entry)?),
             Self::Color => json(&cover::color(&file)),
@@ -226,6 +245,19 @@ pub async fn cover(image: &[u8]) -> Result<Option<Vec<u8>>, AppError> {
     Ok(Some(cover).filter(|cover| !cover.is_empty()))
 }
 
+/// A file made smaller, or why it stays as it is, and what was decided. The error tells that
+/// this could not be done for now.
+pub async fn clean(
+    format: &'static str,
+    file: impl Into<Input<'_>>,
+) -> Result<(clean::Outcome, clean::log::Log), AppError> {
+    let answer = ask(Task::Clean(format), file.into()).await?.ok();
+    Ok(answer.and_then(clean::unpack).unwrap_or_else(|| {
+        let left = clean::Outcome::Left(clean::Reason::TooLarge);
+        (left, Default::default())
+    }))
+}
+
 async fn ask(task: Task, file: Input<'_>) -> Result<Result<Vec<u8>, Refusal>, AppError> {
     if cfg!(test) {
         // The program of the tests is not the server.
@@ -241,17 +273,23 @@ async fn ask(task: Task, file: Input<'_>) -> Result<Result<Vec<u8>, Refusal>, Ap
         Input::Memory(bytes) => bytes.len() * 3,
         Input::File(file) => file.metadata().map_or(0, |m| m.len() as usize),
     };
-    let memory = (MAX_MEMORY + size / 1024).to_string();
-    let server = program().map_err(|e| AppError::Internal(e.to_string()))?;
-    let seconds = match &task {
-        Task::Entry(_) => MAX_SECONDS_OF_PAGE,
-        _ => MAX_SECONDS,
+    let (memory, seconds, max, timeout) = match &task {
+        Task::Entry(_) => (MAX_MEMORY, MAX_SECONDS_OF_PAGE, MAX_ANSWER, TIMEOUT),
+        Task::Clean(_) => (
+            MAX_MEMORY_TO_CLEAN,
+            MAX_SECONDS_TO_CLEAN,
+            MAX_CLEANED,
+            TIMEOUT_TO_CLEAN,
+        ),
+        _ => (MAX_MEMORY, MAX_SECONDS, MAX_ANSWER, TIMEOUT),
     };
+    let memory = (memory + size / 1024).to_string();
+    let server = program().map_err(|e| AppError::Internal(e.to_string()))?;
     let [name, detail] = task.arguments();
     let arguments = [
         "-c", LIMITS, "sh", &memory, seconds, &server, COMMAND, &name, &detail,
     ];
-    match poppler::execute("sh", &arguments, file, MAX_ANSWER, TIMEOUT).await {
+    match poppler::execute("sh", &arguments, file, max, timeout).await {
         Ok((answer, status)) if status.success() => Ok(Ok(answer)),
         Ok((answer, status)) if status.code() == Some(REFUSED) => {
             let refusal = serde_json::from_slice(&answer);
@@ -313,6 +351,15 @@ pub fn run(arguments: &[String]) -> Result<bool> {
         file.read_to_end(&mut content)?;
         content.into()
     };
+    // For `jpegtran`, that the cleaner waits for.
+    let runtime = match task {
+        Task::Clean(_) => {
+            let mut runtime = tokio::runtime::Builder::new_multi_thread();
+            Some(runtime.worker_threads(1).enable_all().build()?)
+        }
+        _ => None,
+    };
+    let _entered = runtime.as_ref().map(|runtime| runtime.enter());
     let (answer, code) = match task.work(content) {
         Ok(answer) => (answer, 0),
         Err(refusal) => (serde_json::to_vec(&refusal)?, REFUSED),
@@ -339,6 +386,8 @@ mod tests {
             Task::Isbns { is_epub: true },
             Task::Isbns { is_epub: false },
             Task::Pictures(vec![(1, 2000), (3, 1500)]),
+            Task::Pages,
+            Task::Clean("CBZ"),
             Task::Entry(12),
             Task::Color,
             Task::Flaw,

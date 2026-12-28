@@ -62,7 +62,8 @@ pub struct Comic {
     pages: Vec<Page>,
     /// Position of `ComicInfo.xml`, which describes the comic.
     info: Option<usize>,
-    /// Size of the archive, which stays in memory while the comic is open.
+    /// Size of the archive and of its list of files, which stay in memory while the comic is
+    /// open.
     bytes: usize,
 }
 
@@ -96,12 +97,15 @@ impl Comic {
             // What the decoder keeps from one page to the next.
             let window = rar.entries().iter().map(|e| e.dictionary_size).max();
             bytes += window.unwrap_or(0).min(MAX_DECODER_BYTES) as usize;
+            bytes += names.iter().map(|name| 512 + name.len()).sum::<usize>();
             match is_old(&data) && !apart::is_here() {
                 true => (Archive::OldRar(data), names),
                 false => (Archive::Rar(Box::new(rar)), names),
             }
         } else if data.starts_with(b"PK") {
             let zip = open_zip(Bytes::from(data))?;
+            // The smallest details of files take this many times more once read.
+            bytes += 12 * bytes.saturating_sub(zip.central_directory_start() as usize);
             let names = zip
                 .file_names()
                 .map(|name| Ok(name.map_err(zip_error)?.into_owned()))
@@ -628,6 +632,16 @@ mod tests {
         assert!(data.len() < 1 << 20);
         let comic = Comic::open(data).unwrap();
         assert!(message(comic.page(0)).contains("too large"));
+    }
+
+    #[test]
+    fn the_list_of_files_counts_in_the_cache() {
+        let names: Vec<String> = (0..2000).map(|i| format!("{i}.txt")).collect();
+        let mut files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
+        files.push(("1.jpg", b"x"));
+        let (zip, rar) = (zip(&files), rar(&files));
+        assert!(Comic::open(zip.clone()).unwrap().bytes > 5 * zip.len());
+        assert!(Comic::open(rar.clone()).unwrap().bytes > 5 * rar.len());
     }
 
     #[test]

@@ -7,6 +7,7 @@ use std::time::Duration;
 use anyhow::{anyhow, Context, Result};
 use image::imageops::FilterType;
 use image::DynamicImage;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::tesseract::limited;
@@ -33,7 +34,7 @@ const FIRST: usize = 12;
 const LAST: usize = 4;
 
 /// A page to read.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Found {
     /// From 1.
     pub page: i32,
@@ -275,8 +276,16 @@ pub fn of_epub(file: &[u8]) -> Result<Vec<Found>> {
     // The same picture can be on several pages.
     let mut sizes: HashMap<String, Option<(u32, u32)>> = HashMap::new();
     let mut size = |path: &str| {
-        let content = zip_entry_within(&mut zip, path, &mut budget).ok()?;
-        let reader = image::ImageReader::new(std::io::Cursor::new(&content));
+        // Larger ones are not drawn, and some decoders copy the whole file.
+        let mut room = budget.min(MAX_BYTES);
+        let before = room;
+        let content = zip_entry_within(&mut zip, path, &mut room);
+        budget -= before - room;
+        let content = content.ok()?;
+        let mut reader = image::ImageReader::new(std::io::Cursor::new(&content));
+        let mut limits = image::Limits::default();
+        limits.max_alloc = Some(MAX_BYTES);
+        reader.limits(limits);
         reader.with_guessed_format().ok()?.into_dimensions().ok()
     };
     let mut found = Vec::new();

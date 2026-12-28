@@ -41,6 +41,8 @@ read_page() { compose run --rm --no-deps -T app rayonne read-page /usr/share/ray
 echo "Files read in a process of their own"
 answer=$(printf hello | compose run --rm --no-deps -T app rayonne read-file text "" || true)
 [ "$answer" = '{"code":null,"message":"not an EPUB"}' ]
+printf hello | compose run --rm --no-deps -T app rayonne read-file clean CBZ |
+  grep -q '"Format"'
 
 echo "Licences"
 for file in rayonne/LICENSE rayonne/notices.txt rayonne/rust/COPYRIGHT.html poppler-utils/copyright; do

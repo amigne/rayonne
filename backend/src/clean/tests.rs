@@ -429,6 +429,44 @@ async fn protected_signed_and_damaged_files_are_left_alone() {
 }
 
 #[test]
+fn the_result_goes_from_one_process_to_the_other() {
+    let mut log = Log::default();
+    log.add(Code::Converted, "1.bmp", Some("1.png"), Some((9, 5)));
+    let refused = Reason::Refused(Difference::Image, "é".to_string());
+    for outcome in [
+        || Outcome::Cleaned(b"PK new".to_vec()),
+        || Outcome::Unchanged,
+        || Outcome::Left(Reason::TooLarge),
+    ] {
+        let answer = pack(outcome(), log.clone()).unwrap();
+        assert_eq!(unpack(answer), Some((outcome(), log.clone())));
+    }
+    let answer = pack(Outcome::Left(refused), log).unwrap();
+    assert_eq!(unpack(answer[..answer.len() - 1].to_vec()), None);
+    assert_eq!(unpack(vec![1]), None);
+    let (outcome, _) = unpack(answer).unwrap();
+    assert!(matches!(outcome, Outcome::Left(Reason::Refused(Difference::Image, f)) if f == "é"));
+}
+
+#[tokio::test]
+async fn frames_without_an_animation_are_left() {
+    // The size of the frame is that of thousands of computers.
+    let page = image(ImageFormat::Png, 90, 70);
+    let mut frame = b"fcTL".to_vec();
+    for number in [0u32, 1 << 30, 1 << 24, 0, 0, 0, 0] {
+        frame.extend(number.to_be_bytes());
+    }
+    frame.truncate(4 + 26);
+    let mut crc = flate2::Crc::new();
+    crc.update(&frame);
+    let chunk = [&26u32.to_be_bytes()[..], &frame, &crc.sum().to_be_bytes()].concat();
+    let end = page.len() - 12;
+    let page = [&page[..end], &chunk, &page[end..]].concat();
+    let (_, log) = run("CBZ", &zip(&[("1.png", &page)])).await;
+    assert_eq!(codes(&log, "1.png"), [Code::ImageFormat]);
+}
+
+#[test]
 fn new_images_are_kept_within_a_limit() {
     let mut plan = Plan::default();
     let mut add = |index| plan.write_image(index, format!("{index}.png"), vec![0; 200 << 20]);

@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use zip::ZipArchive;
 
 use super::epub::{class, Class, Doc, Names};
@@ -13,7 +13,7 @@ use crate::comic::{page_order, Comic};
 use crate::{contents, metadata, text};
 
 /// What differs in the new file. The interface has a text for each.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Difference {
     /// It cannot be read as a book.

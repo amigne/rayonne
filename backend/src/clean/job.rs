@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::types::Json;
@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::log::Log;
 use super::{Outcome, Reason};
+use crate::apart;
 use crate::storage::EncryptedStore;
 
 const POLL: Duration = Duration::from_secs(10);
@@ -86,11 +87,15 @@ impl Cleaner {
         let Some(job) = self.job().await? else {
             return Ok(false);
         };
-        if !matches!(job.format.as_str(), "EPUB" | "CBZ") {
-            let reason = Reason::Format.code();
-            self.record(&job, reason, None, &Log::default()).await?;
-            return Ok(true);
-        }
+        let format = match job.format.as_str() {
+            "EPUB" => "EPUB",
+            "CBZ" => "CBZ",
+            _ => {
+                let reason = Reason::Format.code();
+                self.record(&job, reason, None, &Log::default()).await?;
+                return Ok(true);
+            }
+        };
         if job.clean_tries >= MAX_TRIES {
             tracing::warn!(book = %job.book_id, format = job.format, "file left as it is");
             self.record(&job, "interrupted", None, &Log::default())
@@ -104,12 +109,9 @@ impl Cleaner {
             Ok(data) => data,
             Err(e) => return self.later(&job, e).await,
         };
-        let (file, format) = (data.clone(), job.format.clone());
-        let work = tokio::task::spawn_blocking(move || super::clean(&format, &file)).await;
-        let (outcome, log) = work.unwrap_or_else(|e| {
-            tracing::warn!(book = %job.book_id, error = %e, "file left as it is");
-            (Outcome::Left(Reason::Damaged), Log::default())
-        });
+        // The file is tried again: this counts as a try.
+        let work = apart::clean(format, &data).await;
+        let (outcome, log) = work.map_err(|e| anyhow!("book {}: {e:?}", job.book_id))?;
         match outcome {
             Outcome::Cleaned(new) => self.replace(&job, &data, new, &log).await?,
             Outcome::Unchanged => self.record(&job, "unchanged", None, &log).await?,

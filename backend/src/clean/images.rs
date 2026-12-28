@@ -232,8 +232,9 @@ fn png_options() -> oxipng::Options {
 }
 
 fn png(data: &[u8]) -> Result<Vec<u8>, Code> {
-    // An animation would need all its images to be compared.
-    if png_chunks(data).any(|name| name == *b"acTL") {
+    // An animation would need all its images to be compared. Without its first mark, its
+    // images would still be compressed, whatever size they say that they have.
+    if png_chunks(data).any(|name| matches!(&name, b"acTL" | b"fcTL" | b"fdAT")) {
         return Err(Code::ImageFormat);
     }
     let work = std::panic::catch_unwind(|| oxipng::optimize_from_memory(data, &png_options()));

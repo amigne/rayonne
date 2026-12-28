@@ -18,6 +18,7 @@ use std::io::{Cursor, Read, Write};
 
 use flate2::write::DeflateEncoder;
 use flate2::Compression;
+use serde::{Deserialize, Serialize};
 use zip::write::ZipWriter;
 use zip::{CompressionMethod, ZipArchive};
 
@@ -33,7 +34,7 @@ const MAX_ENTRY: u64 = 256 << 20;
 const LEVEL: i64 = 9;
 
 /// Why a file is left as it was.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub enum Reason {
     Format,
     Protected,
@@ -108,7 +109,35 @@ enum Change {
     },
 }
 
-/// Cleans a file, whose format is the one it is known by.
+/// What [`clean`] gives, from one process to the other: the length of a text in JSON, this
+/// text, then the new file.
+pub fn pack(outcome: Outcome, log: Log) -> serde_json::Result<Vec<u8>> {
+    let (file, reason) = match outcome {
+        Outcome::Cleaned(file) => (file, None),
+        Outcome::Unchanged => (Vec::new(), None),
+        Outcome::Left(reason) => (Vec::new(), Some(reason)),
+    };
+    let text = serde_json::to_vec(&(reason, log))?;
+    let length = (text.len() as u64).to_le_bytes();
+    Ok([&length[..], &text, &file].concat())
+}
+
+/// The other way. `None` if something is missing.
+pub fn unpack(mut answer: Vec<u8>) -> Option<(Outcome, Log)> {
+    let (length, rest) = answer.split_first_chunk()?;
+    let length = usize::try_from(u64::from_le_bytes(*length)).ok()?;
+    let (reason, log) = serde_json::from_slice(rest.get(..length)?).ok()?;
+    answer.drain(..8 + length);
+    let outcome = match reason {
+        Some(reason) => Outcome::Left(reason),
+        None if answer.is_empty() => Outcome::Unchanged,
+        None => Outcome::Cleaned(answer),
+    };
+    Some((outcome, log))
+}
+
+/// Cleans a file, whose format is the one it is known by. This can take much memory, and
+/// even stop the program: see [`crate::apart::clean`].
 pub fn clean(format: &str, data: &[u8]) -> (Outcome, Log) {
     let mut log = Log::default();
     let outcome = match work(format, data, &mut log) {

@@ -13,8 +13,9 @@ use crate::content::Content;
 /// What these tools need to know of the environment.
 const KEPT: [&str; 3] = ["PATH", "LD_LIBRARY_PATH", "TESSDATA_PREFIX"];
 
-/// Kilobytes. A few images of a small file can ask for much more.
-const LIMITS: &str = "ulimit -c 0; ulimit -v 2000000 2>/dev/null; exec \"$@\"";
+/// Kilobytes. A few images of a small file can ask for much more. When no memory is left, the
+/// system stops these tools before the server.
+const LIMITS: &str = "{ echo 1000 >/proc/self/oom_score_adj; } 2>/dev/null; ulimit -c 0; ulimit -v 2000000 2>/dev/null; exec \"$@\"";
 /// What the shell answers when it does not find a program.
 const NOT_FOUND: i32 = 127;
 

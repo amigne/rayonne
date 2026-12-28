@@ -45,6 +45,8 @@ const MAX_NAMES_BYTES: usize = 16 << 20;
 /// Of the comments and other details of all the files. Each detail of 4 bytes takes ten times
 /// more in memory.
 const MAX_DETAILS_BYTES: usize = 4 << 20;
+/// Of the last record of a large archive, which can have anything at its end.
+const MAX_RECORD_BYTES: u64 = 64 << 10;
 
 pub fn open_zip<T: AsRef<[u8]>>(data: T) -> Result<zip::ZipArchive<Cursor<T>>, AppError> {
     // Before the list of files is loaded in memory.
@@ -96,6 +98,13 @@ fn check_list(data: &[u8]) -> Result<(), AppError> {
             // The one of large archives gives its number of files twice, and memory is set
             // aside for them. Beyond the size of the archive, it is not believed.
             Some(b"\x06\x06") => {
+                // Each one that is not the last costs memory too.
+                headers += 1;
+                let size = record.get(4..12).and_then(|size| size.try_into().ok());
+                let size = size.map_or(0, u64::from_le_bytes);
+                if size > MAX_RECORD_BYTES && size <= record.len() as u64 {
+                    return Err(too_large());
+                }
                 let (numbers, _) = record.get(24..40).unwrap_or_default().as_chunks();
                 let mut numbers = numbers.iter().map(|n| u64::from_le_bytes(*n));
                 if numbers.any(|n| n > MAX_ENTRIES as u64 && n <= data.len() as u64) {
@@ -192,6 +201,25 @@ mod tests {
             let refused = list(name, extra, comment, 300).unwrap();
             assert!(refused.contains("too large"));
         }
+    }
+
+    #[test]
+    fn records_of_large_archives_are_limited() {
+        // Those before the last one, that a wrong address makes the library look for.
+        let mut many = b"PK\x03\x04".to_vec();
+        many.extend(b"PK\x06\x06".repeat(MAX_ENTRIES + 1));
+        many.extend([0; 40]);
+        many.extend(b"PK\x06\x07\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0");
+        many.extend(b"PK\x05\x06\0\0\0\0\x01\0\x01\0\0\0\0\0\xff\xff\xff\xff\0\0");
+        assert!(refused(&many).unwrap().contains("too many files"));
+
+        let mut long = elsewhere(3);
+        let at = memchr::memmem::find(&long, b"PK\x06\x06").unwrap();
+        let added = MAX_RECORD_BYTES as usize;
+        long.splice(at + 56..at + 56, vec![0; added]);
+        let size = (44 + added as u64).to_le_bytes();
+        long[at + 4..at + 12].copy_from_slice(&size);
+        assert!(refused(&long).unwrap().contains("too large"));
     }
 
     #[test]

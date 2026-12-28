@@ -355,9 +355,10 @@ impl Indexer {
                 }
             }
         } else {
-            tokio::task::spawn_blocking(move || scans::pages::of_epub(&bytes))
-                .await
-                .unwrap_or_else(|e| Err(e.into()))
+            match apart::read_or_tell(Task::Pages, &bytes).await {
+                Ok(found) => found,
+                Err(e) => return Ok(self.later(book, key, e)),
+            }
         };
         // The search for its text already told what is wrong with it.
         let found = found.unwrap_or_default();
