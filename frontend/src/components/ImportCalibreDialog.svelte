@@ -33,7 +33,9 @@
   const before = untrack(() => resume);
   let source = $state<Source>(before?.source === 'webdav' ? 'webdav' : 'nextcloud');
 
-  let ncUrl = $state(before?.address ?? '');
+  // An import keeps the address of its files, and signing in needs that of the Nextcloud.
+  const ofFiles = /\/remote\.php\/dav\/files\/[^/]*\/?$/;
+  let ncUrl = $state(before?.address?.replace(ofFiles, '') ?? '');
   let ncRemotePath = $state(before?.folder ?? '');
   // The agreement given on the page of Nextcloud, or waited for.
   let access = $state<{ ticket: string; login: string; granted: boolean } | null>(null);
