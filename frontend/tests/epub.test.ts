@@ -10,6 +10,7 @@ class FakeRendition {
   turns: string[] = [];
   destroyed = false;
   manager = { clear: vi.fn() };
+  contents: unknown[] = [];
   #listeners: [string, (...args: unknown[]) => void, boolean][] = [];
 
   on(type: string, listener: (...args: unknown[]) => void): void {
@@ -43,11 +44,15 @@ class FakeRendition {
   destroy(): void {
     this.destroyed = true;
   }
+  getContents(): unknown[] {
+    return this.contents;
+  }
 }
 
 let renditions: FakeRendition[];
 let resize: () => void;
 let moved: [string, boolean][];
+let selections: boolean[];
 let view: EpubView;
 let width: number;
 const revoked = vi.fn();
@@ -77,6 +82,7 @@ beforeEach(() => {
   URL.revokeObjectURL = revoked;
   renditions = [];
   moved = [];
+  selections = [];
   const el = document.createElement('div');
   width = 800;
   Object.defineProperties(el, { clientWidth: { get: () => width }, clientHeight: { value: 600 } });
@@ -96,7 +102,7 @@ beforeEach(() => {
     rendered: () => {},
     moved: (...at) => moved.push(at),
     turning: () => {},
-    selected: () => {},
+    selected: (is) => selections.push(is),
   });
 });
 
@@ -207,4 +213,38 @@ test('a change of size waits for the page that is turned, and keeps the place', 
 test('images and fonts leave the memory with the book', () => {
   view.close();
   expect(revoked.mock.calls.flat()).toEqual(['blob:a', 'blob:b']);
+});
+
+test('a passage is only taken when it is asked for, once it is entirely selected', async () => {
+  void view.start([]);
+  await settle();
+  await shown('first');
+  const text = document.createElement('p');
+  text.textContent = 'It is a truth universally acknowledged';
+  document.body.append(text);
+  // As in Safari, the frame says nothing of its selection.
+  last().contents = [
+    { window, cfiFromRange: (range: Range) => `${range.startOffset}-${range.endOffset}` },
+  ];
+  const select = (end: number): void =>
+    window.getSelection()!.setBaseAndExtent(text.firstChild!, 8, text.firstChild!, end);
+  select(13);
+  await vi.advanceTimersByTimeAsync(5000);
+  select(25);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(selections).toEqual([true]);
+  // On a phone, touching the button drops the selection just before.
+  window.getSelection()!.removeAllRanges();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(view.takeSelection()).toEqual({ cfi: '8-25', excerpt: 'truth universally' });
+  expect(selections).toEqual([true, false]);
+  expect(view.takeSelection()).toBeNull();
+
+  select(13);
+  await vi.advanceTimersByTimeAsync(300);
+  window.getSelection()!.removeAllRanges();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(selections).toEqual([true, false, true, false]);
+  expect(view.takeSelection()).toBeNull();
+  text.remove();
 });

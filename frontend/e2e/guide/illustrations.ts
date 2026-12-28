@@ -73,6 +73,7 @@ test('illustrations', async ({ browser, page, language }) => {
     selection.removeAllRanges();
     selection.addRange(range);
   }, first.text.split(', ')[1]);
+  await person.button('highlight').click();
   // Its name has the number of annotations, which shows that this one is saved.
   await page.getByRole('button', { name: `${person.t('annotations')} (1)` }).click();
   const field = page.getByPlaceholder(person.t('note_ph'));

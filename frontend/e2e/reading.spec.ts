@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { comic, epub, pdf, type Sample } from './books';
 import { expect, openRead, test, unique } from './fixtures';
@@ -133,6 +133,38 @@ test('an EPUB without its table of contents opens, and a lost highlight does not
   await readers[0].shown(page, 2);
   await person.button('next').click();
   await readers[0].shown(page, 3);
+});
+
+test('a passage of an EPUB is highlighted once it is entirely selected', async ({
+  page,
+  person,
+}) => {
+  await person.createLibrary(unique('Reading'));
+  await person.addBooks(epub('Silas Marner', 'George Eliot'));
+  const record = await person.open('Silas Marner');
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  await readers[0].shown(page, 1);
+  const heading = page.frameLocator('.reader__epub iframe').getByRole('heading').first();
+  const select = (length: number): Promise<void> =>
+    heading.evaluate((element, end) => {
+      const text = element.ownerDocument.createTreeWalker(element, 4).nextNode()!;
+      element.ownerDocument.getSelection()!.setBaseAndExtent(text, 0, text, end);
+    }, length);
+  const words = (await heading.innerText()).trim();
+  await expect(person.button('highlight')).toBeDisabled();
+  await select(2);
+  await expect(person.button('highlight')).toBeEnabled();
+  // People stop for a moment before they go on.
+  await page.waitForTimeout(600);
+  await select(words.length);
+  await page.waitForTimeout(600);
+  const list = (count: number): Locator =>
+    page.getByRole('button', { name: `${person.t('annotations')} (${count})` });
+  await expect(list(0)).toBeVisible();
+  await person.button('highlight').click();
+  await list(1).click();
+  await expect(page.getByRole('button', { name: `“${words}”` })).toBeVisible();
+  await expect(person.button('highlight')).toBeDisabled();
 });
 
 test('a place that cannot be read is not lost', async ({ page, person }) => {

@@ -22,7 +22,7 @@ Rayonne remembers your place, and finds it again on another device.
 
 ## Annotating
 
-- **EPUB and PDF**: select a passage. In a PDF, then choose **Highlight**.
+- **EPUB and PDF**: select a passage, then choose **Highlight**.
 - **PDF**: **Bookmark this page** keeps a whole page.
 - **Comics**: **Bookmark this page** keeps a page.
 

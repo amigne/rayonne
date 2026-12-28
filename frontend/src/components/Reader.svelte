@@ -158,12 +158,7 @@
       },
       moved: (cfi, atEnd) => savePos({ cfi }, atEnd),
       turning: () => (looking = false),
-      // Selecting text highlights it.
-      selected: (range, contents) => {
-        const selection = contents?.window?.getSelection();
-        void addHighlight(range, selection?.toString()?.trim() ?? '');
-        selection?.removeAllRanges();
-      },
+      selected: (selected) => (canHighlight = selected),
     });
     epub = view;
     await view.open();
@@ -262,7 +257,12 @@
     savePos(at, moved && atEnd);
   }
 
-  async function highlightPdf(): Promise<void> {
+  async function highlight(): Promise<void> {
+    if (kind === 'epub') {
+      const taken = epub?.takeSelection();
+      if (taken) await addHighlight(taken.cfi, taken.excerpt);
+      return;
+    }
     for (const { location, excerpt } of pdf?.takeSelection() ?? []) {
       await annotate(location, excerpt, 'yellow');
     }
@@ -470,6 +470,12 @@
     <span class={['icon', { both }]} aria-hidden="true">{icon}</span>
     <span class="text">{text}</span>
   {/snippet}
+  {#snippet highlightButton()}
+    <!-- Pressing the button must not drop the selection. -->
+    <button disabled={!canHighlight} onpointerdown={(e) => e.preventDefault()} onclick={highlight}>
+      {@render label('✎', $t('highlight'))}
+    </button>
+  {/snippet}
 
   <div class="reader__bar">
     <button onclick={onBack}>{@render label('←', $t('back'), true)}</button>
@@ -479,7 +485,7 @@
       {#if before?.cfi}
         <button onclick={resume}>{@render label('↩', $t('resume_reading'))}</button>
       {/if}
-      <span class="muted hint">{$t('select_to_highlight')}</span>
+      {@render highlightButton()}
     {:else if kind === 'comic' && pageCount}
       <button onclick={() => turnPage(false)} disabled={page <= 0}>
         {@render label('‹', $t('prev'))}
@@ -510,14 +516,7 @@
         +
       </button>
       <button onclick={bookmarkPage}>{@render label('★', $t('bookmark_pdf_page'), true)}</button>
-      <!-- Pressing the button must not drop the selection. -->
-      <button
-        disabled={!canHighlight}
-        onpointerdown={(e) => e.preventDefault()}
-        onclick={highlightPdf}
-      >
-        {@render label('✎', $t('highlight'))}
-      </button>
+      {@render highlightButton()}
       {#if before}
         <button onclick={resume}>{@render label('↩', $t('resume_reading'))}</button>
       {/if}

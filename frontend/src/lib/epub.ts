@@ -7,6 +7,10 @@ const DISPLAY_MS = 10_000;
 const OPEN_MS = 60_000;
 /** Between the moment when a page is shown and that when epub.js knows which one it is. */
 const LOCATE_MS = 2_000;
+/** Between two looks at what is selected. */
+const SELECTION_MS = 200;
+/** Looks without a selection before it is forgotten: on a phone, touching a button drops it. */
+const FORGET_AFTER = 3;
 
 /** Waits until epub.js knows which page it shows. It says nothing if it is still the same. */
 async function located(on: Rendition): Promise<void> {
@@ -21,7 +25,14 @@ export interface EpubEvents {
   /** `atEnd` tells that pages were turned up to the end. */
   moved: (cfi: string, atEnd: boolean) => void;
   turning: () => void;
-  selected: (range: string, contents: Contents) => void;
+  /** Tells whether there is a selection that can be highlighted. */
+  selected: (selected: boolean) => void;
+}
+
+interface Selected {
+  contents: Contents;
+  range: Range;
+  excerpt: string;
 }
 
 /**
@@ -56,6 +67,9 @@ export class EpubView {
   #double: boolean;
   #shownDouble: boolean;
   #error: unknown;
+  #watching: ReturnType<typeof setInterval>;
+  #selected: Selected | null = null;
+  #looksWithout = 0;
 
   constructor(book: Book, el: HTMLElement, double: boolean, events: EpubEvents) {
     this.#book = book;
@@ -66,6 +80,42 @@ export class EpubView {
     this.#failed.catch(() => {});
     this.#resizing = new ResizeObserver(() => this.#fit());
     this.#resizing.observe(el);
+    // The pages are in a frame without scripts, whose events do not come in all browsers.
+    this.#watching = setInterval(() => this.#watch(), SELECTION_MS);
+  }
+
+  #selection(): Selected | null {
+    // It gives a list, whatever its type says.
+    const shown = (this.rendition?.getContents() ?? []) as unknown as Contents[];
+    for (const contents of shown) {
+      const selection = contents.window?.getSelection();
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      const excerpt = selection?.toString().trim();
+      if (range && !range.collapsed && excerpt) {
+        return { contents, range: range.cloneRange(), excerpt };
+      }
+    }
+    return null;
+  }
+
+  #watch(): void {
+    const had = this.#selected !== null;
+    const now = this.#selection();
+    this.#looksWithout = now ? 0 : this.#looksWithout + 1;
+    if (now || this.#looksWithout >= FORGET_AFTER) this.#selected = now;
+    if (had !== (this.#selected !== null)) this.#events.selected(!had);
+  }
+
+  /** What is selected, which is then no longer. */
+  takeSelection(): { cfi: string; excerpt: string } | null {
+    const taken = this.#selection() ?? this.#selected;
+    if (this.#selected) this.#events.selected(false);
+    this.#selected = null;
+    if (!taken) return null;
+    const { contents, range, excerpt } = taken;
+    const cfi = contents.cfiFromRange(range);
+    contents.window?.getSelection()?.removeAllRanges();
+    return { cfi, excerpt };
   }
 
   async open(): Promise<void> {
@@ -144,6 +194,7 @@ export class EpubView {
   close(): void {
     this.#isClosed = true;
     this.#resizing.disconnect();
+    clearInterval(this.#watching);
     // epub.js forgets their addresses, but keeps the images and the fonts.
     const { archive, resources } = this.#book as unknown as {
       archive?: { urlCache?: Record<string, string> };
@@ -220,7 +271,6 @@ export class EpubView {
       this.place = cfi;
       this.#events.moved(cfi, this.#hasTurned && at.atEnd === true);
     });
-    on.on('selected', this.#events.selected);
     on.on('rendered', this.#events.rendered);
     return on;
   }
