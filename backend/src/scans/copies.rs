@@ -288,7 +288,9 @@ async fn add_text(
     let objects = serde_json::from_slice(&objects).context("objects of the file")?;
     let change = memory(layer::change(&objects, &words)?.to_string().as_bytes())?;
     let update = format!("--update-from-json={}", change.path);
-    let (status, made) = qpdf(&[&input.path, &update, "-"]).await?;
+    // Far more than any layer of text adds.
+    let most = 2 * original.len() as u64 + (64 << 20);
+    let (status, made) = qpdf_within(most, &[&input.path, &update, "-"]).await?;
     ensure_done(status)?;
     let read: Vec<i32> = words.iter().map(|(page, ..)| *page as i32).collect();
     check(original, &made, &pages, &read).await?;
@@ -373,10 +375,9 @@ fn memory(content: &[u8]) -> Result<Memory> {
 
 const MAX_OBJECTS_BYTES: u64 = 48 << 20;
 
-/// Runs qpdf, with limits. Returns its status and what it writes.
+/// Runs qpdf for a question. Returns its status and what it writes.
 async fn qpdf(arguments: &[&str]) -> Result<(Option<i32>, Vec<u8>), PdfError> {
-    // Far more than for the largest original.
-    qpdf_within(4 << 30, arguments).await
+    qpdf_within(1 << 20, arguments).await
 }
 
 async fn qpdf_within(max: u64, arguments: &[&str]) -> Result<(Option<i32>, Vec<u8>), PdfError> {

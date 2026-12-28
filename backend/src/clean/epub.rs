@@ -200,11 +200,16 @@ struct Book<'a> {
     places: HashMap<usize, Vec<(usize, usize, bool)>>,
 }
 
+/// How many tags and attributes a text can have.
+fn count_marks(content: &[u8]) -> usize {
+    content.iter().filter(|b| matches!(b, b'<' | b'=')).count()
+}
+
 pub(super) fn plan(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result<Plan, Reason> {
     let protected = protections(zip, entries)?;
     let mut docs = BTreeMap::new();
     let (mut classes, mut hashes) = (Vec::new(), Vec::new());
-    let (mut size, mut marks) = (0, 0);
+    let (mut size, mut marks, mut found) = (0, 0, 0);
     for (i, entry) in entries.iter().enumerate() {
         let content = match entry.folder {
             true => Vec::new(),
@@ -219,11 +224,16 @@ pub(super) fn plan(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result
             Class::Markup | Class::Css | Class::Script | Class::Other
         ) {
             size += content.len();
-            marks += content.iter().filter(|b| matches!(b, b'<' | b'=')).count();
+            marks += count_marks(&content);
             if size > MAX_TEXTS || marks > MAX_MARKS {
                 return Err(Reason::TooLarge);
             }
-            docs.insert(i, Doc::new(&entry.name, class, &content));
+            let doc = Doc::new(&entry.name, class, &content);
+            found += doc.refs.len();
+            if found > refs::MAX_REFS {
+                return Err(Reason::TooLarge);
+            }
+            docs.insert(i, doc);
         }
         classes.push(class);
         hashes.push(Sha256::digest(&content).into());
@@ -289,6 +299,9 @@ fn protections(zip: &mut Source, entries: &[Entry]) -> Result<HashSet<String>, R
         return Ok(files);
     };
     let content = read(zip, index)?;
+    if count_marks(&content) > MAX_MARKS {
+        return Err(Reason::TooLarge);
+    }
     let text = std::str::from_utf8(&content).map_err(|_| Reason::Protected)?;
     let mut waiting = 0;
     for tag in refs::tags(text) {

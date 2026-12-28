@@ -1091,7 +1091,7 @@
                 }
               }
             },
-            "description": "`bad_request`, `search_too_wide`"
+            "description": "`bad_request`, `search_too_wide`, `date_invalid`"
           },
           "401": {
             "content": {
@@ -1123,6 +1123,20 @@
               }
             },
             "description": "`forbidden`, `token_right_missing`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_large",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_large`"
           },
           "429": {
             "content": {

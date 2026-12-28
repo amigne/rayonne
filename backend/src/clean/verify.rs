@@ -153,13 +153,13 @@ fn compare(old: Side, new: Side, moved: &HashMap<String, Option<String>>) -> Res
     let is_package = a.text.contains("<manifest") || a.text.contains(":manifest");
     let mut left_out = Vec::new();
     if is_package && old.1 != new.1 {
-        let tags = refs::tags(&a.text);
+        let (tags, new_tags) = (refs::tags(&a.text), refs::tags(&b.text));
         for (i, tag) in tags.iter().enumerate().filter(|(_, t)| t.name == "item") {
             let Some(href) = tag.get("href") else {
                 continue;
             };
             let r = a.refs.iter().find(|r| r.range == href.range());
-            let there = refs::tags(&b.text).iter().any(|t| {
+            let there = new_tags.iter().any(|t| {
                 t.name == "item" && t.get("id").map(|a| a.value) == tag.get("id").map(|a| a.value)
             });
             if there || !r.is_some_and(gone) {

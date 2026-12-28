@@ -15,7 +15,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::types::Json as Jsonb;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -30,7 +30,7 @@ use crate::filters::Scope;
 use crate::form::Form;
 use crate::kind::Kind;
 use crate::records::{self, Record};
-use crate::{audit, changes};
+use crate::{audit, changes, comic};
 
 /// Books that one request changes.
 const MAX_CHANGED: usize = 100;
@@ -180,12 +180,25 @@ async fn list_books(
     scope: Scope,
     user: AuthUser,
     Query(query): Query<books::ListQuery>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<Response, AppError> {
+    #[derive(Serialize)]
+    struct Found {
+        total: i64,
+        limit: i64,
+        offset: i64,
+        books: Vec<Record>,
+    }
+
     let page = books::find(&state, &scope, &query).await?;
-    let books = records::read(&state.pool, &user, &page.books).await?;
-    Ok(Json(json!({
-        "total": page.total, "limit": page.limit, "offset": page.offset, "books": books,
-    })))
+    let bytes = records::weigh(&state.pool, &page.books).await?;
+    let room = state.comics.list_room(user.id, bytes).await?;
+    let found = Found {
+        total: page.total,
+        limit: page.limit,
+        offset: page.offset,
+        books: records::read(&state.pool, &user, &page.books).await?,
+    };
+    comic::list(found, room)
 }
 
 async fn read_book(
@@ -209,11 +222,16 @@ async fn list_changes(
     scope: Scope,
     user: AuthUser,
     Query(Since { since, limit }): Query<Since>,
-) -> Result<Json<changes::Changes>, AppError> {
+) -> Result<Response, AppError> {
     let limit = limit.unwrap_or(100).clamp(1, 200);
     let since = since.as_deref();
-    let found = changes::read(&state.pool, &user, &scope.libraries, since, limit).await?;
-    Ok(Json(found))
+    let (pool, comics) = (&state.pool, &state.comics);
+    let mut found = changes::read(pool, comics, &user, &scope.libraries, since, limit).await?;
+    let room = found.room.split(found.room.num_permits());
+    comic::list(
+        found,
+        room.ok_or_else(|| AppError::Internal("no room".into()))?,
+    )
 }
 
 async fn add(
@@ -312,6 +330,8 @@ async fn change_books(
         .filter(|(_, error)| error.is_none())
         .map(|(change, _)| change.id)
         .collect();
+    let bytes = records::weights(&state.pool, &changed).await?.iter().sum();
+    let _room = state.comics.list_room(user.id, bytes).await?;
     let records = records::read(&state.pool, &user, &changed).await?;
     let mut records = records.into_iter().peekable();
     let results: Vec<Value> = changes

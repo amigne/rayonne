@@ -448,6 +448,23 @@ async fn small_files_that_need_much_memory_are_left() {
     ]);
     assert_eq!(run("EPUB", &book).await.0, Outcome::Left(Reason::TooLarge));
 
+    // References that are not in tags, and a list of protected files.
+    let quotes = "'.'".repeat(3_000_000);
+    let images = format!("<img srcset='{}'/>", "a,".repeat(3_000_000));
+    for (name, text) in [
+        ("a.css", &quotes),
+        ("a.xhtml", &images),
+        ("META-INF/encryption.xml", &tags),
+    ] {
+        let book = zip(&[
+            ("META-INF/container.xml", &container[..]),
+            ("p.opf", b"<package/>"),
+            (name, text.as_bytes()),
+        ]);
+        let left = run("EPUB", &book).await.0;
+        assert_eq!(left, Outcome::Left(Reason::TooLarge), "{name}");
+    }
+
     // One address leads to all these.
     let mut book = vec![
         ("META-INF/container.xml", &container[..]),

@@ -12,6 +12,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
+use serde::Serialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
@@ -171,6 +174,8 @@ fn open_rar(data: Bytes) -> Result<(rar_reader::Archive<Source>, Vec<String>), A
     limits.max_entry_size = MAX_PAGE_BYTES;
     limits.max_memory = MAX_DECODER_BYTES;
     limits.max_entries = MAX_ENTRIES as u32;
+    // It counts all the pages read since the comic was opened, again and again.
+    limits.max_total_size = u64::MAX;
     let rar = rar_reader::Archive::with_limits(Cursor::new(data), limits).map_err(rar_error)?;
     let names = rar
         .entries()
@@ -394,6 +399,16 @@ impl ComicCache {
         Ok(Sent::keep(blocking(load).await?, room))
     }
 
+    /// Room for a list with this many bytes of texts, of which a few copies are needed.
+    pub async fn list_room(
+        &self,
+        person: Uuid,
+        bytes: i64,
+    ) -> Result<OwnedSemaphorePermit, AppError> {
+        let mib = (bytes.max(0) >> 18) + 1;
+        self.room(person, mib.min(MAX_SENT_MIB as i64) as u32).await
+    }
+
     async fn room(&self, person: Uuid, mib: u32) -> Result<OwnedSemaphorePermit, AppError> {
         let room = {
             let mut rooms = lock(&self.rooms);
@@ -454,6 +469,13 @@ impl AsRef<[u8]> for Sent {
     fn as_ref(&self) -> &[u8] {
         &self.content
     }
+}
+
+/// A list in JSON, which keeps its room until it is sent.
+pub fn list(content: impl Serialize, room: OwnedSemaphorePermit) -> Result<Response, AppError> {
+    let content = serde_json::to_vec(&content).map_err(anyhow::Error::from)?;
+    let json = [(header::CONTENT_TYPE, "application/json")];
+    Ok((json, Sent::keep(content, room)).into_response())
 }
 
 /// Runs file access or decompression away from the threads that serve requests.

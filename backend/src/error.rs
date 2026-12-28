@@ -25,6 +25,8 @@ pub enum AppError {
     NoDownload,
     /// With the size that is accepted, in bytes.
     FileTooLarge(usize),
+    /// The answer would be.
+    TooLarge(&'static str),
     /// Something that cannot be done as it was asked.
     Rejected(&'static str, String),
     /// Same, with values for the translated text.
@@ -270,6 +272,12 @@ impl AppError {
                     Some(json!({ "max": max })),
                 )
             }
+            AppError::TooLarge(message) => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "too_large",
+                message.to_string(),
+                None,
+            ),
             AppError::Rejected(code, message) => (REFUSED, code, message, None),
             AppError::RejectedWith(code, message, params) => (REFUSED, code, message, Some(params)),
             AppError::Database(e) => {

@@ -277,7 +277,9 @@ pub fn of_epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
                     .unwrap_or("unknown")
                     .to_lowercase();
                 let identifier = text().map(|val| (scheme, val));
-                let identifier = identifier.filter(|(scheme, val)| !is_isbn(scheme, val));
+                // The database keeps an index of them, where long ones do not fit.
+                let identifier =
+                    identifier.filter(|(scheme, val)| scheme.len() <= 100 && !is_isbn(scheme, val));
                 if meta.identifiers.len() < MAX_TAGS {
                     meta.identifiers.extend(identifier);
                 }

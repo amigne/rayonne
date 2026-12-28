@@ -383,7 +383,7 @@ fn routes() -> Vec<Route> {
             parameters: filtered(json!(choose)),
             body: None,
             answer: page("books", "Book", book()),
-            errors: &["search_too_wide"],
+            errors: &["search_too_wide", "date_invalid", "too_large"],
         },
         Route {
             method: "patch",

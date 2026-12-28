@@ -721,13 +721,15 @@ async fn list_books(
     let mut query = QueryBuilder::new(
         "SELECT b.id, b.library_id, b.kind, b.title, b.series_index, b.has_cover, \
          (SELECT name FROM series s WHERE s.id = b.series_id) AS series, \
-         COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
+         COALESCE((SELECT array_agg(a.name ORDER BY a.position) FROM ( \
+           SELECT a.name, ba.position FROM book_authors ba \
            JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main \
-         AND b.kind NOT IN ('newspaper', 'magazine')), '{}') AS authors, \
+         AND b.kind NOT IN ('newspaper', 'magazine') ORDER BY 2 LIMIT 50) a), '{}') AS authors, \
          COALESCE((SELECT array_agg(bf.format ORDER BY bf.format) FROM book_formats bf \
            WHERE bf.book_id = b.id), '{}') AS formats, \
-         COALESCE((SELECT array_agg(t.name ORDER BY t.name) FROM book_tags bt \
-           JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = b.id), '{}') AS tags, \
+         COALESCE((SELECT array_agg(t.name ORDER BY t.name) FROM ( \
+           SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id \
+           WHERE bt.book_id = b.id ORDER BY 1 LIMIT 50) t), '{}') AS tags, \
          COALESCE((SELECT array_agg(lg.code ORDER BY bl.position) FROM book_languages bl \
            JOIN languages lg ON lg.id = bl.language_id WHERE bl.book_id = b.id), '{}') AS languages, \
          (SELECT name FROM publishers p WHERE p.id = b.publisher_id) AS publisher, \
