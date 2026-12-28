@@ -87,7 +87,7 @@ mod tests {
     use crate::test_support::zip;
 
     fn refused(data: &[u8]) -> Option<String> {
-        open_zip(data).err().map(|e| e.to_string())
+        open_zip(data).err().map(|e| format!("{e:?}"))
     }
 
     /// An archive of empty files, whose last record sends to the one of large archives.
