@@ -124,7 +124,7 @@ fn batch() -> Value {
     json!({
         "type": "object", "required": ["sources", "language"],
         "properties": {
-            "sources": { "type": "array", "items": { "type": "string", "enum": ["open_library", "bnf", "dnb", "bne", "ai"] } },
+            "sources": { "type": "array", "items": { "type": "string", "enum": ["open_library", "bnf", "dnb", "bne", "grand_comics", "ai"] } },
             "language": { "type": "string", "description": "Of the summary and tags that the AI writes, as an ISO 639 code" },
             "lacking": { "type": "string", "enum": ["authors", "comments", "cover", "isbn", "languages", "pubdate", "publisher", "tags"], "description": "Only books without it" },
             "books": { "type": "array", "items": { "type": "string", "format": "uuid" }, "description": "Only these books" }

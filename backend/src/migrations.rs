@@ -1,9 +1,9 @@
 //! Changes of the database, applied when the server starts.
 //!
 //! `sqlx` stores the checksum of each migration, and refuses to start when one is no
-//! longer the same. The first release has one migration, which stands for the 50 that made
-//! its database until then, and for what came last: `rayonne update-migrations` gives a database
-//! that applied all of them the same tables and the same history.
+//! longer the same. The first migration stands for the 50 that made the database
+//! until the first release, and for what came last: `rayonne update-migrations` gives a database
+//! that applied all of them the same tables and the same history. The next ones follow at start.
 
 use anyhow::{bail, ensure, Result};
 use sqlx::migrate::Migrator;
@@ -111,7 +111,7 @@ mod tests {
         .unwrap()
     }
 
-    /// The columns, constraints and indexes of all tables.
+    /// The columns, constraints, indexes and triggers of all tables.
     async fn tables(pool: &PgPool) -> Vec<String> {
         sqlx::query_scalar(
             "SELECT concat_ws(' ', table_name, column_name, data_type, \
@@ -120,7 +120,9 @@ mod tests {
              UNION ALL SELECT concat_ws(' ', conrelid::regclass, conname, \
              pg_get_constraintdef(oid)) FROM pg_constraint \
              WHERE connamespace = 'public'::regnamespace \
-             UNION ALL SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1",
+             UNION ALL SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' \
+             UNION ALL SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal \
+             ORDER BY 1",
         )
         .fetch_all(pool)
         .await
@@ -137,6 +139,17 @@ mod tests {
              ALTER TABLE invitations DROP COLUMN IF EXISTS invited_by; \
              DROP TABLE IF EXISTS password_links, master_key_check; \
              DROP INDEX IF EXISTS sessions_expires_at_idx; \
+             DROP FUNCTION IF EXISTS book_search_parts_changed, book_parts_changed CASCADE; \
+             DO $$ DECLARE part text; BEGIN \
+               FOREACH part IN ARRAY ARRAY['book_authors', 'book_tags', 'book_languages', \
+                                           'book_roles', 'book_identifiers', \
+                                           'custom_column_values'] LOOP \
+                 EXECUTE format('CREATE OR REPLACE TRIGGER book_changes AFTER INSERT OR UPDATE \
+                   OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION part_of_book_changed()', part); \
+                 CONTINUE WHEN part NOT IN ('book_authors', 'book_tags', 'book_languages'); \
+                 EXECUTE format('CREATE OR REPLACE TRIGGER book_search AFTER INSERT OR UPDATE \
+                   OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION book_search_changed()', part); \
+               END LOOP; END $$; \
              DELETE FROM _sqlx_migrations",
         )
         .execute(pool)
@@ -162,9 +175,10 @@ mod tests {
         assert!(refused.contains("docs/deployment.md"), "{refused}");
 
         assert!(update_history(&pool).await.unwrap());
+        assert_eq!(history(&pool).await, current[..1]);
+        run(&pool).await.unwrap();
         assert_eq!(history(&pool).await, current);
         assert_eq!(tables(&pool).await, expected);
-        run(&pool).await.unwrap();
         // Once more does no harm.
         assert!(!update_history(&pool).await.unwrap());
         assert_eq!(history(&pool).await, current);

@@ -118,6 +118,8 @@ const MAX_TITLE_CHARS: usize = 2000;
 /// Far more than file systems accept.
 const MAX_FILE_NAME_BYTES: usize = 1000;
 const MAX_COLUMNS: usize = 500;
+/// Of these columns, for one book.
+const MAX_VALUES: usize = 5000;
 /// Of the settings of all the custom columns: they are read each time a book is shown.
 const MAX_SETTINGS_BYTES: usize = 1 << 20;
 
@@ -173,6 +175,7 @@ impl CalibreBook {
             comments.truncate(comments.floor_char_boundary(left));
             left -= comments.len();
         }
+        self.custom.truncate(MAX_VALUES);
         self.custom.retain(|value| {
             // An empty value takes some room too.
             let size = value.value.len() + value.label.len() + 16;
@@ -342,8 +345,8 @@ impl Database {
         conn.pragma_update_and_check(None, "hard_heap_limit", MAX_SORTED_BYTES, |_| Ok(()))?;
         // A view can have the name of a table, and compute rows without an end.
         let wrong: i64 = conn.query_row(
-            "SELECT count(*) FROM sqlite_schema WHERE (type = 'view' OR type = 'table' \
-             AND rootpage = 0) AND (lower(name) IN ('books', 'authors', 'series', 'publishers', \
+            "SELECT count(*) FROM pragma_table_list WHERE schema = 'main' AND type <> 'table' \
+             AND (lower(name) IN ('books', 'authors', 'series', 'publishers', \
                'tags', 'languages', 'ratings', 'comments', 'identifiers', 'data', \
                'custom_columns') OR name LIKE 'books\\_%\\_link' ESCAPE '\\' \
                OR name LIKE 'custom\\_column\\_%' ESCAPE '\\')",
@@ -353,8 +356,8 @@ impl Database {
         ensure!(wrong == 0, "a view replaces a table");
         // SQLite does not look at the time during one computation, which can take hours.
         let computed: i64 = conn.query_row(
-            "SELECT count(*) FROM sqlite_schema s, pragma_table_xinfo(s.name) c \
-             WHERE s.type = 'table' AND s.rootpage <> 0 AND c.hidden IN (2, 3)",
+            "SELECT count(*) FROM pragma_table_list t, pragma_table_xinfo(t.name) c \
+             WHERE t.schema = 'main' AND t.type = 'table' AND c.hidden IN (2, 3)",
             [],
             |r| r.get(0),
         )?;
@@ -1197,6 +1200,15 @@ mod tests {
             );
             let error = changed(&sql).err().unwrap().to_string();
             assert!(error.contains("computed"), "{error}");
+        }
+        // What the file says of itself is not trusted: SQLite reads these words in any case.
+        for sql in [
+            "DROP TABLE tags; CREATE VIEW tags AS SELECT 1 AS id, 'x' AS name; \
+             PRAGMA writable_schema = ON; UPDATE sqlite_schema SET type = 'VIEW' WHERE name = 'tags'",
+            "DROP TABLE tags; CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT AS ('x')); \
+             PRAGMA writable_schema = ON; UPDATE sqlite_schema SET type = 'TABLE' WHERE name = 'tags'",
+        ] {
+            assert!(changed(sql).is_err(), "{sql}");
         }
         // Calibre has views of its own.
         let own = format!("CREATE VIEW meta AS {endless} SELECT i FROM n");

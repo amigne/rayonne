@@ -12,6 +12,7 @@ use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 use crate::names::{self, Field};
+use crate::words::Turn;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -31,20 +32,24 @@ async fn duplicates(
     Path(library): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_write(&state.pool, &user, library).await?;
-    let mut fields = Map::new();
-    for field in Field::ALL {
-        let groups = names::duplicates(&state.pool, field, library).await?;
-        let shown = groups.iter().take(MAX_GROUPS).map(|group| {
-            let names = group.iter();
-            names
-                .map(|(name, books)| json!({ "name": name, "books": books }))
-                .collect::<Value>()
-        });
-        let shown: Value = shown.collect();
-        let answer = json!({ "total": groups.len(), "groups": shown });
-        fields.insert(field.name().to_string(), answer);
-    }
-    Ok(Json(Value::Object(fields)))
+    let turn = Turn::take(user.id).await?;
+    let fields = turn.run(async move {
+        let mut fields = Map::new();
+        for field in Field::ALL {
+            let groups = names::duplicates(&state.pool, field, library).await?;
+            let shown = groups.iter().take(MAX_GROUPS).map(|group| {
+                let names = group.iter();
+                names
+                    .map(|(name, books)| json!({ "name": name, "books": books }))
+                    .collect::<Value>()
+            });
+            let shown: Value = shown.collect();
+            let answer = json!({ "total": groups.len(), "groups": shown });
+            fields.insert(field.name().to_string(), answer);
+        }
+        Ok(fields)
+    });
+    Ok(Json(Value::Object(fields.await?)))
 }
 
 /// All together: the audit log keeps them.

@@ -130,9 +130,14 @@ async fn inspect_now(
     if meta.title.is_empty() {
         meta.title = title_from_filename(filename);
     }
-    style::of_file(&mut meta);
-    meta.bound();
-    Ok((format, meta))
+    let meta = blocking(move || {
+        meta.bound();
+        style::of_file(&mut meta);
+        // Names can be written a little longer.
+        meta.bound();
+        Ok(meta)
+    });
+    Ok((format, meta.await?))
 }
 
 fn content_format(data: &[u8]) -> Result<Option<&'static str>, AppError> {

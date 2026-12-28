@@ -4,6 +4,8 @@
 //! These are fixed rules. Each one only applies when the form leaves no doubt: a
 //! strange title can be intended. Applying them twice changes nothing more.
 
+use std::collections::HashSet;
+
 use crate::languages;
 use crate::metadata::ExtractedMeta;
 use crate::sources::{is_someone, plain, Found};
@@ -181,8 +183,8 @@ fn strip(title: &mut Title, authors: &[String]) {
             words
         };
         let named = people(&[text.to_string()]);
-        let known = |name: &String| authors.iter().any(|a| sorted(a) == sorted(name));
-        !named.is_empty() && named.iter().all(known)
+        let known: HashSet<_> = authors.iter().map(|name| sorted(name)).collect();
+        !named.is_empty() && named.iter().all(|name| known.contains(&sorted(name)))
     };
     let text = title.text.clone();
     let lower = text.to_lowercase();
@@ -676,17 +678,16 @@ pub fn title_sort(title: &str, language: Option<&str>) -> String {
 
 // ----- People -----------------------------------------------------------
 
+/// One text can join many.
+const MAX_PEOPLE: usize = 500;
+
 /// Everyone in a list, each one once.
 pub fn people(names: &[String]) -> Vec<String> {
-    let mut people: Vec<String> = Vec::new();
-    for name in names.iter().flat_map(|text| apart(&one_line(text))) {
-        let name = person(&name);
-        let known = people.iter().any(|other| plain(other) == plain(&name));
-        if !name.is_empty() && !known {
-            people.push(name);
-        }
-    }
-    people
+    let mut known = HashSet::new();
+    let names = names.iter().flat_map(|text| apart(&one_line(text)));
+    let names = names.map(|name| person(&name));
+    let new = names.filter(|name| !name.is_empty() && known.insert(plain(name)));
+    new.take(MAX_PEOPLE).collect()
 }
 
 /// Whether a text looks like a whole name.
@@ -1284,6 +1285,16 @@ mod tests {
         ] {
             assert_eq!(all(&[raw]), [expected], "{raw}");
         }
+    }
+
+    #[test]
+    fn a_text_can_join_very_many_people() {
+        let names = (0..60_000).map(|i| format!("a{i}")).collect::<Vec<_>>();
+        let start = std::time::Instant::now();
+        let found = people(&[names.join(";")]);
+        assert_eq!(found.len(), MAX_PEOPLE);
+        assert_eq!(people(&[";a".repeat(60_000)]).len(), 1);
+        assert!(start.elapsed().as_secs() < 10);
     }
 
     #[test]

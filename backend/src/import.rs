@@ -295,7 +295,6 @@ pub async fn prepare(
 
     // Before the books, so that nothing has to be compared with what they add.
     // What is already known is kept.
-    let mut tx = pool.begin().await?;
     let mut used = HashSet::new();
     for book in &lib.books {
         used.extend(book.authors.iter().map(|name| ("authors", name)));
@@ -303,34 +302,38 @@ pub async fn prepare(
         used.extend(book.publisher.iter().map(|name| ("publishers", name)));
         used.extend(book.tags.iter().map(|name| ("tags", name)));
     }
-    for n in lib
-        .names
-        .iter()
+    let names = lib.names.iter();
+    let names: Vec<_> = names
         .filter(|n| used.contains(&(n.table, &n.name)))
-    {
-        let sort = if n.table == "tags" { "" } else { "sort, " };
-        let value = if n.table == "tags" { "" } else { "$4, " };
-        let update = match n.table {
-            "tags" => String::new(),
-            table => format!("sort = COALESCE({table}.sort, EXCLUDED.sort), "),
-        };
-        let sql = format!(
-            "INSERT INTO {table} (library_id, name, {sort}link) VALUES ($1, $2, {value}$3) \
+        .collect();
+    // By groups: whoever saves a book with one of these names waits for the end of its group.
+    for names in names.chunks(200) {
+        let mut tx = pool.begin().await?;
+        for n in names {
+            let sort = if n.table == "tags" { "" } else { "sort, " };
+            let value = if n.table == "tags" { "" } else { "$4, " };
+            let update = match n.table {
+                "tags" => String::new(),
+                table => format!("sort = COALESCE({table}.sort, EXCLUDED.sort), "),
+            };
+            let sql = format!(
+                "INSERT INTO {table} (library_id, name, {sort}link) VALUES ($1, $2, {value}$3) \
              ON CONFLICT (library_id, name) DO UPDATE SET {update}\
              link = CASE WHEN {table}.link = '' THEN EXCLUDED.link ELSE {table}.link END",
-            table = n.table
-        );
-        let query = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(library_id)
-            .bind(&n.name)
-            .bind(&n.link);
-        let query = match n.table {
-            "tags" => query,
-            _ => query.bind(&n.sort),
-        };
-        query.execute(&mut *tx).await?;
+                table = n.table
+            );
+            let query = sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(library_id)
+                .bind(&n.name)
+                .bind(&n.link);
+            let query = match n.table {
+                "tags" => query,
+                _ => query.bind(&n.sort),
+            };
+            query.execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
     }
-    tx.commit().await?;
 
     Ok(columns)
 }

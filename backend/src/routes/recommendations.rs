@@ -6,7 +6,6 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use super::books::book_library;
@@ -17,6 +16,7 @@ use crate::error::AppError;
 use crate::filters::Scope;
 use crate::shops;
 use crate::taste::{self, Suggestions};
+use crate::words::Turn;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -35,9 +35,6 @@ struct Limit {
     limit: Option<usize>,
 }
 
-/// Each one reads what the person knows.
-static SUGGESTING: Semaphore = Semaphore::const_new(3);
-
 /// From one or several libraries if asked, else from all of them. Sources are not
 /// asked here, so that it never waits for them.
 async fn recommendations(
@@ -48,9 +45,9 @@ async fn recommendations(
     let limit = query.limit.unwrap_or(12).clamp(1, 50);
     let outside = Outside::new(&state.settings).await?;
     let (user, libraries) = (scope.user, &scope.libraries);
-    let place = SUGGESTING.acquire().await;
+    let turn = Turn::take(scope.user).await?;
     let mut found = taste::suggest(&state.pool, user, libraries, limit, outside.as_ref()).await?;
-    drop(place);
+    drop(turn);
     let shops = shops::all(&state.settings).await?;
     for suggestion in &mut found.absent {
         suggestion.book.offer(&shops);
@@ -64,9 +61,9 @@ async fn look_outside(
     scope: Scope,
 ) -> Result<Json<Value>, AppError> {
     if let Some(outside) = Outside::new(&state.settings).await? {
-        let place = SUGGESTING.acquire().await;
+        let turn = Turn::take(scope.user).await?;
         let questions = taste::questions(&state.pool, scope.user, &scope.libraries).await?;
-        drop(place);
+        drop(turn);
         outside.ask(&state.pool, &state.pace, &questions).await?;
     }
     Ok(Json(json!({ "ok": true })))

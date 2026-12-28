@@ -5,7 +5,6 @@ use std::collections::HashMap;
 
 use futures_util::TryStreamExt;
 use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
-use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::complete::{self, decide::Field as Written};
@@ -121,9 +120,6 @@ const MAX_NAMES_BYTES: i64 = 16 << 20;
 /// Bytes that a name takes besides its text.
 const NAME_COST: i64 = 100;
 
-/// Comparisons at the same time. Each one keeps its names several times in memory.
-static COMPARISONS: Semaphore = Semaphore::const_new(2);
-
 /// The names in use in a library, with their number of books, most used first. Those that
 /// go past the limit, the least used, are left out.
 async fn in_use(
@@ -219,7 +215,8 @@ pub fn alike(field: Field, a: &str, b: &str) -> bool {
     field.key(a) == field.key(b) || field.loose_key(a) == field.loose_key(b)
 }
 
-/// Groups of names in use that seem to be the same, with their number of books.
+/// Groups of names in use that seem to be the same, with their number of books. Keeps the names
+/// several times in memory: for someone who has a [`crate::words::Turn`].
 pub async fn duplicates(
     pool: &PgPool,
     field: Field,
@@ -227,8 +224,6 @@ pub async fn duplicates(
 ) -> sqlx::Result<Vec<Vec<(String, i64)>>> {
     // Given back before the comparison, which can be long.
     let mut db = pool.acquire().await?;
-    // After the connection: whoever has a place must not wait for one.
-    let place = COMPARISONS.acquire().await;
     let names = in_use(&mut *db, field, library).await?;
     let distinct: Vec<Vec<String>> =
         sqlx::query_scalar("SELECT names FROM distinct_names WHERE library_id = $1 AND field = $2")
@@ -239,8 +234,6 @@ pub async fn duplicates(
     drop(db);
     // Away from the threads that serve requests: there can be many names.
     let compare = move || {
-        // It goes on for those who leave.
-        let _place = place;
         let mut by_name: HashMap<&str, Vec<&Vec<String>>> = HashMap::new();
         for names in &distinct {
             for name in names {
@@ -544,7 +537,12 @@ mod tests {
     async fn only_the_most_used_names_are_compared(pool: PgPool) {
         let app = crate::test_support::TestApp::new(pool.clone());
         let library = app.library().await;
-        // Together, they are over the limit.
+        // Together, they are over the limit, and over that of the search.
+        for table in ["books", "book_tags"] {
+            let sql = format!("ALTER TABLE {table} DISABLE TRIGGER USER");
+            let done = sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await;
+            done.unwrap();
+        }
         sqlx::query(
             "WITH book AS (INSERT INTO books (library_id, title) \
                SELECT $1, 'Book ' || n FROM generate_series(1, 2) n RETURNING id, title), \
