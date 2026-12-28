@@ -291,6 +291,13 @@ impl AppError {
             ),
             AppError::Rejected(code, message) => (REFUSED, code, message, None),
             AppError::RejectedWith(code, message, params) => (REFUSED, code, message, Some(params)),
+            // A character that PostgreSQL does not store, in a text or in JSON.
+            AppError::Database(sqlx::Error::Database(e))
+                if matches!(e.code().as_deref(), Some("22021" | "22P05")) =>
+            {
+                let message = "a text has a character that cannot be stored".to_string();
+                (REFUSED, "bad_request", message, None)
+            }
             AppError::Database(e) => {
                 tracing::error!(error = %e, "database error");
                 internal()

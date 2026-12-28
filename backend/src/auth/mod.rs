@@ -2,7 +2,9 @@ pub mod bootstrap;
 pub mod rights;
 pub mod totp_secret;
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use argon2::password_hash::{
     rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
@@ -14,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
+use tokio::sync::{Semaphore, SemaphorePermit};
 use totp_rs::{Algorithm, Secret, TOTP};
 
 use crate::audit;
@@ -22,7 +25,89 @@ use crate::routes::AppState;
 
 use rights::{Access, Limits, Right};
 
+/// How long someone waits while the server checks the passwords of others.
+const PASSWORD_WAIT: Duration = Duration::from_secs(10);
+
+/// For whom the server works on a password.
+#[derive(Clone, Copy)]
+enum For {
+    /// Those who have an account, an invitation or a link.
+    Known,
+    /// Anyone. There is no end to them: they must not take the places of the others.
+    Strangers,
+}
+
+/// Works on a password away from the threads that serve requests, on some of the processors.
+async fn on_password<T: Send + 'static>(
+    whom: For,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, AppError> {
+    let place = tokio::time::timeout(PASSWORD_WAIT, PLACES[whom as usize].acquire()).await;
+    let place = place.map_err(|_| AppError::TooManyRequests)?;
+    let place = place.map_err(|e| AppError::Internal(e.to_string()))?;
+    in_place(place, work).await
+}
+
+static PLACES: LazyLock<[Semaphore; 2]> = LazyLock::new(|| {
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    [2, 4].map(|part| Semaphore::new((processors / part).max(1)))
+});
+
+/// How long the last work on a password took, in milliseconds.
+static LAST_WORK: AtomicU64 = AtomicU64::new(50);
+
+async fn in_place<T: Send + 'static>(
+    place: SemaphorePermit<'static>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, AppError> {
+    let done = tokio::task::spawn_blocking(move || {
+        // Until the end, even if nobody waits for it any more.
+        let _place = place;
+        let start = Instant::now();
+        let done = work();
+        LAST_WORK.store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
+        done
+    });
+    done.await.map_err(|e| AppError::Internal(e.to_string()))
+}
+
 /// Hashes a password with Argon2id.
+pub async fn new_hash(password: &str) -> Result<String, AppError> {
+    let password = password.to_string();
+    on_password(For::Known, move || hash_password(&password)).await?
+}
+
+/// Same as [`new_hash`], for someone who has nothing yet.
+pub async fn new_hash_of_stranger(password: &str) -> Result<String, AppError> {
+    let password = password.to_string();
+    on_password(For::Strangers, move || hash_password(&password)).await?
+}
+
+/// See [`verify_password`].
+pub async fn is_password(password: &str, hash: &str) -> Result<bool, AppError> {
+    let (password, hash) = (password.to_string(), hash.to_string());
+    on_password(For::Known, move || verify_password(&password, &hash)).await
+}
+
+/// See [`check_password`].
+pub async fn is_password_of(password: &str, hash: Option<&str>) -> Result<bool, AppError> {
+    let (password, hash) = (password.to_string(), hash.map(str::to_string));
+    if hash.is_some() {
+        return on_password(For::Known, move || {
+            check_password(&password, hash.as_deref())
+        })
+        .await;
+    }
+    let Ok(place) = PLACES[For::Strangers as usize].try_acquire() else {
+        // The answer is known. Waiting for a place, or refusing for lack of one, would tell
+        // that this address has no account.
+        tokio::time::sleep(Duration::from_millis(LAST_WORK.load(Ordering::Relaxed))).await;
+        return Ok(false);
+    };
+    in_place(place, move || check_password(&password, None)).await
+}
+
+/// Same as [`new_hash`], for commands and tests.
 pub fn hash_password(password: &str) -> Result<String, AppError> {
     let salt = SaltString::generate(&mut OsRng);
     let hash = Argon2::default()
@@ -32,7 +117,7 @@ pub fn hash_password(password: &str) -> Result<String, AppError> {
 }
 
 /// Checks a password against its hash.
-pub fn verify_password(password: &str, hash: &str) -> bool {
+fn verify_password(password: &str, hash: &str) -> bool {
     #[cfg(test)]
     tests::VERIFIED.with_borrow_mut(|hashes| hashes.push(hash.to_string()));
     match PasswordHash::new(hash) {
@@ -48,7 +133,7 @@ static NO_ACCOUNT: LazyLock<String> =
     LazyLock::new(|| hash_password(&generate_token()).expect("hash of a random password"));
 
 /// Checks the password of an account, or of none: the work is the same.
-pub fn check_password(password: &str, hash: Option<&str>) -> bool {
+fn check_password(password: &str, hash: Option<&str>) -> bool {
     // Made at the first call whatever the account, and only then.
     let no_account = NO_ACCOUNT.as_str();
     let matches = verify_password(password, hash.unwrap_or(no_account));
@@ -469,6 +554,27 @@ mod tests {
         let length = hash.hash.unwrap().len();
         let (algorithm, version) = (hash.algorithm, hash.version);
         format!("{algorithm} {version:?} {} {length}", hash.params)
+    }
+
+    #[tokio::test]
+    async fn strangers_do_not_take_the_places_of_the_others() {
+        let (end, ended) = std::sync::mpsc::channel::<()>();
+        let ended = std::sync::Arc::new(std::sync::Mutex::new(ended));
+        let wait = || {
+            let ended = ended.clone();
+            on_password(For::Strangers, move || ended.lock().unwrap().recv().is_ok())
+        };
+        let all: Vec<_> = (0..256).map(|_| tokio::spawn(wait())).collect();
+        tokio::task::yield_now().await;
+        assert!(on_password(For::Known, || true).await.unwrap());
+        // Nor does this tell that an address has no account.
+        let start = Instant::now();
+        assert!(!is_password_of("password", None).await.unwrap());
+        assert!(start.elapsed() < PASSWORD_WAIT / 2);
+        drop(end);
+        for one in all {
+            one.await.unwrap().ok();
+        }
     }
 
     #[test]

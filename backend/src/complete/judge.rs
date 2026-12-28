@@ -42,6 +42,26 @@ const MAX_TAG_CHARS: usize = 60;
 const MAX_SUMMARY_CHARS: usize = 3000;
 /// Tags of the library that are given as examples.
 const KNOWN_TAGS: i64 = 100;
+/// The start of a description says what the book is about.
+const MAX_TEXT_CHARS: usize = 20_000;
+const MAX_LIST: usize = 100;
+
+/// Files can say much more than what is worth paying for.
+fn cut(value: &mut Value) {
+    match value {
+        Value::String(text) => {
+            if let Some((end, _)) = text.char_indices().nth(MAX_TEXT_CHARS) {
+                text.truncate(end);
+            }
+        }
+        Value::Array(list) => {
+            list.truncate(MAX_LIST);
+            list.iter_mut().for_each(cut);
+        }
+        Value::Object(fields) => fields.values_mut().for_each(cut),
+        _ => {}
+    }
+}
 
 /// What the AI is asked about a book.
 #[derive(Default)]
@@ -125,6 +145,7 @@ impl Question {
         if self.tags {
             question["tags_in_use"] = json!(known_tags);
         }
+        cut(&mut question);
         question.to_string()
     }
 

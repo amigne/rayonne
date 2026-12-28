@@ -14,7 +14,7 @@ use crate::auth::{self, SessionUser};
 use crate::error::AppError;
 use crate::{audit, discarded, settings};
 
-const MAX_NAME: usize = 200;
+const MAX_NAME: usize = 100;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -35,11 +35,12 @@ async fn lock_account(db: &mut PgConnection, id: Uuid) -> Result<(), AppError> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('rayonne accounts'))")
         .execute(&mut *db)
         .await?;
-    let email: String = sqlx::query_scalar("SELECT email::text FROM users WHERE id = $1")
-        .bind(id)
-        .fetch_optional(db)
-        .await?
-        .ok_or_else(no_account)?;
+    let email: String =
+        sqlx::query_scalar("SELECT email::text FROM users WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(db)
+            .await?
+            .ok_or_else(no_account)?;
     audit::target("user", Some(id), &email);
     Ok(())
 }
@@ -77,6 +78,9 @@ async fn change_account(
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_global_admin(&user)?;
     let name = change.name.as_deref().map(str::trim);
+    if name.is_some_and(|name| name.contains('\0')) {
+        return Err(AppError::malformed("a name cannot contain this character"));
+    }
     if name.is_some_and(|name| name.chars().count() > MAX_NAME) {
         return Err(AppError::rejected("name_too_long", "the name is too long"));
     }
@@ -93,6 +97,13 @@ async fn change_account(
     if let Some(active) = change.active {
         audit::detail("active", active);
     }
+    let moved: Option<bool> = sqlx::query_scalar(
+        "SELECT email <> COALESCE($2::citext, email) FROM users WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(email)
+    .fetch_optional(&mut *tx)
+    .await?;
     let changed = sqlx::query(
         "UPDATE users SET \
              name = CASE WHEN $2::text IS NULL THEN name ELSE NULLIF($2, '') END, \
@@ -126,6 +137,9 @@ async fn change_account(
     if change.active == Some(false) {
         // Activating the account again must not open them again.
         passwords::end_sessions(&mut tx, id, None).await?;
+    }
+    if change.active == Some(false) || moved == Some(true) {
+        // It can have been sent to a wrong address.
         passwords::forget_link(&mut tx, id).await?;
     }
     tx.commit().await?;

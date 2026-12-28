@@ -19,12 +19,12 @@ every 10 minutes.
 
 A session lasts 30 days, and is removed from the database when it is over. Changing a password
 asks for the current one, and ends the other sessions of the account. They can also be ended
-alone.
+alone. An account can give its password 20 times in a minute, right or not.
 
 For someone who forgot their password, a global administrator, or the command
 `rayonne password-link EMAIL` on the server, makes a link. It works once, for 24 hours, and a new
-one replaces it. It stops working if its author is no longer an active global administrator, or
-if the account is deactivated. Only its hash is stored. Its use ends all the sessions of the
+one replaces it. It stops working if its author is no longer an active global administrator, if
+the account is deactivated, or if its email address changes. Only its hash is stored. Its use ends all the sessions of the
 account; the second factor stays on, and is still asked for.
 
 API tokens and connected assistants do not depend on the password. They are revoked one by one.
@@ -41,6 +41,8 @@ replacing the recovery codes ask for the password again.
 - Turning it on gives ten recovery codes. Each replaces the app once. Only their
   hashes are stored, so they cannot be shown again, but they can be replaced.
 - Five wrong attempts block the account, or the confirmation, for 15 minutes.
+  Whoever knows the address of an account can cause it: on a public server, also limit
+  the requests from each IP address in the reverse proxy.
 
 The secret shared with the app is encrypted in the database with the master key of
 the server: see [encryption.md](encryption.md).

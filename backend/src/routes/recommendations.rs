@@ -82,6 +82,11 @@ async fn cover(
     proposals::image(&source, &cover).await
 }
 
+/// Absent books that one person refused.
+const MAX_REFUSED: i64 = 2000;
+/// Of the texts of each one, all together.
+const MAX_REFUSED_BYTES: usize = 8 << 10;
+
 /// What tells an absent book from others, since the server does not keep it.
 #[derive(Deserialize)]
 struct Refused {
@@ -101,7 +106,8 @@ async fn dismiss_absent(
 ) -> Result<Json<Value>, AppError> {
     let texts = book.authors.iter().chain(&book.series).chain([&book.title]);
     let too_long = |text: &String| text.chars().count() > 1000;
-    if source.len() > 40 || id.len() > 40 || book.authors.len() > 100 || { texts }.any(too_long) {
+    let bytes: usize = texts.clone().map(String::len).sum();
+    if source.len() > 40 || id.len() > 40 || bytes > MAX_REFUSED_BYTES || { texts }.any(too_long) {
         return Err(AppError::rejected("book_not_found", "this is not a book"));
     }
     sqlx::query(
@@ -114,6 +120,16 @@ async fn dismiss_absent(
     .bind(book.title)
     .bind(book.authors)
     .bind(book.series)
+    .execute(&state.pool)
+    .await?;
+    // They are all read to look for absent books: the oldest are forgotten.
+    sqlx::query(
+        "DELETE FROM absent_dismissals WHERE user_id = $1 AND (source, source_id) IN ( \
+           SELECT source, source_id FROM absent_dismissals WHERE user_id = $1 \
+           ORDER BY created_at DESC OFFSET $2)",
+    )
+    .bind(user.id)
+    .bind(MAX_REFUSED)
     .execute(&state.pool)
     .await?;
     Ok(Json(json!({ "ok": true })))
@@ -585,5 +601,32 @@ mod tests {
         let answer = app.get_json(&reader, "/recommendations").await;
         assert_eq!(answer["absent"], json!([]));
         assert_eq!(answer["incomplete"], false);
+    }
+    #[sqlx::test]
+    async fn the_oldest_refusals_are_forgotten(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let user = app.user().await;
+        let path = "/recommendations/absent/open_library/OL1W/dismissal";
+        let book = |title: &str| json!({ "title": title, "authors": ["Ada"], "series": null });
+        let status = app.put_json(&user, path, book(&"é".repeat(5000))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        sqlx::query(
+            "INSERT INTO absent_dismissals (user_id, source, source_id, title, authors, created_at) \
+             SELECT u.id, 'open_library', 'old-' || n, 'x', '{}', now() - make_interval(days => n) \
+             FROM users u, generate_series(1, $1) n",
+        )
+        .bind(MAX_REFUSED as i32)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(app.put_json(&user, path, book("New")).await, StatusCode::OK);
+        let left: (i64, bool) = sqlx::query_as(
+            "SELECT count(*), bool_or(source_id = 'OL1W') AND NOT bool_or(source_id = 'old-2000') \
+             FROM absent_dismissals",
+        )
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(left, (MAX_REFUSED, true));
     }
 }

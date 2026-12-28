@@ -18,6 +18,8 @@ Sur un petit écran, le bouton en haut à gauche ouvre cette barre.
 
 1. Ouvrez la bibliothèque, puis **Gérer** et **Partager**.
 2. Donnez l'adresse e-mail de la personne. Elle doit déjà avoir un compte.
+   Si chacun peut s'inscrire sur votre serveur, demandez-lui d'abord si ce compte est bien le sien :
+   les adresses ne sont pas vérifiées.
 3. Choisissez son rôle, et si elle peut télécharger les fichiers.
 4. Choisissez **Ajouter**.
 

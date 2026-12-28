@@ -41,6 +41,9 @@ At first, only people who are invited can create an account. Under **Registratio
 **Let anyone create an account** lets everyone who reaches the server register. They see no existing
 library, but can create their own and upload files to them.
 
+Addresses are not verified: someone can register with the address of another person. Before you
+share a library with an address that you did not invite, ask the person whether the account is theirs.
+
 If the server can be reached from the Internet, also turn on **Require a captcha (Cloudflare Turnstile)**, with the
 two keys of a widget of your Cloudflare account.
 

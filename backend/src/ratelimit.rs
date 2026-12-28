@@ -124,12 +124,21 @@ impl TokenRate {
         self.spend_at(token, 1.0, Instant::now())
     }
 
-    /// Counts what is only known once it is done: something must be left, but it can be less.
-    pub fn spend_all(&self, token: &str, amount: usize) -> Result<(), u64> {
-        self.spend_at(token, amount as f64, Instant::now())
+    /// Whether something is left, for what is only counted once it is done.
+    pub fn check(&self, token: &str) -> Result<(), u64> {
+        self.spend_at(token, 0.0, Instant::now())
+    }
+
+    /// Counts what was done, also beyond what was left: the next ones wait longer.
+    pub fn charge(&self, token: &str, amount: usize) {
+        self.count(token, amount as f64, Instant::now(), true).ok();
     }
 
     fn spend_at(&self, token: &str, amount: f64, now: Instant) -> Result<(), u64> {
+        self.count(token, amount, now, false)
+    }
+
+    fn count(&self, token: &str, amount: f64, now: Instant, is_done: bool) -> Result<(), u64> {
         /// Tokens to remember before looking for those that are not used any more.
         const MANY: usize = 1000;
 
@@ -146,7 +155,7 @@ impl TokenRate {
             all.retain(|_, allowance| now_left(allowance) < most);
         }
         let left = all.get(token).map_or(most, now_left);
-        if left < 1.0 {
+        if left < 1.0 && !is_done {
             return Err(((1.0 - left) / each).ceil().max(1.0) as u64);
         }
         let allowance = Allowance {
@@ -180,6 +189,21 @@ mod tests {
             assert!(limiter.take_at("a", start));
             limiter.give_back("a");
         }
+    }
+
+    #[test]
+    fn what_was_done_is_always_counted() {
+        let rate = TokenRate::of(100.0, Duration::from_secs(100));
+        let start = Instant::now();
+        for _ in 0..3 {
+            rate.count("a", 100.0, start, true).unwrap();
+        }
+        assert!(rate
+            .spend_at("a", 0.0, start + Duration::from_secs(150))
+            .is_err());
+        assert!(rate
+            .spend_at("a", 0.0, start + Duration::from_secs(202))
+            .is_ok());
     }
 
     #[test]

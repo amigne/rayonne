@@ -1332,7 +1332,7 @@ export const messages: Record<Locale, Dict> = {
     registration: 'Inscription',
     registration_open: 'Permettre à chacun de créer son compte',
     registration_open_hint:
-      "Toute personne qui atteint ce serveur peut s'inscrire, puis créer ses propres bibliothèques. Elle ne voit pas les autres.",
+      "Toute personne qui atteint ce serveur peut s'inscrire, puis créer ses propres bibliothèques. Elle ne voit pas les autres. Les adresses ne sont pas vérifiées.",
     registration_locked_hint: 'Seules les personnes invitées peuvent créer un compte.',
     captcha_enable: 'Demander un captcha (Cloudflare Turnstile)',
     captcha_hint: 'Créez un widget dans votre compte Cloudflare, puis recopiez ses deux clés.',
@@ -2780,7 +2780,7 @@ export const messages: Record<Locale, Dict> = {
     registration: 'Registration',
     registration_open: 'Let anyone create an account',
     registration_open_hint:
-      'Anyone who can reach this server can sign up, then create their own libraries. They do not see the others.',
+      'Anyone who can reach this server can sign up, then create their own libraries. They do not see the others. Addresses are not verified.',
     registration_locked_hint: 'Only invited people can create an account.',
     captcha_enable: 'Require a captcha (Cloudflare Turnstile)',
     captcha_hint: 'Create a widget in your Cloudflare account, then copy its two keys here.',

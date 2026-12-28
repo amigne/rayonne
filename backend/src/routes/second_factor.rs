@@ -40,11 +40,12 @@ struct Confirmation {
 
 /// Asks for the password again: whoever finds an open session must not be able
 /// to take the account over.
+/// Returns the hash that was checked: it can change before what follows is written.
 pub(super) async fn confirm(
     state: &AppState,
     user: &AuthUser,
     password: &str,
-) -> Result<(), AppError> {
+) -> Result<String, AppError> {
     let key = format!("confirm:{}", user.id);
     if !state.limiter.take(&key) {
         return Err(AppError::TooManyRequests);
@@ -53,13 +54,42 @@ pub(super) async fn confirm(
         .bind(user.id)
         .fetch_one(&state.pool)
         .await?;
-    if !auth::verify_password(password, &hash) {
+    let checked = match state.password_rate.spend(&user.id.to_string()) {
+        Ok(()) => auth::is_password(password, &hash).await,
+        Err(_) => Err(AppError::TooManyRequests),
+    };
+    if let Err(AppError::TooManyRequests) = checked {
+        // Nothing was checked.
+        state.limiter.give_back(&key);
+    }
+    if !checked? {
         // Not a 401, which means that the session is over.
-        let message = "wrong password".to_string();
-        return Err(AppError::Rejected("wrong_password", message));
+        return Err(wrong_password());
     }
     state.limiter.reset(&key);
-    Ok(())
+    Ok(hash)
+}
+
+/// Refuses if the password that was confirmed was changed since, for instance because someone
+/// else knew it. It stays the same until the end of the transaction.
+pub(super) async fn keep_password(
+    db: &mut PgConnection,
+    user: Uuid,
+    hash: &str,
+) -> Result<(), AppError> {
+    let same: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM users WHERE id = $1 AND password_hash = $2 AND deactivated_at IS NULL \
+         FOR UPDATE",
+    )
+    .bind(user)
+    .bind(hash)
+    .fetch_optional(db)
+    .await?;
+    same.map(drop).ok_or_else(wrong_password)
+}
+
+fn wrong_password() -> AppError {
+    AppError::rejected("wrong_password", "wrong password")
 }
 
 async fn is_on(pool: &PgPool, user: Uuid) -> Result<bool, AppError> {
@@ -120,6 +150,10 @@ async fn verify(
     SessionUser(user): SessionUser,
     Json(req): Json<FirstCode>,
 ) -> Result<Json<Value>, AppError> {
+    let key = format!("totp:{}", user.id);
+    if !state.limiter.take(&key) {
+        return Err(AppError::TooManyRequests);
+    }
     let mut tx = state.pool.begin().await?;
     let sealed: Option<String> =
         sqlx::query_scalar("SELECT totp_pending_secret FROM users WHERE id = $1 FOR UPDATE")
@@ -148,6 +182,7 @@ async fn verify(
     .await?;
     let codes = new_codes(&mut tx, user.id).await?;
     tx.commit().await?;
+    state.limiter.reset(&key);
     Ok(Json(json!({ "recovery_codes": codes })))
 }
 
@@ -156,8 +191,9 @@ async fn disable(
     SessionUser(user): SessionUser,
     Json(req): Json<Confirmation>,
 ) -> Result<Json<Value>, AppError> {
-    confirm(&state, &user, &req.password).await?;
+    let password = confirm(&state, &user, &req.password).await?;
     let mut tx = state.pool.begin().await?;
+    keep_password(&mut tx, user.id, &password).await?;
     sqlx::query(
         "UPDATE users SET totp_secret = NULL, totp_pending_secret = NULL, totp_last_step = NULL \
          WHERE id = $1",
@@ -179,12 +215,13 @@ async fn renew_codes(
     SessionUser(user): SessionUser,
     Json(req): Json<Confirmation>,
 ) -> Result<Json<Value>, AppError> {
-    confirm(&state, &user, &req.password).await?;
+    let password = confirm(&state, &user, &req.password).await?;
     if !is_on(&state.pool, user.id).await? {
         let message = "the second factor is off".to_string();
         return Err(AppError::Rejected("second_factor_off", message));
     }
     let mut tx = state.pool.begin().await?;
+    keep_password(&mut tx, user.id, &password).await?;
     let codes = new_codes(&mut tx, user.id).await?;
     tx.commit().await?;
     Ok(Json(json!({ "recovery_codes": codes })))
@@ -323,6 +360,18 @@ mod tests {
         let on = app.post_json(who, "/auth/totp/verify", code).await;
         let codes = serde_json::from_value(on["recovery_codes"].clone()).unwrap();
         (secret, used, codes)
+    }
+
+    #[sqlx::test]
+    async fn the_first_code_cannot_be_guessed(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let (_, who) = person(&app).await;
+        app.post_json(&who, "/auth/totp/setup", password()).await;
+        let verify = || app.post(&who, "/auth/totp/verify", json!({ "code": "12345" }));
+        for _ in 0..5 {
+            assert_eq!(verify().await, StatusCode::BAD_REQUEST);
+        }
+        assert_eq!(verify().await, StatusCode::TOO_MANY_REQUESTS);
     }
 
     #[sqlx::test]

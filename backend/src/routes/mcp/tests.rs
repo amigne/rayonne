@@ -606,8 +606,14 @@ async fn links_to_files_end_with_the_token_or_the_right(pool: PgPool) {
 
     let answer = assistant.call("download_file", one.clone()).await;
     let link = path(&answer);
-    let (status, content) = app.get(&nobody(), &link).await;
-    assert_eq!((status, &content[..]), (StatusCode::OK, &b"content"[..]));
+    let nothing = [("range", "bytes=100-")];
+    let (status, _, _) = app.get_with(&nobody(), &link, &nothing).await;
+    assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
+    // Whatever part comes first, it has an entry in the log.
+    let last = [("range", "bytes=-7")];
+    let (status, _, content) = app.get_with(&nobody(), &link, &last).await;
+    assert!(status.is_success());
+    assert_eq!(&content[..], b"content");
     // A download goes on after a cut.
     let (status, _, content) = app
         .get_with(&nobody(), &link, &[("range", "bytes=3-")])
@@ -616,11 +622,12 @@ async fn links_to_files_end_with_the_token_or_the_right(pool: PgPool) {
         (status, &content[..]),
         (StatusCode::PARTIAL_CONTENT, &b"tent"[..])
     );
-    let traces: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'book.download'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let traces: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'book.download' AND outcome = 'success'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(traces, 1);
     let kept: Vec<String> = sqlx::query_scalar("SELECT ticket_hash FROM file_links")
         .fetch_all(&pool)

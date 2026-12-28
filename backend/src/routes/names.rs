@@ -31,10 +31,9 @@ async fn duplicates(
     Path(library): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_write(&state.pool, &user, library).await?;
-    let mut db = state.pool.acquire().await?;
     let mut fields = Map::new();
     for field in Field::ALL {
-        let groups = names::duplicates(&mut db, field, library).await?;
+        let groups = names::duplicates(&state.pool, field, library).await?;
         let shown = groups.iter().take(MAX_GROUPS).map(|group| {
             let names = group.iter();
             names
@@ -48,6 +47,11 @@ async fn duplicates(
     Ok(Json(Value::Object(fields)))
 }
 
+/// All together: the audit log keeps them.
+const MAX_NAMES_BYTES: usize = 64 << 10;
+/// Of the names that are told to be different, for each field of a library.
+const MAX_DISTINCT_BYTES: i64 = 2 << 20;
+
 #[derive(Deserialize)]
 struct Names {
     field: String,
@@ -56,7 +60,8 @@ struct Names {
 
 impl Names {
     fn check(&self) -> Result<Field, AppError> {
-        if self.names.is_empty() || self.names.len() > MAX_NAMES {
+        let bytes: usize = self.names.iter().map(String::len).sum();
+        if self.names.is_empty() || self.names.len() > MAX_NAMES || bytes > MAX_NAMES_BYTES {
             return Err(AppError::rejected("names_invalid", "invalid names"));
         }
         Field::parse(&self.field)
@@ -107,6 +112,23 @@ async fn distinct(
     auth::ensure_library_write(&state.pool, &user, library).await?;
     let field = request.check()?;
     request.names.sort();
+    request.names.dedup();
+    if request.names.len() < 2 || request.names[0].is_empty() {
+        return Err(AppError::rejected("names_invalid", "invalid names"));
+    }
+    // They are all read to look for names that are alike.
+    let is_full: bool = sqlx::query_scalar(
+        "SELECT COALESCE(sum(octet_length(array_to_string(names, '')) + 100 * cardinality(names)), 0) > $3 \
+         FROM distinct_names WHERE library_id = $1 AND field = $2",
+    )
+    .bind(library)
+    .bind(field.name())
+    .bind(MAX_DISTINCT_BYTES)
+    .fetch_one(&state.pool)
+    .await?;
+    if is_full {
+        return Err(AppError::rejected("too_large", "too many different names"));
+    }
     sqlx::query(
         "INSERT INTO distinct_names (library_id, field, names) VALUES ($1, $2, $3) \
          ON CONFLICT DO NOTHING",
@@ -170,7 +192,25 @@ mod tests {
         assert_eq!(found["series"]["total"], 1);
 
         let distinct = json!({ "field": "tags", "names": ["Arts", "Art"] });
-        app.post_json(&writer, &path("distinct"), distinct).await;
+        app.post_json(&writer, &path("distinct"), distinct.clone())
+            .await;
+        // A name alone, or none, is not different from anything.
+        for names in [json!(["Art"]), json!(["Art", "Art"]), json!(["", "Art"])] {
+            let wrong = json!({ "field": "tags", "names": names });
+            let status = app.post(&writer, &path("distinct"), wrong).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+        // Up to some size.
+        sqlx::query(
+            "INSERT INTO distinct_names (library_id, field, names) \
+             SELECT $1, 'tags', ARRAY[n || repeat('x', 60000)] FROM generate_series(1, 40) n",
+        )
+        .bind(library)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let status = app.post(&writer, &path("distinct"), distinct).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
         let found = app.get_json(&writer, &path("duplicates")).await;
         assert_eq!(
             found["tags"]["groups"],
@@ -187,6 +227,7 @@ mod tests {
             merge("languages", json!(["a"]), "b"),
             merge("tags", json!([]), "b"),
             merge("tags", json!(["a"]), " "),
+            merge("tags", json!(["a".repeat(MAX_NAMES_BYTES + 1)]), "b"),
         ] {
             let status = app.post(&writer, &path("merge"), wrong).await;
             assert_eq!(status, StatusCode::BAD_REQUEST);

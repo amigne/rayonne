@@ -220,31 +220,25 @@ async fn download(
         state.exports.find(&ticket)?;
         return Ok([(header::CONTENT_TYPE, "application/zip")].into_response());
     }
-    let export = state.exports.start(&ticket)?;
+    // Whatever stops it, even someone who leaves at once, it is not left running.
+    let end = Ending(state.exports.start(&ticket)?);
     let keep = crate::discarded::Keep::new();
     let read = async {
-        let weight = Library::weigh(&state.pool, export.library).await?;
-        // Too much, if it grew in the meantime.
-        let weight = u32::try_from(weight.min(MAX_RECORDS_BYTES) / 1024)?;
+        let weight = Library::weigh(&state.pool, end.0.library).await?;
+        anyhow::ensure!(weight <= MAX_RECORDS_BYTES, "the library grew too large");
+        let weight = u32::try_from(weight / 1024)?;
         let room = tokio::time::timeout(WAIT, ROOM.acquire_many(weight)).await??;
-        let library = Library::read(&state.pool, export.library, export.with_text).await?;
+        let library = Library::read(&state.pool, end.0.library, end.0.with_text).await?;
         anyhow::Ok((library, room))
     };
-    let (library, room) = match read.await {
-        Ok(read) => read,
-        Err(e) => {
-            export.set(Step::Failed);
-            return Err(e.into());
-        }
-    };
+    let (library, room) = read.await?;
     let name = format!("{} - Calibre", library.name);
 
     let (blocks, received) = mpsc::channel::<io::Result<Bytes>>(4);
     let (store, handle) = (state.store.clone(), Handle::current());
     tokio::task::spawn_blocking(move || {
         let (_keep, _room) = (keep, room);
-        // If this panics, the export is not left running.
-        let end = Ending(export);
+        let end = end;
         let out = Blocks {
             blocks: blocks.clone(),
             handle: handle.clone(),
@@ -396,6 +390,32 @@ mod tests {
         let (status, answer) = app.post_any(&admin, &path, json!({})).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(answer["code"], "export_too_large");
+    }
+
+    #[sqlx::test]
+    async fn an_export_that_is_left_at_once_is_over(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let admin = app.member(library, "admin", false).await;
+        let path = format!("/libraries/{library}/export");
+        // More than one person can have at the same time.
+        for _ in 0..=MAX_EACH {
+            let ready = app.post_json(&admin, &path, json!({})).await;
+            let ticket = ready["ticket"].as_str().unwrap();
+            let mut tx = app.pool.begin().await.unwrap();
+            sqlx::query("LOCK TABLE libraries, books")
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            let link = format!("/exports/{ticket}");
+            let nobody = Token(String::new());
+            let download = app.get_with(&nobody, &link, &[]);
+            let left = tokio::time::timeout(std::time::Duration::from_secs(1), download);
+            assert!(left.await.is_err());
+            tx.rollback().await.unwrap();
+            let end = app.get_json(&admin, &format!("{path}/{ticket}")).await;
+            assert_eq!(end["state"], "failed");
+        }
     }
 
     #[sqlx::test]

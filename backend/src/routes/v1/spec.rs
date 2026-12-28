@@ -288,6 +288,8 @@ fn routes() -> Vec<Route> {
         "issue_date_invalid",
         "issue_date_unsuitable",
         "issn_invalid",
+        "names_invalid",
+        "name_too_long",
         "publication_needed",
         "frequency_unknown",
         "column_not_found",
@@ -364,6 +366,7 @@ fn routes() -> Vec<Route> {
                 "unsupported_archive", "archive_limits", "cover_not_jpeg", "title_needed", "date_invalid",
                 "book_language_unknown", "issue_date_invalid", "issue_date_unsuitable", "issn_invalid",
                 "publication_needed", "frequency_unknown", "column_not_found", "column_single", "column_value",
+                "names_invalid", "name_too_long",
             ],
         },
         Route {

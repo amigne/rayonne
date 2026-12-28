@@ -129,6 +129,10 @@ async fn set_appreciation(
             "a rating goes from 1 to 5",
         ));
     }
+    let is_long = |review: &String| review.chars().count() > super::annotations::MAX_NOTE_CHARS;
+    if body.review.as_ref().is_some_and(is_long) {
+        return Err(AppError::rejected("too_large", "this review is too long"));
+    }
     let format = body.target.format()?;
     if let Some(format) = &format {
         let exists: bool = sqlx::query_scalar(

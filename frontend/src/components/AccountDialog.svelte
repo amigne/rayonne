@@ -112,7 +112,7 @@
       </label>
       <label>
         <span>{$t('account_name')}</span>
-        <input bind:value={name} maxlength="200" autocomplete="off" />
+        <input bind:value={name} maxlength="100" autocomplete="off" />
       </label>
       <label class="check">
         <input type="checkbox" bind:checked={admin} disabled={own} />
