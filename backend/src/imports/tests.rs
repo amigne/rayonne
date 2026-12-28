@@ -374,7 +374,9 @@ async fn a_catalogue_that_stops_the_program_is_given_up(pool: PgPool) {
     };
     tries(2).await;
     s.change(|f| f.broken.push(("epub", StatusCode::BAD_GATEWAY)));
+    let watch = once_asked(&s.seen, "epub", |f| f.down = Some(StatusCode::BAD_GATEWAY));
     assert_eq!(s.work().await["state"], "running");
+    watch.await.unwrap();
     let left = "SELECT count(*) FROM imports WHERE catalogue_tries = 0";
     assert_eq!(s.count(left).await, 1);
     // Three times.

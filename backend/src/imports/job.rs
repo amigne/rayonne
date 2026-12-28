@@ -534,8 +534,11 @@ impl Run<'_> {
         self.missing_files().await
     }
 
-    /// The catalogue. One that stops the program each time must not stop it for ever.
-    async fn catalogue(&mut self, library: Uuid) -> Result<CalibreLibrary, Halt> {
+    /// Reads a catalogue. One that stops the program each time must not stop it for ever.
+    async fn open<T: Send + 'static>(
+        &self,
+        read: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+    ) -> Result<T, Halt> {
         let tries: i16 = sqlx::query_scalar(
             "UPDATE imports SET catalogue_tries = catalogue_tries + 1 WHERE id = $1 \
              RETURNING catalogue_tries",
@@ -546,16 +549,16 @@ impl Run<'_> {
         if tries > MAX_CATALOGUE_TRIES {
             return Err(Halt::End("failed", Some("import_failed")));
         }
-        let read = self.read_catalogue(library).await;
+        let read = work(read).await;
         sqlx::query("UPDATE imports SET catalogue_tries = 0 WHERE id = $1")
             .bind(self.import.id)
             .execute(self.pool())
             .await?;
-        read
+        Ok(read?)
     }
 
-    /// Always the one of the beginning: the library can change since.
-    async fn read_catalogue(&mut self, library: Uuid) -> Result<CalibreLibrary, Halt> {
+    /// The catalogue, always the one of the beginning: the library can change since.
+    async fn catalogue(&mut self, library: Uuid) -> Result<CalibreLibrary, Halt> {
         let path = self.folder.join("metadata.db");
         let store = self.importer.store.clone();
         if let (Some(key), Some(_)) = (&self.import.catalogue_key, self.import.books_total) {
@@ -565,7 +568,7 @@ impl Run<'_> {
                 std::io::copy(&mut store.open(&key)?, &mut std::fs::File::create(&path)?)?;
                 CalibreLibrary::open(folder)
             };
-            return Ok(work(open).await?);
+            return self.open(open).await;
         }
 
         let limit = MAX_DATABASE_BYTES;
@@ -580,7 +583,9 @@ impl Run<'_> {
             Err(_) => return Err(Halt::Wait("webdav_unreachable", 0)),
         }
         let folder = self.folder.clone();
-        let read = work(move || Ok(CalibreLibrary::open_chosen(folder))).await?;
+        let read = self
+            .open(move || Ok(CalibreLibrary::open_chosen(folder)))
+            .await?;
         let catalogue = read.map_err(|_| Halt::End("failed", Some("import_failed")))?;
 
         let key = match &self.import.catalogue_key {
