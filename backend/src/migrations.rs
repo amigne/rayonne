@@ -175,8 +175,6 @@ mod tests {
         let refused = run(&pool).await.unwrap_err().to_string();
         assert!(refused.contains("docs/deployment.md"), "{refused}");
 
-        assert!(update_history(&pool).await.unwrap());
-        assert_eq!(history(&pool).await, current[..1]);
         // The ISBN of a book was in one place or the other.
         sqlx::raw_sql(
             "WITH l AS (INSERT INTO libraries (name) VALUES ('Test') RETURNING id), \
@@ -190,6 +188,8 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        assert!(update_history(&pool).await.unwrap());
+        assert_eq!(history(&pool).await, current);
         run(&pool).await.unwrap();
         assert_eq!(history(&pool).await, current);
         assert_eq!(tables(&pool).await, expected);

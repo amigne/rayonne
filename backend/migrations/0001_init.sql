@@ -524,15 +524,6 @@ BEGIN
 END $$;
 
 
-CREATE TRIGGER book_search AFTER INSERT OR UPDATE OR DELETE ON book_authors
-    FOR EACH ROW EXECUTE FUNCTION book_search_changed();
-
-CREATE TRIGGER book_search AFTER INSERT OR UPDATE OR DELETE ON book_tags
-    FOR EACH ROW EXECUTE FUNCTION book_search_changed();
-
-CREATE TRIGGER book_search AFTER INSERT OR UPDATE OR DELETE ON book_languages
-    FOR EACH ROW EXECUTE FUNCTION book_search_changed();
-
 CREATE INDEX idx_book_search_language ON book_search (language);
 
 CREATE INDEX idx_book_search_tsv ON book_search USING gin (tsv);
@@ -1362,24 +1353,6 @@ BEGIN
     RETURN NULL;
 END $$;
 
-CREATE TRIGGER book_changes AFTER INSERT OR UPDATE OR DELETE ON book_authors
-    FOR EACH ROW EXECUTE FUNCTION part_of_book_changed();
-
-CREATE TRIGGER book_changes AFTER INSERT OR UPDATE OR DELETE ON book_roles
-    FOR EACH ROW EXECUTE FUNCTION part_of_book_changed();
-
-CREATE TRIGGER book_changes AFTER INSERT OR UPDATE OR DELETE ON book_tags
-    FOR EACH ROW EXECUTE FUNCTION part_of_book_changed();
-
-CREATE TRIGGER book_changes AFTER INSERT OR UPDATE OR DELETE ON book_languages
-    FOR EACH ROW EXECUTE FUNCTION part_of_book_changed();
-
-CREATE TRIGGER book_changes AFTER INSERT OR UPDATE OR DELETE ON book_identifiers
-    FOR EACH ROW EXECUTE FUNCTION part_of_book_changed();
-
-CREATE TRIGGER book_changes AFTER INSERT OR UPDATE OR DELETE ON custom_column_values
-    FOR EACH ROW EXECUTE FUNCTION part_of_book_changed();
-
 CREATE TRIGGER book_changes_new AFTER INSERT OR DELETE ON book_formats
     FOR EACH ROW EXECUTE FUNCTION part_of_book_changed();
 
@@ -1477,3 +1450,46 @@ CREATE TABLE master_key_check (
     -- A command is protecting everything with another key.
     changing  boolean NOT NULL DEFAULT false
 );
+
+-- The search and the list of changes follow a book once for all its people, tags, languages,
+-- identifiers or values of columns, which are written together, and not once for each: a book
+-- can have thousands of them.
+CREATE FUNCTION book_search_parts_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM refresh_book_search(c.book_id) FROM (SELECT DISTINCT book_id FROM changed) c;
+    RETURN NULL;
+END $$;
+
+CREATE FUNCTION book_parts_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM book_has_changed(ARRAY(SELECT DISTINCT book_id FROM changed));
+    RETURN NULL;
+END $$;
+
+DO $$
+DECLARE
+    part text;
+    kind text[];
+BEGIN
+    FOREACH kind SLICE 1 IN ARRAY ARRAY[
+        ['book_search', 'book_search_parts_changed'], ['book_changes', 'book_parts_changed']] LOOP
+        FOREACH part IN ARRAY ARRAY['book_authors', 'book_tags', 'book_languages', 'book_roles',
+                                    'book_identifiers', 'custom_column_values'] LOOP
+            -- Only the first ones are searched.
+            CONTINUE WHEN kind[1] = 'book_search'
+                AND part IN ('book_roles', 'book_identifiers', 'custom_column_values');
+            EXECUTE format('CREATE TRIGGER %I AFTER INSERT ON %I
+                REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+                EXECUTE FUNCTION %I()', kind[1] || '_added', part, kind[2]);
+            EXECUTE format('CREATE TRIGGER %I AFTER UPDATE ON %I
+                REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+                EXECUTE FUNCTION %I()', kind[1] || '_updated', part, kind[2]);
+            EXECUTE format('CREATE TRIGGER %I AFTER DELETE ON %I
+                REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+                EXECUTE FUNCTION %I()', kind[1] || '_removed', part, kind[2]);
+        END LOOP;
+    END LOOP;
+END $$;
+
+-- Deleting a book looks for its problems.
+CREATE INDEX import_problems_book_id_idx ON import_problems (book_id);
