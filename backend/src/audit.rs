@@ -352,6 +352,8 @@ async fn locate(pool: &PgPool, place: &str, id: Uuid) -> Result<(), sqlx::Error>
 
 /// Entries of one person about what was refused or failed.
 const MAX_UNDONE: u32 = 600;
+/// Of each of their details.
+const MAX_UNDONE_BYTES: usize = 4096;
 static UNDONE: LazyLock<TokenRate> =
     LazyLock::new(|| TokenRate::of(MAX_UNDONE.into(), Duration::from_secs(3600)));
 
@@ -382,7 +384,7 @@ async fn save(pool: &PgPool, action: &str, status: StatusCode) {
         true => entries.into_iter().map(|entry| (outcome, entry)).collect(),
         false => several,
     };
-    for (outcome, entry) in entries {
+    for (outcome, mut entry) in entries {
         // Nobody can fill the log, or hide something in it, with what does not work.
         let actor = entry.actor.as_ref().filter(|_| outcome != "success");
         if let Some((id, _)) = actor {
@@ -390,6 +392,9 @@ async fn save(pool: &PgPool, action: &str, status: StatusCode) {
                 tracing::warn!(action, outcome, actor = %id, "too many audit entries");
                 continue;
             }
+            // What was sent has not been checked.
+            let fits = |value: &Value| value.to_string().len() <= MAX_UNDONE_BYTES;
+            entry.details.retain(|_, value| fits(value));
         }
         if let Err(e) = insert(pool, action, outcome, entry).await {
             // The action is done: failing the request would not undo it.
@@ -609,6 +614,21 @@ mod tests {
                 save(pool, "account.create", status).await
             })
         };
+        // What is too long is left out.
+        let mut long = Entry {
+            actor: Some((other, "someone".to_string())),
+            ..Entry::default()
+        };
+        long.details
+            .insert("fields".to_string(), "a".repeat(5000).into());
+        long.details.insert("books".to_string(), 1.into());
+        let work = async { save(pool, "book.edit", StatusCode::FORBIDDEN).await };
+        ENTRY.scope(Arc::new(Mutex::new(long)), work).await;
+        let kept: Value = sqlx::query_scalar("SELECT details FROM audit_log")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(kept, json!({ "books": 1 }));
         for _ in 0..MAX_UNDONE + 5 {
             done(one, StatusCode::FORBIDDEN).await;
         }
@@ -632,7 +652,7 @@ mod tests {
         assert_eq!(of(one).await.unwrap(), i64::from(MAX_UNDONE) + 2);
         let count =
             sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit_log WHERE actor_id = $1");
-        assert_eq!(count.bind(other).fetch_one(pool).await.unwrap(), 1);
+        assert_eq!(count.bind(other).fetch_one(pool).await.unwrap(), 2);
     }
 
     #[test]

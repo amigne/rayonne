@@ -7,6 +7,7 @@ use futures_util::TryStreamExt;
 use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
+use crate::audit;
 use crate::complete::{self, decide::Field as Written};
 use crate::import::upsert_named;
 use crate::issues::{self, Among};
@@ -293,8 +294,8 @@ pub async fn merge(
 ) -> anyhow::Result<u64> {
     let table = field.name();
     // Books that get one of these names from now on wait for the end.
-    let old: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT id FROM {table} WHERE library_id = $1 AND name = ANY($2) AND name <> $3 \
+    let old: Vec<(Uuid, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT id, name FROM {table} WHERE library_id = $1 AND name = ANY($2) AND name <> $3 \
          ORDER BY id FOR UPDATE"
     )))
     .bind(library)
@@ -303,8 +304,12 @@ pub async fn merge(
     .fetch_all(&mut **tx)
     .await?;
     if old.is_empty() {
+        audit::skip();
         return Ok(0);
     }
+    let (old, former): (Vec<Uuid>, Vec<String>) = old.into_iter().unzip();
+    // Merging cannot be undone: the log tells what there was. What was not there has no end.
+    audit::detail("names", former);
     let new = upsert_named(&mut **tx, table, library, into).await?;
     let books: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "UPDATE books SET last_modified = now() WHERE id IN \

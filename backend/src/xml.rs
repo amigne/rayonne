@@ -14,11 +14,16 @@ const MAX_ATTRIBUTES: usize = 250;
 const MAX_NAME: usize = 1000;
 /// Prefixes known at one place: each element that adds one copies those around it.
 const MAX_PREFIXES: usize = 64;
+/// Bytes that the parser copies to join sections of text: each one copies those before.
+const MAX_JOINED: usize = 256 << 20;
 
 /// Parses a document that has a reasonable shape.
 pub fn parse(xml: &str) -> Result<Document<'_>> {
     ensure!(xml.len() <= MAX_BYTES, "the document is too long");
-    ensure!(is_reasonable(xml), "too many nested elements or attributes");
+    ensure!(
+        is_reasonable(xml),
+        "too many nested elements, attributes or sections"
+    );
     let options = ParsingOptions {
         allow_dtd: false,
         nodes_limit: MAX_NODES,
@@ -37,14 +42,24 @@ pub fn parse(xml: &str) -> Result<Document<'_>> {
 }
 
 /// Whether elements are nested at most [`MAX_DEPTH`] times, with few attributes and
-/// prefixes, before they are parsed.
+/// prefixes, and texts in few sections, before they are parsed.
 fn is_reasonable(xml: &str) -> bool {
     // The prefixes that each open element adds.
     let mut open: Vec<usize> = Vec::new();
     let mut prefixes = 0;
+    // Of the current text, and of what the parser copied to join its sections.
+    let (mut text, mut joined) = (0, 0);
     let mut rest = xml;
     while let Some(start) = rest.find('<') {
         rest = &rest[start..];
+        text += start;
+        let is_section = rest.starts_with("<![CDATA[");
+        if is_section {
+            joined += text;
+            if joined > MAX_JOINED {
+                return false;
+            }
+        }
         let skipped = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")];
         let skipped = skipped.iter().find(|(open, _)| rest.starts_with(open));
         let end = if let Some((open, close)) = skipped {
@@ -87,6 +102,7 @@ fn is_reasonable(xml: &str) -> bool {
         }
         // Without an end, the parser refuses it too.
         let Some(end) = end else { break };
+        text = if is_section { text + end } else { 0 };
         rest = &rest[end..];
     }
     true
@@ -148,6 +164,17 @@ mod tests {
         assert!(parse(&format!("<a>{}</a>", "<b/>".repeat(1000))).is_ok());
         assert!(parse(&format!("<a>{}</a>", "<b/>".repeat(600_000))).is_err());
         assert!(parse(&format!("<a>{}</a>", " ".repeat(MAX_BYTES))).is_err());
+
+        // Sections of one text are joined one after the other.
+        let sections = |text: usize, count: usize| {
+            let sections = "<![CDATA[x]]>".repeat(count);
+            format!("<a>{}{sections}</a>", " ".repeat(text))
+        };
+        assert!(parse(&sections(1_000_000, 100)).is_ok());
+        assert!(parse(&sections(1_000_000, 1000)).is_err());
+        assert!(parse(&sections(0, 100_000)).is_err());
+        let apart = "<b><![CDATA[x]]></b>".repeat(100_000);
+        assert!(parse(&format!("<a>{apart}</a>")).is_ok());
 
         // Those of elements beside each other do not add up.
         let around = |levels: usize| {

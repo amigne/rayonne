@@ -95,8 +95,6 @@ async fn merge(
         return Err(AppError::rejected("name_invalid", "invalid name"));
     }
     audit::target(field.name(), None, into);
-    // Merging cannot be undone: the log tells what there was.
-    audit::detail("names", request.old.names.clone());
 
     let mut tries = 0;
     let books = loop {
@@ -336,9 +334,6 @@ mod tests {
         .fetch_all(&app.pool)
         .await
         .unwrap();
-        assert_eq!(
-            details,
-            [r#"Fantasy {"books": 2, "names": ["Fantasy", "fantasy"]}"#]
-        );
+        assert_eq!(details, [r#"Fantasy {"books": 2, "names": ["fantasy"]}"#]);
     }
 }
