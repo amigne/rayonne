@@ -534,9 +534,11 @@ async fn put_position(
         ));
     }
     let mut tx = state.pool.begin().await?;
-    sqlx::query(
+    // A book has a few formats, but any name can be given.
+    let saved = sqlx::query(
         "INSERT INTO reading_positions (user_id, book_id, format, position) \
-         VALUES ($1, $2, $3, $4::jsonb) \
+         SELECT $1, $2, $3, $4::jsonb WHERE (SELECT count(*) FROM reading_positions \
+           WHERE user_id = $1 AND book_id = $2 AND format <> $3) < 50 \
          ON CONFLICT (user_id, book_id, format) \
          DO UPDATE SET position = EXCLUDED.position, updated_at = now()",
     )
@@ -546,6 +548,9 @@ async fn put_position(
     .bind(position)
     .execute(&mut *tx)
     .await?;
+    if saved.rows_affected() == 0 {
+        return Err(AppError::rejected("too_large", "too many positions"));
+    }
     sqlx::query(
         "INSERT INTO reading_status (user_id, book_id, status) \
          VALUES ($1, $2, CASE WHEN $3 THEN 'read' ELSE 'reading' END) \

@@ -119,7 +119,12 @@ async fn register(
     let name = checked_name(&req.name)?;
     verify_captcha(&state, req.captcha_token.as_deref()).await?;
 
-    let hash = auth::new_hash_of_stranger(&req.password).await?;
+    let hash = auth::new_hash_of_stranger(&req.password).await;
+    if let Err(AppError::TooManyRequests) = hash {
+        // Nothing was tried.
+        state.registrations.give_back(&key);
+    }
+    let hash = hash?;
     let id: Option<uuid::Uuid> = sqlx::query_scalar(
         "INSERT INTO users (email, password_hash, is_global_admin, name) \
          VALUES ($1, $2, false, $3) ON CONFLICT (email) DO NOTHING RETURNING id",
@@ -320,6 +325,14 @@ async fn login(
         return Err(AppError::TooManyRequests);
     }
 
+    if let Some(user) = &user {
+        // A success ends the count above, not this one.
+        if state.password_rate.spend(&user.id.to_string()).is_err() {
+            limiter.give_back(&key);
+            return Err(AppError::TooManyRequests);
+        }
+    }
+
     // An unknown address is not kept: people sometimes type their password there.
     match &user {
         Some(user) => {
@@ -340,6 +353,7 @@ async fn login(
     if let Err(AppError::TooManyRequests) = accepted {
         // Nothing was checked.
         limiter.give_back(&key);
+        audit::skip();
     }
     let accepted = accepted?;
     let Some(user) = user.filter(|_| accepted) else {
@@ -497,6 +511,26 @@ mod tests {
             let status = app.post(&anyone, path, body).await;
             assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
         }
+    }
+
+    #[sqlx::test]
+    async fn right_passwords_are_limited_too(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let anyone = app.user().await;
+        sqlx::query("INSERT INTO users (email, password_hash) VALUES ('a@b.org', $1)")
+            .bind(crate::auth::hash_password("password").unwrap())
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let credentials = json!({ "email": "a@b.org", "password": "password" });
+        let mut accepted = 0;
+        while app.post(&anyone, "/auth/login", credentials.clone()).await == StatusCode::OK {
+            accepted += 1;
+            assert!(accepted < 100);
+        }
+        assert!(accepted >= 20);
+        let status = app.post(&anyone, "/auth/login", credentials).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     }
 
     #[sqlx::test]

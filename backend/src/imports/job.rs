@@ -196,6 +196,20 @@ impl Importer {
         if let Err(e) = importer.clean().await {
             tracing::warn!(error = %e, "removing the temporary files of imports");
         }
+        // Apart: a Nextcloud can take its time, and nobody's import waits for it.
+        let revoking = async {
+            loop {
+                if let Err(e) = importer.revoke().await {
+                    tracing::warn!(error = %e, "deleting the access of imports");
+                }
+                tokio::time::sleep(importer.setup.poll).await;
+            }
+        };
+        tokio::join!(revoking, importer.start_all(working));
+    }
+
+    async fn start_all(self: &Arc<Self>, working: Arc<Mutex<HashSet<Uuid>>>) {
+        let importer = self;
         loop {
             let busy: Vec<Uuid> = working.lock().unwrap().iter().copied().collect();
             match importer.due(&busy).await {
@@ -215,9 +229,6 @@ impl Importer {
                     }
                 }
                 Err(e) => tracing::warn!(error = %e, "looking for imports"),
-            }
-            if let Err(e) = importer.revoke().await {
-                tracing::warn!(error = %e, "deleting the access of imports");
             }
             tokio::time::sleep(importer.setup.poll).await;
         }
@@ -301,33 +312,40 @@ impl Importer {
     async fn revoke(&self) -> anyhow::Result<()> {
         let all: Vec<(Uuid, Vec<u8>, i32)> = sqlx::query_as(
             "SELECT id, access, revocations FROM imports \
-             WHERE access IS NOT NULL AND revoke_at <= now()",
+             WHERE access IS NOT NULL AND revoke_at <= now() ORDER BY revoke_at LIMIT 20",
         )
         .fetch_all(&self.pool)
         .await?;
-        for (id, sealed, tries) in all {
-            let deleted = match Access::open(&self.store, id, &sealed) {
-                Ok(access) => self.delete_password(&access).await,
-                Err(e) => {
-                    tracing::warn!(error = %e, "the access of an import cannot be read");
-                    false
-                }
-            };
-            sqlx::query(
-                "UPDATE imports SET revocations = revocations + 1, \
-                 revoke_at = now() + make_interval(secs => $3), \
-                 access = CASE WHEN $2 OR g.over THEN NULL ELSE access END, \
-                 access_left = NOT $2 AND g.over \
-                 FROM (SELECT finished_at < now() - make_interval(hours => $4) AS over \
-                   FROM imports WHERE id = $1) g WHERE id = $1",
-            )
-            .bind(id)
-            .bind(deleted)
-            .bind(self.wait(tries))
-            .bind(REVOKE_HOURS)
-            .execute(&self.pool)
-            .await?;
+        // Together: one that does not answer must not delay the others.
+        let all = all.into_iter().map(|due| self.revoke_one(due));
+        for revoked in futures_util::future::join_all(all).await {
+            revoked?;
         }
+        Ok(())
+    }
+
+    async fn revoke_one(&self, (id, sealed, tries): (Uuid, Vec<u8>, i32)) -> sqlx::Result<()> {
+        let deleted = match Access::open(&self.store, id, &sealed) {
+            Ok(access) => self.delete_password(&access).await,
+            Err(e) => {
+                tracing::warn!(error = %e, "the access of an import cannot be read");
+                false
+            }
+        };
+        sqlx::query(
+            "UPDATE imports SET revocations = revocations + 1, \
+             revoke_at = now() + make_interval(secs => $3), \
+             access = CASE WHEN $2 OR g.over THEN NULL ELSE access END, \
+             access_left = access_left OR (NOT $2 AND g.over) \
+             FROM (SELECT finished_at < now() - make_interval(hours => $4) AS over \
+               FROM imports WHERE id = $1) g WHERE id = $1",
+        )
+        .bind(id)
+        .bind(deleted)
+        .bind(self.wait(tries))
+        .bind(REVOKE_HOURS)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 

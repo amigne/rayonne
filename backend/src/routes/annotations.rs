@@ -3,7 +3,8 @@
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use sqlx::AssertSqlSafe;
 use uuid::Uuid;
@@ -32,10 +33,6 @@ async fn ensure_access(state: &AppState, user: &AuthUser, book_id: Uuid) -> Resu
     Ok(library_id)
 }
 
-fn parse_json(s: &str) -> Value {
-    serde_json::from_str::<Value>(s).unwrap_or(Value::Null)
-}
-
 #[derive(Deserialize)]
 struct FormatFilter {
     format: Option<String>,
@@ -56,6 +53,32 @@ struct Annotation {
     updated_at: String,
 }
 
+#[derive(Default, Serialize)]
+struct Annotations {
+    annotations: Vec<Item>,
+    /// By others.
+    shared: Vec<Item>,
+}
+
+#[derive(Serialize)]
+struct Item {
+    id: Uuid,
+    format: String,
+    /// As it is: once read, it can take a hundred times more memory.
+    location: Box<RawValue>,
+    excerpt: Option<String>,
+    note: Option<String>,
+    color: String,
+    created_at: String,
+    updated_at: String,
+    /// Of one's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shared: Option<bool>,
+    /// Of those of others, who can have no name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    user: Option<Option<String>>,
+}
+
 /// What `a`, an annotation or an appreciation, shares with the library where its book is
 /// now. The book can have moved, or its author left: then nobody else sees it, since they
 /// could no longer take it back.
@@ -69,7 +92,7 @@ async fn list_annotations(
     user: AuthUser,
     Path(book_id): Path<Uuid>,
     Query(q): Query<FormatFilter>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<Json<Annotations>, AppError> {
     ensure_access(&state, &user, book_id).await?;
     let rows: Vec<Annotation> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT a.id, a.user_id = $1 AS mine, u.name AS user, a.format, \
@@ -85,27 +108,26 @@ async fn list_annotations(
     .fetch_all(&state.pool)
     .await?;
 
-    let (mut own, mut others) = (Vec::new(), Vec::new());
+    let mut all = Annotations::default();
     for a in rows {
-        let mut item = json!({
-            "id": a.id,
-            "format": a.format,
-            "location": parse_json(&a.location),
-            "excerpt": a.excerpt,
-            "note": a.note,
-            "color": a.color,
-            "created_at": a.created_at,
-            "updated_at": a.updated_at,
-        });
-        if a.mine {
-            item["shared"] = json!(a.shared);
-            own.push(item);
-        } else {
-            item["user"] = json!(a.user);
-            others.push(item);
+        let item = Item {
+            id: a.id,
+            format: a.format,
+            location: RawValue::from_string(a.location).map_err(anyhow::Error::from)?,
+            excerpt: a.excerpt,
+            note: a.note,
+            color: a.color,
+            created_at: a.created_at,
+            updated_at: a.updated_at,
+            shared: a.mine.then_some(a.shared),
+            user: (!a.mine).then_some(a.user),
+        };
+        match a.mine {
+            true => all.annotations.push(item),
+            false => all.shared.push(item),
         }
     }
-    Ok(Json(json!({ "annotations": own, "shared": others })))
+    Ok(Json(all))
 }
 
 /// Of a person in one book.
@@ -168,8 +190,8 @@ async fn create_annotation(
     let id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO annotations (user_id, book_id, format, location, excerpt, note, color, shared) \
          SELECT $1, $2, $3, $4::jsonb, $5, $6, COALESCE($7, 'yellow'), $8 \
-         WHERE (SELECT count(*) < $9 AND COALESCE(sum(octet_length(concat(excerpt, note))), 0) \
-             + octet_length(concat($5::text, $6::text)) <= $10 \
+         WHERE (SELECT count(*) < $9 AND COALESCE(sum(octet_length(concat(excerpt, note, location))), 0) \
+             + octet_length(concat($5::text, $6::text, $4::text)) <= $10 \
            FROM annotations WHERE user_id = $1 AND book_id = $2) \
          RETURNING id",
     )
@@ -205,8 +227,11 @@ async fn update_annotation(
 ) -> Result<Json<Value>, AppError> {
     check_size(&None, &body.note, &body.color)?;
     let has_room: Option<bool> = sqlx::query_scalar(
-        "SELECT COALESCE(sum(octet_length(concat(o.excerpt, CASE WHEN o.id = a.id THEN $3 \
-         ELSE o.note END))), 0) <= $4 FROM annotations a \
+        // What gets shorter is always accepted.
+        "SELECT COALESCE(sum(octet_length(concat(o.excerpt, o.location, \
+             CASE WHEN o.id = a.id THEN $3 ELSE o.note END))), 0) <= $4 \
+           OR COALESCE(octet_length($3::text), 0) \
+             <= COALESCE(max(octet_length(a.note)), 0) FROM annotations a \
          JOIN annotations o ON o.user_id = a.user_id AND o.book_id = a.book_id \
          WHERE a.id = $1 AND a.user_id = $2",
     )
@@ -315,7 +340,16 @@ mod tests {
             .execute(&app.pool)
             .await
             .unwrap();
+        // It has as many characters, then one more.
+        assert_eq!(app.put_json(&reader, &one, note("x")).await, StatusCode::OK);
         let status = app.put_json(&reader, &one, note(&most)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        // Places count too.
+        sqlx::query("UPDATE annotations SET excerpt = NULL, note = NULL, location = to_jsonb(repeat('x', 110000))")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let status = app.post(&reader, &list, new("x".into(), "x".into())).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         sqlx::query("DELETE FROM annotations")
             .execute(&app.pool)

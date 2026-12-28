@@ -2,8 +2,9 @@ pub mod bootstrap;
 pub mod rights;
 pub mod totp_secret;
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::LazyLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use argon2::password_hash::{
     rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
@@ -15,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use totp_rs::{Algorithm, Secret, TOTP};
 
 use crate::audit;
@@ -41,16 +42,31 @@ async fn on_password<T: Send + 'static>(
     whom: For,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, AppError> {
-    static PLACES: LazyLock<[Semaphore; 2]> = LazyLock::new(|| {
-        let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
-        [2, 4].map(|part| Semaphore::new((processors / part).max(1)))
-    });
     let place = tokio::time::timeout(PASSWORD_WAIT, PLACES[whom as usize].acquire()).await;
     let place = place.map_err(|_| AppError::TooManyRequests)?;
+    let place = place.map_err(|e| AppError::Internal(e.to_string()))?;
+    in_place(place, work).await
+}
+
+static PLACES: LazyLock<[Semaphore; 2]> = LazyLock::new(|| {
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    [2, 4].map(|part| Semaphore::new((processors / part).max(1)))
+});
+
+/// How long the last work on a password took, in milliseconds.
+static LAST_WORK: AtomicU64 = AtomicU64::new(50);
+
+async fn in_place<T: Send + 'static>(
+    place: SemaphorePermit<'static>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, AppError> {
     let done = tokio::task::spawn_blocking(move || {
         // Until the end, even if nobody waits for it any more.
         let _place = place;
-        work()
+        let start = Instant::now();
+        let done = work();
+        LAST_WORK.store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
+        done
     });
     done.await.map_err(|e| AppError::Internal(e.to_string()))
 }
@@ -76,11 +92,19 @@ pub async fn is_password(password: &str, hash: &str) -> Result<bool, AppError> {
 /// See [`check_password`].
 pub async fn is_password_of(password: &str, hash: Option<&str>) -> Result<bool, AppError> {
     let (password, hash) = (password.to_string(), hash.map(str::to_string));
-    let whom = match hash {
-        Some(_) => For::Known,
-        None => For::Strangers,
+    if hash.is_some() {
+        return on_password(For::Known, move || {
+            check_password(&password, hash.as_deref())
+        })
+        .await;
+    }
+    let Ok(place) = PLACES[For::Strangers as usize].try_acquire() else {
+        // The answer is known. Waiting for a place, or refusing for lack of one, would tell
+        // that this address has no account.
+        tokio::time::sleep(Duration::from_millis(LAST_WORK.load(Ordering::Relaxed))).await;
+        return Ok(false);
     };
-    on_password(whom, move || check_password(&password, hash.as_deref())).await
+    in_place(place, move || check_password(&password, None)).await
 }
 
 /// Same as [`new_hash`], for commands and tests.
@@ -543,6 +567,10 @@ mod tests {
         let all: Vec<_> = (0..256).map(|_| tokio::spawn(wait())).collect();
         tokio::task::yield_now().await;
         assert!(on_password(For::Known, || true).await.unwrap());
+        // Nor does this tell that an address has no account.
+        let start = Instant::now();
+        assert!(!is_password_of("password", None).await.unwrap());
+        assert!(start.elapsed() < PASSWORD_WAIT / 2);
         drop(end);
         for one in all {
             one.await.unwrap().ok();

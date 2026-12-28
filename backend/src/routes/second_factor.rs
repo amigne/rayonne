@@ -53,7 +53,15 @@ pub(super) async fn confirm(
         .bind(user.id)
         .fetch_one(&state.pool)
         .await?;
-    if !auth::is_password(password, &hash).await? {
+    let checked = match state.password_rate.spend(&user.id.to_string()) {
+        Ok(()) => auth::is_password(password, &hash).await,
+        Err(_) => Err(AppError::TooManyRequests),
+    };
+    if let Err(AppError::TooManyRequests) = checked {
+        // Nothing was checked.
+        state.limiter.give_back(&key);
+    }
+    if !checked? {
         // Not a 401, which means that the session is over.
         let message = "wrong password".to_string();
         return Err(AppError::Rejected("wrong_password", message));
@@ -120,6 +128,10 @@ async fn verify(
     SessionUser(user): SessionUser,
     Json(req): Json<FirstCode>,
 ) -> Result<Json<Value>, AppError> {
+    let key = format!("totp:{}", user.id);
+    if !state.limiter.take(&key) {
+        return Err(AppError::TooManyRequests);
+    }
     let mut tx = state.pool.begin().await?;
     let sealed: Option<String> =
         sqlx::query_scalar("SELECT totp_pending_secret FROM users WHERE id = $1 FOR UPDATE")
@@ -148,6 +160,7 @@ async fn verify(
     .await?;
     let codes = new_codes(&mut tx, user.id).await?;
     tx.commit().await?;
+    state.limiter.reset(&key);
     Ok(Json(json!({ "recovery_codes": codes })))
 }
 
@@ -323,6 +336,18 @@ mod tests {
         let on = app.post_json(who, "/auth/totp/verify", code).await;
         let codes = serde_json::from_value(on["recovery_codes"].clone()).unwrap();
         (secret, used, codes)
+    }
+
+    #[sqlx::test]
+    async fn the_first_code_cannot_be_guessed(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let (_, who) = person(&app).await;
+        app.post_json(&who, "/auth/totp/setup", password()).await;
+        let verify = || app.post(&who, "/auth/totp/verify", json!({ "code": "12345" }));
+        for _ in 0..5 {
+            assert_eq!(verify().await, StatusCode::BAD_REQUEST);
+        }
+        assert_eq!(verify().await, StatusCode::TOO_MANY_REQUESTS);
     }
 
     #[sqlx::test]

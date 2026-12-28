@@ -48,6 +48,9 @@ async fn duplicates(
     Ok(Json(Value::Object(fields)))
 }
 
+/// All together: the audit log keeps them.
+const MAX_NAMES_BYTES: usize = 64 << 10;
+
 #[derive(Deserialize)]
 struct Names {
     field: String,
@@ -56,7 +59,8 @@ struct Names {
 
 impl Names {
     fn check(&self) -> Result<Field, AppError> {
-        if self.names.is_empty() || self.names.len() > MAX_NAMES {
+        let bytes: usize = self.names.iter().map(String::len).sum();
+        if self.names.is_empty() || self.names.len() > MAX_NAMES || bytes > MAX_NAMES_BYTES {
             return Err(AppError::rejected("names_invalid", "invalid names"));
         }
         Field::parse(&self.field)
