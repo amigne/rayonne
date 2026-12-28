@@ -96,8 +96,7 @@ impl Comic {
             // What the decoder keeps from one page to the next.
             let window = rar.entries().iter().map(|e| e.dictionary_size).max();
             bytes += window.unwrap_or(0).min(MAX_DECODER_BYTES) as usize;
-            let is_old = rar.entries().iter().any(|e| e.unpack_version < 50);
-            match is_old && !apart::is_here() {
+            match is_old(&data) && !apart::is_here() {
                 true => (Archive::OldRar(data), names),
                 false => (Archive::Rar(Box::new(rar)), names),
             }
@@ -194,7 +193,14 @@ impl Comic {
     }
 }
 
+/// Whether an archive is older than RAR 5. What each of its files says of its version is not
+/// what chooses how it is read.
+fn is_old(data: &[u8]) -> bool {
+    data.starts_with(b"Rar!\x1a\x07\0")
+}
+
 fn open_rar(data: Bytes) -> Result<(rar_reader::Archive<Source>, Vec<String>), AppError> {
+    let is_old = is_old(&data);
     let mut limits = rar_reader::Limits::default();
     limits.max_entry_size = MAX_PAGE_BYTES;
     limits.max_memory = MAX_DECODER_BYTES;
@@ -232,7 +238,7 @@ fn open_rar(data: Bytes) -> Result<(rar_reader::Archive<Source>, Vec<String>), A
     }
     // Only compressed files depend on the ones before them.
     let solid = |e: &rar_reader::Entry| {
-        e.is_file() && e.solid && e.unpack_version < 50 && e.method != rar_reader::Method::Store
+        e.is_file() && e.solid && is_old && e.method != rar_reader::Method::Store
     };
     if rar.entries().iter().any(solid) {
         return Err(unsupported("unsupported solid RAR 4 archive"));
@@ -525,6 +531,12 @@ mod tests {
             Err(other) => panic!("{other:?}"),
             Ok(_) => panic!("accepted"),
         }
+    }
+
+    #[test]
+    fn the_age_of_an_archive_is_that_of_its_signature() {
+        assert!(is_old(b"Rar!\x1a\x07\0..."));
+        assert!(!is_old(&crate::test_support::rar(&[("1.jpg", b"page")])));
     }
 
     #[test]

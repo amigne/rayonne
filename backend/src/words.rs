@@ -123,6 +123,11 @@ impl Turn {
         Self::among(&SEARCHES, person, LONGEST_SEARCH).await
     }
 
+    /// Waits much longer, for what follows an answer that was paid.
+    pub async fn take_patiently(person: Uuid) -> Result<Self, AppError> {
+        Self::among(&SEARCHES, person, LONGEST_SEARCH * 20).await
+    }
+
     async fn among(
         searches: &Mutex<Option<Searches>>,
         person: Uuid,

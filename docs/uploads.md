@@ -50,7 +50,7 @@ them in the background has limits, beyond which a file is left as it is and the 
 | --- | --- |
 | Making it smaller | 512 MiB |
 | PDF with text, made from a scan | 512 MiB; the page of the book says so |
-| Reading a comic online | archives of 20,000 files and 4 GiB once unpacked (1 GiB for a solid RAR archive), 64 MiB for a page |
+| Reading a comic online | archives of 20,000 files and 4 GiB once unpacked (1 GiB for a solid RAR archive), 64 MiB for a page, and 20 seconds of processor time for a page of a RAR archive older than RAR 5 |
 | Text, chapters and pages of a PDF | the time that its tools may take |
 
 Each of these steps has one file at a time, in a temporary file if it is larger than 64 MiB.
@@ -71,7 +71,7 @@ In an EPUB:
   changed. It is not done in books with scripts, which could look for them.
 
 In a CBZ, only what systems and programs leave behind is removed, such as `Thumbs.db` or
-`__MACOSX`. In both, PNG and JPEG images are compressed better, and BMP and TIFF images
+`__MACOSX`. In both, PNG and JPEG images are compressed better, and BMP images
 become PNG images. JPEG images need `jpegtran`, from the `libjpeg-turbo-progs` package,
 which the Docker image includes. Without it, they stay as they are.
 

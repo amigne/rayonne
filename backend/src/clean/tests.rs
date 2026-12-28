@@ -326,11 +326,7 @@ async fn images_keep_all_their_pixels() {
         ("4.jpg", photo),
         (
             "5.jpg",
-            encoded(&DynamicImage::ImageLuma8(grey.clone()), ImageFormat::Jpeg),
-        ),
-        (
-            "6.tif",
-            encoded(&DynamicImage::ImageLuma8(grey), ImageFormat::Tiff),
+            encoded(&DynamicImage::ImageLuma8(grey), ImageFormat::Jpeg),
         ),
     ] {
         let work = tokio::task::spawn_blocking(move || {

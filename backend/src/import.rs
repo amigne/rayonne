@@ -11,6 +11,7 @@ use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
 use crate::articles;
+use crate::auth::{share, AuthUser};
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
 use crate::comic::blocking;
 use crate::complete::{self, covers};
@@ -34,6 +35,7 @@ use crate::style::title_sort;
 pub async fn create_book_from_upload(
     pool: &PgPool,
     store: &Arc<EncryptedStore>,
+    person: &AuthUser,
     library_id: Uuid,
     meta: &ExtractedMeta,
     format: &str,
@@ -50,6 +52,7 @@ pub async fn create_book_from_upload(
     })
     .await?;
     let added = async {
+        let _place = share::to_write(person).await?;
         let mut tx = pool.begin().await?;
         let kind = Kind::of_formats([format]);
         let book_id = insert_upload(&mut tx, library_id, meta, kind, cover.as_deref()).await?;

@@ -14,7 +14,7 @@ use crate::content::Content;
 const KEPT: [&str; 3] = ["PATH", "LD_LIBRARY_PATH", "TESSDATA_PREFIX"];
 
 /// Kilobytes. A few images of a small file can ask for much more.
-const LIMITS: &str = "ulimit -v 2000000 2>/dev/null; exec \"$@\"";
+const LIMITS: &str = "ulimit -c 0; ulimit -v 2000000 2>/dev/null; exec \"$@\"";
 /// What the shell answers when it does not find a program.
 const NOT_FOUND: i32 = 127;
 

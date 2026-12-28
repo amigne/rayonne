@@ -16,16 +16,17 @@ use serde_json::json;
 
 use crate::archive::damaged;
 use crate::comic::Comic;
+use crate::cover::Flaw;
 use crate::error::{AppError, CODES};
 use crate::poppler::{self, Input, PdfError};
 use crate::scans::pages;
-use crate::{contents, isbn, metadata, text};
+use crate::{contents, cover, isbn, metadata, text};
 
 /// The command that reads one file.
 const COMMAND: &str = "read-file";
 /// Kilobytes of addresses beyond the file itself, and seconds of processor. A process that
 /// goes beyond them ends with another signal than SIGKILL, which comes from elsewhere.
-const LIMITS: &str = "ulimit -v \"$1\" 2>/dev/null; ulimit -t $(($2 + 5)); ulimit -S -t \"$2\"; shift 2; exec \"$@\"";
+const LIMITS: &str = "ulimit -c 0; ulimit -v \"$1\" 2>/dev/null; ulimit -t $(($2 + 5)); ulimit -S -t \"$2\"; shift 2; exec \"$@\"";
 const MAX_MEMORY: usize = 2_000_000;
 /// Far more than large files need on a small computer.
 const MAX_SECONDS: &str = "120";
@@ -56,6 +57,12 @@ pub enum Task {
     Pictures(Vec<(i32, i32)>),
     /// The content of an entry of a comic, as it is.
     Entry(usize),
+    /// The colour of a cover, if it can be read.
+    Color,
+    /// What is wrong with a cover, if something is.
+    Flaw,
+    /// The cover made from an image, or nothing if it cannot be read.
+    Cover,
 }
 
 /// Why a file was not read, from one process to the other.
@@ -104,6 +111,9 @@ impl Task {
             Self::Isbns { is_epub: false } => ("isbns", "CBZ".to_string()),
             Self::Pictures(wanted) => ("pictures", json!(wanted).to_string()),
             Self::Entry(entry) => ("entry", entry.to_string()),
+            Self::Color => ("color", String::new()),
+            Self::Flaw => ("flaw", String::new()),
+            Self::Cover => ("cover", String::new()),
         };
         [name.to_string(), detail]
     }
@@ -121,6 +131,9 @@ impl Task {
             },
             "pictures" => Self::Pictures(serde_json::from_str(detail).context("places")?),
             "entry" => Self::Entry(detail.parse().context("position of the entry")?),
+            "color" => Self::Color,
+            "flaw" => Self::Flaw,
+            "cover" => Self::Cover,
             _ => bail!("unknown task"),
         })
     }
@@ -143,6 +156,9 @@ impl Task {
                 json(&drawn.collect::<Vec<Drawn>>())
             }
             Self::Entry(entry) => Ok(Comic::open(file)?.entry_here(entry)?),
+            Self::Color => json(&cover::color(&file)),
+            Self::Flaw => json(&cover::flaw(&file)),
+            Self::Cover => Ok(cover::from_image(&file).unwrap_or_default()),
         }
     }
 }
@@ -192,6 +208,24 @@ pub async fn pictures(
     Ok(drawn?.into_iter().map(read).collect())
 }
 
+/// The colour of a cover, or `None` if it cannot be read, whatever happens to the process.
+pub async fn color(image: &[u8]) -> Result<Option<[u8; 3]>, AppError> {
+    let color: Result<Option<[u8; 3]>> = read_or_tell(Task::Color, image).await?;
+    Ok(color.unwrap_or_default())
+}
+
+/// What is wrong with a cover, if something is.
+pub async fn flaw(image: &[u8]) -> Result<Option<Flaw>, AppError> {
+    let flaw: Result<Option<Flaw>> = read_or_tell(Task::Flaw, image).await?;
+    Ok(flaw.unwrap_or(Some(Flaw::Unreadable)))
+}
+
+/// The cover made from an image, or `None` if it cannot be read.
+pub async fn cover(image: &[u8]) -> Result<Option<Vec<u8>>, AppError> {
+    let cover = ask(Task::Cover, image.into()).await?.unwrap_or_default();
+    Ok(Some(cover).filter(|cover| !cover.is_empty()))
+}
+
 async fn ask(task: Task, file: Input<'_>) -> Result<Result<Vec<u8>, Refusal>, AppError> {
     if cfg!(test) {
         // The program of the tests is not the server.
@@ -203,11 +237,11 @@ async fn ask(task: Task, file: Input<'_>) -> Result<Result<Vec<u8>, Refusal>, Ap
         return Ok(work.unwrap_or_else(|e| Err(anyhow::Error::from(e).into())));
     }
     let size = match file {
-        Input::Memory(bytes) => bytes.len(),
+        // The copy of what comes through a pipe grows by doubling.
+        Input::Memory(bytes) => bytes.len() * 3,
         Input::File(file) => file.metadata().map_or(0, |m| m.len() as usize),
     };
-    // A copy of what comes through a pipe grows by doubling.
-    let memory = (MAX_MEMORY + size / 1024 * 3).to_string();
+    let memory = (MAX_MEMORY + size / 1024).to_string();
     let server = program().map_err(|e| AppError::Internal(e.to_string()))?;
     let seconds = match &task {
         Task::Entry(_) => MAX_SECONDS_OF_PAGE,
@@ -306,6 +340,9 @@ mod tests {
             Task::Isbns { is_epub: false },
             Task::Pictures(vec![(1, 2000), (3, 1500)]),
             Task::Entry(12),
+            Task::Color,
+            Task::Flaw,
+            Task::Cover,
         ] {
             let [name, detail] = task.arguments();
             let read = Task::parse(&name, &detail).unwrap();

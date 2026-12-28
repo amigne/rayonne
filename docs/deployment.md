@@ -81,7 +81,7 @@ more if many people do so at once. Making a file smaller, or adding text to a sc
 take more than twice the size of the file, up to 512 MiB.
 
 EPUB files and comics are read in processes of their own, four at once for those that people
-send. Each needs little for usual files, and stops at 2 GiB for one made to take more.
+send. Each needs little for usual files, and stops at 2 GB beyond the size of the file for one made to take more.
 
 Beyond 64 MiB, files are in the temporary folder while they are used: `/tmp`, or that of
 `TMPDIR`. With Docker, it is in the container, on the disk of Docker: mount a folder on `/tmp`

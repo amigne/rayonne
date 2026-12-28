@@ -15,8 +15,8 @@ use uuid::Uuid;
 
 use super::edit::writable_book;
 use super::AppState;
+use crate::apart;
 use crate::auth::AuthUser;
-use crate::cover;
 use crate::error::AppError;
 use crate::proposals::{answer, record, Extent};
 use crate::sources::{Lookup, Source};
@@ -67,7 +67,8 @@ async fn propose(
     // It goes through the names of the whole library.
     let pool = state.pool.clone();
     let compare = async move { answer(&pool, library_id, &record, found, Extent::Changes).await };
-    Turn::take(user.id).await?.run(compare).await.map(Json)
+    let turn = Turn::take_patiently(user.id).await?;
+    turn.run(compare).await.map(Json)
 }
 
 /// Whether this can be an ISO 639 code.
@@ -99,9 +100,7 @@ async fn cover(
 
 pub async fn image(source: &Source, id: &str) -> Result<Response, AppError> {
     let image = match source.cover(id).await {
-        Some(image) => tokio::task::spawn_blocking(move || cover::from_image(&image))
-            .await
-            .map_err(|e| AppError::Internal(e.to_string()))?,
+        Some(image) => apart::cover(&image).await?,
         None => None,
     };
     let Some(image) = image else {

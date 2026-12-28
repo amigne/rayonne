@@ -20,7 +20,6 @@ pub enum Kind {
     Jpeg,
     Png,
     Bmp,
-    Tiff,
     /// Known, but left as it is.
     Other,
 }
@@ -32,7 +31,6 @@ pub fn kind(data: &[u8]) -> Option<Kind> {
         // Two letters are not enough: this could be a text.
         ImageFormat::Bmp if data.get(6..10) == Some(&[0; 4]) => Kind::Bmp,
         ImageFormat::Bmp => return None,
-        ImageFormat::Tiff => Kind::Tiff,
         _ => Kind::Other,
     })
 }
@@ -63,9 +61,6 @@ fn decode(data: &[u8]) -> Option<Decoded> {
     // Images are untrusted.
     std::panic::catch_unwind(|| {
         let format = image::guess_format(data).ok()?;
-        if format == ImageFormat::Tiff && !is_plain_tiff(data) {
-            return None;
-        }
         let mut reader = ImageReader::new(Cursor::new(data));
         reader.set_format(format);
         let mut limits = Limits::default();
@@ -172,7 +167,7 @@ pub fn smaller(data: &[u8], stored: u64, convert: bool) -> Smaller {
     if kind == Kind::Other {
         return Smaller::No(Code::ImageFormat);
     }
-    if matches!(kind, Kind::Bmp | Kind::Tiff) && !convert {
+    if kind == Kind::Bmp && !convert {
         return Smaller::No(Code::ImageName);
     }
     let Some(original) = decode(data) else {
@@ -214,11 +209,6 @@ pub fn smaller(data: &[u8], stored: u64, convert: bool) -> Smaller {
             }
         }
         Kind::Bmp => try_with(
-            as_png(&original, None).unwrap_or(Err(Code::ImageFormat)),
-            true,
-        ),
-        Kind::Tiff if tiff_pages(data) != Some(1) => return Smaller::No(Code::ImageFormat),
-        Kind::Tiff => try_with(
             as_png(&original, None).unwrap_or(Err(Code::ImageFormat)),
             true,
         ),
@@ -381,95 +371,4 @@ fn jpeg(data: &[u8], progressive: bool) -> Result<Vec<u8>, Code> {
         poppler::PdfError::NoTool => Code::ImageNoTool,
         poppler::PdfError::File(_) => Code::ImageUnreadable,
     })
-}
-
-/// A number in a TIFF file, which tells the order of their bytes.
-fn tiff_number(data: &[u8]) -> impl Fn(usize, usize) -> Option<usize> + '_ {
-    let little = data.starts_with(b"II");
-    move |at: usize, size: usize| -> Option<usize> {
-        let bytes = data.get(at..at.checked_add(size)?)?;
-        let add = |sum: usize, byte: &u8| sum << 8 | usize::from(*byte);
-        Some(match little {
-            true => bytes.iter().rev().fold(0, add),
-            false => bytes.iter().fold(0, add),
-        })
-    }
-}
-
-/// Whether the first image of a TIFF file takes no more than its size to decode. It is made
-/// of pieces, which could all name the same data, or a JPEG image much larger than what is
-/// taken from it.
-pub fn is_plain_tiff(data: &[u8]) -> bool {
-    has_bounded_pieces(data).unwrap_or(false)
-}
-
-fn has_bounded_pieces(data: &[u8]) -> Option<bool> {
-    const COMPRESSION: usize = 259;
-    /// Of strips and of tiles.
-    const LENGTHS: [usize; 2] = [279, 325];
-    const SHORT: usize = 3;
-    const LONG: usize = 4;
-    /// None, fax, LZW and PackBits. These read a piece up to its declared length.
-    const BOUNDED: [usize; 4] = [1, 4, 5, 32773];
-    /// These read as far as their content tells.
-    const DEFLATE: [usize; 2] = [8, 32946];
-    /// Bytes that all their pieces can read together.
-    const MAX_READ: usize = 32 << 30;
-
-    let number = tiff_number(data);
-    // The large variant has other sizes.
-    if number(2, 2)? != 42 {
-        return None;
-    }
-    let list = number(4, 4)?;
-    let (mut pieces, mut total) = (0_usize, 0_usize);
-    let mut is_deflate = false;
-    for entry in (0..number(list, 2)?).map(|i| list + 2 + i * 12) {
-        let (tag, kind, count) = (
-            number(entry, 2)?,
-            number(entry + 2, 2)?,
-            number(entry + 4, 4)?,
-        );
-        if tag == COMPRESSION {
-            let method = number(entry + 8, 2)?;
-            is_deflate |= DEFLATE.contains(&method);
-            if kind != SHORT || !(is_deflate || BOUNDED.contains(&method)) {
-                return None;
-            }
-        } else if LENGTHS.contains(&tag) {
-            let size = match kind {
-                SHORT => 2,
-                LONG => 4,
-                _ => return None,
-            };
-            let values = match count.checked_mul(size)? <= 4 {
-                true => entry + 8,
-                false => number(entry + 8, 4)?,
-            };
-            for i in 0..count {
-                total += number(values + i * size, size)?;
-                if total > data.len() {
-                    return None;
-                }
-            }
-            pieces += count;
-        }
-    }
-    Some(!is_deflate || pieces.checked_mul(data.len())? <= MAX_READ)
-}
-
-/// Number of images in a TIFF file.
-fn tiff_pages(data: &[u8]) -> Option<usize> {
-    let number = tiff_number(data);
-    // The large variant has other sizes.
-    if number(2, 2)? != 42 {
-        return None;
-    }
-    let mut at = number(4, 4)?;
-    let mut pages = 0;
-    while at != 0 && pages < 2 {
-        pages += 1;
-        at = number(at + 2 + number(at, 2)? * 12, 4)?;
-    }
-    Some(pages)
 }

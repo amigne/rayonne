@@ -10,9 +10,9 @@ use anyhow::Result;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::apart;
 use crate::comic::Comic;
 use crate::content::Content;
-use crate::cover;
 use crate::poppler::{self, PdfError};
 use crate::storage::EncryptedStore;
 
@@ -83,7 +83,15 @@ impl Looks {
         let Some(image) = self.load(book, &key).await? else {
             return Ok(true);
         };
-        let color = tokio::task::spawn_blocking(move || cover::color(&image)).await?;
+        let color = match apart::color(&image).await {
+            Ok(color) => color,
+            Err(e) => {
+                // It says nothing of the image.
+                tracing::warn!(%book, "the colour of a cover waits: {e:?}");
+                self.unavailable.push(key);
+                return Ok(true);
+            }
+        };
         // Unless the cover was replaced in the meantime.
         sqlx::query(
             "UPDATE books SET cover_color = $3, cover_color_key = $2 \

@@ -21,7 +21,7 @@ use uuid::Uuid;
 use super::edit::{self, BookEdit};
 use super::AppState;
 use crate::audit;
-use crate::auth::{self, rights::Right, AuthUser, ReaderUser};
+use crate::auth::{self, rights::Right, share, AuthUser, ReaderUser};
 use crate::comic::blocking;
 use crate::complete::{self, TO_CHECK};
 use crate::content::{Builder, Content};
@@ -299,6 +299,7 @@ pub async fn add_with(
     let book_id = import::create_book_from_upload(
         &state.pool,
         &state.store,
+        user,
         library_id,
         &meta,
         format,
@@ -397,7 +398,9 @@ pub async fn put_format(
         object_key: &key,
         sha256: &sha,
     };
+    let place = share::to_write(&user).await?;
     let put = import::put_file(&state.pool, book_id, &file, query.replace).await;
+    drop(place);
     if put.is_err() {
         // When the database stops answering, the file may be saved all the same.
         let used =

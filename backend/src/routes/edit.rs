@@ -15,7 +15,7 @@ use super::batches::MAX_CHOSEN;
 use super::books::book_library;
 use super::AppState;
 use crate::audit;
-use crate::auth::{self, AuthUser};
+use crate::auth::{self, share, AuthUser};
 use crate::comic::blocking;
 use crate::complete::decide::Field;
 use crate::complete::{self, covers};
@@ -624,6 +624,7 @@ pub async fn replace_cover(
     check_cover(&image)?;
     let store = state.store.clone();
     let new_key = blocking(move || Ok(store.store(&image)?)).await?;
+    let _place = share::to_write(&user).await?;
     let mut tx = state.pool.begin().await?;
     let found: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM books WHERE id = $1 AND deleted_at IS NULL FOR UPDATE")

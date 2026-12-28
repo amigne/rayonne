@@ -5,6 +5,7 @@
 //! many of them stops the others.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -32,6 +33,10 @@ const PATIENCE: Duration = Duration::from_secs(30);
 /// Of a person, or of their programs.
 type Shares = HashMap<(Uuid, bool), Arc<Semaphore>>;
 static SHARES: Mutex<Option<Shares>> = Mutex::new(None);
+/// Files and covers of one person that are written in the database at the same time, once
+/// they are received and read.
+const MAX_WRITTEN: usize = 2;
+static WRITERS: Mutex<Option<Shares>> = Mutex::new(None);
 
 /// Where a request keeps its place until its end.
 #[derive(Clone)]
@@ -51,7 +56,9 @@ impl Drop for Client {
 }
 
 /// Requests that wait for a file or for another server, and only ask the database for a few
-/// rows. They have their own limits.
+/// rows. They have their own limits: [`to_write`] for those that add a file or a cover,
+/// `words::Turn` for the comparisons with a library, `webdav::Turn` for the reports of imports,
+/// the rooms of `comic.rs` for pages and covers, and one use for each ticket.
 fn is_apart(method: &Method, path: &str) -> bool {
     matches!(
         (method.as_str(), path),
@@ -79,11 +86,26 @@ fn is_apart(method: &Method, path: &str) -> bool {
     )
 }
 
+/// Those that end with a call to [`to_write`].
+fn is_written(method: &Method, path: &str) -> bool {
+    matches!(
+        (method.as_str(), path),
+        (
+            "POST",
+            "/libraries/:id/books" | "/books/:id/formats" | "/links/:ticket"
+        ) | ("PUT", "/books/:id/cover")
+    )
+}
+
 /// Middleware of the API: a request goes on until its end, even if the client leaves, since
 /// its queries do. Only then does it give its place back. It does not start if the client leaves
 /// before.
 pub async fn keep(path: MatchedPath, mut request: Request, next: Next) -> Response {
-    if is_apart(request.method(), rights::below_api(path.as_str())) {
+    let route = rights::below_api(path.as_str());
+    if is_written(request.method(), route) {
+        return to_its_end(next.run(request)).await;
+    }
+    if is_apart(request.method(), route) {
         return next.run(request).await;
     }
     let client = Client(Arc::new(Semaphore::new(0)));
@@ -98,6 +120,11 @@ pub async fn keep(path: MatchedPath, mut request: Request, next: Next) -> Respon
         drop(kept.lock().unwrap().take());
         response
     };
+    to_its_end(work).await
+}
+
+/// Goes on when the client leaves.
+async fn to_its_end(work: impl Future<Output = Response> + Send + 'static) -> Response {
     match tokio::spawn(work).await {
         Ok(response) => response,
         Err(e) => AppError::Internal(e.to_string()).into_response(),
@@ -117,6 +144,23 @@ fn in_time(body: Body, time: Duration) -> Body {
     }))
 }
 
+fn share_of(shares: &Mutex<Option<Shares>>, who: (Uuid, bool), most: usize) -> Arc<Semaphore> {
+    let mut shares = shares.lock().unwrap();
+    let shares = shares.get_or_insert_default();
+    // Those that nobody uses.
+    shares.retain(|id, share| *id == who || Arc::strong_count(share) > 1);
+    let new = || Arc::new(Semaphore::new(most));
+    shares.entry(who).or_insert_with(new).clone()
+}
+
+/// Waits for the right to write a file or a cover that this person sent, without a connection
+/// to the database. It lasts until what is returned is dropped.
+pub async fn to_write(person: &AuthUser) -> Result<OwnedSemaphorePermit, AppError> {
+    let who = (person.id, person.limits.is_some());
+    let place = share_of(&WRITERS, who, MAX_WRITTEN).acquire_owned().await;
+    Ok(place.map_err(anyhow::Error::from)?)
+}
+
 /// Waits for a place for this person, without a connection to the database.
 pub async fn take(parts: &Parts, person: &AuthUser) -> Result<(), AppError> {
     let who = (person.id, person.limits.is_some());
@@ -127,15 +171,8 @@ pub async fn take(parts: &Parts, person: &AuthUser) -> Result<(), AppError> {
     if place.kept.lock().unwrap().is_some() {
         return Ok(());
     }
-    let share = {
-        let mut shares = SHARES.lock().unwrap();
-        let shares = shares.get_or_insert_default();
-        // Those that nobody uses.
-        shares.retain(|id, share| *id == who || Arc::strong_count(share) > 1);
-        let most = if who.1 { MAX_OF_PROGRAMS } else { MAX_AT_ONCE };
-        let new = || Arc::new(Semaphore::new(most));
-        shares.entry(who).or_insert_with(new).clone()
-    };
+    let most = if who.1 { MAX_OF_PROGRAMS } else { MAX_AT_ONCE };
+    let share = share_of(&SHARES, who, most);
     let permit = tokio::select! {
         biased;
         // Nobody reads this answer.
@@ -188,6 +225,27 @@ mod tests {
         let path = "/books/:id/proposals";
         assert!(is_apart(&Method::POST, path));
         assert!(!is_apart(&Method::GET, path));
+    }
+
+    #[tokio::test]
+    async fn one_person_does_not_write_everything_at_once() {
+        for route in [
+            "/libraries/:id/books",
+            "/books/:id/formats",
+            "/links/:ticket",
+        ] {
+            assert!(is_apart(&Method::POST, route) && is_written(&Method::POST, route));
+        }
+        let (busy, program) = (person(Uuid::new_v4(), false), person(Uuid::new_v4(), true));
+        let soon = |who| tokio::time::timeout(Duration::from_millis(100), to_write(who));
+        let mut kept = Vec::new();
+        for _ in 0..MAX_WRITTEN {
+            kept.push(soon(&busy).await.unwrap().unwrap());
+        }
+        assert!(soon(&busy).await.is_err());
+        assert!(soon(&program).await.is_ok());
+        kept.pop();
+        assert!(soon(&busy).await.is_ok());
     }
 
     #[tokio::test]

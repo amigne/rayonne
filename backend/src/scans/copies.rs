@@ -28,7 +28,8 @@ const MAX_TRIES: i16 = 3;
 /// Largest original.
 const MAX_BYTES: usize = 512 << 20;
 /// Kilobytes and seconds of processor.
-const LIMITS: &str = "ulimit -v 4000000 2>/dev/null; ulimit -t 600; exec nice -n 10 \"$@\"";
+const LIMITS: &str =
+    "ulimit -c 0; ulimit -v 4000000 2>/dev/null; ulimit -t 600; exec nice -n 10 \"$@\"";
 /// Pages that are compared, and the longest side of their images.
 const COMPARED: usize = 4;
 const SIDE: i32 = 800;

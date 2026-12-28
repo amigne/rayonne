@@ -37,7 +37,7 @@ memchr = "2"
 flate2 = "1"
 crc32fast = "1"
 rar-reader = "0.1"
-image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png", "gif", "tiff", "webp"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png", "gif", "webp"] }
 roxmltree = "0.20"
 html-escape = "0.3"
 httpdate = "1"

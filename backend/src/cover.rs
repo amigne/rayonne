@@ -1,12 +1,13 @@
 //! Covers. They are stored as JPEG, like in Calibre, and at a reasonable size:
 //! a list shows dozens of them.
+//!
+//! Images are untrusted: other modules read them through `apart`.
 
 use std::io::Cursor;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, Rgb, RgbImage};
-
-use crate::clean::images::is_plain_tiff;
+use serde::{Deserialize, Serialize};
 
 const MAX_WIDTH: u32 = 1200;
 const MAX_HEIGHT: u32 = 1600;
@@ -24,9 +25,6 @@ fn open(data: &[u8]) -> Option<ImageReader<Cursor<&[u8]>>> {
     let mut reader = ImageReader::new(Cursor::new(data))
         .with_guessed_format()
         .ok()?;
-    if reader.format() == Some(ImageFormat::Tiff) && !is_plain_tiff(data) {
-        return None;
-    }
     let mut limits = Limits::default();
     limits.max_image_width = Some(20_000);
     limits.max_image_height = Some(20_000);
@@ -45,7 +43,7 @@ pub fn color(data: &[u8]) -> Option<[u8; 3]> {
 }
 
 /// Why a cover is not good enough. See docs/metadata.md.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Flaw {
     Unreadable,
     Small,
@@ -204,28 +202,14 @@ mod tests {
     }
 
     #[test]
-    fn images_inside_another_are_not_decoded() {
-        let plain = image(ImageFormat::Tiff, 300, 400);
-        assert!(from_image(&plain).is_some());
-        // The entry of the compression: a short number, once.
-        let entry = [3, 1, 3, 0, 1, 0, 0, 0];
-        let at = plain.windows(8).position(|w| w == entry).unwrap();
-        // The lengths of its pieces, and the same as Deflate.
-        let tag = plain.windows(2).rposition(|w| w == [23, 1]).unwrap();
-        for (place, value) in [(at + 8, 7), (at + 2, 4), (tag + 2, 5), (tag + 7, 9)] {
-            let mut other = plain.clone();
-            other[place] = value;
-            assert!(is_plain_tiff(&plain) && !is_plain_tiff(&other));
-            assert!(from_image(&other).is_none());
-            assert!(crate::clean::images::open(&other).is_none());
-        }
-        for wrong in [
-            &b"II*\0"[..],
-            b"II+\0",
-            b"MM\0*\xff\xff\xff\xff",
-            &plain[..10],
-        ] {
-            assert!(!is_plain_tiff(wrong));
+    fn tiff_images_are_not_decoded() {
+        // They could ask for any amount of memory.
+        for start in [b"II*\0\x08\0\0\0", b"MM\0*\0\0\0\x08"] {
+            let mut data = start.to_vec();
+            data.extend([0; 100]);
+            assert!(from_image(&data).is_none() && color(&data).is_none());
+            assert_eq!(flaw(&data), Some(Flaw::Unreadable));
+            assert!(crate::clean::images::open(&data).is_none());
         }
     }
 
