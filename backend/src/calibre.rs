@@ -212,6 +212,8 @@ const MAX_TIME: Duration = Duration::from_secs(600);
 const MAX_READ_BYTES: usize = 512 << 20;
 /// Longest text or statement.
 const MAX_VALUE_BYTES: i32 = 32 << 20;
+/// People of one role, or tags, of one book: they are compared with each other.
+const MAX_NAMES: usize = 1000;
 /// What a value costs in memory besides its text.
 const VALUE_BYTES: usize = 32;
 
@@ -300,6 +302,7 @@ fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
 fn collect_strings(conn: &Database, sql: &str, book_id: i64) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([book_id], |r| conn.text(r, 0))?;
+    let rows = rows.take(MAX_NAMES);
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
@@ -315,7 +318,7 @@ fn take_marked(columns: &mut Vec<CalibreCustomColumn>, books: &mut [CalibreBook]
             let mark = marks[&custom.label];
             if let Some(role) = Role::from_name(mark) {
                 let names = book.roles.entry(role).or_default();
-                if !names.contains(&custom.value) {
+                if names.len() < MAX_NAMES && !names.contains(&custom.value) {
                     names.push(custom.value);
                 }
                 continue;
@@ -919,6 +922,16 @@ mod tests {
         let read = changed("UPDATE tags SET name = hex(zeroblob(5000))").unwrap();
         let tags = read.books.iter().flat_map(|book| &book.tags);
         assert!(tags.clone().count() > 0 && tags.clone().all(|tag| tag.len() == 500));
+
+        // People are compared with each other.
+        let sql = r#"UPDATE custom_columns SET normalized = 0, display = '{"rayonne":"writer"}' WHERE id = 1;
+            DROP TABLE custom_column_1;
+            CREATE TABLE custom_column_1 (id INTEGER PRIMARY KEY, book INTEGER, value TEXT);
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500)
+            INSERT INTO custom_column_1 SELECT i, (SELECT min(id) FROM books), 'x' || i FROM n"#;
+        let read = changed(sql).unwrap();
+        let writers = read.books.iter().filter_map(|b| b.roles.get(&Role::Writer));
+        assert_eq!(writers.map(Vec::len).sum::<usize>(), MAX_NAMES);
 
         let conn = Connection::open_in_memory().unwrap();
         let conn = Database::new(conn, Duration::from_millis(100)).unwrap();
