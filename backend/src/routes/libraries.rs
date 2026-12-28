@@ -84,10 +84,11 @@ async fn create_library(
     user: AuthUser,
     Json(req): Json<CreateLibrary>,
 ) -> Result<Json<Value>, AppError> {
+    let name = super::catalogues::valid_name(&req.name)?;
     let mut tx = state.pool.begin().await?;
     let id: uuid::Uuid =
         sqlx::query_scalar("INSERT INTO libraries (name) VALUES ($1) RETURNING id")
-            .bind(&req.name)
+            .bind(name)
             .fetch_one(&mut *tx)
             .await?;
     sqlx::query(
@@ -100,8 +101,8 @@ async fn create_library(
     .await?;
     tx.commit().await?;
     audit::library(id);
-    audit::target("library", Some(id), &req.name);
-    Ok(Json(json!({ "id": id, "name": req.name, "role": "admin" })))
+    audit::target("library", Some(id), name);
+    Ok(Json(json!({ "id": id, "name": name, "role": "admin" })))
 }
 
 #[derive(Deserialize)]
@@ -125,6 +126,32 @@ async fn audit_user(state: &AppState, id: uuid::Uuid) -> Result<(), AppError> {
         .await?;
     audit::target("user", Some(id), email.as_deref().unwrap_or("?"));
     Ok(())
+}
+
+/// Only those who list all the accounts can name one that is not a member yet: the others
+/// would learn its address.
+async fn ensure_known(
+    state: &AppState,
+    user: &AuthUser,
+    library: uuid::Uuid,
+    id: uuid::Uuid,
+) -> Result<(), AppError> {
+    let known: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM users u WHERE u.id = $1 AND ($2 OR EXISTS ( \
+           SELECT FROM library_members m WHERE m.user_id = u.id AND m.library_id = $3)))",
+    )
+    .bind(id)
+    .bind(user.is_global_admin)
+    .bind(library)
+    .fetch_one(&state.pool)
+    .await?;
+    match known {
+        true => Ok(()),
+        false => Err(AppError::rejected(
+            "account_not_found",
+            "this account no longer exists",
+        )),
+    }
 }
 
 /// Finds the account to add from its exact address. Members are refused, so that
@@ -192,7 +219,10 @@ async fn upsert_member(
         return Err(AppError::rejected("role_unknown", "unknown role"));
     }
     let member = match (req.user_id, req.email.as_deref()) {
-        (Some(id), None) => id,
+        (Some(id), None) => {
+            ensure_known(&state, &user, library_id, id).await?;
+            id
+        }
         (None, Some(email)) => account_to_add(&state.pool, library_id, email).await?,
         _ => {
             return Err(AppError::rejected(
@@ -231,6 +261,7 @@ async fn remove_member(
     Path((library_id, user_id)): Path<(uuid::Uuid, uuid::Uuid)>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    ensure_known(&state, &user, library_id, user_id).await?;
     audit_user(&state, user_id).await?;
     let mut tx = state.pool.begin().await?;
     keep_an_admin(&mut tx, library_id, user_id).await?;
@@ -787,6 +818,12 @@ mod tests {
         // Other rights of the last administrator can change.
         let change = json!({ "user_id": owner_id, "role": "admin", "can_download": false });
         assert_eq!(app.post(&owner, &members, change).await, StatusCode::OK);
+
+        let nobody = json!({ "user_id": library, "role": "read" });
+        let status = app.post(&owner, &members, nobody).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let nobody = format!("{members}/{library}");
+        assert_eq!(app.delete(&owner, &nobody).await, StatusCode::BAD_REQUEST);
 
         // With a second administrator, the first one may leave.
         app.member(library, "admin", true).await;

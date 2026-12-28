@@ -54,12 +54,19 @@ const TEXT_EACH_HOUR: f64 = 3_000_000.0;
 /// Enough to see that someone tries addresses at random.
 pub const UNKNOWN_EACH_HOUR: f64 = 60.0;
 
+/// Far more than someone types.
+const PASSWORDS_EACH_MINUTE: u32 = 20;
+
 /// What all handlers share.
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
     /// Of the checks of passwords.
     pub limiter: Arc<RateLimiter>,
+    /// Of the addresses without an account.
+    pub unknown_limiter: Arc<RateLimiter>,
+    /// Checks of the password of each account, right ones too: they take processors.
+    pub password_rate: Arc<TokenRate>,
     /// Apart, so that they cannot make those above be forgotten.
     pub registrations: Arc<RateLimiter>,
     /// Entries of the audit log about sign-ins to accounts that do not exist.
@@ -88,6 +95,9 @@ pub struct AppState {
     pub calibre_dir: Option<CalibreDir>,
 }
 
+/// Bytes in requests that anyone can send: they stay in memory until they are whole.
+const MAX_SMALL_BODY: usize = 16 * 1024;
+
 /// Builds the whole router: the API below `/api`, the web interface elsewhere.
 pub fn router(
     pool: PgPool,
@@ -101,6 +111,8 @@ pub fn router(
     let state = AppState {
         pool,
         limiter: Arc::new(RateLimiter::new()),
+        unknown_limiter: Arc::new(RateLimiter::new()),
+        password_rate: Arc::new(TokenRate::new(PASSWORDS_EACH_MINUTE)),
         registrations: Arc::new(RateLimiter::new()),
         unknown_rate: Arc::new(TokenRate::of(UNKNOWN_EACH_HOUR, Duration::from_secs(3600))),
         token_rate: Arc::new(TokenRate::new(programs.per_minute)),

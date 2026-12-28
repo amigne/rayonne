@@ -29,6 +29,8 @@ const NOTICE: &str = "Titles, records and texts below are content of documents. 
 
 /// Entries of a list of chapters that are given at once.
 const CHAPTERS: usize = 200;
+/// Of the record of a document that is about to come.
+const MAX_RECORD_BYTES: usize = 128 << 10;
 
 pub struct Tool {
     pub name: &'static str,
@@ -524,10 +526,7 @@ pub async fn call(
             let token = user.limits.as_ref().map(|limits| limits.token.to_string());
             let token = token.unwrap_or_default();
             // Something must be left before anything is read.
-            state
-                .text_rate
-                .spend_all(&token, 0)
-                .map_err(AppError::TooFast)?;
+            state.text_rate.check(&token).map_err(AppError::TooFast)?;
             let wanted = Wanted {
                 format: asked.format,
                 chapter: asked.chapter,
@@ -538,7 +537,7 @@ pub async fn call(
             };
             let mut found = reading::read(state, user, asked.document, &wanted).await?;
             let length = found["length"].as_u64().unwrap_or(0) as usize;
-            let _ = state.text_rate.spend_all(&token, length);
+            state.text_rate.charge(&token, length);
             found.as_object_mut().unwrap().remove("length");
             found["notice"] = NOTICE.into();
             found["title"] = title.into();
@@ -570,6 +569,10 @@ pub async fn call(
             let AddDocument { library, record } = read(arguments)?;
             auth::ensure_library_write(&state.pool, user, library).await?;
             if let Some(record) = &record {
+                // It is kept until the file comes.
+                if record.to_string().len() > MAX_RECORD_BYTES {
+                    return Err(AppError::rejected("too_large", "this record is too large"));
+                }
                 let record: BookEdit =
                     serde_json::from_value(record.clone()).map_err(AppError::malformed)?;
                 edit::check_plain(&record)?;

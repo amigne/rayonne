@@ -1,7 +1,7 @@
 //! Changing a password that is known, or one that was forgotten, and ending sessions.
 //! See `docs/account-security.md`.
 
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::second_factor::confirm;
+use super::second_factor::{confirm, keep_password};
 use super::AppState;
 use crate::auth::{self, SessionUser};
 
@@ -28,6 +28,7 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/users/:id/password-link", post(give_link))
         .route("/auth/password-links/:token", get(link_info))
         .route("/auth/password", post(choose))
+        .layer(DefaultBodyLimit::max(super::MAX_SMALL_BODY))
 }
 
 /// Ends the sessions of an account, but the one of this token if there is one.
@@ -75,10 +76,12 @@ async fn change(
     parts: Parts,
     Json(req): Json<Change>,
 ) -> Result<Json<Value>, AppError> {
-    confirm(&state, &user, &req.password).await?;
+    let former = confirm(&state, &user, &req.password).await?;
     settings::validate_password(&req.new_password)?;
-    let hash = auth::hash_password(&req.new_password)?;
+    let hash = auth::new_hash(&req.new_password).await?;
     let mut tx = state.pool.begin().await?;
+    // Another one may have been chosen since.
+    keep_password(&mut tx, user.id, &former).await?;
     write(&mut tx, user.id, &hash).await?;
     let ended = end_sessions(&mut tx, user.id, auth::authorization(&parts, "Bearer")).await?;
     tx.commit().await?;
@@ -230,12 +233,16 @@ async fn choose(
     State(state): State<AppState>,
     Json(req): Json<Choice>,
 ) -> Result<Json<Value>, AppError> {
-    let mut tx = state.pool.begin().await?;
-    let (id, email) = find_link(&mut tx, &req.token)
-        .await?
-        .ok_or_else(|| AppError::rejected("link_over", "this link is over, or was already used"))?;
+    let over = || AppError::rejected("link_over", "this link is over, or was already used");
+    // Before the work, which must not keep a connection.
+    let mut db = state.pool.acquire().await?;
+    find_link(&mut db, &req.token).await?.ok_or_else(over)?;
+    drop(db);
     settings::validate_password(&req.password)?;
-    let hash = auth::hash_password(&req.password)?;
+    let hash = auth::new_hash(&req.password).await?;
+    let mut tx = state.pool.begin().await?;
+    let found = find_link(&mut tx, &req.token).await?;
+    let (id, email) = found.ok_or_else(over)?;
     write(&mut tx, id, &hash).await?;
     let ended = end_sessions(&mut tx, id, None).await?;
     tx.commit().await?;
@@ -375,6 +382,19 @@ mod tests {
         }
         app.put_json(&admin.session, "/admin/settings/smtp", smtp(""))
             .await;
+
+        // Sent to a wrong address, which is then corrected.
+        let token = link(&app, &admin, &ada).await;
+        let path = format!("/auth/password-links/{token}");
+        let account = format!("/admin/users/{}", ada.id);
+        for (email, valid) in [(ada.email.as_str(), true), ("right@example.org", false)] {
+            let body = json!({ "email": email });
+            app.patch(&admin.session, &account, body).await;
+            let link = app.get_json(&nobody(), &path).await;
+            assert_eq!(link["valid"], valid);
+        }
+        let back = json!({ "email": ada.email });
+        app.patch(&admin.session, &account, back).await;
 
         // Too many attempts, and a second factor.
         for _ in 0..6 {

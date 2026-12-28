@@ -503,7 +503,7 @@ async fn create_user(
     auth::ensure_global_admin(&user)?;
     settings::validate_email(&req.email)?;
     settings::validate_password(&req.password)?;
-    let hash = auth::hash_password(&req.password)?;
+    let hash = auth::new_hash(&req.password).await?;
     let id: Option<uuid::Uuid> = sqlx::query_scalar(
         "INSERT INTO users (email, password_hash, is_global_admin) VALUES ($1, $2, $3) \
          ON CONFLICT (email) DO NOTHING RETURNING id",
@@ -949,6 +949,11 @@ mod tests {
         short["password"] = json!("short");
         let (_, refused) = app.post_any(&nobody, accept, short).await;
         assert_eq!(refused["code"], "password_too_short");
+        // What the database refuses.
+        let mut wrong = acceptance(&token);
+        wrong["name"] = json!("A\0");
+        let status = app.post(&nobody, accept, wrong).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
         app.post_json(&nobody, accept, acceptance(&token)).await;
 
         let account = json!({ "email": "ada@example.org", "password": "password" });
@@ -1006,6 +1011,25 @@ mod tests {
             sqlx::query(with).execute(&app.pool).await.unwrap();
             assert_eq!(app.get_json(&nobody, &path).await["valid"], true);
         }
+    }
+
+    #[sqlx::test]
+    async fn an_invitation_is_not_tried_for_ever(pool: PgPool) {
+        let app = TestApp::new(pool.clone());
+        let admin = global_admin(&app).await;
+        let nobody = Token(String::new());
+        let token = invite(&app, &admin, invitation("ada@example.org")).await;
+        // Whatever makes the end of it fail.
+        sqlx::query("ALTER TABLE users ADD CONSTRAINT nobody CHECK (name <> 'Ada')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let accept = "/auth/accept-invitation";
+        let mut statuses = Vec::new();
+        for _ in 0..6 {
+            statuses.push(app.post(&nobody, accept, acceptance(&token)).await.as_u16());
+        }
+        assert_eq!(statuses, [500, 500, 500, 500, 500, 429]);
     }
 
     #[sqlx::test]

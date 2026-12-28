@@ -31,7 +31,7 @@ pub fn routes() -> Router<AppState> {
 
 const MAX_NAME_CHARS: usize = 100;
 
-fn valid_name(name: &str) -> Result<&str, AppError> {
+pub(super) fn valid_name(name: &str) -> Result<&str, AppError> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
         let message = "a name of up to 100 characters is needed".to_string();
@@ -313,21 +313,33 @@ struct ViewBody {
     settings: ViewSettings,
 }
 
+/// Of a person. The list has them whole.
+const MAX_VIEWS: i64 = 200;
+const MAX_VIEW_BYTES: usize = 32 << 10;
+
 /// Saves a view, in place of the one that has the same name.
 async fn save_view(
     State(state): State<AppState>,
     user: AuthUser,
     Json(body): Json<ViewBody>,
 ) -> Result<Json<Value>, AppError> {
-    let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO views (user_id, name, settings) VALUES ($1, $2, $3) \
+    let too_large = || AppError::rejected("too_large", "too many views, or too many filters");
+    let size = serde_json::to_vec(&body.settings).map_err(anyhow::Error::from)?;
+    if size.len() > MAX_VIEW_BYTES {
+        return Err(too_large());
+    }
+    let id: Option<Uuid> = sqlx::query_scalar(
+        "INSERT INTO views (user_id, name, settings) SELECT $1, $2, $3 \
+         WHERE (SELECT count(*) FROM views WHERE user_id = $1 AND name <> $2) < $4 \
          ON CONFLICT (user_id, name) DO UPDATE SET settings = EXCLUDED.settings RETURNING id",
     )
     .bind(user.id)
     .bind(valid_name(&body.name)?)
     .bind(Jsonb(&body.settings))
-    .fetch_one(&state.pool)
+    .bind(MAX_VIEWS)
+    .fetch_optional(&state.pool)
     .await?;
+    let id = id.ok_or_else(too_large)?;
     Ok(Json(json!({ "id": id })))
 }
 
@@ -565,6 +577,31 @@ mod tests {
         let wrong = json!({ "name": "x", "settings": { "mode": "tree", "sort": "title" } });
         let request = app.post(&user, "/views", wrong).await;
         assert!(request.is_client_error());
+
+        // The list has them whole: neither too large nor too many.
+        let mut large = settings("title");
+        large["filters"]["type"] = json!(vec!["comic"; 10_000]);
+        let large = json!({ "name": "Large", "settings": large });
+        let status = app.post(&user, "/views", large).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        sqlx::query(
+            "INSERT INTO views (user_id, name, settings) \
+             SELECT user_id, 'View ' || n, settings FROM views, generate_series(1, 199) n",
+        )
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        for (name, expected) in [
+            ("New", StatusCode::BAD_REQUEST),
+            ("To read", StatusCode::OK),
+        ] {
+            let body = json!({ "name": name, "settings": settings("rating") });
+            assert_eq!(app.post(&user, "/views", body).await, expected);
+        }
+        sqlx::query("DELETE FROM views WHERE name LIKE 'View %'")
+            .execute(&app.pool)
+            .await
+            .unwrap();
 
         let path = format!("/views/{}", views[0]["id"].as_str().unwrap());
         for (who, left) in [(&other, 1), (&user, 0)] {

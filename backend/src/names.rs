@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use sqlx::{PgConnection, PgExecutor, Postgres, Transaction};
+use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::complete::{self, decide::Field as Written};
@@ -177,10 +177,12 @@ pub fn alike(field: Field, a: &str, b: &str) -> bool {
 
 /// Groups of names in use that seem to be the same, with their number of books.
 pub async fn duplicates(
-    db: &mut PgConnection,
+    pool: &PgPool,
     field: Field,
     library: Uuid,
 ) -> sqlx::Result<Vec<Vec<(String, i64)>>> {
+    // Given back before the comparison, which can be long.
+    let mut db = pool.acquire().await?;
     let names = in_use(&mut *db, field, library).await?;
     let distinct: Vec<Vec<String>> =
         sqlx::query_scalar("SELECT names FROM distinct_names WHERE library_id = $1 AND field = $2")
@@ -188,12 +190,25 @@ pub async fn duplicates(
             .bind(field.name())
             .fetch_all(&mut *db)
             .await?;
-    let mut groups = group(field, names);
-    groups.retain(|group| {
-        let told = |names: &Vec<String>| group.iter().all(|(name, _)| names.contains(name));
-        !distinct.iter().any(told)
-    });
-    Ok(groups)
+    drop(db);
+    // Away from the threads that serve requests: there can be many names.
+    let compare = move || {
+        let mut by_name: HashMap<&str, Vec<&Vec<String>>> = HashMap::new();
+        for names in &distinct {
+            for name in names {
+                by_name.entry(name).or_default().push(names);
+            }
+        }
+        let mut groups = group(field, names);
+        groups.retain(|group| {
+            let told = |names: &&Vec<String>| group.iter().all(|(name, _)| names.contains(name));
+            let first = by_name.get(group[0].0.as_str());
+            !first.is_some_and(|lists| lists.iter().any(told))
+        });
+        groups
+    };
+    let groups = tokio::task::spawn_blocking(compare).await;
+    groups.map_err(|e| sqlx::Error::Io(std::io::Error::other(e)))
 }
 
 fn group(field: Field, names: Vec<(String, i64)>) -> Vec<Vec<(String, i64)>> {
@@ -389,7 +404,8 @@ async fn update_views(
          WHERE user_id IN (SELECT user_id FROM library_members WHERE library_id = $3) \
          AND jsonb_typeof(settings #> ARRAY['filters', $1]) = 'array' \
          AND (settings #> ARRAY['filters', $1]) ?| $4 \
-         AND NOT (settings #> ARRAY['filters', $1]) ? $2",
+         AND NOT (settings #> ARRAY['filters', $1]) ? $2 \
+         AND octet_length(settings::text) + 4 * octet_length($2) < 32768",
         )
         .bind(filter)
         .bind(into)

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, HeaderMap};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -23,6 +23,7 @@ pub fn routes() -> Router<AppState> {
         .route("/auth/accept-invitation", post(accept_invitation))
         .route("/auth/logout", post(logout))
         .route("/me", get(me).patch(update_me))
+        .layer(DefaultBodyLimit::max(super::MAX_SMALL_BODY))
 }
 
 #[derive(Deserialize)]
@@ -115,10 +116,15 @@ async fn register(
     }
 
     settings::validate_password(&req.password)?;
+    let name = checked_name(&req.name)?;
     verify_captcha(&state, req.captcha_token.as_deref()).await?;
 
-    let name = req.name.trim();
-    let hash = auth::hash_password(&req.password)?;
+    let hash = auth::new_hash_of_stranger(&req.password).await;
+    if let Err(AppError::TooManyRequests) = hash {
+        // Nothing was tried.
+        state.registrations.give_back(&key);
+    }
+    let hash = hash?;
     let id: Option<uuid::Uuid> = sqlx::query_scalar(
         "INSERT INTO users (email, password_hash, is_global_admin, name) \
          VALUES ($1, $2, false, $3) ON CONFLICT (email) DO NOTHING RETURNING id",
@@ -138,6 +144,19 @@ async fn register(
     Ok(Json(json!({ "id": id, "email": req.email })))
 }
 
+/// The name of a person, without spaces around it.
+fn checked_name(name: &str) -> Result<&str, AppError> {
+    let name = name.trim();
+    // Which the database refuses.
+    if name.contains('\0') {
+        return Err(AppError::malformed("a name cannot contain this character"));
+    }
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Err(AppError::rejected("name_too_long", "the name is too long"));
+    }
+    Ok(name)
+}
+
 #[derive(sqlx::FromRow)]
 struct InvitationData {
     email: String,
@@ -149,7 +168,7 @@ struct InvitationData {
 
 /// An invitation gives nothing that its author could no longer give.
 async fn load_invitation(
-    pool: &sqlx::PgPool,
+    db: &mut sqlx::PgConnection,
     token: &str,
 ) -> Result<Option<InvitationData>, AppError> {
     let row: Option<InvitationData> = sqlx::query_as(
@@ -161,10 +180,10 @@ async fn load_invitation(
            SELECT FROM users u WHERE u.id = i.invited_by AND u.is_global_admin \
            AND u.deactivated_at IS NULL AND (i.library_id IS NULL OR EXISTS ( \
              SELECT FROM library_members m WHERE m.user_id = u.id \
-             AND m.library_id = i.library_id AND m.role = 'admin'))))",
+             AND m.library_id = i.library_id AND m.role = 'admin')))) FOR UPDATE OF i",
     )
     .bind(auth::token_hash(token))
-    .fetch_optional(pool)
+    .fetch_optional(db)
     .await?;
     Ok(row)
 }
@@ -175,7 +194,8 @@ async fn invitation_info(
     State(state): State<AppState>,
     axum::extract::Path(token): axum::extract::Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    match load_invitation(&state.pool, &token).await? {
+    let mut db = state.pool.acquire().await?;
+    match load_invitation(&mut db, &token).await? {
         Some(inv) => Ok(Json(json!({ "valid": true, "email": inv.email }))),
         None => Ok(Json(json!({ "valid": false }))),
     }
@@ -194,19 +214,44 @@ async fn accept_invitation(
     State(state): State<AppState>,
     Json(req): Json<AcceptInvitation>,
 ) -> Result<Json<Value>, AppError> {
-    let inv = load_invitation(&state.pool, &req.token)
-        .await?
-        .ok_or_else(|| {
-            AppError::rejected("invitation_invalid", "unknown, used or expired invitation")
-        })?;
+    let invalid =
+        || AppError::rejected("invitation_invalid", "unknown, used or expired invitation");
+    // Before the work, which must not keep a connection.
+    let mut db = state.pool.acquire().await?;
+    let known = load_invitation(&mut db, &req.token).await?;
+    let known = known.ok_or_else(invalid)?;
+    let taken = || AppError::rejected("email_taken", "this email address already has an account");
+    let is_taken: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT FROM users WHERE email = $1::citext)")
+            .bind(&known.email)
+            .fetch_one(&mut *db)
+            .await?;
+    if is_taken {
+        return Err(taken());
+    }
+    drop(db);
 
-    if req.name.trim().is_empty() {
+    let name = checked_name(&req.name)?;
+    if name.is_empty() {
         return Err(AppError::rejected("name_needed", "a name is needed"));
     }
     settings::validate_password(&req.password)?;
-    let hash = auth::hash_password(&req.password)?;
+    // Whatever goes wrong afterwards.
+    let key = format!("invitation:{}", auth::token_hash(&req.token));
+    if !state.limiter.take(&key) {
+        return Err(AppError::TooManyRequests);
+    }
+    let hash = auth::new_hash(&req.password).await;
+    if let Err(AppError::TooManyRequests) = hash {
+        // Nothing was tried.
+        state.limiter.give_back(&key);
+    }
+    let hash = hash?;
 
     let mut tx = state.pool.begin().await?;
+    // Another one may have replaced it in the meantime, with other rights.
+    let inv = load_invitation(&mut tx, &req.token).await?;
+    let inv = inv.ok_or_else(invalid)?;
     let id: Option<uuid::Uuid> = sqlx::query_scalar(
         "INSERT INTO users (email, password_hash, is_global_admin, name) \
          VALUES ($1, $2, $3, $4) ON CONFLICT (email) DO NOTHING RETURNING id",
@@ -214,12 +259,10 @@ async fn accept_invitation(
     .bind(&inv.email)
     .bind(&hash)
     .bind(inv.is_global_admin)
-    .bind(req.name.trim())
+    .bind(name)
     .fetch_optional(&mut *tx)
     .await?;
-    let id = id.ok_or_else(|| {
-        AppError::rejected("email_taken", "this email address already has an account")
-    })?;
+    let id = id.ok_or_else(taken)?;
 
     if let (Some(library_id), Some(role)) = (inv.library_id, inv.library_role.as_deref()) {
         sqlx::query(
@@ -275,8 +318,7 @@ async fn login(
     State(state): State<AppState>,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<Value>, AppError> {
-    if req.email.len() > settings::MAX_EMAIL_BYTES {
-        audit::skip();
+    if req.email.len() > settings::MAX_EMAIL_BYTES || req.email.contains('\0') {
         return Err(AppError::WrongCredentials);
     }
 
@@ -294,11 +336,22 @@ async fn login(
         Some(user) => format!("user:{}", user.id),
         None => format!("email:{}", req.email.to_lowercase()),
     };
-    if !state.limiter.take(&key) {
-        // The failures that led here have their entries. Attackers could
-        // otherwise add as many as they like.
-        audit::skip();
+    // Made-up addresses must not make the server forget the attempts on accounts.
+    let limiter = match &user {
+        Some(_) => &state.limiter,
+        None => &state.unknown_limiter,
+    };
+    if !limiter.take(&key) {
+        // The failures that led here have their entries.
         return Err(AppError::TooManyRequests);
+    }
+
+    if let Some(user) = &user {
+        // A success ends the count above, not this one.
+        if state.password_rate.spend(&user.id.to_string()).is_err() {
+            limiter.give_back(&key);
+            return Err(AppError::TooManyRequests);
+        }
     }
 
     // An unknown address is not kept: people sometimes type their password there.
@@ -306,17 +359,24 @@ async fn login(
         Some(user) => {
             audit::target("user", Some(user.id), &user.email);
             audit::detail("reason", "password");
+            audit::attempt();
         }
         None => {
             audit::detail("reason", "unknown_account");
             // There is no end to the addresses that can be made up.
-            if state.unknown_rate.spend("").is_err() {
-                audit::skip();
+            if state.unknown_rate.spend("").is_ok() {
+                audit::attempt();
             }
         }
     }
     let hash = user.as_ref().map(|user| user.password_hash.as_str());
-    let accepted = auth::check_password(&req.password, hash);
+    let accepted = auth::is_password_of(&req.password, hash).await;
+    if let Err(AppError::TooManyRequests) = accepted {
+        // Nothing was checked.
+        limiter.give_back(&key);
+        audit::skip();
+    }
+    let accepted = accepted?;
     let Some(user) = user.filter(|_| accepted) else {
         return Err(AppError::WrongCredentials);
     };
@@ -363,14 +423,22 @@ async fn login(
         sqlx::query(sql).execute(&state.pool).await?;
     }
     let token = auth::generate_token();
-    sqlx::query(
+    // The password or the second factor can have been changed since.
+    let opened = sqlx::query(
         "INSERT INTO sessions (token_hash, user_id, expires_at) \
-         VALUES ($1, $2, now() + interval '30 days')",
+         SELECT $1, id, now() + interval '30 days' FROM users \
+         WHERE id = $2 AND password_hash = $3 AND deactivated_at IS NULL \
+         AND totp_secret IS NOT DISTINCT FROM $4 FOR SHARE",
     )
     .bind(auth::token_hash(&token))
     .bind(user.id)
+    .bind(&user.password_hash)
+    .bind(&user.totp_secret)
     .execute(&state.pool)
     .await?;
+    if opened.rows_affected() == 0 {
+        return Err(AppError::WrongCredentials);
+    }
     audit::actor(user.id, &user.email);
     audit::no_detail("reason");
 
@@ -439,10 +507,7 @@ async fn update_me(
     user: AuthUser,
     Json(req): Json<UpdateMe>,
 ) -> Result<Json<Value>, AppError> {
-    let name = req.name.trim();
-    if name.chars().count() > MAX_NAME_CHARS {
-        return Err(AppError::rejected("name_too_long", "the name is too long"));
-    }
+    let name = checked_name(&req.name)?;
     sqlx::query("UPDATE users SET name = NULLIF($1, '') WHERE id = $2")
         .bind(name)
         .bind(user.id)
@@ -458,6 +523,38 @@ mod tests {
     use sqlx::PgPool;
 
     use crate::test_support::TestApp;
+
+    #[sqlx::test]
+    async fn only_small_requests_are_read_before_signing_in(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let anyone = app.user().await;
+        let long = "x".repeat(20_000);
+        for path in ["/auth/login", "/auth/accept-invitation", "/auth/password"] {
+            let body = json!({ "email": "", "token": "", "name": "", "password": long });
+            let status = app.post(&anyone, path, body).await;
+            assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+        }
+    }
+
+    #[sqlx::test]
+    async fn right_passwords_are_limited_too(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let anyone = app.user().await;
+        sqlx::query("INSERT INTO users (email, password_hash) VALUES ('a@b.org', $1)")
+            .bind(crate::auth::hash_password("password").unwrap())
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let credentials = json!({ "email": "a@b.org", "password": "password" });
+        let mut accepted = 0;
+        while app.post(&anyone, "/auth/login", credentials.clone()).await == StatusCode::OK {
+            accepted += 1;
+            assert!(accepted < 100);
+        }
+        assert!(accepted >= 20);
+        let status = app.post(&anyone, "/auth/login", credentials).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    }
 
     #[sqlx::test]
     async fn letter_case_does_not_matter_in_the_address(pool: PgPool) {

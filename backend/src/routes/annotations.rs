@@ -3,12 +3,13 @@
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use sqlx::AssertSqlSafe;
 use uuid::Uuid;
 
-use super::books::book_library;
+use super::books::{book_library, MAX_FORMAT_NAME_BYTES, MAX_POSITION_BYTES};
 use super::AppState;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
@@ -32,10 +33,6 @@ async fn ensure_access(state: &AppState, user: &AuthUser, book_id: Uuid) -> Resu
     Ok(library_id)
 }
 
-fn parse_json(s: &str) -> Value {
-    serde_json::from_str::<Value>(s).unwrap_or(Value::Null)
-}
-
 #[derive(Deserialize)]
 struct FormatFilter {
     format: Option<String>,
@@ -56,6 +53,32 @@ struct Annotation {
     updated_at: String,
 }
 
+#[derive(Default, Serialize)]
+struct Annotations {
+    annotations: Vec<Item>,
+    /// By others.
+    shared: Vec<Item>,
+}
+
+#[derive(Serialize)]
+struct Item {
+    id: Uuid,
+    format: String,
+    /// As it is: once read, it can take a hundred times more memory.
+    location: Box<RawValue>,
+    excerpt: Option<String>,
+    note: Option<String>,
+    color: String,
+    created_at: String,
+    updated_at: String,
+    /// Of one's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shared: Option<bool>,
+    /// Of those of others, who can have no name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    user: Option<Option<String>>,
+}
+
 /// What `a`, an annotation or an appreciation, shares with the library where its book is
 /// now. The book can have moved, or its author left: then nobody else sees it, since they
 /// could no longer take it back.
@@ -69,7 +92,7 @@ async fn list_annotations(
     user: AuthUser,
     Path(book_id): Path<Uuid>,
     Query(q): Query<FormatFilter>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<Json<Annotations>, AppError> {
     ensure_access(&state, &user, book_id).await?;
     let rows: Vec<Annotation> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT a.id, a.user_id = $1 AS mine, u.name AS user, a.format, \
@@ -85,27 +108,78 @@ async fn list_annotations(
     .fetch_all(&state.pool)
     .await?;
 
-    let (mut own, mut others) = (Vec::new(), Vec::new());
+    let mut all = Annotations::default();
     for a in rows {
-        let mut item = json!({
-            "id": a.id,
-            "format": a.format,
-            "location": parse_json(&a.location),
-            "excerpt": a.excerpt,
-            "note": a.note,
-            "color": a.color,
-            "created_at": a.created_at,
-            "updated_at": a.updated_at,
-        });
-        if a.mine {
-            item["shared"] = json!(a.shared);
-            own.push(item);
-        } else {
-            item["user"] = json!(a.user);
-            others.push(item);
+        let item = Item {
+            id: a.id,
+            format: a.format,
+            location: RawValue::from_string(a.location).map_err(anyhow::Error::from)?,
+            excerpt: a.excerpt,
+            note: a.note,
+            color: a.color,
+            created_at: a.created_at,
+            updated_at: a.updated_at,
+            shared: a.mine.then_some(a.shared),
+            user: (!a.mine).then_some(a.user),
+        };
+        match a.mine {
+            true => all.annotations.push(item),
+            false => all.shared.push(item),
         }
     }
-    Ok(Json(json!({ "annotations": own, "shared": others })))
+    Ok(Json(all))
+}
+
+/// Of a person in one book.
+const MAX_ANNOTATIONS: i64 = 10_000;
+/// Of all of them: the list has them whole.
+const MAX_ANNOTATIONS_BYTES: i64 = 5 << 20;
+/// Of a note, or of the text that it is about. Also of a review.
+pub const MAX_NOTE_CHARS: usize = 50_000;
+
+fn too_large() -> AppError {
+    AppError::rejected(
+        "too_large",
+        "this annotation is too large, or there are too many",
+    )
+}
+
+fn check_size(
+    excerpt: &Option<String>,
+    note: &Option<String>,
+    color: &Option<String>,
+) -> Result<(), AppError> {
+    let texts = [
+        (excerpt, MAX_NOTE_CHARS),
+        (note, MAX_NOTE_CHARS),
+        (color, 30),
+    ];
+    let is_long = |(text, most): (&Option<String>, usize)| {
+        text.as_ref()
+            .is_some_and(|text| text.chars().count() > most)
+    };
+    match texts.into_iter().any(is_long) {
+        true => Err(too_large()),
+        false => Ok(()),
+    }
+}
+
+/// Whether readers can use it: a wrong one, once shared, would stop those of the others.
+fn is_place(location: &Value) -> bool {
+    let is_line = |line: &Value| {
+        let sides = line.as_array();
+        sides.is_some_and(|sides| sides.len() == 4 && sides.iter().all(Value::is_number))
+    };
+    let is_right = |(name, value): (&String, &Value)| match name.as_str() {
+        "cfi" => value.is_string(),
+        "page" | "top" => value.is_number(),
+        "rects" => value
+            .as_array()
+            .is_some_and(|lines| lines.iter().all(is_line)),
+        _ => false,
+    };
+    let fields = location.as_object();
+    fields.is_some_and(|fields| fields.iter().all(is_right))
 }
 
 #[derive(Deserialize)]
@@ -126,20 +200,35 @@ async fn create_annotation(
     Json(body): Json<NewAnnotation>,
 ) -> Result<Json<Value>, AppError> {
     ensure_access(&state, &user, book_id).await?;
-    let id: Uuid = sqlx::query_scalar(
+    if !is_place(&body.location) {
+        return Err(AppError::malformed("`location` is not a place of a book"));
+    }
+    let location = body.location.to_string();
+    check_size(&body.excerpt, &body.note, &body.color)?;
+    if body.format.len() > MAX_FORMAT_NAME_BYTES || location.len() > MAX_POSITION_BYTES {
+        return Err(too_large());
+    }
+    let id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO annotations (user_id, book_id, format, location, excerpt, note, color, shared) \
-         VALUES ($1, $2, $3, $4::jsonb, $5, $6, COALESCE($7, 'yellow'), $8) RETURNING id",
+         SELECT $1, $2, $3, $4::jsonb, $5, $6, COALESCE($7, 'yellow'), $8 \
+         WHERE (SELECT count(*) < $9 AND COALESCE(sum(octet_length(concat(excerpt, note, location))), 0) \
+             + octet_length(concat($5::text, $6::text, $4::text)) <= $10 \
+           FROM annotations WHERE user_id = $1 AND book_id = $2) \
+         RETURNING id",
     )
     .bind(user.id)
     .bind(book_id)
     .bind(body.format.to_uppercase())
-    .bind(body.location.to_string())
+    .bind(location)
     .bind(body.excerpt)
     .bind(body.note)
     .bind(body.color)
     .bind(body.shared)
-    .fetch_one(&state.pool)
+    .bind(MAX_ANNOTATIONS)
+    .bind(MAX_ANNOTATIONS_BYTES)
+    .fetch_optional(&state.pool)
     .await?;
+    let id = id.ok_or_else(too_large)?;
     Ok(Json(json!({ "id": id, "status": "created" })))
 }
 
@@ -157,6 +246,25 @@ async fn update_annotation(
     Path(id): Path<Uuid>,
     Json(body): Json<EditAnnotation>,
 ) -> Result<Json<Value>, AppError> {
+    check_size(&None, &body.note, &body.color)?;
+    let has_room: Option<bool> = sqlx::query_scalar(
+        // What gets shorter is always accepted.
+        "SELECT COALESCE(sum(octet_length(concat(o.excerpt, o.location, \
+             CASE WHEN o.id = a.id THEN $3 ELSE o.note END))), 0) <= $4 \
+           OR COALESCE(octet_length($3::text), 0) \
+             <= COALESCE(max(octet_length(a.note)), 0) FROM annotations a \
+         JOIN annotations o ON o.user_id = a.user_id AND o.book_id = a.book_id \
+         WHERE a.id = $1 AND a.user_id = $2",
+    )
+    .bind(id)
+    .bind(user.id)
+    .bind(&body.note)
+    .bind(MAX_ANNOTATIONS_BYTES)
+    .fetch_one(&state.pool)
+    .await?;
+    if has_room == Some(false) {
+        return Err(too_large());
+    }
     let affected = sqlx::query(
         "UPDATE annotations SET note = $3, color = COALESCE($4, color), \
          shared = COALESCE($5, shared), updated_at = now() \
@@ -212,6 +320,112 @@ mod tests {
 
     use super::*;
     use crate::test_support::TestApp;
+
+    #[sqlx::test]
+    async fn annotations_and_positions_have_limits(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", b"x").await;
+        let reader = app.member(library, "read", false).await;
+        let list = format!("/books/{book}/annotations");
+        let new = |note: String, place: String| json!({ "format": "EPUB", "note": note, "location": { "cfi": place } });
+        let long = "x".repeat(MAX_NOTE_CHARS + 1);
+        for body in [new(long.clone(), "x".into()), new("x".into(), long.clone())] {
+            let status = app.post(&reader, &list, body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+        // Each one is allowed, but not all of them.
+        let most = "é".repeat(MAX_NOTE_CHARS);
+        let mut last = Uuid::nil();
+        let full = MAX_ANNOTATIONS_BYTES as usize / most.len();
+        for n in 0..=full {
+            let body = new(most.clone(), "x".into());
+            let (status, answer) = app.post_any(&reader, &list, body).await;
+            match n < full {
+                true => last = answer["id"].as_str().unwrap().parse().unwrap(),
+                false => assert_eq!(
+                    (status, &answer["code"]),
+                    (StatusCode::BAD_REQUEST, &json!("too_large"))
+                ),
+            }
+        }
+        let one = format!("/annotations/{last}");
+        let note = |note: &str| json!({ "note": note });
+        assert_eq!(app.put_json(&reader, &one, note("x")).await, StatusCode::OK);
+        assert_eq!(
+            app.put_json(&reader, &one, note(&most)).await,
+            StatusCode::OK
+        );
+        sqlx::query("UPDATE annotations SET excerpt = repeat('x', 99999) WHERE id <> $1")
+            .bind(last)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        // It has as many characters, then one more.
+        assert_eq!(app.put_json(&reader, &one, note("x")).await, StatusCode::OK);
+        let status = app.put_json(&reader, &one, note(&most)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        // Places count too.
+        sqlx::query("UPDATE annotations SET excerpt = NULL, note = NULL, location = to_jsonb(repeat('x', 110000))")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let status = app.post(&reader, &list, new("x".into(), "x".into())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        sqlx::query("DELETE FROM annotations")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+
+        sqlx::query(
+            "INSERT INTO annotations (user_id, book_id, format, location) \
+             SELECT id, $1, 'EPUB', '{}' FROM users, generate_series(1, $2) \
+             WHERE id = (SELECT user_id FROM library_members WHERE role = 'read')",
+        )
+        .bind(book)
+        .bind(MAX_ANNOTATIONS as i32 - 1)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let short = || new("x".into(), "x".into());
+        assert_eq!(app.post(&reader, &list, short()).await, StatusCode::OK);
+        let full = app.post(&reader, &list, short()).await;
+        assert_eq!(full, StatusCode::BAD_REQUEST);
+
+        let place = format!("/books/{book}/position");
+        for body in [
+            json!({ "format": "x".repeat(30), "position": {} }),
+            json!({ "format": "EPUB", "position": { "cfi": long } }),
+        ] {
+            let status = app.put_json(&reader, &place, body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+        // A wrong place would stop the readers of the others.
+        for location in [
+            Value::Null,
+            json!([1]),
+            json!({ "page": "1" }),
+            json!({ "page": 1, "other": [[], []] }),
+            json!({ "page": 1, "rects": 5 }),
+            json!({ "page": 1, "rects": [[0, 0, 1]] }),
+        ] {
+            let body = json!({ "format": "PDF", "location": location, "color": "yellow" });
+            let status = app.post(&reader, &list, body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+        let body = json!({ "format": "PDF", "location": { "page": 1 }, "note": "a\0b" });
+        let status = app.post(&reader, &list, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        // Whatever the names of the formats.
+        for n in 0..50 {
+            let body = json!({ "format": format!("F{n}"), "position": {} });
+            assert_eq!(app.put_json(&reader, &place, body).await, StatusCode::OK);
+        }
+        for (format, expected) in [("EPUB", StatusCode::BAD_REQUEST), ("F1", StatusCode::OK)] {
+            let body = json!({ "format": format, "position": {} });
+            assert_eq!(app.put_json(&reader, &place, body).await, expected);
+        }
+    }
 
     #[sqlx::test]
     async fn annotations_are_private_until_shared(pool: PgPool) {

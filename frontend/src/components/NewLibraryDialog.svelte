@@ -30,7 +30,7 @@
   <form class="form" onsubmit={submit}>
     <label class="field">
       <span>{$t('library_name')}</span>
-      <input bind:value={name} required autocomplete="off" />
+      <input bind:value={name} required maxlength="100" autocomplete="off" />
     </label>
     {#if error}<p class="error">{error}</p>{/if}
     <div class="actions">

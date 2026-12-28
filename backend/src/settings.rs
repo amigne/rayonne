@@ -225,7 +225,7 @@ pub const MAX_EMAIL_BYTES: usize = 254;
 pub fn validate_email(email: &str) -> Result<(), AppError> {
     let e = email.trim();
     let parts: Vec<&str> = e.split('@').collect();
-    let is_short = email.len() <= MAX_EMAIL_BYTES;
+    let is_short = email.len() <= MAX_EMAIL_BYTES && !email.contains('\0');
     if is_short && parts.len() == 2 && !parts[0].is_empty() && parts[1].contains('.') {
         Ok(())
     } else {

@@ -3,11 +3,12 @@
 //!
 //! A link works for a few minutes, with the rights that its token has when it is used.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{header, HeaderMap};
+use axum::http::{header, HeaderMap, Method};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -117,6 +118,7 @@ async fn open(state: &AppState, ticket: &str) -> Result<(Link, AuthUser), AppErr
 
 async fn receive(
     State(state): State<AppState>,
+    method: Method,
     Path(ticket): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
@@ -127,12 +129,36 @@ async fn receive(
     audit::about_book(&state.pool, book).await?;
     audit::detail("format", format.as_str());
     let range = headers.get(header::RANGE).map(|range| range.as_bytes());
-    if range.is_some_and(|range| !range.starts_with(b"bytes=0-")) {
-        // The rest of a file whose start has its entry.
+    let is_rest = range.is_some_and(|range| !range.starts_with(b"bytes=0-"));
+    if is_rest && is_told(&ticket) {
+        // The rest of a file that has its entry.
         audit::skip();
     }
     user.ensure(Right::Download)?;
-    books::send_format(&state, &user, book, &format, &headers).await
+    let sent = books::send_format(&state, &user, book, &format, &headers).await?;
+    // Other answers have no entry, or one that says that nothing was sent.
+    if method == Method::GET && sent.status().is_success() {
+        tell(&ticket);
+    }
+    Ok(sent)
+}
+
+/// Links whose download has its entry in the audit log, and since when. After a restart, there
+/// is another entry.
+static TOLD: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+
+fn is_told(ticket: &str) -> bool {
+    let told = TOLD.lock().unwrap();
+    told.as_ref()
+        .is_some_and(|told| told.contains_key(&auth::token_hash(ticket)))
+}
+
+fn tell(ticket: &str) {
+    let mut told = TOLD.lock().unwrap();
+    let told = told.get_or_insert_default();
+    // Links do not last longer.
+    told.retain(|_, since| since.elapsed() < Duration::from_secs(60 * MINUTES as u64));
+    told.insert(auth::token_hash(ticket), Instant::now());
 }
 
 /// Links through which a file is being added. They stay when it is refused, for another try,

@@ -166,7 +166,8 @@ async fn give(db: &mut PgConnection, used: &str, found: Secret) -> sqlx::Result<
     if !found.used {
         // Two refresh tokens wait when an answer was lost: only one of them goes on.
         sqlx::query(
-            "UPDATE oauth_secrets SET used_at = clock_timestamp() \
+            "UPDATE oauth_secrets \
+             SET used_at = CASE WHEN secret_hash = $2 THEN clock_timestamp() ELSE now() END \
              WHERE token_id = $1 AND used_at IS NULL AND (secret_hash = $2 OR kind = 'refresh')",
         )
         .bind(found.connection)
