@@ -1,0 +1,783 @@
+{
+ "series": [
+  {
+   "id": 51161,
+   "name": "Blacksad",
+   "year_began": 2000,
+   "year_ended": null,
+   "country": "fr",
+   "language": "fr",
+   "publisher": {
+    "id": 1938,
+    "name": "Dargaud"
+   },
+   "issue_count": 7
+  },
+  {
+   "id": 54134,
+   "name": "Blacksad",
+   "year_began": 2000,
+   "year_ended": null,
+   "country": "es",
+   "language": "es",
+   "publisher": {
+    "id": 869,
+    "name": "Norma Editorial"
+   },
+   "issue_count": 7
+  },
+  {
+   "id": 27501,
+   "name": "Blacksad",
+   "year_began": 2001,
+   "year_ended": null,
+   "country": "de",
+   "language": "de",
+   "publisher": {
+    "id": 2557,
+    "name": "Carlsen Comics [DE]"
+   },
+   "issue_count": 7
+  },
+  {
+   "id": 51169,
+   "name": "Blacksad",
+   "year_began": 2003,
+   "year_ended": 2004,
+   "country": "us",
+   "language": "en",
+   "publisher": {
+    "id": 2642,
+    "name": "ibooks"
+   },
+   "issue_count": 3
+  },
+  {
+   "id": 49893,
+   "name": "Blacksad",
+   "year_began": 2010,
+   "year_ended": 2010,
+   "country": "us",
+   "language": "en",
+   "publisher": {
+    "id": 512,
+    "name": "Dark Horse"
+   },
+   "issue_count": 1
+  },
+  {
+   "id": 218219,
+   "name": "Blacksad - L'Intégrale",
+   "year_began": 2014,
+   "year_ended": 2014,
+   "country": "fr",
+   "language": "fr",
+   "publisher": {
+    "id": 1938,
+    "name": "Dargaud"
+   },
+   "issue_count": 1
+  },
+  {
+   "id": 131559,
+   "name": "Les 12 Travaux d'Astérix",
+   "year_began": 1976,
+   "year_ended": 1976,
+   "country": "fr",
+   "language": "fr",
+   "publisher": {
+    "id": 1938,
+    "name": "Dargaud"
+   },
+   "issue_count": 1
+  },
+  {
+   "id": 16576,
+   "name": "Astérix",
+   "year_began": 1961,
+   "year_ended": 1979,
+   "country": "fr",
+   "language": "fr",
+   "publisher": {
+    "id": 1938,
+    "name": "Dargaud"
+   },
+   "issue_count": 24
+  },
+  {
+   "id": 101903,
+   "name": "Astérix",
+   "year_began": 1975,
+   "year_ended": 1991,
+   "country": "fr",
+   "language": "fr",
+   "publisher": {
+    "id": 10276,
+    "name": "Rombaldi"
+   },
+   "issue_count": 8
+  },
+  {
+   "id": 52095,
+   "name": "Astérix",
+   "year_began": 1980,
+   "year_ended": 2021,
+   "country": "fr",
+   "language": "fr",
+   "publisher": {
+    "id": 6910,
+    "name": "Éditions Albert René"
+   },
+   "issue_count": 15
+  },
+  {
+   "id": 179596,
+   "name": "Astérix",
+   "year_began": 1992,
+   "year_ended": 2014,
+   "country": "fr",
+   "language": "fr",
+   "publisher": {
+    "id": 10419,
+    "name": "France Loisirs"
+   },
+   "issue_count": 19
+  },
+  {
+   "id": 100689,
+   "name": "Astérix",
+   "year_began": 1998,
+   "year_ended": null,
+   "country": "fr",
+   "language": "fr",
+   "publisher": {
+    "id": 6917,
+    "name": "Hachette"
+   },
+   "issue_count": 26
+  },
+  {
+   "id": 3392,
+   "name": "Watchmen",
+   "year_began": 1987,
+   "year_ended": 1987,
+   "country": "us",
+   "language": "en",
+   "publisher": {
+    "id": 54,
+    "name": "DC"
+   },
+   "issue_count": 1
+  }
+ ],
+ "issues": [
+  {
+   "id": 273770,
+   "series": {
+    "id": 16576,
+    "name": "Astérix"
+   },
+   "number": "4",
+   "variant_name": "",
+   "title": "Astérix gladiateur",
+   "publication_date": "1964",
+   "key_date": "1964-00-00",
+   "on_sale_date": "1964",
+   "indicia_publisher": null,
+   "isbn": "",
+   "barcode": "",
+   "variant_of": null,
+   "stories": [
+    {
+     "id": 1071872,
+     "type": {
+      "id": 6,
+      "name": "cover"
+     },
+     "title": "Astérix gladiateur",
+     "script": [],
+     "pencils": [
+      "Albert Uderzo"
+     ],
+     "inks": [
+      "Albert Uderzo"
+     ],
+     "colors": [
+      "?"
+     ],
+     "letters": []
+    },
+    {
+     "id": 1733995,
+     "type": {
+      "id": 14,
+      "name": "illustration"
+     },
+     "title": "GAULE",
+     "script": [
+      "René Goscinny"
+     ],
+     "pencils": [
+      "Albert Uderzo"
+     ],
+     "inks": [
+      "Marcel Uderzo"
+     ],
+     "colors": [
+      "Marcel Uderzo"
+     ],
+     "letters": [
+      "typographie"
+     ]
+    },
+    {
+     "id": 1071870,
+     "type": {
+      "id": 15,
+      "name": "character profile"
+     },
+     "title": "",
+     "script": [
+      "René Goscinny"
+     ],
+     "pencils": [
+      "Albert Uderzo"
+     ],
+     "inks": [
+      "Albert Uderzo"
+     ],
+     "colors": [
+      "?"
+     ],
+     "letters": [
+      "typographie"
+     ]
+    },
+    {
+     "id": 1071871,
+     "type": {
+      "id": 19,
+      "name": "comic story"
+     },
+     "title": "Astérix gladiateur",
+     "script": [
+      "René Goscinny"
+     ],
+     "pencils": [
+      "Albert Uderzo"
+     ],
+     "inks": [
+      "Albert Uderzo"
+     ],
+     "colors": [
+      "?"
+     ],
+     "letters": [
+      "?"
+     ]
+    }
+   ]
+  },
+  {
+   "id": 1562731,
+   "series": {
+    "id": 100689,
+    "name": "Astérix"
+   },
+   "number": "4",
+   "variant_name": "",
+   "title": "Astérix gladiateur",
+   "publication_date": "mars 2001",
+   "key_date": "2001-03-00",
+   "on_sale_date": "2001-03",
+   "indicia_publisher": {
+    "id": 5054,
+    "name": "Hachette"
+   },
+   "isbn": "201210004X",
+   "barcode": "9782012100046",
+   "variant_of": null,
+   "stories": [
+    {
+     "id": 1735216,
+     "type": {
+      "id": 6,
+      "name": "cover"
+     },
+     "title": "Astérix gladiateur",
+     "script": [],
+     "pencils": [
+      "Albert Uderzo"
+     ],
+     "inks": [
+      "Albert Uderzo"
+     ],
+     "colors": [
+      "Albert Uderzo"
+     ],
+     "letters": []
+    },
+    {
+     "id": 1735210,
+     "type": {
+      "id": 19,
+      "name": "comic story"
+     },
+     "title": "Astérix gladiateur",
+     "script": [
+      "René Goscinny"
+     ],
+     "pencils": [
+      "Albert Uderzo"
+     ],
+     "inks": [
+      "Albert Uderzo"
+     ],
+     "colors": [
+      "?"
+     ],
+     "letters": [
+      "?"
+     ]
+    }
+   ]
+  },
+  {
+   "id": 43793,
+   "series": {
+    "id": 3392,
+    "name": "Watchmen"
+   },
+   "number": "[nn]",
+   "variant_name": "First Printing",
+   "title": "",
+   "publication_date": "[December] 1987",
+   "key_date": "1987-12-00",
+   "on_sale_date": "1987-09-08",
+   "indicia_publisher": {
+    "id": 3,
+    "name": "DC Comics Inc."
+   },
+   "isbn": "0-930289-23-4",
+   "barcode": "",
+   "variant_of": null,
+   "stories": [
+    {
+     "id": 244365,
+     "type": {
+      "id": 6,
+      "name": "cover"
+     },
+     "title": "",
+     "script": [],
+     "pencils": [
+      "Dave Gibbons"
+     ],
+     "inks": [
+      "Dave Gibbons"
+     ],
+     "colors": [
+      "John Higgins"
+     ],
+     "letters": [
+      "typeset"
+     ]
+    },
+    {
+     "id": 672746,
+     "type": {
+      "id": 19,
+      "name": "comic story"
+     },
+     "title": "At Midnight, All the Agents...",
+     "script": [
+      "Alan Moore"
+     ],
+     "pencils": [
+      "Dave Gibbons"
+     ],
+     "inks": [
+      "Dave Gibbons"
+     ],
+     "colors": [
+      "John Higgins"
+     ],
+     "letters": [
+      "Dave Gibbons"
+     ]
+    }
+   ]
+  },
+  {
+   "id": 1457522,
+   "series": {
+    "id": 3392,
+    "name": "Watchmen"
+   },
+   "number": "[nn]",
+   "variant_name": "Twenty-Fourth Printing",
+   "title": "",
+   "publication_date": "[1987]",
+   "key_date": "1987-00-00",
+   "on_sale_date": "",
+   "indicia_publisher": {
+    "id": 2,
+    "name": "DC Comics"
+   },
+   "isbn": "9780930289232",
+   "barcode": "978093028923251999",
+   "variant_of": 43793,
+   "stories": []
+  },
+  {
+   "id": 767946,
+   "series": {
+    "id": 51161,
+    "name": "Blacksad"
+   },
+   "number": "1",
+   "variant_name": "",
+   "title": "Quelque part entre les ombres",
+   "publication_date": "2000",
+   "key_date": "2000-00-00",
+   "on_sale_date": "",
+   "indicia_publisher": null,
+   "isbn": "2-205-04965-8",
+   "barcode": "",
+   "variant_of": null,
+   "stories": [
+    {
+     "id": 1071675,
+     "type": {
+      "id": 6,
+      "name": "cover"
+     },
+     "title": "Quelque part entre les ombres",
+     "script": [],
+     "pencils": [
+      "Juanjo Guarnido"
+     ],
+     "inks": [
+      "Juanjo Guarnido"
+     ],
+     "colors": [
+      "Juanjo Guarnido"
+     ],
+     "letters": []
+    },
+    {
+     "id": 1071674,
+     "type": {
+      "id": 10,
+      "name": "foreword, introduction, preface, afterword"
+     },
+     "title": "Préface par Régis Loisel",
+     "script": [
+      "Régis Loisel"
+     ],
+     "pencils": [],
+     "inks": [],
+     "colors": [],
+     "letters": [
+      "typeset"
+     ]
+    },
+    {
+     "id": 1071673,
+     "type": {
+      "id": 19,
+      "name": "comic story"
+     },
+     "title": "Quelque part entre les ombres",
+     "script": [
+      "Juan Díaz Canales"
+     ],
+     "pencils": [
+      "Juanjo Guarnido"
+     ],
+     "inks": [
+      "Juanjo Guarnido"
+     ],
+     "colors": [
+      "Juanjo Guarnido"
+     ],
+     "letters": [
+      "?"
+     ]
+    },
+    {
+     "id": 1071672,
+     "type": {
+      "id": 14,
+      "name": "illustration"
+     },
+     "title": "",
+     "script": [],
+     "pencils": [
+      "Juanjo Guarnido"
+     ],
+     "inks": [
+      "Juanjo Guarnido"
+     ],
+     "colors": [],
+     "letters": []
+    }
+   ]
+  },
+  {
+   "id": 391433,
+   "series": {
+    "id": 27501,
+    "name": "Blacksad"
+   },
+   "number": "1",
+   "variant_name": "",
+   "title": "Irgendwo zwischen den Schatten",
+   "publication_date": "Februar 2001",
+   "key_date": "2001-02-00",
+   "on_sale_date": "2001-02",
+   "indicia_publisher": {
+    "id": 215,
+    "name": "Carlsen Verlag GmbH"
+   },
+   "isbn": "3-551-74761-X",
+   "barcode": "",
+   "variant_of": null,
+   "stories": [
+    {
+     "id": 920829,
+     "type": {
+      "id": 6,
+      "name": "cover"
+     },
+     "title": "",
+     "script": [],
+     "pencils": [
+      "Juanjo Guarnido"
+     ],
+     "inks": [
+      "Juanjo Guarnido"
+     ],
+     "colors": [
+      "Juanjo Guarnido"
+     ],
+     "letters": []
+    },
+    {
+     "id": 920828,
+     "type": {
+      "id": 14,
+      "name": "illustration"
+     },
+     "title": "",
+     "script": [],
+     "pencils": [
+      "Juanjo Guarnido"
+     ],
+     "inks": [
+      "Juanjo Guarnido"
+     ],
+     "colors": [],
+     "letters": []
+    },
+    {
+     "id": 920826,
+     "type": {
+      "id": 10,
+      "name": "foreword, introduction, preface, afterword"
+     },
+     "title": "",
+     "script": [
+      "Régis Loisel",
+      "Harald Sachse"
+     ],
+     "pencils": [],
+     "inks": [],
+     "colors": [],
+     "letters": [
+      "typeset"
+     ]
+    },
+    {
+     "id": 920827,
+     "type": {
+      "id": 19,
+      "name": "comic story"
+     },
+     "title": "Irgendwo zwischen den Schatten",
+     "script": [
+      "Juan Díaz Canales",
+      "Harald Sachse"
+     ],
+     "pencils": [
+      "Juanjo Guarnido"
+     ],
+     "inks": [
+      "Juanjo Guarnido"
+     ],
+     "colors": [
+      "Juanjo Guarnido"
+     ],
+     "letters": [
+      "Björn Liebchen"
+     ]
+    }
+   ]
+  }
+ ],
+ "stories": [
+  {
+   "id": 1071872,
+   "title": "Astérix gladiateur",
+   "type": {
+    "id": 6,
+    "name": "cover"
+   },
+   "issue": {
+    "id": 273770,
+    "descriptor": "4 - Astérix gladiateur"
+   }
+  },
+  {
+   "id": 1071871,
+   "title": "Astérix gladiateur",
+   "type": {
+    "id": 19,
+    "name": "comic story"
+   },
+   "issue": {
+    "id": 273770,
+    "descriptor": "4 - Astérix gladiateur"
+   }
+  },
+  {
+   "id": 1735216,
+   "title": "Astérix gladiateur",
+   "type": {
+    "id": 6,
+    "name": "cover"
+   },
+   "issue": {
+    "id": 1562731,
+    "descriptor": "4 - Astérix gladiateur"
+   }
+  },
+  {
+   "id": 1735214,
+   "title": "Astérix gladiateur",
+   "type": {
+    "id": 8,
+    "name": "credits, title page"
+   },
+   "issue": {
+    "id": 1562731,
+    "descriptor": "4 - Astérix gladiateur"
+   }
+  },
+  {
+   "id": 1735210,
+   "title": "Astérix gladiateur",
+   "type": {
+    "id": 19,
+    "name": "comic story"
+   },
+   "issue": {
+    "id": 1562731,
+    "descriptor": "4 - Astérix gladiateur"
+   }
+  }
+ ],
+ "credits": [
+  {
+   "id": 920827,
+   "title": "Irgendwo zwischen den Schatten",
+   "credits": [
+    {
+     "creator": {
+      "id": 17966,
+      "name": "Juan Díaz Canales"
+     },
+     "role": "script"
+    },
+    {
+     "creator": {
+      "id": 26462,
+      "name": "Harald Sachse"
+     },
+     "role": "script"
+    },
+    {
+     "creator": {
+      "id": 18080,
+      "name": "Juanjo Guarnido"
+     },
+     "role": "pencils"
+    },
+    {
+     "creator": {
+      "id": 18080,
+      "name": "Juanjo Guarnido"
+     },
+     "role": "inks"
+    },
+    {
+     "creator": {
+      "id": 18080,
+      "name": "Juanjo Guarnido"
+     },
+     "role": "colors"
+    },
+    {
+     "creator": {
+      "id": 24996,
+      "name": "Björn Liebchen"
+     },
+     "role": "letters"
+    }
+   ],
+   "reprint_origins": [
+    {
+     "origin_story": {
+      "id": 1071673,
+      "title": "Quelque part entre les ombres"
+     }
+    }
+   ]
+  },
+  {
+   "id": 1071673,
+   "title": "Quelque part entre les ombres",
+   "credits": [
+    {
+     "creator": {
+      "id": 17966,
+      "name": "Juan Díaz Canales"
+     },
+     "role": "script"
+    },
+    {
+     "creator": {
+      "id": 18080,
+      "name": "Juanjo Guarnido"
+     },
+     "role": "pencils"
+    },
+    {
+     "creator": {
+      "id": 18080,
+      "name": "Juanjo Guarnido"
+     },
+     "role": "inks"
+    },
+    {
+     "creator": {
+      "id": 18080,
+      "name": "Juanjo Guarnido"
+     },
+     "role": "colors"
+    }
+   ],
+   "reprint_origins": []
+  }
+ ]
+}

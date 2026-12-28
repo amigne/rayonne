@@ -1,27 +1,124 @@
+/*
+ * Design tokens: the only place for the values of colours, spaces, text, radii and
+ * shadows. Components always use a token. The palette is beige, like that of Calibre,
+ * and the contrast of texts conforms to WCAG AA.
+ */
 :root {
-  --bg: #faf8f5;
-  --surface: #ffffff;
-  --ink: #26201a;
-  --muted: #8a7f73;
-  --line: #e7e0d7;
-  --accent: #8d5a3b;
-  --accent-ink: #ffffff;
-  --radius: 10px;
-  --shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  /* Colours of the light theme (warm paper) */
+  --bg: #f6f1ea;
+  --surface: #fffdfa;
+  --surface-2: #f1e9dd; /* another surface, or a raised one */
+  --surface-3: #ece2d2; /* under the pointer */
+  --ink: #241d16;
+  --muted: #6d6150; /* AA on --bg */
+  --faint: #857863; /* icons and scroll bars, never text */
+  --line: #e7ddce;
+  --line-soft: #efe8dc; /* lighter, inside a block */
+  --accent: #9f502c; /* deep terracotta */
+  --accent-2: #c7794a; /* lighter, for the gradients of the brand */
+  --accent-strong: color-mix(
+    in srgb,
+    var(--accent) 88%,
+    var(--ink)
+  ); /* full button under the pointer */
+  --accent-weak: #f4e7dc; /* tinted background under the pointer */
+  --accent-ink: #fffaf4;
+
+  /* Colours with a meaning */
+  --danger: #b23227;
+  --danger-strong: color-mix(in srgb, var(--danger) 88%, var(--ink));
+  --success: #2c6e31;
+  --warning: #8a5a0b;
+  --star: #b07d12; /* dark gold, to stay readable */
+  --highlight: #ffd54a; /* highlighted passage */
+  --shelf: #a5825f; /* board of the shelves */
+  --spine-shade: linear-gradient(
+    to right,
+    #0004,
+    #0000 18%,
+    #0000 82%,
+    #0005
+  ); /* round back of a book */
+  --scrim: rgba(25, 15, 6, 0.5); /* behind a dialog, or a button on a cover */
+  --reader-page: #ffffff; /* page of a book */
+
+  /* Spaces */
+  --space-0: 0.125rem;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 2.5rem;
+  --space-8: 3rem;
+
+  /* Rayons */
+  --radius-xs: 3px;
+  --radius-sm: 9px;
+  --radius: 13px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px rgba(60, 40, 20, 0.06);
+  --shadow: 0 6px 18px rgba(60, 40, 20, 0.1);
+  --shadow-lg: 0 20px 48px rgba(50, 32, 16, 0.22);
+  --shadow-cover: 0 10px 24px rgba(40, 25, 12, 0.28); /* of a cover */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  /* Text */
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  /* Serif fonts of the system, for the brand and the titles of pages and books. */
+  --font-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  --text-xs: 0.75rem;
+  --footer-h: 1.75rem; /* fixed to the bottom of the window */
+  --text-sm: 0.85rem;
+  --text-base: 1rem;
+  --text-lg: 1.15rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 2rem;
+  --weight-normal: 400;
+  --weight-medium: 600;
+  --weight-bold: 700;
+  --leading-tight: 1.2;
+  --leading-normal: 1.5;
+
+  font-family: var(--font-sans);
+  line-height: var(--leading-normal);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #1b1713;
-    --surface: #251f1a;
-    --ink: #ece4da;
-    --muted: #a99b8b;
-    --line: #3a322a;
-    --accent: #c4824f;
-    --accent-ink: #1b1713;
-    --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-  }
+/*
+ * Dark theme, chosen by the data-theme attribute of <html>. src/lib/theme.ts and the
+ * script of index.html set it to "light" or "dark", also when the theme follows the
+ * system: no @media is needed here.
+ */
+:root[data-theme='dark'] {
+  --bg: #171310;
+  --surface: #211b15;
+  --surface-2: #2a231b;
+  --surface-3: #332a20;
+  --ink: #efe6d9;
+  --muted: #b2a28c; /* AA on the dark --bg */
+  --faint: #8a7c67;
+  --line: #382f24;
+  --line-soft: #2e271e;
+  --accent: #d98a57;
+  --accent-2: #e6a074;
+  --accent-weak: #35281d;
+  --accent-ink: #1a140f;
+
+  --danger: #e67c6f;
+  --success: #7fbf83;
+  --warning: #e3b05a;
+  --star: #e3b341;
+  --highlight: #d8a53a;
+  --shelf: #5a4531;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.65);
+  --shadow-cover: 0 10px 28px rgba(0, 0, 0, 0.6);
 }
 
 * {
@@ -33,6 +130,10 @@ body,
   height: 100%;
   margin: 0;
 }
+html {
+  /* What gets the focus must not be behind the footer. */
+  scroll-padding-bottom: var(--footer-h);
+}
 body {
   background: var(--bg);
   color: var(--ink);
@@ -42,15 +143,18 @@ body {
   display: flex;
   flex-direction: column;
   min-height: 100%;
+  padding-bottom: var(--footer-h);
 }
 
 .appbar {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.6rem 1rem;
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line-soft);
   position: sticky;
   top: 0;
   z-index: 10;
@@ -58,285 +162,598 @@ body {
 .appbar .spacer {
   flex: 1;
 }
+/* Marque : logotype (pastille) + nom en serif. */
 .brand {
-  font-weight: 700;
-  font-size: 1.15rem;
-  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   background: none;
   border: none;
   cursor: pointer;
   padding: 0;
 }
-.who {
-  color: var(--muted);
-  font-size: 0.85rem;
+.brand__mark {
+  width: 2.1rem;
+  height: 2.1rem;
+  flex: 0 0 auto;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: var(--accent-ink);
+  display: grid;
+  place-items: center;
+  font-family: var(--font-serif);
+  font-weight: var(--weight-bold);
+  font-size: var(--text-lg);
+  box-shadow: var(--shadow-sm);
 }
-.lang button.active {
+.brand__name {
+  font-family: var(--font-serif);
+  font-weight: var(--weight-medium);
+  font-size: var(--text-xl);
+  color: var(--ink);
+  letter-spacing: 0.2px;
+}
+.brand:hover .brand__name {
+  color: var(--accent);
+}
+
+/* Account menu: round button and its menu */
+.account {
+  position: relative;
+}
+.avatar {
+  width: 2.1rem;
+  height: 2.1rem;
+  padding: 0;
+  border-radius: var(--radius-pill);
   background: var(--accent);
   color: var(--accent-ink);
   border-color: var(--accent);
+  font-weight: var(--weight-bold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.avatar:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  filter: brightness(0.95);
+}
+.menu {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  min-width: 12rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  padding: var(--space-2);
+  z-index: 5;
+}
+.menu__email {
+  display: block;
+  padding: var(--space-1) var(--space-2) var(--space-2);
+  margin-bottom: var(--space-1);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.menu__items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.menu__items button {
+  width: 100%;
+  text-align: left;
+  border-color: transparent;
+  background: transparent;
+}
+.menu__items button:hover:not(:disabled),
+.menu__items button:focus-visible {
+  background: var(--accent-weak);
+  border-color: transparent;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.field__label {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.segmented {
+  display: inline-flex;
+  width: fit-content;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.segmented button {
+  border: none;
+  border-radius: 0;
+  background: var(--surface);
+}
+.segmented button + button {
+  border-left: 1px solid var(--line);
+}
+.segmented button.active {
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 
 button {
   font: inherit;
-  padding: 0.4rem 0.7rem;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink);
   cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    transform 0.12s var(--ease),
+    box-shadow 0.15s ease;
 }
-button:hover {
+button:hover:not(:disabled) {
   border-color: var(--accent);
+  background: var(--accent-weak);
+}
+button:active:not(:disabled) {
+  transform: scale(0.97);
 }
 button.active {
   background: var(--accent);
   color: var(--accent-ink);
   border-color: var(--accent);
 }
+button.active:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
 button.ghost {
   background: transparent;
+  border-color: transparent;
+}
+button.ghost:hover:not(:disabled) {
+  background: var(--accent-weak);
+  border-color: transparent;
+}
+/* The main action of a screen or dialog, and one that deletes. */
+button.primary,
+button.danger {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: var(--weight-medium);
+}
+button.primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+button.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+}
+button.danger:hover:not(:disabled) {
+  background: var(--danger-strong);
+  border-color: var(--danger-strong);
+}
+/* Opens the confirmation of a deletion. */
+button.danger.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--danger);
+}
+button.danger.ghost:hover:not(:disabled) {
+  background: var(--accent-weak);
+  border-color: transparent;
 }
 button:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
+/* The same focus ring everywhere, for the keyboard. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 input,
-select {
+select,
+textarea {
   font: inherit;
-  padding: 0.45rem 0.6rem;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+input:hover,
+select:hover,
+textarea:hover {
+  border-color: var(--muted);
+}
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-weak);
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+}
+input:disabled,
+select:disabled,
+textarea:disabled {
+  opacity: 0.6;
+}
+input[type='checkbox'],
+input[type='radio'] {
+  flex: 0 0 auto;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+/* The border does not change on these, so the ring must show. */
+input[type='checkbox']:focus-visible,
+input[type='radio']:focus-visible,
+input[type='range']:focus-visible,
+input[type='file']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+input[type='range'] {
+  accent-color: var(--accent);
 }
 
 .content {
   flex: 1;
-  padding: 1rem;
+  padding: var(--space-4);
   max-width: 1200px;
   width: 100%;
   margin: 0 auto;
+}
+.footer {
+  position: fixed;
+  inset: auto 0 0;
+  /* Above the page, below its menus and everything that opens over it. */
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  height: var(--footer-h);
+  padding: 0 var(--space-4);
+  white-space: nowrap;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.footer__brand {
+  font-weight: var(--weight-bold);
+  color: var(--accent);
+}
+.footer a {
+  color: inherit;
+}
+.footer__sep {
+  color: var(--line);
+}
+.footer__notices {
+  flex: none;
+}
+.footer__copy {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .muted {
   color: var(--muted);
 }
 .error {
-  color: #c0392b;
+  color: var(--danger);
+}
+.ok {
+  color: var(--success);
+  font-weight: var(--weight-medium);
 }
 
 /* Connexion */
 .login {
-  max-width: 360px;
-  margin: 3rem auto;
+  max-width: 380px;
+  margin: var(--space-8) auto;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: var(--space-3);
   background: var(--surface);
-  padding: 1.5rem;
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
+  padding: var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
 }
 .login h1 {
   margin: 0;
   color: var(--accent);
+  text-align: center;
+  font-family: var(--font-serif);
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-medium);
 }
 .login .tagline {
-  margin: 0 0 0.5rem;
+  margin: 0 0 var(--space-2);
   color: var(--muted);
+  text-align: center;
 }
 .login label {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  font-size: 0.85rem;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
   color: var(--muted);
 }
+.login input {
+  width: 100%;
+}
 .login .hint {
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   color: var(--muted);
   margin: 0;
+}
+/* The main action takes the whole width. */
+.login .primary {
+  margin-top: var(--space-2);
+  padding: var(--space-3);
 }
 
 /* Barre d'outils de navigation */
 .toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: var(--space-2);
   align-items: center;
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
 }
+/* Search field. */
 .toolbar .search {
   flex: 1;
-  min-width: 160px;
+  min-width: 200px;
+  border-radius: var(--radius-pill);
+  padding-inline: var(--space-4);
 }
+/* View modes: buttons side by side. */
 .modes {
-  display: flex;
-  gap: 0.25rem;
+  display: inline-flex;
+  gap: var(--space-0);
+  padding: var(--space-0);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+}
+.modes button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-color: transparent;
+  border-radius: var(--radius-pill);
+}
+.modes button:not(.active) {
+  background: none;
+  color: var(--muted);
+}
+.modes svg {
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-/* Grille / liste / carrousel */
-.books--grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 1rem;
-}
-.books--list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-.books--list .card {
-  flex-direction: row;
+/* Chip: a setting of the list, coloured when it is on. */
+.chip {
+  display: inline-flex;
   align-items: center;
-  text-align: left;
+  height: 2.25rem;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background-color: var(--surface);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 2.1rem;
 }
-.books--list .cover {
-  width: 44px;
-  height: 64px;
+.chip:hover {
+  border-color: var(--accent);
 }
+.chip.on {
+  border-color: var(--accent);
+  background-color: var(--accent-weak);
+  color: var(--accent);
+  font-weight: var(--weight-medium);
+}
+.chip--add {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+select.chip {
+  field-sizing: content;
+  max-width: 11rem;
+  cursor: pointer;
+}
+
+/* Carousel of a few books */
 .books--carousel {
   display: flex;
-  gap: 1rem;
+  gap: var(--space-4);
   overflow-x: auto;
-  padding-bottom: 0.5rem;
+  padding-bottom: var(--space-2);
+  scroll-snap-type: x mandatory;
 }
 .books--carousel .card {
   width: 150px;
   flex: 0 0 auto;
+  scroll-snap-align: start;
 }
 
+/* Card of the grid. Its frame is transparent: the cover has the shadow and moves.
+ * BookList computes the height of the rows from its padding and its border of 1px. */
 .card {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
-  padding: 0.5rem;
-  border: 1px solid var(--line);
+  gap: var(--space-3);
+  padding: var(--space-2);
+  border: 1px solid transparent;
   border-radius: var(--radius);
-  background: var(--surface);
-  text-align: center;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
   cursor: pointer;
 }
-.card:hover {
-  border-color: var(--accent);
+.card .cover {
+  box-shadow: var(--shadow-cover);
+  transition:
+    transform 0.22s var(--ease),
+    box-shadow 0.22s var(--ease);
+}
+/* Over the cover. */
+.card .badges {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  right: var(--space-3);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.card:hover .cover {
+  transform: translateY(-6px);
+  box-shadow: var(--shadow-lg);
+}
+.card:focus-visible {
+  outline: none;
+}
+.card:focus-visible .cover {
+  transform: translateY(-6px);
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .card .cover {
+    transition: none;
+  }
+  .card:hover .cover,
+  .card:focus-visible .cover {
+    transform: none;
+  }
 }
 .card__meta {
   display: flex;
   flex-direction: column;
+  gap: var(--space-0);
   min-width: 0;
 }
 .card__title {
-  font-weight: 600;
-  font-size: 0.9rem;
+  font-weight: var(--weight-medium);
+  font-size: var(--text-sm);
+  line-height: var(--leading-tight);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .card__authors {
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
+}
+
+/* The library that a book comes from, where there are several */
+.origin {
+  display: inline-block;
+  align-self: center;
+  max-width: 100%;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .cover {
   width: 100%;
   aspect-ratio: 2 / 3;
   object-fit: cover;
-  border-radius: 6px;
-  background: var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-sm);
 }
 .cover--empty {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0.5rem;
+  padding: var(--space-3);
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: var(--text-sm);
+  font-family: var(--font-serif);
+  line-height: var(--leading-tight);
   text-align: center;
-}
-
-/* Rayons (tranches) */
-.shelf {
-  display: flex;
-  align-items: flex-end;
-  gap: 3px;
-  flex-wrap: wrap;
-  padding: 1rem;
-  background: var(--surface);
+  background: linear-gradient(150deg, var(--surface-2), var(--surface-3));
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-.spine {
-  width: 34px;
-  border: none;
-  border-radius: 2px 2px 0 0;
-  color: #fff;
-  cursor: pointer;
-  writing-mode: vertical-rl;
-  text-orientation: mixed;
-  padding: 8px 2px;
-  font-size: 0.72rem;
-  overflow: hidden;
-  white-space: nowrap;
-  box-shadow: inset -3px 0 6px rgba(0, 0, 0, 0.25);
-}
-
-/* Détail */
-.back {
-  margin-bottom: 1rem;
-}
-.detail__grid {
-  display: grid;
-  grid-template-columns: 220px 1fr;
-  gap: 1.5rem;
-}
-.detail__cover .cover {
-  width: 100%;
-}
-.detail__info h2 {
-  margin: 0 0 0.25rem;
-}
-.detail__authors {
-  color: var(--muted);
-  margin-top: 0;
-}
-.formats {
-  margin-top: 1rem;
-}
-.format {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.35rem 0;
-  border-top: 1px solid var(--line);
-}
-.format__name {
-  font-weight: 600;
-  width: 64px;
 }
 
 /* Lecteur */
 .reader {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 110px);
+  height: calc(100dvh - 110px - var(--footer-h));
 }
 .reader__bar {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--space-2);
   align-items: center;
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--space-3);
   flex-wrap: wrap;
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
 }
 .reader__bar .spacer {
   flex: 1;
 }
+.reader__bar .icon:not(.both) {
+  display: none;
+}
 .reader__bar .hint {
-  font-size: 0.8rem;
+  font-size: var(--text-xs);
 }
 .reader__body {
   flex: 1;
   display: flex;
-  gap: 0.75rem;
+  gap: var(--space-3);
   min-height: 0;
 }
 .reader__main {
@@ -344,23 +761,23 @@ select {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* Without this, an EPUB laid out in columns keeps widening its own container. */
+  min-width: 0;
 }
-.reader__epub,
-.reader__pdf {
+.reader__epub {
   flex: 1;
+  /* The panel of the annotations can take its place. */
+  min-height: 0;
+  overflow: hidden;
   width: 100%;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: #fff;
+  background: var(--reader-page);
+  box-shadow: var(--shadow-sm);
 }
-.reader__pdf {
-  border: none;
-}
-.reader__page {
-  flex: 1;
-  min-height: 0;
-  object-fit: contain;
-  width: 100%;
+/* Follows the theme. Reader.svelte gives its colours to the content. */
+.reader__epub {
+  background: var(--surface);
 }
 .reader__panel {
   width: 300px;
@@ -368,11 +785,12 @@ select {
   overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 0.75rem;
+  padding: var(--space-3);
   background: var(--surface);
+  box-shadow: var(--shadow-sm);
 }
 .reader__panel h3 {
-  margin: 0 0 0.5rem;
+  margin: 0 0 var(--space-2);
 }
 .reader__panel ul {
   list-style: none;
@@ -380,14 +798,14 @@ select {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: var(--space-2);
 }
 .reader__panel li {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--space-1);
   border-bottom: 1px solid var(--line);
-  padding-bottom: 0.5rem;
+  padding-bottom: var(--space-2);
 }
 .anno-go {
   text-align: left;
@@ -396,14 +814,48 @@ select {
   color: var(--accent);
   cursor: pointer;
   padding: 0;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
+}
+.anno-share {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+}
+.reader__panel .anno-others {
+  margin-top: var(--space-4);
+}
+.anno-text {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 .anno-note {
-  font-size: 0.8rem;
-  padding: 0.25rem 0.4rem;
+  font-size: var(--text-xs);
+  padding: var(--space-1) var(--space-2);
 }
 
 @media (max-width: 640px) {
+  /* Icons only; the texts are still there for screen readers. */
+  .reader__bar {
+    gap: var(--space-1);
+    padding: var(--space-1);
+    margin-bottom: var(--space-2);
+  }
+  .reader__bar button {
+    min-width: 2.4rem;
+    padding: var(--space-1) var(--space-2);
+  }
+  .reader__bar .icon:not(.both) {
+    display: inline;
+  }
+  .reader__bar .text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .reader__body {
     flex-direction: column;
   }
@@ -414,80 +866,75 @@ select {
 }
 
 .section {
-  margin: 0.5rem 0;
+  margin: var(--space-2) 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  color: var(--ink);
 }
 .similar {
-  margin-top: 1.5rem;
+  margin-top: var(--space-5);
 }
 .similar h3 {
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--space-2);
 }
 
-/* Appréciations */
+/* Ratings */
 .appreciation {
-  margin-top: 1.5rem;
+  margin-top: var(--space-5);
   border-top: 1px solid var(--line);
-  padding-top: 1rem;
+  padding-top: var(--space-4);
 }
 .appreciation textarea {
   width: 100%;
   font: inherit;
-  padding: 0.5rem;
+  padding: var(--space-2);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink);
   resize: vertical;
 }
-.appreciation .row {
-  display: flex;
-  gap: 0.75rem;
-  align-items: center;
-  margin-top: 0.5rem;
-}
 .stars {
   display: flex;
-  gap: 0.15rem;
-  margin-bottom: 0.5rem;
+  gap: var(--space-0);
+  margin-bottom: var(--space-2);
 }
 .star {
-  font-size: 1.5rem;
+  font-size: var(--text-xl);
   line-height: 1;
   background: none;
   border: none;
   cursor: pointer;
   color: var(--line);
-  padding: 0 0.1rem;
+  padding: 0 var(--space-0);
 }
 .star.on,
 .star:hover {
-  color: #e0a516;
+  color: var(--star);
 }
 .reviews {
   list-style: none;
   padding: 0;
-  margin: 0.5rem 0 0;
+  margin: var(--space-2) 0 0;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 .reviews li {
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 0.5rem 0.7rem;
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
 }
 .rev-head {
-  color: #e0a516;
+  color: var(--star);
 }
 
 @media (max-width: 640px) {
-  .detail__grid {
-    grid-template-columns: 1fr;
-  }
-  .detail__cover {
-    max-width: 200px;
-  }
   .content {
-    padding: 0.75rem;
+    padding: var(--space-3);
+  }
+  .footer {
+    gap: var(--space-2);
+    padding-inline: var(--space-2);
   }
 }

@@ -1,25 +1,92 @@
 name: CI
 
+# Issue branches are checked before their pull request is opened, and the
+# others after each merge.
 on:
   push:
-    branches: [master]
+    branches: ["issue/**", dev, "dev-*", master]
   pull_request:
 
+# A newer push to an issue branch or a pull request makes the previous run
+# useless. On the other branches, every commit keeps its own result.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/issue/')) && 'latest' || github.sha }}
+  cancel-in-progress: true
+
+# This repository uses SHA-256 Git objects. Git uses SHA-1 by default on the runners,
+# and the checkout would fail: "mismatched algorithms: client sha1; server sha256".
+env:
+  GIT_DEFAULT_HASH: sha256
+
+permissions:
+  contents: read
+
+# Branch protection requires these jobs by name: renaming one means updating
+# the protection rules too.
 jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Check that all packages have the version of VERSION
+        run: .github/check-version.sh
+
   backend:
     name: Backend (Rust)
     runs-on: ubuntu-latest
+    # API tests create one database each on this server.
+    services:
+      postgres:
+        image: pgvector/pgvector:pg19
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      # A server compatible with S3, with made-up keys that the tests know.
+      s3:
+        image: versity/versitygw:v1.12.0
+        env:
+          ROOT_ACCESS_KEY: test-access
+          ROOT_SECRET_KEY: test-secret
+          VGW_BACKEND: posix
+          VGW_BACKEND_ARG: /tmp
+        ports:
+          - 7070:7070
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      RAYONNE_TEST_S3: http://localhost:7070
     defaults:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          # The same version as rust-toolchain.toml and the Dockerfile.
+          toolchain: 1.100.1
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend
+      - name: Install the tools that read books
+        run: >-
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends
+          jq libjpeg-turbo-progs poppler-utils python3-requests qpdf tesseract-ocr
+          tesseract-ocr-deu tesseract-ocr-fra
+      - name: Get the models that read difficult pages
+        run: |
+          "$GITHUB_WORKSPACE/.github/get-models.sh" "$RUNNER_TEMP/pp-ocr"
+          echo "RAYONNE_PPOCR_DIR=$RUNNER_TEMP/pp-ocr" >> "$GITHUB_ENV"
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
@@ -36,18 +103,88 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          version: 12
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          # Its `packageManager` gives the version.
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm run lint
       - name: Type-check
         run: pnpm run check
+      - name: Tests
+        run: pnpm run test
       - name: Build
         run: pnpm run build
+
+  end-to-end:
+    name: End-to-end (browser)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg19
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Install the tools that read books
+        run: >-
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends
+          libjpeg-turbo-progs poppler-utils qpdf tesseract-ocr tesseract-ocr-deu
+          tesseract-ocr-fra
+      - name: Get the models that read difficult pages
+        run: |
+          "$GITHUB_WORKSPACE/.github/get-models.sh" "$RUNNER_TEMP/pp-ocr"
+          echo "RAYONNE_PPOCR_DIR=$RUNNER_TEMP/pp-ocr" >> "$GITHUB_ENV"
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Install the browsers
+        run: pnpm exec playwright install --with-deps --only-shell chromium firefox
+      - name: Tests
+        run: pnpm run test:e2e
+      # Traces show each step of a failed test: `pnpm exec playwright show-trace`.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: end-to-end-failures
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          retention-days: 7

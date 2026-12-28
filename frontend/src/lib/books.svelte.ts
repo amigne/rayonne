@@ -1,0 +1,111 @@
+import { SvelteMap } from 'svelte/reactivity';
+import { api } from './api';
+import type { DocumentType, Status } from './browse.svelte';
+import type { Issue } from './issues';
+
+export interface Book {
+  id: string;
+  library_id: string;
+  type: DocumentType;
+  title: string;
+  authors: string[];
+  series: string | null;
+  series_index: number;
+  /** Only for newspapers and magazines. */
+  issue: Issue | null;
+  tags: string[];
+  languages: string[];
+  publisher: string | null;
+  /** YYYY-MM-DD */
+  published: string | null;
+  added: string;
+  formats: string[];
+  pages: number | null;
+  has_cover: boolean;
+  /** #rrggbb */
+  cover_color: string | null;
+  status: Status;
+  rating: number | null;
+  /** It has doubtful values. */
+  to_check: boolean;
+}
+
+/** Goes up when the cover of a book is replaced: its address stays the same. */
+export const coverVersions = new SvelteMap<string, number>();
+
+const PAGE = 100;
+
+/** A list of books, loaded by parts as they are needed. */
+export class BookPages {
+  total = $state(0);
+  /** Those among them that have doubtful values. */
+  toCheck = $state(0);
+  /** What the last request failed with, if it did. */
+  error = $state.raw<unknown>(null);
+  private pages = new SvelteMap<number, Book[]>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- reading it must not ask again when it changes
+  private asked = new Set<number>();
+  private libraries: string[];
+  private params: [string, string][];
+
+  constructor(libraries: string[], params: [string, string][]) {
+    this.libraries = libraries;
+    this.params = params;
+  }
+
+  /** The book at this place, if it is loaded. */
+  get(index: number): Book | undefined {
+    return this.pages.get(Math.floor(index / PAGE))?.[index % PAGE];
+  }
+
+  /** A book by its identifier, if it is loaded. */
+  find(id: string): Book | undefined {
+    return [...this.pages.values()].flat().find((book) => book.id === id);
+  }
+
+  private seen = [0, 0];
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  /** Loads the books between two places, on screen, and as many before and after.
+   * Not at once: dragging the scroll bar goes through thousands of books. */
+  show(first: number, last: number): void {
+    this.seen = [first, last];
+    this.timer ??= setTimeout(() => {
+      this.timer = undefined;
+      const [from, to] = this.seen;
+      void this.load(from - (to - from), Math.min(to + (to - from), this.total - 1));
+    }, 100);
+  }
+
+  /** Loads what is missing between two places. */
+  async load(first: number, last: number): Promise<void> {
+    const wanted: number[] = [];
+    for (let page = Math.floor(Math.max(0, first) / PAGE); page <= last / PAGE; page += 1) {
+      if (!this.asked.has(page)) wanted.push(page);
+    }
+    await Promise.all(wanted.map((page) => this.loadPage(page)));
+  }
+
+  private async loadPage(page: number): Promise<void> {
+    this.asked.add(page);
+    try {
+      const answer = await api.books(this.libraries, [
+        ...this.params,
+        ['limit', `${PAGE}`],
+        ['offset', `${page * PAGE}`],
+      ]);
+      if (this.pages.size && answer.total !== this.total) {
+        // Books came or went: the other parts have moved.
+        this.pages.clear();
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity -- as above
+        this.asked = new Set([page]);
+      }
+      this.total = answer.total;
+      this.toCheck = answer.to_check;
+      this.pages.set(page, answer.books);
+      this.error = null;
+    } catch (e) {
+      this.asked.delete(page);
+      this.error = e;
+    }
+  }
+}

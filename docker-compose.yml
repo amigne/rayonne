@@ -1,29 +1,133 @@
+# Needs RAYONNE_MASTER_KEY (32 bytes in hexadecimal) in the environment or in
+# `.env`. Create it once with `openssl rand -hex 32` and keep it safe: without it,
+# stored files cannot be read. See docs/users/en/admin-installation.md.
+
+x-rayonne: &rayonne
+  image: ghcr.io/amigne/rayonne:${RAYONNE_VERSION:-latest}
+  init: true
+  environment: &environment
+    DATABASE_URL: postgres://rayonne:rayonne@db:5432/rayonne
+    RAYONNE_BIND: 0.0.0.0:8080
+    RAYONNE_STORAGE_DIR: /data/objects
+    # S3 object storage (used as soon as RAYONNE_S3_BUCKET is set in `.env`;
+    # otherwise falls back to RAYONNE_STORAGE_DIR above). Encryption stays client-side.
+    RAYONNE_S3_BUCKET: ${RAYONNE_S3_BUCKET:-}
+    RAYONNE_S3_REGION: ${RAYONNE_S3_REGION:-}
+    RAYONNE_S3_ENDPOINT: ${RAYONNE_S3_ENDPOINT:-}
+    RAYONNE_S3_ACCESS_KEY_ID: ${RAYONNE_S3_ACCESS_KEY_ID:-}
+    RAYONNE_S3_SECRET_ACCESS_KEY: ${RAYONNE_S3_SECRET_ACCESS_KEY:-}
+    RAYONNE_S3_PATH_STYLE: ${RAYONNE_S3_PATH_STYLE:-}
+    RAYONNE_MASTER_KEY: ${RAYONNE_MASTER_KEY:?set it to 32 bytes in hexadecimal}
+    RAYONNE_RECOVERY_PUBLIC_KEY: ${RAYONNE_RECOVERY_PUBLIC_KEY:-}
+    RAYONNE_AUDIT_RETENTION_DAYS: ${RAYONNE_AUDIT_RETENTION_DAYS:-}
+    RAYONNE_WEBDAV_LOCAL_HOSTS: ${RAYONNE_WEBDAV_LOCAL_HOSTS:-}
+    RAYONNE_OCR_PAGES: ${RAYONNE_OCR_PAGES:-}
+    RAYONNE_PPOCR: ${RAYONNE_PPOCR:-}
+    RAYONNE_PPOCR_THREADS: ${RAYONNE_PPOCR_THREADS:-}
+    # Search by meaning. Set the address to nothing to use Voyage instead.
+    RAYONNE_EMBEDDINGS_URL: ${RAYONNE_EMBEDDINGS_URL-http://embeddings:8080}
+    RAYONNE_EMBEDDINGS_MODEL: ${RAYONNE_EMBEDDINGS_MODEL:-}
+    RAYONNE_EMBEDDINGS_DIMENSIONS: ${RAYONNE_EMBEDDINGS_DIMENSIONS:-}
+    RAYONNE_EMBEDDINGS_PARALLEL: ${RAYONNE_EMBEDDINGS_PARALLEL:-}
+    RAYONNE_VOYAGE_API_KEY: ${RAYONNE_VOYAGE_API_KEY:-}
+    RAYONNE_VOYAGE_MODEL: ${RAYONNE_VOYAGE_MODEL:-}
+    RAYONNE_GRAND_COMICS_TOKEN: ${RAYONNE_GRAND_COMICS_TOKEN:-}
+    RAYONNE_GOOGLE_BOOKS_KEY: ${RAYONNE_GOOGLE_BOOKS_KEY:-}
+    RAYONNE_AI_PROVIDER: ${RAYONNE_AI_PROVIDER:-}
+    RAYONNE_ANTHROPIC_API_KEY: ${RAYONNE_ANTHROPIC_API_KEY:-}
+    RAYONNE_ANTHROPIC_MODEL: ${RAYONNE_ANTHROPIC_MODEL:-}
+    RAYONNE_OPENAI_URL: ${RAYONNE_OPENAI_URL:-}
+    RAYONNE_OPENAI_API_KEY: ${RAYONNE_OPENAI_API_KEY:-}
+    RAYONNE_OPENAI_MODEL: ${RAYONNE_OPENAI_MODEL:-}
+    # A folder of this machine, given with its whole path. Rayonne sees it as /calibre.
+    RAYONNE_CALIBRE_DIR: ${RAYONNE_CALIBRE_DIR:+/calibre}
+    RAYONNE_WORKER: external
+  volumes:
+    - objects:/data/objects
+    # An empty volume as long as no folder is given.
+    - ${RAYONNE_CALIBRE_DIR:-calibre}:/calibre:ro
+  # The image has its own user, who needs no privilege.
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
 services:
   db:
-    # Image Postgres incluant l'extension pgvector (recherche sémantique, Lot 4).
+    # PostgreSQL with pgvector, for the search by meaning.
     image: pgvector/pgvector:pg19
+    restart: unless-stopped
     environment:
       POSTGRES_USER: rayonne
       POSTGRES_PASSWORD: rayonne
       POSTGRES_DB: rayonne
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # Not `pgdata`, which may hold data of PostgreSQL 17: this version cannot
+      # read it.
+      - pgdata19:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U rayonne"]
+      # By its address: while the database is created, a server for that only answers
+      # through its socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U rayonne"]
       interval: 5s
       timeout: 5s
       retries: 10
+      # The first start creates the database, and one after a crash can take as long.
+      start_period: 5m
 
   app:
-    build: .
+    <<: *rayonne
+    environment:
+      <<: *environment
+      # Makes a global administrator, if there is none that is active.
+      RAYONNE_ADMIN_EMAIL: ${RAYONNE_ADMIN_EMAIL:-}
+      RAYONNE_ADMIN_PASSWORD: ${RAYONNE_ADMIN_PASSWORD:-}
+      RAYONNE_PUBLIC_URL: ${RAYONNE_PUBLIC_URL:-}
+      RAYONNE_API_RATE: ${RAYONNE_API_RATE:-}
+      RAYONNE_API_ORIGINS: ${RAYONNE_API_ORIGINS:-}
+      RAYONNE_MAX_UPLOAD_BYTES: ${RAYONNE_MAX_UPLOAD_BYTES:-}
     depends_on:
       db:
         condition: service_healthy
-    environment:
-      DATABASE_URL: postgres://rayonne:rayonne@db:5432/rayonne
-      RAYONNE_BIND: 0.0.0.0:8080
+    # Open to other machines, whatever the firewall may say. Behind a proxy on this
+    # machine, set RAYONNE_PORT to 127.0.0.1:8080.
     ports:
-      - "8080:8080"
+      - "${RAYONNE_PORT:-8080}:8080"
+
+  # Extracts the text of the books, reads those that are scans, has their vectors computed, and asks sources
+  # about many books at once.
+  worker:
+    <<: *rayonne
+    command: ["rayonne", "worker"]
+    depends_on:
+      db:
+        condition: service_healthy
+    cpu_shares: 256
+
+  # Computes vectors on this machine. Downloads the model (374 MB) at first start.
+  # With an NVIDIA graphics card, see docs/search.md.
+  embeddings:
+    image: ghcr.io/ggml-org/llama.cpp:server-b13642
+    command:
+      - --model-url
+      - https://huggingface.co/MongoDB/voyage-4-nano-GGUF/resolve/03547551689253732502486d62de4cd0970d6564/voyage-4-nano-Q8_0.gguf
+      - --embedding
+      # Two texts at a time, of up to 4096 tokens: a passage and a search.
+      - --parallel
+      - "2"
+      - --ctx-size
+      - "8192"
+      - --batch-size
+      - "4096"
+      - --ubatch-size
+      - "4096"
+    volumes:
+      - models:/root/.cache
+    # Uses idle processor time, and gives way to the rest.
+    cpu_shares: 128
+    restart: unless-stopped
 
 volumes:
-  pgdata:
+  pgdata19:
+  objects:
+  calibre:
+  models:
