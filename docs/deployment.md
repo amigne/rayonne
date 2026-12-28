@@ -43,7 +43,8 @@ applied the former ones. To update such a database, without losing anything:
 
 The command adds the tables and columns that are missing, and changes the list of the migrations
 that were applied. It refuses a database that applied others, or only some, and can be run again
-without harm.
+without harm. A database created from the sources on 27 or 28 December 2026 may be refused: create it
+again.
 
 ### Volumes from before 0.0.0
 
@@ -82,7 +83,7 @@ take more than twice the size of the file, up to 512 MiB.
 
 Beyond 64 MiB, files are in the temporary folder while they are used: `/tmp`, or that of
 `TMPDIR`. With Docker, it is in the container, on the disk of Docker: mount a folder on `/tmp`
-of `app` and `worker` to use another one. **Give it room for several times your largest file**: an import, each task in the
+of `app` and `worker` to use another one, that the user 10001 can write in. **Give it room for several times your largest file**: an import, each task in the
 background, each upload and each comic that is open can have one. It should be on a disk: when it
 is in memory (`tmpfs`), files are too. They are not encrypted there, see
 [encryption.md](encryption.md#limits).
@@ -123,21 +124,24 @@ To release it:
 
 1. Merge `dev-X.Y.Z` into `dev` with a pull request.
 2. In `dev`, remove the suffix of the version as above. In `CHANGELOG.md`, replace *Unreleased* with
-   the version and the date. In `docs/users/*/admin-installation.md`, write the version
+   the version and the date, change the sentence below it, and make its link at the end lead to the
+   release. For the first one, remove what says at the top of this page that there is no image. In `docs/users/*/admin-installation.md`, write the version
    in the address of `docker-compose.yml` and in `RAYONNE_VERSION`: `check-version.sh` compares the
    first one.
 3. Merge `dev` into `master` with a pull request.
 4. Once CI is green on `master`, tag that commit:
    `git fetch origin && git tag v1.0.0 origin/master && git push origin v1.0.0`.
-5. Once the image is published, create the release of this tag on GitHub, with the part of
+5. The very first time, once the image is published, make the package public, under *Packages →
+   rayonne → Package settings*: GitHub creates it private, and nobody else could install it.
+6. Once the image is published, create the release of this tag on GitHub, with the part of
    `CHANGELOG.md` about it. Say if `docker-compose.yml` has to be downloaded again.
+7. In `dev`, start the next version: `VERSION` and the same files with its number and `-dev`, and a
+   new *Unreleased* section in `CHANGELOG.md`. Then create `dev-X.Y.Z` from it.
 
 The `Image` workflow checks that the tag is exactly the version, builds the image on a
 machine of each architecture, starts it, signs in, and publishes `1.0.0`, one tag
 for both. `latest` follows the highest version, but not previews such as
 `v1.1.0-rc.1`.
 
-After the very first publication, make the package public: GitHub creates it
-private, under *Packages → rayonne → Package settings*.
 
 Pull requests go through the same build and test, without publishing.

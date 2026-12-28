@@ -49,7 +49,12 @@
   function prepare(f: NameField, names: SameNames): Group {
     // The most used one, but "First Last" rather than "Last, First".
     const plain = f === 'authors' ? names.find((n) => !n.name.includes(',')) : undefined;
-    return { names, merged: names.map((n) => n.name), into: (plain ?? names[0]).name };
+    const merged = names.map((n) => n.name);
+    // What was chosen stays when another group changes.
+    const former = groups[f].find(
+      (g) => g.names.map((n) => n.name).join('\n') === merged.join('\n'),
+    );
+    return former ? { ...former, names } : { names, merged, into: (plain ?? names[0]).name };
   }
 
   async function act(action: () => Promise<string>): Promise<boolean> {

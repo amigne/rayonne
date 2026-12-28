@@ -156,3 +156,26 @@ it('gives a new access to an import that waits for it', async () => {
   expect(resumes).toHaveBeenCalledWith('l1', { username: 'me', password: 'new' });
   await waitFor(() => expect(onStarted).toHaveBeenCalled());
 });
+
+it('signs in again to the Nextcloud of an import', async () => {
+  const start = vi
+    .spyOn(api, 'startNextcloud')
+    .mockResolvedValue({ ticket: 't', login: 'https://cloud.example.org/nc/login' });
+  vi.spyOn(window, 'open').mockReturnValue(null);
+  const resume = {
+    source: 'nextcloud',
+    address: 'https://cloud.example.org/nc/remote.php/dav/files/me%201',
+    folder: '/Books',
+  } as unknown as ImportView;
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  render(ImportCalibreDialog, {
+    libraryId: 'l1',
+    serverPaths: true,
+    resume,
+    onClose: vi.fn(),
+    onStarted: vi.fn(),
+    onAccessLeft: vi.fn(),
+  });
+  await user.click(await button('Se connecter à Nextcloud'));
+  expect(start).toHaveBeenCalledWith('l1', 'https://cloud.example.org/nc');
+});

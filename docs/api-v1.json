@@ -1170,7 +1170,7 @@
         "x-right": "catalogue"
       },
       "patch": {
-        "description": "100 books at most. Each one is changed or not, whatever becomes of the others: the answer is 200 even if none is. Needs the right `edit`.",
+        "description": "100 books and 2 MB at most. Each one is changed or not, whatever becomes of the others: the answer is 200 even if none is. Needs the right `edit`.",
         "operationId": "change_several_records",
         "parameters": [],
         "requestBody": {
@@ -1385,6 +1385,20 @@
               }
             },
             "description": "`forbidden`, `token_right_missing`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_large",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_large`"
           },
           "429": {
             "content": {
@@ -2675,7 +2689,7 @@
                 }
               }
             },
-            "description": "`bad_request`, `file_needed`, `wrong_content`, `damaged`, `encrypted`, `unsupported_archive`, `archive_limits`"
+            "description": "`bad_request`, `file_needed`, `wrong_content`, `damaged`, `no_images`, `volumes`, `unsupported_archive`, `archive_limits`"
           },
           "401": {
             "content": {
@@ -4451,7 +4465,7 @@
                 }
               }
             },
-            "description": "`bad_request`, `file_needed`, `wrong_content`, `damaged`, `encrypted`, `unsupported_archive`, `archive_limits`, `cover_not_jpeg`, `title_needed`, `date_invalid`, `book_language_unknown`, `issue_date_invalid`, `issue_date_unsuitable`, `issn_invalid`, `publication_needed`, `frequency_unknown`, `column_single`, `column_value`, `names_invalid`, `name_too_long`"
+            "description": "`bad_request`, `file_needed`, `wrong_content`, `damaged`, `no_images`, `volumes`, `unsupported_archive`, `archive_limits`, `cover_not_jpeg`, `title_needed`, `date_invalid`, `book_language_unknown`, `issue_date_invalid`, `issue_date_unsuitable`, `issn_invalid`, `publication_needed`, `frequency_unknown`, `column_single`, `column_value`, `names_invalid`, `name_too_long`"
           },
           "401": {
             "content": {

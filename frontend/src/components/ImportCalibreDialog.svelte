@@ -33,7 +33,9 @@
   const before = untrack(() => resume);
   let source = $state<Source>(before?.source === 'webdav' ? 'webdav' : 'nextcloud');
 
-  let ncUrl = $state(before?.address ?? '');
+  // An import keeps the address of its files, and signing in needs that of the Nextcloud.
+  const ofFiles = /\/remote\.php\/dav\/files\/[^/]*\/?$/;
+  let ncUrl = $state(before?.address?.replace(ofFiles, '') ?? '');
   let ncRemotePath = $state(before?.folder ?? '');
   // The agreement given on the page of Nextcloud, or waited for.
   let access = $state<{ ticket: string; login: string; granted: boolean } | null>(null);
@@ -231,7 +233,13 @@
     {#if source === 'path'}
       <label class="field">
         <span>{$t('calibre_path')}</span>
-        <input bind:value={path} placeholder="my-library" autocomplete="off" />
+        <input
+          bind:value={path}
+          placeholder="my-library"
+          autocomplete="off"
+          oninput={() => (report = null)}
+          disabled={busy}
+        />
         <small>{$t('calibre_path_hint')}</small>
       </label>
     {:else if source === 'nextcloud'}
@@ -275,13 +283,19 @@
           type="url"
           placeholder="https://nas.example.org/webdav"
           autocomplete="off"
-          disabled={!!resume}
+          oninput={() => (report = null)}
+          disabled={busy || !!resume}
         />
         <small>{$t('webdav_url_hint')}</small>
       </label>
       <label class="field">
         <span>{$t('webdav_username')}</span>
-        <input bind:value={wdUser} autocomplete="off" />
+        <input
+          bind:value={wdUser}
+          autocomplete="off"
+          oninput={() => (report = null)}
+          disabled={busy}
+        />
       </label>
       <label class="field">
         <span>{$t('webdav_password')}</span>
@@ -294,7 +308,8 @@
           bind:value={wdRemotePath}
           placeholder="/Calibre"
           autocomplete="off"
-          disabled={!!resume}
+          oninput={() => (report = null)}
+          disabled={busy || !!resume}
         />
         <small>{$t('webdav_remote_path_hint')}</small>
       </label>

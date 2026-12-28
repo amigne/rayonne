@@ -25,6 +25,13 @@ test('opening a book at one of its chapters', async ({ person }) => {
   await record.getByRole('button', { name: 'The end', exact: true }).click();
   await shown('The end');
   await person.button('resume_reading').click();
+  // The place stays when the window changes at that moment, and when pages are doubled.
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize({ width: width - 60, height: height - 80 });
+  await shown('Chapter 4');
+  await person.button('double_page').click();
+  await shown('Chapter 4');
+  await page.setViewportSize({ width, height });
   await shown('Chapter 4');
   await person.button('back').click();
 

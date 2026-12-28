@@ -79,7 +79,15 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    dotenvy::dotenv().ok();
+    match dotenvy::dotenv() {
+        Err(dotenvy::Error::LineParse(..)) => {
+            // Not the error itself, which can have a secret.
+            anyhow::bail!("`.env` has a line that cannot be read: values with spaces need quotes")
+        }
+        // The variables can also come from elsewhere.
+        Err(e) if !e.not_found() => eprintln!("`.env` is not read: {e}"),
+        _ => {}
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let is_worker = args == ["worker"];
     if scans::paddle::run(&args)? {
@@ -138,13 +146,13 @@ async fn main() -> anyhow::Result<()> {
         work.await;
         return Ok(());
     }
-    if std::env::var("RAYONNE_WORKER").as_deref() != Ok("external") {
-        tokio::spawn(work);
-    }
-
     auth::bootstrap::ensure_admin(&pool)
         .await
         .context("creating the first administrator")?;
+
+    if std::env::var("RAYONNE_WORKER").as_deref() != Ok("external") {
+        tokio::spawn(work);
+    }
 
     if std::env::var("RAYONNE_WEBDAV_MAX_BYTES").is_ok_and(|v| !v.is_empty()) {
         tracing::warn!("RAYONNE_WEBDAV_MAX_BYTES does nothing any more: imports have no limit");

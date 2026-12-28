@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { comic, epub, pdf, type Sample } from './books';
 import { expect, openRead, test, unique } from './fixtures';
@@ -90,8 +90,82 @@ for (const [what, chapters] of [
     await record.getByRole('button', { name: person.t('read'), exact: true }).click();
     const heading = inside.getByRole('heading', { name: /Chapter [14]/ });
     await expect(heading).toBeInViewport({ timeout: 20_000 });
+    if (chapters > 1) return;
+    // It can be asked for again: the file could have been slow.
+    await person.button('resume_reading').click();
+    await expect(page.getByText(person.t('place_lost'))).toBeVisible({ timeout: 20_000 });
+    await expect(heading).toBeInViewport({ timeout: 20_000 });
+    await expect(person.button('resume_reading')).toBeVisible();
   });
 }
+
+test('an EPUB without its table of contents opens, and a lost highlight does not block it', async ({
+  page,
+  person,
+}) => {
+  await person.createLibrary(unique('Reading'));
+  await person.addBooks(epub('Felix Holt', 'George Eliot', 4, '', [], false));
+  const lost = {
+    id: '00000000-0000-0000-0000-000000000000',
+    format: 'EPUB',
+    location: { cfi: 'epubcfi(/6/40!/4/2/1:0)' },
+    excerpt: 'Lost words',
+    note: null,
+    color: 'yellow',
+    shared: false,
+  };
+  await page.route('**/annotations?*', (route) =>
+    route.fulfill({ json: { annotations: [lost], shared: [] } }),
+  );
+  const record = await person.open('Felix Holt');
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  await readers[0].shown(page, 1);
+  const saved = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/position'));
+  await person.button('next').click();
+  await readers[0].shown(page, 2);
+  await saved;
+  await page
+    .locator('.reader')
+    .getByRole('button', { name: person.t('annotations') })
+    .click();
+  await page.getByRole('button', { name: /Lost words/ }).click();
+  await expect(page.getByText(person.t('place_lost'))).toBeVisible({ timeout: 20_000 });
+  await readers[0].shown(page, 2);
+  await person.button('next').click();
+  await readers[0].shown(page, 3);
+});
+
+test('a passage of an EPUB is highlighted once it is entirely selected', async ({
+  page,
+  person,
+}) => {
+  await person.createLibrary(unique('Reading'));
+  await person.addBooks(epub('Silas Marner', 'George Eliot'));
+  const record = await person.open('Silas Marner');
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  await readers[0].shown(page, 1);
+  const heading = page.frameLocator('.reader__epub iframe').getByRole('heading').first();
+  const select = (length: number): Promise<void> =>
+    heading.evaluate((element, end) => {
+      const text = element.ownerDocument.createTreeWalker(element, 4).nextNode()!;
+      element.ownerDocument.getSelection()!.setBaseAndExtent(text, 0, text, end);
+    }, length);
+  const words = (await heading.innerText()).trim();
+  await expect(person.button('highlight')).toBeDisabled();
+  await select(2);
+  await expect(person.button('highlight')).toBeEnabled();
+  // People stop for a moment before they go on.
+  await page.waitForTimeout(600);
+  await select(words.length);
+  await page.waitForTimeout(600);
+  const list = (count: number): Locator =>
+    page.getByRole('button', { name: `${person.t('annotations')} (${count})` });
+  await expect(list(0)).toBeVisible();
+  await person.button('highlight').click();
+  await list(1).click();
+  await expect(page.getByRole('button', { name: `“${words}”` })).toBeVisible();
+  await expect(person.button('highlight')).toBeDisabled();
+});
 
 test('a place that cannot be read is not lost', async ({ page, person }) => {
   await person.createLibrary(unique('Reading'));

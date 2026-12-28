@@ -107,7 +107,7 @@
   <label for={id}>{label}</label>
   {#if values.length}
     <ul>
-      {#each values as value (value)}
+      {#each new Set(values) as value (value)}
         <li>
           {value}
           <button

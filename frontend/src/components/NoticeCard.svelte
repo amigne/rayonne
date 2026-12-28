@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dialogs } from '../lib/dialogs.svelte';
   import { fill, t } from '../lib/i18n';
   import { notices, type Notice } from '../lib/notices.svelte';
   import UploadResults from './UploadResults.svelte';
@@ -62,6 +63,7 @@
       {#if notice.book && onOpen}
         {const id = $derived(notice.book)}
         <button
+          disabled={dialogs.any}
           onclick={() => {
             notices.close(notice.id);
             onOpen(id);

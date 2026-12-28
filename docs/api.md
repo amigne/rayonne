@@ -2,7 +2,7 @@
 
 Programs can add, find, read, change, download and delete the documents of your libraries, below
 `/api/v1`. A page of your server, `/api/docs`, describes each route: parameters, answers, errors
-and rights. `/api/v1/openapi.json` is the same for tools, some of which make a library for your
+and rights. Your browser gets what displays it from `cdn.redoc.ly`. `/api/v1/openapi.json` is the same for tools, some of which make a library for your
 language from it.
 
 The interface has an API of its own, at the other addresses below `/api`. It is internal: it
@@ -65,8 +65,9 @@ curl -sS --fail-with-body -H "Authorization: Bearer $TOKEN" \
 ```
 
 `status` is `added`, or `duplicate` if the library had this file: nothing changes then, not even the
-record. After a cut, just send it again. To know whether a file is there before sending it, ask for
-its SHA-256.
+record. It is `restored` if the book that has this file was in the trash: it leaves it, as it was.
+After a cut, just send it again. To know whether a file is there before sending it, ask for its
+SHA-256.
 
 Find it by its ISBN, however it is written, or by its file:
 
@@ -230,8 +231,9 @@ print(copy[book["id"]]["title"])
 ## Rules
 
 **Pages.** Lists have `limit` (50 by default, 200 at most) and `offset`, and answer with `total`. Sort
-with `sort` and `order`. To read a whole library, use `/changes` instead: books that move in the
-list while you read it are not missed.
+with `sort` and `order`. To read a whole library, use `/changes` instead, whose `limit` is 100 by
+default and that has `since` in place of `offset`: books that move in the list while you read it are
+not missed.
 
 **Dates.** Moments are in UTC, such as `2026-12-27T10:00:00Z`. Days are `YYYY-MM-DD`.
 
@@ -259,11 +261,15 @@ one was done. With `If-Match`, `412` can mean that your own change was made: rea
 | `409` | the current state does not allow it, such as `format_exists` or `last_file` |
 | `410` | `changes_expired`: read all the books again |
 | `412` | `record_changed`: read the record again |
-| `413`, `415` | the file is too large, or its format is not supported |
+| `413`, `415` | the file or the request is too large, or the format of the file is not supported. A request on several books has 2 MB at most: send fewer of them |
 | `429` | too many requests: wait for the seconds of `Retry-After` |
 
 **Limits.** Each token can make 600 requests a minute, unless the administrator chose otherwise. The
-size of the files that are sent [is limited too](uploads.md#large-files).
+size of the files that are sent [is limited too](uploads.md#large-files). A record has 500 names of 500
+characters in each list, 100 identifiers, a title of 2,000 characters and other texts of 500,000 at
+most. All its names, tags and identifiers have 64 KiB at most together, its summary and the values of
+its columns 1 MiB, and the whole record 4 MiB. A request without a file has 2 MB at most, and the
+`record` of a new book 1 MiB.
 
 **Web pages.** Browsers do not let the pages of other websites use the API, unless the administrator
 allows the address of the website. See [the settings](#settings-of-the-server).

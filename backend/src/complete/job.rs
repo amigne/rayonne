@@ -342,7 +342,11 @@ impl Completer {
             .write(job, asked, answers, unanswered, verdict, cover)
             .await;
         if let Some(better) = better.filter(|_| !matches!(is_used, Ok(true))) {
-            self.store.delete(&better.key)?;
+            // Removed from storage by the server, which knows which files its exports need.
+            sqlx::query("INSERT INTO discarded_files (object_key) VALUES ($1)")
+                .bind(&better.key)
+                .execute(&self.pool)
+                .await?;
         }
         is_used.map(drop)
     }
@@ -359,10 +363,10 @@ impl Completer {
     ) -> Result<bool, AppError> {
         let mut tx = self.pool.begin().await?;
         // As every change of a book does, so that they come one after the other.
-        let isbn: Option<Option<String>> = sqlx::query_scalar(
-            "SELECT NULLIF(isbn, '') FROM books \
-             WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
-        )
+        let isbn: Option<Option<String>> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT {} FROM books b WHERE b.id = $1 AND b.deleted_at IS NULL FOR UPDATE",
+            isbn::OF_BOOK
+        )))
         .bind(job.book_id)
         .fetch_optional(&mut *tx)
         .await?;

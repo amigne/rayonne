@@ -172,7 +172,7 @@
                 {#if s.authors.length}<span class="muted">{s.authors.join(', ')}</span>{/if}
                 {@render reason(s)}
                 <p class="links">
-                  {#each s.offers as { name, url } (name + url)}
+                  {#each s.offers as { name, url }, i (i)}
                     <a
                       href={url}
                       target="_blank"
