@@ -152,9 +152,13 @@ async fn rotate_master_key() -> Result<()> {
         "RAYONNE_MASTER_KEY is not the key of this database and of its files. Nothing was changed"
     );
     let report = rotate(&pool, store, &config.master_key, new).await?;
-    report.print("protected with the new key")?;
+    ensure!(
+        report.complete,
+        "storage does not answer: the change is not finished. Keep both keys, and run the same \
+         command again before starting the server"
+    );
     println!("Now set RAYONNE_MASTER_KEY to the new key, then start the server.");
-    Ok(())
+    report.print("protected with the new key")
 }
 
 /// Protects everything with a new key. The server can only start again at the end, with it.
@@ -166,7 +170,8 @@ async fn rotate(pool: &PgPool, store: Arc<EncryptedStore>, old: &Key, new: Key) 
     println!("Second factors protected with the new key: {accounts}");
     let imports = crate::imports::change_master(pool, old, &new).await?;
     println!("Imports in progress protected with the new key: {imports}");
-    let report = for_each_file(pool, store.clone(), move |store, file| {
+    print_lost(pool, &new).await?;
+    let mut report = for_each_file(pool, store.clone(), move |store, file| {
         store.change_master(&file.name, &new)
     })
     .await?;
@@ -175,7 +180,9 @@ async fn rotate(pool: &PgPool, store: Arc<EncryptedStore>, old: &Key, new: Key) 
         let name = store.store(b"rayonne")?;
         store.delete(&name)
     });
-    if report.has_done() || answers.await?.is_ok() {
+    let answers = answers.await?.is_ok();
+    report.complete = report.failed.is_empty() || answers;
+    if report.complete {
         master_key::end_change(pool, &new).await?;
     }
     Ok(report)
@@ -190,22 +197,28 @@ async fn recover_files() -> Result<()> {
     let private = Arc::new(RecoveryPrivateKey::parse(&text).context("recovery private key")?);
     drop(text);
     println!("Recovery key {}", private.public().id());
-    let lost = lost_settings(&pool, &config.master_key).await?;
+    print_lost(&pool, &config.master_key).await?;
+    let report = recover(&pool, store, &config.master_key, private).await?;
+    report.print("recovered")
+}
+
+/// Tells which secrets were only protected with a key that is lost.
+async fn print_lost(pool: &PgPool, master: &Key) -> Result<()> {
+    let lost = lost_settings(pool, master).await?;
     if !lost.is_empty() {
         println!(
             "These settings cannot be recovered, enter them again in the administration: {}",
             lost.join(", ")
         );
     }
-    let lost = totp_secret::lost(&pool, &config.master_key).await?;
+    let lost = totp_secret::lost(pool, master).await?;
     if !lost.is_empty() {
         println!(
             "The authenticator apps of these accounts no longer work, see docs/encryption.md: {}",
             lost.join(", ")
         );
     }
-    let report = recover(&pool, store, &config.master_key, private).await?;
-    report.print("recovered")
+    Ok(())
 }
 
 /// Protects the files with the key of this store. The server can only start again with it.
@@ -215,17 +228,28 @@ async fn recover(
     new: &Key,
     private: Arc<RecoveryPrivateKey>,
 ) -> Result<Report> {
+    let interrupted = master_key::is_changing(pool).await?;
     let is_known = master_key::is_one_of(pool, &[new]).await?;
     if !is_known {
         master_key::begin_change(pool, new).await?;
     }
-    let report = for_each_file(pool, store, move |store, file| {
+    let mut report = for_each_file(pool, store.clone(), move |store, file| {
         store.recover(&file.name, &private, file.sha256.as_deref())
     })
     .await?;
-    if report.has_done() {
+    report.complete = report.has_done();
+    if interrupted && report.changed == 0 {
+        // Files that are already done do not tell that the others are: they can need the
+        // other key of the change that was interrupted.
+        let failed = report.failed.clone();
+        report.complete = tokio::task::spawn_blocking(move || {
+            !failed.iter().any(|name| store.opens(name).is_ok())
+        })
+        .await?;
+    }
+    if report.complete {
         master_key::end_change(pool, new).await?;
-    } else if !is_known {
+    } else if !is_known && !interrupted {
         // Such as with the private key of someone else.
         master_key::give_up_change(pool).await?;
     }
@@ -242,6 +266,8 @@ struct Report {
     changed: usize,
     skipped: usize,
     failed: Vec<String>,
+    /// The server can start with the key that was given.
+    complete: bool,
 }
 
 impl Report {
@@ -263,7 +289,7 @@ impl Report {
 }
 
 /// Applies `work` to all files known to the database, trash included. A file
-/// that fails does not stop the others.
+/// that fails does not stop the others, and is tried once more at the end.
 async fn for_each_file(
     pool: &PgPool,
     store: Arc<EncryptedStore>,
@@ -288,14 +314,20 @@ async fn for_each_file(
     .await?;
     let report = tokio::task::spawn_blocking(move || {
         let mut report = Report::default();
-        for (name, sha256) in files {
-            let file = File { name, sha256 };
-            match work(&store, &file) {
-                Ok(true) => report.changed += 1,
-                Ok(false) => report.skipped += 1,
-                Err(e) => {
-                    eprintln!("{}: {e:#}", file.name);
-                    report.failed.push(file.name);
+        let files = files
+            .into_iter()
+            .map(|(name, sha256)| File { name, sha256 });
+        let mut todo: Vec<File> = files.collect();
+        for last in [false, true] {
+            for file in std::mem::take(&mut todo) {
+                match work(&store, &file) {
+                    Ok(true) => report.changed += 1,
+                    Ok(false) => report.skipped += 1,
+                    Err(_) if !last => todo.push(file),
+                    Err(e) => {
+                        eprintln!("{}: {e:#}", file.name);
+                        report.failed.push(file.name);
+                    }
                 }
             }
         }
@@ -312,7 +344,8 @@ async fn secret_settings(pool: &PgPool) -> Result<Vec<(String, Vec<u8>)>> {
     .await?)
 }
 
-/// Encrypts the secret settings with the new key, all of them or none.
+/// Encrypts the secret settings with the new key, all of them or none. Those that neither key
+/// opens were lost before, and stay as they are.
 async fn rotate_settings(pool: &PgPool, old: &Key, new: &Key) -> Result<usize> {
     let mut changed = 0;
     let mut tx = pool.begin().await?;
@@ -320,8 +353,9 @@ async fn rotate_settings(pool: &PgPool, old: &Key, new: &Key) -> Result<usize> {
         if storage::decrypt_value(new, &sealed).is_ok() {
             continue;
         }
-        let value =
-            storage::decrypt_value(old, &sealed).with_context(|| format!("setting {name}"))?;
+        let Ok(value) = storage::decrypt_value(old, &sealed) else {
+            continue;
+        };
         sqlx::query("UPDATE app_settings SET value_enc = $2 WHERE key = $1")
             .bind(&name)
             .bind(storage::encrypt_value(new, &value)?)
@@ -531,5 +565,56 @@ mod tests {
         let report = recover(&pool, rescued, &last, right).await.unwrap();
         assert_eq!(counts(&report), (2, 0, 0));
         assert!(starts(last).await && !starts(NEW_KEY).await);
+    }
+
+    #[sqlx::test]
+    async fn secrets_lost_before_do_not_stop_a_change(pool: PgPool) {
+        let recovery = RecoveryPrivateKey::generate();
+        let app = two_versions(pool.clone(), &recovery).await;
+        // Left from a key that was lost.
+        let former = Settings::new(pool.clone(), [9; 32]);
+        former.set_secret("captcha", Some("lost")).await.unwrap();
+        let settings = Settings::new(pool.clone(), MASTER_KEY);
+        settings.set_secret("smtp", Some("hush")).await.unwrap();
+        let old = store(&app, MASTER_KEY, &recovery);
+        // One file is missing for good too.
+        old.delete(&names(&app).await[1]).unwrap();
+        let report = rotate(&pool, old, &MASTER_KEY, NEW_KEY).await.unwrap();
+        assert_eq!(counts(&report), (1, 0, 1));
+        assert!(report.complete);
+        let new = store(&app, NEW_KEY, &recovery);
+        master_key::verify(&pool, &new, &NEW_KEY, true)
+            .await
+            .unwrap();
+        assert_eq!(lost_settings(&pool, &NEW_KEY).await.unwrap(), ["captcha"]);
+    }
+
+    #[sqlx::test]
+    async fn an_interrupted_change_is_not_forgotten(pool: PgPool) {
+        let recovery = RecoveryPrivateKey::generate();
+        let app = two_versions(pool.clone(), &recovery).await;
+        let files = names(&app).await;
+        let old = store(&app, MASTER_KEY, &recovery);
+        assert!(upgrade(&app, old.clone()).await.failed.is_empty());
+        master_key::verify(&pool, &old, &MASTER_KEY, true)
+            .await
+            .unwrap();
+        master_key::begin_change(&pool, &MASTER_KEY).await.unwrap();
+        old.change_master(&files[0], &NEW_KEY).unwrap();
+        // With the private key of someone else, whatever the master key.
+        for key in [MASTER_KEY, NEW_KEY, [9; 32]] {
+            let wrong = Arc::new(RecoveryPrivateKey::generate());
+            let report = recover(&pool, store(&app, key, &recovery), &key, wrong).await;
+            assert!(!report.unwrap().complete);
+            assert!(master_key::is_changing(&pool).await.unwrap());
+        }
+        let right = Arc::new(RecoveryPrivateKey::parse(&recovery.encode()).unwrap());
+        let report = recover(&pool, old.clone(), &MASTER_KEY, right)
+            .await
+            .unwrap();
+        assert_eq!(counts(&report), (1, 1, 0));
+        master_key::verify(&pool, &old, &MASTER_KEY, true)
+            .await
+            .unwrap();
     }
 }

@@ -44,6 +44,7 @@ const EMPHASIS = [
   /^(EPUB (et|and) PDF|PDF|Bandes dessinées|Comics|Open Library|Google Books)$/,
   /^(et|and|la même|the same one|séparément|apart from them)$/,
   /^(Cela supprime définitivement|This deletes all its books)/,
+  /^(ne le faites jamais|never do it) /,
   /^(Gardez une copie de|Keep a copy of) ``/,
 ];
 

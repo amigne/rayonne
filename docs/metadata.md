@@ -159,7 +159,7 @@ The page of the book tells which values the AI chose, and between which.
 ## Many books at once
 
 "Complete", above the books of a library, asks about all the books shown by the
-current filters, or about those picked with "Choose books". It can be limited to
+current filters, or about those picked with "Choose documents". It can be limited to
 books that lack something, such as a description.
 
 - Before starting, it shows the number of books and an estimate of what the AI

@@ -71,7 +71,10 @@ livres : protégez-le.
    docker compose up -d
    ```
 
-Essayez une restauration sur une autre machine avant d'en avoir besoin.
+Essayez une restauration sur une autre machine avant d'en avoir besoin. Avec un stockage S3, **ne le
+faites jamais avec le bucket que Rayonne utilise** : copiez la sauvegarde du bucket dans un autre, et
+indiquez son nom avec `RAYONNE_S3_BUCKET` dans le `.env` de cette machine avant de démarrer quoi que
+ce soit. Sinon, ce qui est supprimé pendant l'essai le serait pour tout le monde.
 
 ## Mettre à jour
 
