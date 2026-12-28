@@ -37,7 +37,8 @@ aucune source, rien n'est demandé.
 ## IA
 
 Une IA peut résumer un livre, proposer des étiquettes et compléter une fiche. Elle reçoit
-la fiche, jamais le texte du livre.
+la fiche, jamais le texte du livre. Pour un numéro de journal ou de magazine, elle reçoit aussi
+le nom de ses fichiers et leurs métadonnées.
 
 1. Sous **IA**, choisissez le fournisseur : Anthropic, ou tout service compatible
    avec OpenAI, y compris un serveur chez vous.

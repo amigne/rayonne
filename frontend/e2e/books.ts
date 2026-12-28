@@ -70,7 +70,7 @@ function png(width: number, height: number, colour: [number, number, number]): B
 /**
  * An EPUB with short chapters: "Chapter 1", "Chapter 2"… With `ending`, the last one is
  * longer, and its table of contents leads to a heading in it. It does not use the files
- * of `unused`.
+ * of `unused`. Without `hasNav`, the file of its table of contents is missing.
  */
 export function epub(
   title: string,
@@ -78,6 +78,7 @@ export function epub(
   chapters = 4,
   ending = '',
   unused: [string, Buffer][] = [],
+  hasNav = true,
 ): Sample {
   const numbers = Array.from({ length: chapters }, (_, i) => i + 1);
   const page = (body: string): string =>
@@ -114,7 +115,9 @@ ${numbers.map((n) => `<item id="c${n}" href="c${n}.xhtml" media-type="applicatio
 </rootfiles></container>`,
       ],
       ['book.opf', content],
-      ['nav.xhtml', page(`<nav epub:type="toc"><ol>${links}</ol></nav>`)],
+      ...(hasNav
+        ? [['nav.xhtml', page(`<nav epub:type="toc"><ol>${links}</ol></nav>`)] as [string, string]]
+        : []),
       ...numbers.map((n): [string, string] => [
         `c${n}.xhtml`,
         page(

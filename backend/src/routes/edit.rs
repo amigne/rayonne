@@ -16,9 +16,10 @@ use super::books::book_library;
 use super::AppState;
 use crate::audit;
 use crate::auth::{self, AuthUser};
-use crate::comic::blocking;
 use crate::complete::decide::Field;
 use crate::complete::{self, covers};
+use crate::content::Content;
+use crate::discarded;
 use crate::error::AppError;
 use crate::filters::Scope;
 use crate::import::{upsert_language, upsert_named};
@@ -583,8 +584,9 @@ pub async fn replace_cover(
 ) -> Result<Json<Value>, AppError> {
     writable_book(&state, &user, book_id).await?;
     check_cover(&image)?;
-    let store = state.store.clone();
-    let new_key = blocking(move || Ok(store.store(&image)?)).await?;
+    let image = Content::from(image.to_vec());
+    // Removed later if the book does not get it.
+    let (new_key, ..) = discarded::store(&state.pool, &state.store, &image).await?;
     let mut tx = state.pool.begin().await?;
     let found: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM books WHERE id = $1 AND deleted_at IS NULL FOR UPDATE")
@@ -592,12 +594,10 @@ pub async fn replace_cover(
             .fetch_optional(&mut *tx)
             .await?;
     if found.is_none() {
-        // Trashed or purged in the meantime: do not leave the new file behind.
-        tx.rollback().await?;
-        let store = state.store.clone();
-        blocking(move || Ok(store.delete(&new_key)?)).await?;
+        // Trashed or purged in the meantime.
         return Err(AppError::rejected("book_not_found", "no such book"));
     }
+    discarded::kept(&mut tx, &new_key).await?;
     covers::choose(&mut tx, book_id, &new_key).await?;
     tx.commit().await?;
     Ok(Json(json!({ "id": book_id })))

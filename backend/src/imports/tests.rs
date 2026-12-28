@@ -30,6 +30,10 @@ struct Fake {
     retry_after: Option<&'static str>,
     /// Files whose name ends with this one: status.
     broken: Vec<(&'static str, StatusCode)>,
+    /// The first byte of these can be had.
+    begins: bool,
+    /// Time to delete an app password.
+    slow: Duration,
     /// App passwords cannot be deleted.
     broken_password: bool,
     /// Cuts each answer about this file after some bytes.
@@ -45,6 +49,15 @@ struct Fake {
 type Seen = Arc<Mutex<Fake>>;
 
 async fn answer(State(seen): State<Seen>, uri: Uri, headers: HeaderMap) -> Response {
+    let response = answer_now(&seen, &uri, &headers);
+    if uri.path().ends_with("apppassword") {
+        let slow = seen.lock().unwrap().slow;
+        tokio::time::sleep(slow).await;
+    }
+    response
+}
+
+fn answer_now(seen: &Seen, uri: &Uri, headers: &HeaderMap) -> Response {
     let mut seen = seen.lock().unwrap();
     let path = crate::text::percent_decode(uri.path());
     let range = headers.get(header::RANGE).map(|r| r.to_str().unwrap());
@@ -69,7 +82,9 @@ async fn answer(State(seen): State<Seen>, uri: Uri, headers: HeaderMap) -> Respo
         seen.deleted += 1;
         return StatusCode::OK.into_response();
     }
-    if let Some((_, status)) = seen.broken.iter().find(|(name, _)| path.ends_with(name)) {
+    let mut broken = seen.broken.iter();
+    let broken = broken.find(|(name, _)| path.ends_with(name));
+    if let Some((_, status)) = broken.filter(|_| !(seen.begins && range == Some("bytes=0-0"))) {
         return status.into_response();
     }
     let Ok(content) = std::fs::read(seen.root.join(path.trim_start_matches('/'))) else {
@@ -582,6 +597,37 @@ async fn a_file_that_always_asks_to_wait_does_not_stop_the_others(pool: PgPool) 
         (&json!("EPUB"), &json!("unreadable"))
     );
     s.has_files(&["azw3 1", "pdf"]).await;
+}
+
+#[sqlx::test]
+async fn a_catalogue_that_never_comes_is_asked_for_less_and_less(pool: PgPool) {
+    let s = Setting::new(pool).await;
+    let broken = ("metadata.db", StatusCode::BAD_GATEWAY);
+    s.change(|f| (f.begins, f.broken) = (true, vec![broken]));
+    s.start().await;
+    for failures in 1..=3 {
+        assert_eq!(s.work().await["problem"], "webdav_unreachable");
+        let count = "SELECT failures::bigint FROM imports";
+        assert_eq!(s.count(count).await, failures);
+    }
+}
+
+#[sqlx::test]
+async fn an_import_stopped_while_its_access_is_refused_ends(pool: PgPool) {
+    let s = Setting::new(pool).await;
+    s.start_from(Origin::web_dav(s.source(), Some(s.base.clone())))
+        .await;
+    let broken = ("metadata.db", StatusCode::FORBIDDEN);
+    s.change(|f| (f.slow, f.broken) = (Duration::from_millis(500), vec![broken]));
+    s.work().await;
+    let stop = async {
+        while s.seen.lock().unwrap().deleted == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        s.post("stop", json!({})).await;
+    };
+    tokio::join!(s.work(), stop);
+    assert_eq!(s.work().await["state"], "cancelled");
 }
 
 #[sqlx::test]

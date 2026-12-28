@@ -327,7 +327,8 @@ and would give one with the same title. The AI is not asked for authors nor for 
   Recommendations also ask Open Library about authors and tags, see
   [recommendations.md](recommendations.md#what-is-sent).
 - To the AI: the type, title, authors, series, publisher, date, languages, tags, ISBN
-  and description.
+  and description. For an issue of a newspaper or a magazine, also the names of its files and
+  their metadata.
 
 The text of the book, its file, who asks, and what people read or write about it
 are never sent. Requests come from the server, including those for covers, so

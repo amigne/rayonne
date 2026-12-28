@@ -5,8 +5,8 @@ mistake or an intrusion.
 
 ## Who can read it
 
-- Global administrators read the whole log, at the bottom of the administration
-  page (`GET /api/admin/audit`).
+- Global administrators read the whole log, in the **Audit log** tab of the
+  administration page (`GET /api/admin/audit`).
 - The administrators of a library read the entries of that library, with the
   “Audit log” button (`GET /api/libraries/{id}/audit`).
 
@@ -20,13 +20,13 @@ and the outcome: `success`, `refused` (not allowed, or wrong credentials) or
 | --- | --- |
 | `session` | sign-in, password accepted with a second factor still to give, sign-out, end of the other sessions |
 | `account` | creation, change, deactivation, deletion, invitation, invitation accepted, second factor turned on or off, new recovery codes, password changed, link to choose a password made or used, new name, export of personal data |
-| `settings` | registration, AI, access of assistants, sources of metadata, email |
+| `settings` | registration, AI, access of assistants, sources of metadata, recommendation of absent books, email |
 | `token` | creation, reduction and revocation of API tokens |
 | `assistant` | connection of an AI assistant by signing in, refusal, reduction and disconnection, and the end of a connection whose secret was used twice |
-| `library` | creation, import, export, merged names, cleaning of files started or stopped, automatic completion turned on or off, started, stopped or undone |
+| `library` | creation, import started, stopped, continued with a new access or ended, export, merged names, cleaning of files started or stopped, reading of scans turned on or off, started or stopped, automatic completion turned on or off, started, stopped or undone |
 | `batch` | request for metadata about many books: start, stop, new try, discarded proposals |
 | `member` | access given, changed or removed |
-| `book` | upload, download with a link that an assistant got, edit (including accepted proposals), completion by the server itself, without an account, or undone, confirmation of what was to check, cover, also when the previous one is brought back, trash, restoration, permanent deletion, move to or from another library, which is not named |
+| `book` | upload, file added, replaced or removed, change of type, download with a link that an assistant got, edit (including accepted proposals), completion by the server itself, without an account, or undone, confirmation of what was to check, cover, also when the previous one is brought back, trash, restoration, permanent deletion, move to or from another library, which is not named |
 
 Names are kept as they were at the time, so an entry can still be read once the
 book or the account is gone. What a program did has the name of its API token.
