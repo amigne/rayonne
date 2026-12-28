@@ -64,7 +64,7 @@ closes the book: your place is kept.
 
 ## 6. Annotate it
 
-1. In the book, select a few words. They are highlighted.
+1. In the book, select a few words, then choose **Highlight**.
 2. Choose **Annotations**.
 3. Write a note under the passage.
 
