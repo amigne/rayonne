@@ -379,6 +379,15 @@ mod tests {
             let status = app.put_json(&reader, &place, body).await;
             assert_eq!(status, StatusCode::BAD_REQUEST);
         }
+        // Whatever the names of the formats.
+        for n in 0..50 {
+            let body = json!({ "format": format!("F{n}"), "position": {} });
+            assert_eq!(app.put_json(&reader, &place, body).await, StatusCode::OK);
+        }
+        for (format, expected) in [("EPUB", StatusCode::BAD_REQUEST), ("F1", StatusCode::OK)] {
+            let body = json!({ "format": format, "position": {} });
+            assert_eq!(app.put_json(&reader, &place, body).await, expected);
+        }
     }
 
     #[sqlx::test]

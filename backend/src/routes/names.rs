@@ -191,6 +191,7 @@ mod tests {
             merge("languages", json!(["a"]), "b"),
             merge("tags", json!([]), "b"),
             merge("tags", json!(["a"]), " "),
+            merge("tags", json!(["a".repeat(MAX_NAMES_BYTES + 1)]), "b"),
         ] {
             let status = app.post(&writer, &path("merge"), wrong).await;
             assert_eq!(status, StatusCode::BAD_REQUEST);

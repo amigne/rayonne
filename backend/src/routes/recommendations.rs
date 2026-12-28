@@ -602,4 +602,31 @@ mod tests {
         assert_eq!(answer["absent"], json!([]));
         assert_eq!(answer["incomplete"], false);
     }
+    #[sqlx::test]
+    async fn the_oldest_refusals_are_forgotten(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let user = app.user().await;
+        let path = "/recommendations/absent/open_library/OL1W/dismissal";
+        let book = |title: &str| json!({ "title": title, "authors": ["Ada"], "series": null });
+        let status = app.put_json(&user, path, book(&"é".repeat(5000))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        sqlx::query(
+            "INSERT INTO absent_dismissals (user_id, source, source_id, title, authors, created_at) \
+             SELECT u.id, 'open_library', 'old-' || n, 'x', '{}', now() - make_interval(days => n) \
+             FROM users u, generate_series(1, $1) n",
+        )
+        .bind(MAX_REFUSED as i32)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(app.put_json(&user, path, book("New")).await, StatusCode::OK);
+        let left: (i64, bool) = sqlx::query_as(
+            "SELECT count(*), bool_or(source_id = 'OL1W') AND NOT bool_or(source_id = 'old-2000') \
+             FROM absent_dismissals",
+        )
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(left, (MAX_REFUSED, true));
+    }
 }

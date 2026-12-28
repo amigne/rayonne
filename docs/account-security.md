@@ -19,7 +19,7 @@ every 10 minutes.
 
 A session lasts 30 days, and is removed from the database when it is over. Changing a password
 asks for the current one, and ends the other sessions of the account. They can also be ended
-alone.
+alone. An account can give its password 20 times in a minute, right or not.
 
 For someone who forgot their password, a global administrator, or the command
 `rayonne password-link EMAIL` on the server, makes a link. It works once, for 24 hours, and a new
