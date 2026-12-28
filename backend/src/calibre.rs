@@ -196,7 +196,15 @@ fn check_locations(book: &CalibreBook) -> Result<()> {
 
 /// Calibre writes the commas of author names as `|`.
 fn author_name(name: String) -> String {
-    name.replace('|', ",")
+    short(name.replace('|', ","))
+}
+
+/// The database has an index of names, which refuses the longest.
+fn short(mut name: String) -> String {
+    if let Some((end, _)) = name.char_indices().nth(500) {
+        name.truncate(end);
+    }
+    name
 }
 
 /// Much more than a library of 100,000 books needs.
@@ -212,6 +220,7 @@ struct Database {
     conn: Connection,
     /// Bytes that may still be read.
     left: Cell<usize>,
+    end: Instant,
 }
 
 impl Deref for Database {
@@ -242,6 +251,7 @@ impl Database {
         Ok(Self {
             conn,
             left: Cell::new(MAX_READ_BYTES),
+            end,
         })
     }
 
@@ -255,6 +265,16 @@ impl Database {
                     _ => 0,
                 };
         }
+        self.take(size)
+    }
+
+    /// SQLite does not look at the time during short statements.
+    fn check_time(&self) -> Result<()> {
+        ensure!(Instant::now() <= self.end, "too long to read");
+        Ok(())
+    }
+
+    fn take(&self, size: usize) -> rusqlite::Result<()> {
         let left = self.left.get().checked_sub(size).ok_or_else(|| {
             let code = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_TOOBIG);
             rusqlite::Error::SqliteFailure(code, Some("too much to read".to_string()))
@@ -375,7 +395,7 @@ impl CalibreLibrary {
                     table,
                     name: match table {
                         "authors" => author_name(r.get(0)?),
-                        _ => r.get(0)?,
+                        _ => short(r.get(0)?),
                     },
                     sort: r.get(1)?,
                     link: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
@@ -468,12 +488,14 @@ impl CalibreLibrary {
                 id,
             )?;
             let authors = authors.into_iter().map(author_name).collect();
+            conn.check_time()?;
             let tags = collect_strings(
                 conn,
                 "SELECT t.name FROM books_tags_link l JOIN tags t ON t.id = l.tag \
                  WHERE l.book = ?1 ORDER BY t.name",
                 id,
             )?;
+            let tags = tags.into_iter().map(short).collect();
             let languages = collect_strings(
                 conn,
                 "SELECT lg.lang_code FROM books_languages_link l \
@@ -488,7 +510,8 @@ impl CalibreLibrary {
                     [id],
                     |r| conn.text(r, 0),
                 )
-                .optional()?;
+                .optional()?
+                .map(short);
             let publisher = conn
                 .query_row(
                     "SELECT p.name FROM books_publishers_link l \
@@ -496,7 +519,8 @@ impl CalibreLibrary {
                     [id],
                     |r| conn.text(r, 0),
                 )
-                .optional()?;
+                .optional()?
+                .map(short);
             let rating = match has_ratings {
                 true => conn
                     .query_row(
@@ -540,7 +564,10 @@ impl CalibreLibrary {
 
             let mut custom = Vec::new();
             for col in columns {
+                conn.check_time()?;
                 for (value, extra) in Self::read_custom_values(conn, col, id)? {
+                    // It is copied for each value.
+                    conn.take(col.label.len())?;
                     custom.push(CalibreCustomValue {
                         label: col.label.clone(),
                         value,
@@ -878,6 +905,21 @@ mod tests {
         let error = format!("{:#}", changed(sql).err().unwrap());
         assert!(error.contains("too much to read"), "{error}");
 
+        // The name of a column, copied for each of its values.
+        let sql = "UPDATE custom_columns SET label = hex(zeroblob(5000000)) WHERE id = 1; \
+            DROP TABLE custom_column_1; \
+            CREATE TABLE custom_column_1 (id INTEGER PRIMARY KEY, book INTEGER, value TEXT); \
+            UPDATE custom_columns SET normalized = 0 WHERE id = 1; \
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200) \
+            INSERT INTO custom_column_1 SELECT i, (SELECT min(id) FROM books), 'x' FROM n";
+        let error = format!("{:#}", changed(sql).err().unwrap());
+        assert!(error.contains("too much to read"), "{error}");
+
+        // The index of names refuses the longest.
+        let read = changed("UPDATE tags SET name = hex(zeroblob(5000))").unwrap();
+        let tags = read.books.iter().flat_map(|book| &book.tags);
+        assert!(tags.clone().count() > 0 && tags.clone().all(|tag| tag.len() == 500));
+
         let conn = Connection::open_in_memory().unwrap();
         let conn = Database::new(conn, Duration::from_millis(100)).unwrap();
         let endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) \
@@ -885,5 +927,6 @@ mod tests {
         let start = Instant::now();
         assert!(conn.query_row(endless, [], |r| r.get::<_, i64>(0)).is_err());
         assert!(start.elapsed() < Duration::from_secs(20));
+        assert!(conn.check_time().is_err());
     }
 }

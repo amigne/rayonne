@@ -21,6 +21,8 @@ const MAX_LIST_BYTES: u64 = 16 << 20;
 const PDF_TIMEOUT: Duration = Duration::from_secs(300);
 /// An archive cannot have more files.
 pub const MAX_CHAPTERS: usize = MAX_ENTRIES;
+/// Much more than the paragraphs of a chapter. The rest goes into the last one.
+const MAX_BLOCKS: usize = 500_000;
 /// Addresses are copied into each passage.
 const MAX_HREF_BYTES: usize = 2048;
 
@@ -250,8 +252,7 @@ fn html_blocks(html: &str) -> Vec<Block> {
         }
     }
     out.push(&html_escape::decode_html_entities(rest));
-    out.end_block();
-    out.blocks
+    out.finish()
 }
 
 /// Values of these attributes, given with their elements, in the order of a page.
@@ -345,6 +346,19 @@ impl Blocks {
     }
 
     fn end_block(&mut self) {
+        if self.blocks.len() < MAX_BLOCKS {
+            self.keep();
+        } else {
+            self.push(" ");
+        }
+    }
+
+    fn finish(mut self) -> Vec<Block> {
+        self.keep();
+        self.blocks
+    }
+
+    fn keep(&mut self) {
         let text = std::mem::take(&mut self.current);
         let text = text.trim_end();
         if !text.is_empty() {
@@ -564,6 +578,15 @@ mod tests {
         let passages = epub(&file).unwrap();
         assert_eq!(passages.len(), 1);
         assert_eq!(passages[0].location["href"], "b.xhtml");
+    }
+
+    #[test]
+    fn a_chapter_has_a_limited_number_of_paragraphs() {
+        let html = "<p>a".repeat(MAX_BLOCKS + 1000);
+        let blocks = html_blocks(&html);
+        assert_eq!(blocks.len(), MAX_BLOCKS + 1);
+        let last = blocks.last().unwrap();
+        assert_eq!((last.offset, visible_chars(&last.text)), (MAX_BLOCKS, 1000));
     }
 
     #[test]

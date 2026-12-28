@@ -21,3 +21,6 @@ CREATE TABLE master_key_check (
     proof     bytea NOT NULL,
     changing  boolean NOT NULL DEFAULT false
 );
+
+ALTER TABLE imports
+    ADD COLUMN catalogue_tries smallint NOT NULL DEFAULT 0;

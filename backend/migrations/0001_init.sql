@@ -1122,6 +1122,8 @@ CREATE TABLE imports (
     refusals      integer NOT NULL DEFAULT 0,
     -- The `metadata.db` of the library, in storage.
     catalogue_key text,
+    -- How many times it was read since the last success, in case it stops the program each time.
+    catalogue_tries smallint NOT NULL DEFAULT 0,
     -- Identifier in Calibre of the last book that was dealt with.
     done_id       bigint NOT NULL DEFAULT -1,
     -- What is stored of the next one.

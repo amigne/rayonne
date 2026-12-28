@@ -197,6 +197,8 @@ struct Picture {
     path: String,
 }
 
+const MAX_CHAPTER_BYTES: usize = 16 << 20;
+
 /// What can be read of a file in total: images take as much room once out of the archive,
 /// and pages of text a few times more.
 fn budget(file: &[u8]) -> u64 {
@@ -233,6 +235,11 @@ fn pictures(file: &[u8]) -> Result<(Vec<Picture>, bool)> {
         let location = json!({ "spine": spine, "href": href, "offset": 0 });
         if images::kind(&content).is_some() {
             found.push(Picture { location, path });
+            continue;
+        }
+        // No chapter without text is this long.
+        if content.len() > MAX_CHAPTER_BYTES {
+            with_text += 1;
             continue;
         }
         let (html, _, _) = encoding_rs::UTF_8.decode(&content);

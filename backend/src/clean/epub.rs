@@ -12,7 +12,9 @@ use super::{images, is_junk, png_name, read, Change, Entry, Plan, Reason, Source
 use crate::text::resolve;
 
 /// All the pages, style sheets and other texts of a book, which stay in memory.
-const MAX_TEXTS: usize = 128 << 20;
+pub(super) const MAX_TEXTS: usize = 128 << 20;
+/// Tags and attributes of these texts, which take many times more room once read.
+const MAX_MARKS: usize = 4_000_000;
 /// Fonts can be read by anyone who has the book: this is no protection.
 const FONTS_ONLY: [&str; 2] = [
     "http://www.idpf.org/2008/embedding",
@@ -199,7 +201,7 @@ pub(super) fn plan(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result
     let protected = protections(zip, entries)?;
     let mut docs = BTreeMap::new();
     let (mut classes, mut hashes) = (Vec::new(), Vec::new());
-    let mut size = 0;
+    let (mut size, mut marks) = (0, 0);
     for (i, entry) in entries.iter().enumerate() {
         let content = match entry.folder {
             true => Vec::new(),
@@ -214,7 +216,8 @@ pub(super) fn plan(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result
             Class::Markup | Class::Css | Class::Script | Class::Other
         ) {
             size += content.len();
-            if size > MAX_TEXTS {
+            marks += content.iter().filter(|b| matches!(b, b'<' | b'=')).count();
+            if size > MAX_TEXTS || marks > MAX_MARKS {
                 return Err(Reason::TooLarge);
             }
             docs.insert(i, Doc::new(&entry.name, class, &content));

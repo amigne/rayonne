@@ -306,15 +306,12 @@ impl ComicCache {
         let comic = match self.find(object_key) {
             Some(comic) => comic,
             None => {
-                let _guard = self.loading.lock().await;
-                match self.find(object_key) {
-                    Some(comic) => comic,
-                    None => {
-                        let (store, key) = (store.clone(), object_key.to_string());
-                        let comic = blocking(move || Comic::open(store.whole(&key)?)).await?;
-                        self.insert(object_key, Arc::new(comic))
-                    }
-                }
+                let (cache, store, key) = (self.clone(), store.clone(), object_key.to_string());
+                // Goes on when the client leaves: what was started cannot be stopped, and
+                // the next one must wait for it.
+                let load = tokio::spawn(async move { cache.load(store, key).await });
+                load.await
+                    .map_err(|e| AppError::Internal(e.to_string()))??
             }
         };
         let cache = Arc::downgrade(self);
@@ -326,6 +323,16 @@ impl ComicCache {
             }
         });
         Ok(comic)
+    }
+
+    async fn load(&self, store: Arc<EncryptedStore>, key: String) -> Result<Arc<Comic>, AppError> {
+        let _guard = self.loading.lock().await;
+        if let Some(comic) = self.find(&key) {
+            return Ok(comic);
+        }
+        let object = key.clone();
+        let comic = blocking(move || Comic::open(store.whole(&object)?)).await?;
+        Ok(self.insert(&key, Arc::new(comic)))
     }
 
     fn find(&self, object_key: &str) -> Option<Arc<Comic>> {
@@ -477,6 +484,29 @@ mod tests {
         cache.insert("c", comic());
         assert!(cache.find("b").is_none());
         assert!(cache.find("a").is_some() && cache.find("c").is_some());
+    }
+
+    #[tokio::test]
+    async fn a_comic_is_loaded_once_even_if_the_client_leaves() {
+        let dir = std::env::temp_dir().join(format!("rayonne-comic-{}", uuid::Uuid::new_v4()));
+        let backend = crate::storage::LocalStore::new(&dir).unwrap();
+        let store = Arc::new(EncryptedStore::new(Box::new(backend), [7; 32], None));
+        let key = store.store(&zip(&[("1.jpg", b"x")])).unwrap();
+        let cache = Arc::new(ComicCache::new(1 << 20, Duration::from_secs(60)));
+        let guard = cache.loading.lock().await;
+        let left = cache.get(&store, &key);
+        assert!(tokio::time::timeout(Duration::from_millis(20), left)
+            .await
+            .is_err());
+        drop(guard);
+        for _ in 0..500 {
+            if cache.find(&key).is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(cache.find(&key).is_some());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[tokio::test]

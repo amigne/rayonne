@@ -361,6 +361,34 @@ async fn a_folder_of_the_server_is_imported_without_leaving_it(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_catalogue_that_stops_the_program_is_given_up(pool: PgPool) {
+    let s = Setting::new(pool).await;
+    s.start().await;
+    // As when the program was stopped twice while it read it.
+    let tries = async |tries: i16| {
+        sqlx::query("UPDATE imports SET catalogue_tries = $1")
+            .bind(tries)
+            .execute(&s.app.pool)
+            .await
+            .unwrap();
+    };
+    tries(2).await;
+    s.change(|f| f.broken.push(("epub", StatusCode::BAD_GATEWAY)));
+    assert_eq!(s.work().await["state"], "running");
+    let left = "SELECT count(*) FROM imports WHERE catalogue_tries = 0";
+    assert_eq!(s.count(left).await, 1);
+    // Three times.
+    tries(3).await;
+    sqlx::query("UPDATE imports SET resume_at = now()")
+        .execute(&s.app.pool)
+        .await
+        .unwrap();
+    let view = s.work().await;
+    assert_eq!(view["state"], "failed");
+    assert_eq!(view["problem"], "import_failed");
+}
+
+#[sqlx::test]
 async fn a_source_that_does_not_answer_is_waited_for(pool: PgPool) {
     let s = Setting::new(pool).await;
     s.start().await;

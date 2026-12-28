@@ -24,6 +24,10 @@ pub const ARTICLES: &str = "articles";
 /// The mark of a column, if it is one that Rayonne made and still knows. Those of
 /// the roles have their names.
 pub fn mark(display: &str) -> Option<&'static str> {
+    // Those of Rayonne are short. Others are not worth reading.
+    if display.len() > 64 << 10 {
+        return None;
+    }
     let display: Value = serde_json::from_str(display).ok()?;
     let mut known = [TYPE, FREQUENCY, NUMBER, DATE, EDITION, ARTICLES]
         .into_iter()

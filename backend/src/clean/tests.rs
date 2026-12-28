@@ -433,6 +433,23 @@ async fn protected_signed_and_damaged_files_are_left_alone() {
 }
 
 #[tokio::test]
+async fn small_files_that_need_much_memory_are_left() {
+    let texts = vec![b'x'; 80 << 20];
+    let page = image(ImageFormat::Png, 200, 200);
+    let comic = zip(&[("1.png", &page), ("a.txt", &texts), ("b.txt", &texts)]);
+    assert_eq!(run("CBZ", &comic).await.0, Outcome::Left(Reason::TooLarge));
+
+    let tags = "<a".repeat(5_000_000);
+    let container = b"<container><rootfiles><rootfile full-path='p.opf'/></rootfiles></container>";
+    let book = zip(&[
+        ("META-INF/container.xml", &container[..]),
+        ("p.opf", b"<package/>"),
+        ("a.xhtml", tags.as_bytes()),
+    ]);
+    assert_eq!(run("EPUB", &book).await.0, Outcome::Left(Reason::TooLarge));
+}
+
+#[tokio::test]
 async fn comics_keep_their_pages() {
     let (one, two) = (
         noise(ImageFormat::Png, 1),

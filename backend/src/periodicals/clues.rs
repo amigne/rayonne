@@ -172,6 +172,9 @@ pub async fn gather(
     }
     texts.extend(title.map(|title| (TITLE, title)));
     texts.extend(clues.declared.title.clone().map(|title| (METADATA, title)));
+    for (_, text) in &mut texts {
+        cut(text);
+    }
     let mut seen = HashSet::new();
     texts.retain(|(_, text)| seen.insert(text.clone()));
     clues.names = texts
@@ -179,6 +182,13 @@ pub async fn gather(
         .map(|(from, text)| (*from, read(text)))
         .collect();
 
+    for text in [
+        &mut clues.declared.publication,
+        &mut clues.declared.number,
+        &mut clues.declared.date,
+    ] {
+        text.as_mut().map(cut);
+    }
     clues.issns = clues.declared.issn.iter().cloned().collect();
     let printed = barcodes(&text);
     clues.has_barcode = !printed.is_empty();
@@ -208,6 +218,13 @@ pub async fn gather(
         "date": clues.declared.date,
     });
     Ok(clues)
+}
+
+/// Names are given whole to the AI, and files can have any.
+fn cut(text: &mut String) {
+    if let Some((end, _)) = text.char_indices().nth(500) {
+        text.truncate(end);
+    }
 }
 
 /// Whether a line is about the issue: articles have dates too, but in sentences.

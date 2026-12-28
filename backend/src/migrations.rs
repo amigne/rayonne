@@ -130,7 +130,8 @@ mod tests {
     /// The tables and the history of a database made by the former migrations.
     async fn make_former(pool: &PgPool) {
         sqlx::raw_sql(
-            "ALTER TABLE book_formats DROP COLUMN IF EXISTS index_key, \
+            "ALTER TABLE imports DROP COLUMN IF EXISTS catalogue_tries; \
+             ALTER TABLE book_formats DROP COLUMN IF EXISTS index_key, \
              DROP COLUMN IF EXISTS index_tries; \
              ALTER TABLE invitations DROP COLUMN IF EXISTS invited_by; \
              DROP TABLE IF EXISTS password_links, master_key_check; \

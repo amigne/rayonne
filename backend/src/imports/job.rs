@@ -34,6 +34,8 @@ use crate::{audit, complete, nextcloud};
 const AT_ONCE: usize = 3;
 /// Times that a file is asked for in a row, if nothing more of it comes.
 const TRIES: u32 = 3;
+/// Times that a catalogue is opened, if the program stops each time.
+const MAX_CATALOGUE_TRIES: i16 = 3;
 const FOLDER: &str = "rayonne-import-";
 /// How long Nextcloud is asked to delete an app password.
 const REVOKE_HOURS: i32 = 48;
@@ -532,8 +534,28 @@ impl Run<'_> {
         self.missing_files().await
     }
 
-    /// The catalogue, always the one of the beginning: the library can change since.
+    /// The catalogue. One that stops the program each time must not stop it for ever.
     async fn catalogue(&mut self, library: Uuid) -> Result<CalibreLibrary, Halt> {
+        let tries: i16 = sqlx::query_scalar(
+            "UPDATE imports SET catalogue_tries = catalogue_tries + 1 WHERE id = $1 \
+             RETURNING catalogue_tries",
+        )
+        .bind(self.import.id)
+        .fetch_one(self.pool())
+        .await?;
+        if tries > MAX_CATALOGUE_TRIES {
+            return Err(Halt::End("failed", Some("import_failed")));
+        }
+        let read = self.read_catalogue(library).await;
+        sqlx::query("UPDATE imports SET catalogue_tries = 0 WHERE id = $1")
+            .bind(self.import.id)
+            .execute(self.pool())
+            .await?;
+        read
+    }
+
+    /// Always the one of the beginning: the library can change since.
+    async fn read_catalogue(&mut self, library: Uuid) -> Result<CalibreLibrary, Halt> {
         let path = self.folder.join("metadata.db");
         let store = self.importer.store.clone();
         if let (Some(key), Some(_)) = (&self.import.catalogue_key, self.import.books_total) {
@@ -1007,5 +1029,8 @@ fn is_about_values(e: &sqlx::Error) -> bool {
         return matches!(e, sqlx::Error::Encode(_));
     };
     let code = e.code().unwrap_or_default();
-    code.starts_with("22") || code.starts_with("23")
+    // Values that are wrong, that others forbid, or that are too large for an index.
+    ["22", "23", "54"]
+        .iter()
+        .any(|class| code.starts_with(class))
 }

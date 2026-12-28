@@ -298,6 +298,9 @@ fn comic(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result<Plan, Rea
         } else if !entry.folder && !crate::comic::is_page(&entry.name) {
             let content = read(zip, i)?;
             if images::kind(&content).is_none() {
+                if others.len() + content.len() > epub::MAX_TEXTS {
+                    return Err(Reason::TooLarge);
+                }
                 others.push_str(&String::from_utf8_lossy(&content).to_lowercase());
             }
         }
