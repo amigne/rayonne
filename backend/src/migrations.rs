@@ -181,7 +181,8 @@ mod tests {
         sqlx::raw_sql(
             "WITH l AS (INSERT INTO libraries (name) VALUES ('Test') RETURNING id), \
              b AS (INSERT INTO books (library_id, title, isbn) SELECT id, t, i FROM l, \
-               (VALUES ('one', '978-1'), ('other', ''), ('none', NULL)) AS new (t, i) \
+               (VALUES ('one', '978-1'), ('other', ''), ('none', NULL), \
+               ('long', (SELECT string_agg(md5(n::text), '') FROM generate_series(1, 1000) n))) AS new (t, i) \
                RETURNING id, title) \
              INSERT INTO book_identifiers (book_id, type, val) \
              SELECT id, 'isbn', '978-2' FROM b WHERE title = 'other'",
@@ -201,7 +202,15 @@ mod tests {
         .unwrap();
         let both = |title: &str, isbn: &str| (title.into(), Some(isbn.into()), Some(isbn.into()));
         let none = ("none".into(), None, None);
-        assert_eq!(isbns, [none, both("one", "978-1"), both("other", "978-2")]);
+        let long = isbns[0].1.clone().unwrap();
+        assert_eq!(long.len(), 100);
+        let expected = [
+            both("long", &long),
+            none,
+            both("one", "978-1"),
+            both("other", "978-2"),
+        ];
+        assert_eq!(isbns, expected);
         // Once more does no harm.
         assert!(!update_history(&pool).await.unwrap());
         assert_eq!(history(&pool).await, current);

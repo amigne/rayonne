@@ -26,7 +26,7 @@ const MAX_BLOCKS: usize = 500_000;
 /// Addresses are copied into each passage.
 pub const MAX_HREF_BYTES: usize = 2048;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Passage {
     pub location: Value,
     pub text: String,

@@ -5,9 +5,11 @@ use std::io::{Cursor, Read};
 use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Result};
+use axum::body::Bytes;
 use roxmltree::Node;
 use tokio::sync::Semaphore;
 
+use crate::apart::{self, Task};
 use crate::archive::{damaged, open_zip};
 use crate::comic::{blocking, Comic};
 use crate::content::Content;
@@ -32,7 +34,7 @@ const MAX_DESCRIPTION_CHARS: usize = 100_000;
 /// Files that are inspected at the same time. Others wait.
 static INSPECTIONS: Semaphore = Semaphore::const_new(4);
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ExtractedMeta {
     pub title: String,
     pub authors: Vec<String>,
@@ -123,9 +125,8 @@ async fn inspect_now(
         }
     };
     let mut meta = match format {
-        "EPUB" => blocking(move || of_epub(&data)).await?,
         "PDF" => pdf(&data).await,
-        _ => blocking(move || comic(data)).await?,
+        _ => apart::read_json(Task::Metadata(format), &data).await?,
     };
     if meta.title.is_empty() {
         meta.title = title_from_filename(filename);
@@ -138,6 +139,14 @@ async fn inspect_now(
         Ok(meta)
     });
     Ok((format, meta.await?))
+}
+
+/// The metadata of an EPUB or of a comic, before they have limits.
+pub fn of_archive(format: &str, data: Bytes) -> Result<ExtractedMeta, AppError> {
+    match format {
+        "EPUB" => of_epub(&data),
+        _ => comic(data),
+    }
 }
 
 fn content_format(data: &[u8]) -> Result<Option<&'static str>, AppError> {
@@ -408,7 +417,7 @@ pub fn comic_isbns(xml: &[u8]) -> Vec<String> {
 
 // ----- Comics -----------------------------------------------------------
 
-fn comic(data: Content) -> Result<ExtractedMeta, AppError> {
+fn comic(data: Bytes) -> Result<ExtractedMeta, AppError> {
     let comic = match Comic::open(data) {
         Ok(comic) => comic,
         // Cannot be read online, but it is a comic, that other programs can open.

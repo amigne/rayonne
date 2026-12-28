@@ -44,9 +44,11 @@ CREATE INDEX import_problems_book_id_idx ON import_problems (book_id);
 
 -- Imports from Calibre left the ISBN of some books only among their identifiers.
 UPDATE books b SET isbn = i.val FROM book_identifiers i
-WHERE i.book_id = b.id AND i.type = 'isbn' AND i.val <> '' AND COALESCE(b.isbn, '') = '';
+WHERE i.book_id = b.id AND lower(i.type) = 'isbn' AND i.val <> '' AND COALESCE(b.isbn, '') = '';
 
--- And that of others only where people do not see it.
+-- And that of others only where people do not see it. The index of the identifiers
+-- refuses long values, which imports now cut in the same way.
+UPDATE books SET isbn = left(isbn, 100) WHERE length(isbn) > 100;
 INSERT INTO book_identifiers (book_id, type, val)
 SELECT b.id, 'isbn', b.isbn FROM books b
 WHERE COALESCE(b.isbn, '') <> '' AND NOT EXISTS (

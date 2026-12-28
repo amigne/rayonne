@@ -115,6 +115,8 @@ names.
 
 A language that is not [one that Calibre knows](calibre.md#languages) is left out.
 
+EPUB and comics are read in a process of their own, with 2 GB of addresses beyond the size of the file and 2 minutes of processor time at most. A file that needs more is refused.
+
 Without a title, the file name is used. That is also the case when a PDF only has
 the name of its source file, such as `Microsoft Word - report.doc`.
 

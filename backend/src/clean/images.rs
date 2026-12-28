@@ -62,8 +62,12 @@ struct Decoded {
 fn decode(data: &[u8]) -> Option<Decoded> {
     // Images are untrusted.
     std::panic::catch_unwind(|| {
+        let format = image::guess_format(data).ok()?;
+        if format == ImageFormat::Tiff && !is_plain_tiff(data) {
+            return None;
+        }
         let mut reader = ImageReader::new(Cursor::new(data));
-        reader.set_format(image::guess_format(data).ok()?);
+        reader.set_format(format);
         let mut limits = Limits::default();
         limits.max_image_width = Some(MAX_SIDE);
         limits.max_image_height = Some(MAX_SIDE);
@@ -379,17 +383,47 @@ fn jpeg(data: &[u8], progressive: bool) -> Result<Vec<u8>, Code> {
     })
 }
 
-/// Number of images in a TIFF file.
-fn tiff_pages(data: &[u8]) -> Option<usize> {
+/// A number in a TIFF file, which tells the order of their bytes.
+fn tiff_number(data: &[u8]) -> impl Fn(usize, usize) -> Option<usize> + '_ {
     let little = data.starts_with(b"II");
-    let number = |at: usize, size: usize| -> Option<usize> {
+    move |at: usize, size: usize| -> Option<usize> {
         let bytes = data.get(at..at.checked_add(size)?)?;
         let add = |sum: usize, byte: &u8| sum << 8 | usize::from(*byte);
         Some(match little {
             true => bytes.iter().rev().fold(0, add),
             false => bytes.iter().fold(0, add),
         })
+    }
+}
+
+/// Whether the first image of a TIFF file is not made of JPEG images. Each of its strips
+/// could name the same one, much larger than what is taken from it.
+pub fn is_plain_tiff(data: &[u8]) -> bool {
+    const COMPRESSION: usize = 259;
+    const JPEG: usize = 7;
+    const SHORT: usize = 3;
+    let number = tiff_number(data);
+    let read = || {
+        if number(2, 2)? != 42 {
+            return None;
+        }
+        let list = number(4, 4)?;
+        let count = number(list, 2)?;
+        for entry in (0..count).map(|i| list + 2 + i * 12) {
+            if number(entry, 2)? == COMPRESSION
+                && (number(entry + 2, 2)? != SHORT || number(entry + 8, 2)? == JPEG)
+            {
+                return None;
+            }
+        }
+        Some(())
     };
+    read().is_some()
+}
+
+/// Number of images in a TIFF file.
+fn tiff_pages(data: &[u8]) -> Option<usize> {
+    let number = tiff_number(data);
     // The large variant has other sizes.
     if number(2, 2)? != 42 {
         return None;

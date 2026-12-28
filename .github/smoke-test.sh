@@ -38,6 +38,10 @@ page() { printf 'P5\n64 64\n255\n'; head -c 4096 /dev/zero | tr '\0' '\377'; }
 read_page() { compose run --rm --no-deps -T app rayonne read-page /usr/share/rayonne/pp-ocr; }
 [ "$(page | read_page)" = '{"width":64,"height":64,"lines":[]}' ]
 
+echo "Files read in a process of their own"
+answer=$(printf hello | compose run --rm --no-deps -T app rayonne read-file text "" || true)
+[ "$answer" = '{"code":null,"message":"not an EPUB"}' ]
+
 echo "Licences"
 for file in rayonne/LICENSE rayonne/notices.txt rayonne/rust/COPYRIGHT.html poppler-utils/copyright; do
   compose run --rm --no-deps app test -s "/usr/share/doc/$file"

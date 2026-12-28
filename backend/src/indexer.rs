@@ -11,6 +11,7 @@ use anyhow::{anyhow, Result};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::apart::{self, Task};
 use crate::content::Content;
 use crate::contents;
 use crate::isbn;
@@ -162,9 +163,7 @@ impl Indexer {
                 }
             }
         } else {
-            tokio::task::spawn_blocking(move || contents::epub(&bytes))
-                .await
-                .unwrap_or_else(|e| Err(e.into()))
+            apart::read_or_tell(Task::Chapters, &bytes).await
         };
         let chapters = chapters.unwrap_or_else(|e| {
             tracing::warn!(%book, format, error = %format!("{e:#}"), "no chapters");
@@ -269,9 +268,7 @@ impl Indexer {
                 }
             }
         } else {
-            tokio::task::spawn_blocking(move || text::epub(&bytes))
-                .await
-                .unwrap_or_else(|e| Err(e.into()))
+            apart::read_or_tell(Task::Text, &bytes).await
         };
         self.save(&job, passages).await?;
         self.end(job.book_id, &job.format, &job.object_key).await?;

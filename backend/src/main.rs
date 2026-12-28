@@ -4,6 +4,7 @@
 mod absent;
 mod ai;
 mod allowance;
+mod apart;
 mod archive;
 mod articles;
 mod audit;
@@ -77,10 +78,18 @@ use anyhow::Context;
 use std::net::SocketAddr;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    dotenvy::dotenv().ok();
+fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Before anything else takes some of its memory.
+    if apart::run(&args)? {
+        return Ok(());
+    }
+    serve(args)
+}
+
+#[tokio::main]
+async fn serve(args: Vec<String>) -> anyhow::Result<()> {
+    dotenvy::dotenv().ok();
     let is_worker = args == ["worker"];
     if scans::paddle::run(&args)? {
         return Ok(());

@@ -18,6 +18,7 @@ use serde::Serialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
+use crate::apart::{self, Task};
 use crate::archive::{
     damaged, encrypted, open_zip, too_large, zip_error, MAX_ENTRIES, MAX_UNPACKED_BYTES,
 };
@@ -42,6 +43,9 @@ type Source = Cursor<Bytes>;
 enum Archive {
     Zip(zip::ZipArchive<Source>),
     Rar(Box<rar_reader::Archive<Source>>),
+    /// The variants before RAR 5, with the whole file: nothing limits the memory and the
+    /// time that their filters take, so that each entry is read apart.
+    OldRar(Bytes),
 }
 
 struct Page {
@@ -87,11 +91,15 @@ impl Comic {
         let data = data.into();
         let mut bytes = data.len();
         let (archive, names) = if data.starts_with(b"Rar!\x1a\x07") {
-            let (rar, names) = open_rar(data)?;
+            let (rar, names) = open_rar(data.clone())?;
             // What the decoder keeps from one page to the next.
             let window = rar.entries().iter().map(|e| e.dictionary_size).max();
             bytes += window.unwrap_or(0).min(MAX_DECODER_BYTES) as usize;
-            (Archive::Rar(Box::new(rar)), names)
+            let is_old = rar.entries().iter().any(|e| e.unpack_version < 50);
+            match is_old && !apart::is_here() {
+                true => (Archive::OldRar(data), names),
+                false => (Archive::Rar(Box::new(rar)), names),
+            }
         } else if data.starts_with(b"PK") {
             let zip = open_zip(data)?;
             let names = zip
@@ -151,6 +159,21 @@ impl Comic {
     }
 
     fn entry(&self, entry: usize) -> Result<Vec<u8>, AppError> {
+        let old = match &*lock(&self.archive) {
+            Archive::OldRar(data) => Some(data.clone()),
+            _ => None,
+        };
+        match old {
+            // This runs where threads can wait.
+            Some(data) => tokio::runtime::Handle::try_current()
+                .map_err(|e| AppError::Internal(e.to_string()))?
+                .block_on(apart::read(Task::Entry(entry), &data[..])),
+            None => self.entry_here(entry),
+        }
+    }
+
+    /// Reads an entry in this process.
+    pub fn entry_here(&self, entry: usize) -> Result<Vec<u8>, AppError> {
         match &mut *lock(&self.archive) {
             Archive::Zip(zip) => {
                 let file = zip.by_index(entry).map_err(zip_error)?;
@@ -165,6 +188,7 @@ impl Comic {
                 Ok(content)
             }
             Archive::Rar(rar) => rar.extract_to_vec(entry).map_err(rar_error),
+            Archive::OldRar(_) => Err(damaged()),
         }
     }
 }

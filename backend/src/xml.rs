@@ -10,7 +10,8 @@ const MAX_BYTES: usize = 16 << 20;
 const MAX_NODES: u32 = 500_000;
 /// The parser compares each attribute of an element with the others.
 const MAX_ATTRIBUTES: usize = 250;
-/// Bytes of the name of an element or an attribute, and of its namespace.
+/// Bytes of the name of an element or an attribute, and of its namespace. The parser
+/// compares them again and again.
 const MAX_NAME: usize = 1000;
 /// Prefixes known at one place: each element that adds one copies those around it.
 const MAX_PREFIXES: usize = 64;
@@ -68,18 +69,31 @@ fn is_reasonable(xml: &str) -> bool {
         } else {
             let mut quote = None;
             let mut attributes = 0;
-            let end = rest.find(|c: char| {
+            // The name being read, and whether the next value is a namespace.
+            let (mut name, mut is_space) = (1, false);
+            let mut is_long = false;
+            let mut value = 0;
+            let end = rest.char_indices().find(|&(at, c)| {
                 match quote {
-                    Some(q) if q == c => quote = None,
-                    None if matches!(c, '"' | '\'') => {
-                        quote = Some(c);
-                        attributes += 1;
+                    Some(q) if q == c => {
+                        is_long |= is_space && at - value > MAX_NAME;
+                        (quote, is_space, name) = (None, false, at + 1);
+                    }
+                    None if matches!(c, '"' | '\'' | '=' | '>' | '/') || c.is_whitespace() => {
+                        is_long |= at - name.min(at) > MAX_NAME;
+                        is_space |= rest[name.min(at)..at].starts_with("xmlns");
+                        name = at + c.len_utf8();
+                        if matches!(c, '"' | '\'') {
+                            (quote, value) = (Some(c), name);
+                            attributes += 1;
+                        }
                     }
                     _ => {}
                 }
                 quote.is_none() && c == '>'
             });
-            if attributes > MAX_ATTRIBUTES {
+            let end = end.map(|(at, _)| at);
+            if attributes > MAX_ATTRIBUTES || is_long {
                 return false;
             }
             if rest.starts_with("</") {
@@ -123,7 +137,20 @@ mod tests {
             format!("<x:a xmlns:x='{long}'/>"),
         ] {
             assert!(parse(&xml).is_err());
+            // Before the parser compares them.
+            assert!(!is_reasonable(&xml), "{}", &xml[..20]);
         }
+        for xml in [
+            format!("<{long}:a xmlns:{long}=''/>"),
+            format!("<a xmlns:x\n =\n \"{long}\"/>"),
+            format!("<a b='c'xmlns='{long}'/>"),
+            format!("<a><b c=''/><b xmlns='{long}'/></a>"),
+        ] {
+            assert!(!is_reasonable(&xml), "{}", &xml[..20]);
+        }
+        let short = "a".repeat(MAX_NAME);
+        let xml = format!("<{short} xmlns='{short}' b='{long}'>{long}</{short}>");
+        assert!(is_reasonable(&xml));
     }
 
     #[test]
