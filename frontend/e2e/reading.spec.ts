@@ -85,7 +85,8 @@ for (const [what, chapters] of [
     await record.locator('input[type=file]').setInputFiles(epub(title, 'George Eliot', chapters));
     const question = person.dialog(person.t('format_replace').replace('{format}', 'EPUB'));
     await question.getByRole('button', { name: person.t('format_replace_yes') }).click();
-    await expect(question).toBeHidden();
+    const done = person.t('format_replaced').replace('{format}', 'EPUB').replace('{title}', title);
+    await expect(page.getByText(done)).toBeVisible();
     await record.getByRole('button', { name: person.t('read'), exact: true }).click();
     const heading = inside.getByRole('heading', { name: /Chapter [14]/ });
     await expect(heading).toBeInViewport({ timeout: 20_000 });
