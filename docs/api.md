@@ -265,7 +265,8 @@ one was done. With `If-Match`, `412` can mean that your own change was made: rea
 | `429` | too many requests: wait for the seconds of `Retry-After` |
 
 **Limits.** Each token can make 600 requests a minute, unless the administrator chose otherwise. The
-size of the files that are sent [is limited too](uploads.md#large-files).
+size of the files that are sent [is limited too](uploads.md#large-files). A record has 500 names of 500
+characters in each list, 100 identifiers and a title of 2,000 characters at most, and 4 MiB in all.
 
 **Web pages.** Browsers do not let the pages of other websites use the API, unless the administrator
 allows the address of the website. See [the settings](#settings-of-the-server).

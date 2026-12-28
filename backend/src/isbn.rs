@@ -403,6 +403,10 @@ pub async fn declared(format: &str, bytes: Content) -> Vec<String> {
     tokio::task::spawn_blocking(read).await.unwrap_or_default()
 }
 
+/// The ISBN of a book `b`. Imports from Calibre left some only among the identifiers.
+pub const OF_BOOK: &str = "COALESCE(NULLIF(b.isbn, ''), \
+    (SELECT NULLIF(i.val, '') FROM book_identifiers i WHERE i.book_id = b.id AND i.type = 'isbn'))";
+
 /// Keeps what a file says, then gives the book the ISBN that is sure in its files,
 /// unless someone wrote or removed it.
 pub async fn save(
@@ -414,11 +418,12 @@ pub async fn save(
 ) -> sqlx::Result<()> {
     let mut tx = pool.begin().await?;
     // As everything that changes a book.
-    let isbn: Option<Option<String>> =
-        sqlx::query_scalar("SELECT NULLIF(isbn, '') FROM books WHERE id = $1 FOR UPDATE")
-            .bind(book)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let isbn: Option<Option<String>> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT {OF_BOOK} FROM books b WHERE id = $1 FOR UPDATE"
+    )))
+    .bind(book)
+    .fetch_optional(&mut *tx)
+    .await?;
     let current = sqlx::query(
         "UPDATE book_formats SET isbn_key = object_key, isbns = $4 \
          WHERE book_id = $1 AND format = $2 AND object_key = $3",
@@ -711,6 +716,45 @@ mod tests {
         app.send_file(&writer, &path, "e.epub", &replaced).await;
         index(&app).await.unwrap();
         assert_eq!(isbn(&first).await, is(PAPER));
+    }
+
+    #[sqlx::test]
+    async fn that_of_calibre_is_kept(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "PDF", b"%PDF-").await;
+        sqlx::query("INSERT INTO book_identifiers (book_id, type, val) VALUES ($1, 'isbn', $2)")
+            .bind(book)
+            .bind(PAPER)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        // As older imports left it.
+        sqlx::query("UPDATE books SET isbn = '' WHERE id = $1")
+            .bind(book)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let key: String =
+            sqlx::query_scalar("SELECT object_key FROM book_formats WHERE book_id = $1")
+                .bind(book)
+                .fetch_one(&app.pool)
+                .await
+                .unwrap();
+        let found = Found {
+            sure: Some("9782070000000".to_string()),
+            ..Found::default()
+        };
+        save(&app.pool, book, "PDF", &key, found).await.unwrap();
+        let kept: String =
+            sqlx::query_scalar("SELECT val FROM book_identifiers WHERE book_id = $1")
+                .bind(book)
+                .fetch_one(&app.pool)
+                .await
+                .unwrap();
+        assert_eq!(kept, PAPER);
+        let record = crate::proposals::record(&app.pool, book).await.unwrap();
+        assert_eq!(record.isbn.as_deref(), Some(PAPER));
     }
 
     #[sqlx::test]
