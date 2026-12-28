@@ -76,8 +76,8 @@ fn has_too_many_files(data: &[u8]) -> bool {
             // The one of large archives gives its number of files twice, and memory is set
             // aside for them. Beyond the size of the archive, it is not believed.
             Some(b"\x06\x06") => {
-                let numbers = record.get(24..40).unwrap_or_default().chunks_exact(8);
-                let mut numbers = numbers.map(|n| u64::from_le_bytes(n.try_into().unwrap()));
+                let (numbers, _) = record.get(24..40).unwrap_or_default().as_chunks();
+                let mut numbers = numbers.iter().map(|n| u64::from_le_bytes(*n));
                 if numbers.any(|n| n > MAX_ENTRIES as u64 && n <= data.len() as u64) {
                     return true;
                 }
