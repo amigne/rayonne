@@ -1,5 +1,6 @@
 pub mod bootstrap;
 pub mod rights;
+pub mod share;
 pub mod totp_secret;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -393,11 +394,13 @@ impl FromRequestParts<AppState> for AuthUser {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
         let token = authorization(parts, "Bearer").ok_or(AppError::Unauthorized)?;
         let token = token.to_string();
-        if let Some(user) = session_user(&state.pool, &token).await? {
-            return Ok(user);
-        }
-        let user = api_token_user(state, &token, parts).await?;
-        user.ok_or(AppError::Unauthorized)
+        let user = match session_user(&state.pool, &token).await? {
+            Some(user) => Some(user),
+            None => api_token_user(state, &token, parts).await?,
+        };
+        let user = user.ok_or(AppError::Unauthorized)?;
+        share::take(parts, user.id).await?;
+        Ok(user)
     }
 }
 
@@ -413,6 +416,7 @@ impl FromRequestParts<AppState> for SessionUser {
         let token = authorization(parts, "Bearer").ok_or(AppError::Unauthorized)?;
         let token = token.to_string();
         if let Some(user) = session_user(&state.pool, &token).await? {
+            share::take(parts, user.id).await?;
             return Ok(Self(user));
         }
         match api_token_user(state, &token, parts).await? {
@@ -440,7 +444,10 @@ impl FromRequestParts<AppState> for ReaderUser {
                 None => Ok(None),
             };
             let user = user.map_err(IntoResponse::into_response)?;
-            return user.map(Self).ok_or_else(ask_password);
+            let user = user.ok_or_else(ask_password)?;
+            let place = share::take(parts, user.id).await;
+            place.map_err(IntoResponse::into_response)?;
+            return Ok(Self(user));
         }
         match AuthUser::from_request_parts(parts, state).await {
             Ok(user) => Ok(Self(user)),

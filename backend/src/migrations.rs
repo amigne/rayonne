@@ -140,6 +140,7 @@ mod tests {
              DROP TABLE IF EXISTS password_links, master_key_check; \
              DROP INDEX IF EXISTS sessions_expires_at_idx; \
              DROP FUNCTION IF EXISTS book_search_parts_changed, book_parts_changed CASCADE; \
+             DROP INDEX IF EXISTS import_problems_book_id_idx; \
              DO $$ DECLARE part text; BEGIN \
                FOREACH part IN ARRAY ARRAY['book_authors', 'book_tags', 'book_languages', \
                                            'book_roles', 'book_identifiers', \

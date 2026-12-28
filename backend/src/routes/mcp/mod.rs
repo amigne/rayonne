@@ -125,7 +125,10 @@ async fn check(state: &AppState, parts: &mut Parts) -> Result<Caller, AppError> 
     };
     let is_connected = connected.is_some();
     let user = match connected {
-        Some(user) => user,
+        Some(user) => {
+            auth::share::take(parts, user.id).await?;
+            user
+        }
         None => AuthUser::from_request_parts(parts, state).await?,
     };
     // The session of someone who signed in is for the interface.

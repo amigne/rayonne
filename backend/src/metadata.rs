@@ -279,7 +279,17 @@ pub fn of_epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
     let mut end = 0;
     for n in package.descendants().filter(|n| n.is_element()) {
         let text = || clean(&node_text(n));
-        if matches!(n.tag_name().name(), "creator" | "subject" | "identifier") {
+        if matches!(
+            n.tag_name().name(),
+            "title"
+                | "creator"
+                | "language"
+                | "publisher"
+                | "description"
+                | "subject"
+                | "date"
+                | "identifier"
+        ) {
             if n.range().start < end {
                 continue;
             }

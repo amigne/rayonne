@@ -2,6 +2,7 @@
   import { api } from '../lib/api';
   import type { CompletionState } from '../lib/completion';
   import { countBooks, explain, fill, locale, t } from '../lib/i18n';
+  import { repeat } from '../lib/repeat';
   import Modal from './Modal.svelte';
 
   // New books completed by themselves: turns it on and off, starts it for books that
@@ -59,9 +60,7 @@
     }
   }
   $effect(() => {
-    void load();
-    const timer = setInterval(() => void load(), 3000);
-    return () => clearInterval(timer);
+    return repeat(load, 3000);
   });
 
   async function change(what: () => Promise<unknown>): Promise<void> {

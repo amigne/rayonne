@@ -93,6 +93,7 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         .fallback(crate::error::no_route)
         .route_layer(middleware::from_fn(known_parameters))
         .route_layer(middleware::from_fn_with_state(state.clone(), audit::record))
+        .route_layer(middleware::from_fn(crate::auth::share::keep))
         .layer(middleware::map_response(crate::error::with_code))
         .layer(middleware::map_response(with_status))
         .layer(from_browsers)

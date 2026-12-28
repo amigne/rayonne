@@ -170,6 +170,7 @@ pub fn router(
             state.clone(),
             crate::audit::record,
         ))
+        .route_layer(middleware::from_fn(crate::auth::share::keep))
         .layer(middleware::map_response(crate::error::with_code))
         .with_state(state.clone());
 

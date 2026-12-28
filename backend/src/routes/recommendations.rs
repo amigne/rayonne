@@ -44,10 +44,14 @@ async fn recommendations(
 ) -> Result<Json<Suggestions>, AppError> {
     let limit = query.limit.unwrap_or(12).clamp(1, 50);
     let outside = Outside::new(&state.settings).await?;
-    let (user, libraries) = (scope.user, &scope.libraries);
-    let turn = Turn::take(scope.user).await?;
-    let mut found = taste::suggest(&state.pool, user, libraries, limit, outside.as_ref()).await?;
-    drop(turn);
+    let turn = Turn::take(scope.person).await?;
+    let pool = state.pool.clone();
+    let search = async move {
+        let (user, libraries) = (scope.user, &scope.libraries);
+        let found = taste::suggest(&pool, user, libraries, limit, outside.as_ref()).await;
+        Ok(found?)
+    };
+    let mut found = turn.run(search).await?;
     let shops = shops::all(&state.settings).await?;
     for suggestion in &mut found.absent {
         suggestion.book.offer(&shops);
@@ -61,9 +65,11 @@ async fn look_outside(
     scope: Scope,
 ) -> Result<Json<Value>, AppError> {
     if let Some(outside) = Outside::new(&state.settings).await? {
-        let turn = Turn::take(scope.user).await?;
-        let questions = taste::questions(&state.pool, scope.user, &scope.libraries).await?;
-        drop(turn);
+        let turn = Turn::take(scope.person).await?;
+        let pool = state.pool.clone();
+        let search =
+            async move { Ok(taste::questions(&pool, scope.user, &scope.libraries).await?) };
+        let questions = turn.run(search).await?;
         outside.ask(&state.pool, &state.pace, &questions).await?;
     }
     Ok(Json(json!({ "ok": true })))

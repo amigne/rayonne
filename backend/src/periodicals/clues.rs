@@ -263,7 +263,15 @@ fn of_epub(bytes: &[u8]) -> Declared {
     let Ok(package) = xml::parse(&package) else {
         return declared;
     };
+    // Of the last element whose text was read: one inside it would give the same again.
+    let mut end = 0;
     for node in package.descendants().filter(Node::is_element) {
+        if matches!(node.tag_name().name(), "title" | "identifier") {
+            if node.range().start < end {
+                continue;
+            }
+            end = node.range().end;
+        }
         match node.tag_name().name() {
             "title" if declared.title.is_none() => declared.title = Some(node_text(node)),
             "identifier" => {

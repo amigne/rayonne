@@ -118,6 +118,8 @@ const MAX_TITLE_CHARS: usize = 2000;
 /// Far more than file systems accept.
 const MAX_FILE_NAME_BYTES: usize = 1000;
 const MAX_COLUMNS: usize = 500;
+/// Tables, views, indexes and triggers. Each column has about ten.
+const MAX_OBJECTS: i64 = 20_000;
 /// Of these columns, for one book.
 const MAX_VALUES: usize = 5000;
 /// Of the settings of all the custom columns: they are read each time a book is shown.
@@ -344,20 +346,24 @@ impl Database {
         conn.pragma_update(None, "temp_store", "memory")?;
         conn.pragma_update_and_check(None, "hard_heap_limit", MAX_SORTED_BYTES, |_| Ok(()))?;
         // A view can have the name of a table, and compute rows without an end.
-        let wrong: i64 = conn.query_row(
-            "SELECT count(*) FROM pragma_table_list WHERE schema = 'main' AND type <> 'table' \
+        // Its table is read as it is: `pragma_table_list` prepares each view many times, which
+        // nothing stops. SQLite reads the types in any case.
+        let (objects, wrong): (i64, i64) = conn.query_row(
+            "SELECT count(*), count(*) FILTER (WHERE (lower(type) = 'view' \
+               OR lower(type) = 'table' AND rootpage = 0) \
              AND (lower(name) IN ('books', 'authors', 'series', 'publishers', \
                'tags', 'languages', 'ratings', 'comments', 'identifiers', 'data', \
                'custom_columns') OR name LIKE 'books\\_%\\_link' ESCAPE '\\' \
-               OR name LIKE 'custom\\_column\\_%' ESCAPE '\\')",
+               OR name LIKE 'custom\\_column\\_%' ESCAPE '\\')) FROM sqlite_schema",
             [],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
+        ensure!(objects <= MAX_OBJECTS, "too many tables");
         ensure!(wrong == 0, "a view replaces a table");
         // SQLite does not look at the time during one computation, which can take hours.
         let computed: i64 = conn.query_row(
-            "SELECT count(*) FROM pragma_table_list t, pragma_table_xinfo(t.name) c \
-             WHERE t.schema = 'main' AND t.type = 'table' AND c.hidden IN (2, 3)",
+            "SELECT count(*) FROM sqlite_schema s, pragma_table_xinfo(s.name) c \
+             WHERE lower(s.type) = 'table' AND s.rootpage <> 0 AND c.hidden IN (2, 3)",
             [],
             |r| r.get(0),
         )?;
@@ -1210,6 +1216,14 @@ mod tests {
         ] {
             assert!(changed(sql).is_err(), "{sql}");
         }
+        // Many tables, and a view that cannot be read, are looked at once.
+        let start = Instant::now();
+        let mut many = "CREATE VIEW lost AS SELECT * FROM missing;".to_string();
+        for i in 0..=MAX_OBJECTS {
+            many += &format!("CREATE TABLE t{i} (a);");
+        }
+        assert!(changed(&format!("BEGIN; {many} COMMIT;")).is_err());
+        assert!(start.elapsed().as_secs() < 60);
         // Calibre has views of its own.
         let own = format!("CREATE VIEW meta AS {endless} SELECT i FROM n");
         assert!(changed(&own).is_ok());

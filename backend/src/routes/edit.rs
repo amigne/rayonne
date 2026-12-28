@@ -21,7 +21,7 @@ use crate::complete::decide::Field;
 use crate::complete::{self, covers};
 use crate::error::AppError;
 use crate::filters::Scope;
-use crate::import::{add_languages, add_tags, upsert_named};
+use crate::import::{add_languages, add_tags, set_identifiers, upsert_named};
 use crate::issues::{self, Among, IssueEdit, PERIODICAL};
 use crate::kind::Kind;
 use crate::languages;
@@ -462,7 +462,7 @@ pub async fn apply(
 
     if let Some(identifiers) = &edit.identifiers {
         // One value per type; the last one wins.
-        let identifiers: BTreeMap<String, &str> = identifiers
+        let identifiers: BTreeMap<_, _> = identifiers
             .iter()
             .map(|i| (i.kind.trim().to_lowercase(), i.val.trim()))
             .filter(|(kind, val)| !kind.is_empty() && !val.is_empty())
@@ -471,14 +471,8 @@ pub async fn apply(
             .bind(book_id)
             .execute(&mut *db)
             .await?;
-        for (kind, val) in &identifiers {
-            sqlx::query("INSERT INTO book_identifiers (book_id, type, val) VALUES ($1, $2, $3)")
-                .bind(book_id)
-                .bind(kind)
-                .bind(val)
-                .execute(&mut *db)
-                .await?;
-        }
+        let named = identifiers.iter().map(|(kind, val)| (&**kind, *val));
+        set_identifiers(&mut *db, book_id, named.collect()).await?;
         sqlx::query("UPDATE books SET isbn = $2 WHERE id = $1")
             .bind(book_id)
             .bind(identifiers.get("isbn"))
@@ -530,23 +524,25 @@ async fn set_custom(
         return Err(invalid("column_value", "the value does not suit it"));
     }
 
-    sqlx::query("DELETE FROM custom_column_values WHERE column_id = $1 AND book_id = $2")
-        .bind(column_id)
-        .bind(book_id)
-        .execute(&mut *db)
-        .await?;
-    for (position, value) in values.into_iter().enumerate() {
-        sqlx::query(
-            "INSERT INTO custom_column_values (column_id, book_id, value, position) \
-             VALUES ($1, $2, $3, $4)",
-        )
-        .bind(column_id)
-        .bind(book_id)
-        .bind(value)
-        .bind(position as i32)
-        .execute(&mut *db)
-        .await?;
-    }
+    let former: Vec<Option<f64>> = sqlx::query_scalar(
+        "DELETE FROM custom_column_values WHERE column_id = $1 AND book_id = $2 RETURNING extra",
+    )
+    .bind(column_id)
+    .bind(book_id)
+    .fetch_all(&mut *db)
+    .await?;
+    // The number in a series, when only its name changes.
+    let extra = former.into_iter().flatten().next();
+    sqlx::query(
+        "INSERT INTO custom_column_values (column_id, book_id, value, position, extra) \
+         SELECT $1, $2, v, p - 1, $4 FROM unnest($3::text[]) WITH ORDINALITY AS new (v, p)",
+    )
+    .bind(column_id)
+    .bind(book_id)
+    .bind(values)
+    .bind(extra)
+    .execute(&mut *db)
+    .await?;
     Ok(())
 }
 

@@ -3,7 +3,7 @@
 //! Duplicates, whose Calibre uuid is already in the target library, are left out. Each
 //! file is encrypted, then stored under a neutral name.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -229,17 +229,9 @@ async fn insert_upload(
     if let Some(code) = meta.language.as_deref().and_then(languages::code) {
         add_languages(&mut *db, library_id, book_id, &[code]).await?;
     }
-    for (kind, val) in &meta.identifiers {
-        sqlx::query(
-            "INSERT INTO book_identifiers (book_id, type, val) VALUES ($1, $2, $3) \
-             ON CONFLICT (book_id, type) DO UPDATE SET val = EXCLUDED.val",
-        )
-        .bind(book_id)
-        .bind(kind)
-        .bind(val)
-        .execute(&mut *db)
-        .await?;
-    }
+    let identifiers = meta.identifiers.iter();
+    let identifiers = identifiers.map(|(kind, val)| (&**kind, &**val)).collect();
+    set_identifiers(&mut *db, book_id, identifiers).await?;
     if let Some(isbn) = &meta.isbn {
         isbn::set(&mut *db, book_id, Some(isbn)).await?;
     }
@@ -431,6 +423,26 @@ pub async fn upsert_named(
         .await
 }
 
+/// Gives a book identifiers, by type. They replace those of the same types.
+pub async fn set_identifiers(
+    db: &mut PgConnection,
+    book: Uuid,
+    identifiers: BTreeMap<&str, &str>,
+) -> sqlx::Result<()> {
+    let (types, values): (Vec<_>, Vec<_>) = identifiers.into_iter().unzip();
+    sqlx::query(
+        "INSERT INTO book_identifiers (book_id, type, val) \
+         SELECT $1, * FROM unnest($2::text[], $3::text[]) \
+         ON CONFLICT (book_id, type) DO UPDATE SET val = EXCLUDED.val",
+    )
+    .bind(book)
+    .bind(types)
+    .bind(values)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Links tags to a book, all together, so that the search follows once.
 pub async fn add_tags(
     db: &mut PgConnection,
@@ -597,6 +609,7 @@ pub async fn import_book(
     if book.kind.is_some() {
         complete::told_type(&mut *db, book_id).await?;
     }
+    let mut identifiers = BTreeMap::new();
     for (typ, val) in &book.identifiers {
         if let (true, "issn", Some(series), Some(issn)) =
             (kind.is_periodical(), &**typ, series_id, reading::issn(val))
@@ -609,32 +622,31 @@ pub async fn import_book(
                 .await?;
             continue;
         }
-        sqlx::query(
-            "INSERT INTO book_identifiers (book_id, type, val) VALUES ($1, $2, $3) \
-             ON CONFLICT (book_id, type) DO UPDATE SET val = EXCLUDED.val",
-        )
-        .bind(book_id)
-        .bind(typ)
-        .bind(val)
-        .execute(&mut *db)
-        .await?;
+        identifiers.insert(&**typ, &**val);
     }
+    set_identifiers(&mut *db, book_id, identifiers).await?;
 
+    let (mut ids, mut values, mut positions, mut extras) = (vec![], vec![], vec![], vec![]);
     for (position, cv) in book.custom.iter().enumerate() {
         if let Some(column_id) = columns.get(&cv.label) {
-            sqlx::query(
-                "INSERT INTO custom_column_values (column_id, book_id, value, position, extra) \
-                 VALUES ($1, $2, $3, $4, $5)",
-            )
-            .bind(column_id)
-            .bind(book_id)
-            .bind(&cv.value)
-            .bind(position as i32)
-            .bind(cv.extra)
-            .execute(&mut *db)
-            .await?;
+            ids.push(*column_id);
+            values.push(cv.value.as_str());
+            positions.push(position as i32);
+            extras.push(cv.extra);
         }
     }
+    sqlx::query(
+        "INSERT INTO custom_column_values (column_id, book_id, value, position, extra) \
+         SELECT c, $1, v, p, e FROM unnest($2::uuid[], $3::text[], $4::int[], $5::float8[]) \
+         AS new (c, v, p, e)",
+    )
+    .bind(book_id)
+    .bind(ids)
+    .bind(values)
+    .bind(positions)
+    .bind(extras)
+    .execute(&mut *db)
+    .await?;
 
     for file in files {
         add_file(&mut *db, book_id, file).await?;

@@ -13,6 +13,9 @@ const START: usize = 128;
 /// form whose end comes in the meantime (<https://github.com/rwf2/multer/issues/71>).
 pub struct Form(pub Multipart);
 
+/// In characters, as RFC 2046 says.
+const MAX_BOUNDARY: usize = 70;
+
 /// Of what describes each part, with the name of its file.
 const MAX_HEAD: usize = 16 << 10;
 
@@ -53,6 +56,10 @@ impl Heads {
 
     /// Reads what comes next. Returns false once a head is too long.
     fn are_short(&mut self, part: &[u8]) -> bool {
+        // Looking for a very long one in each small part would take long.
+        if self.boundary.len() > MAX_BOUNDARY + 4 {
+            return false;
+        }
         let mut data = std::mem::take(&mut self.rest);
         data.extend_from_slice(part);
         let mut left = &data[..];
@@ -213,6 +220,13 @@ mod tests {
     }
 
     /// `Form` can go once this fails.
+    #[test]
+    fn a_boundary_that_is_too_long_is_refused() {
+        let is_read = |length| Heads::new(&"a".repeat(length)).are_short(b"-");
+        assert!(is_read(MAX_BOUNDARY));
+        assert!(!is_read(MAX_BOUNDARY + 1));
+    }
+
     #[tokio::test]
     async fn multer_still_needs_it() {
         let mut form = Multipart::from_request(request(FORM.len()), &())

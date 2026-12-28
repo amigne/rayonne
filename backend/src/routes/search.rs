@@ -701,6 +701,27 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn accents_are_found_however_they_are_written(pool: PgPool) {
+        let forms = ["les répétées", "les re\u{301}pe\u{301}te\u{301}es"];
+        for text in forms {
+            for query in forms {
+                let found: Vec<bool> = sqlx::query_scalar(
+                    "SELECT unnest(ARRAY[v @@ search_query('french', $2), \
+                     v @@ search_query_main('french', $2), \
+                     tsvector_to_array(v) @> search_words('french', $2)]) \
+                     FROM search_vector('french', $1) v",
+                )
+                .bind(text)
+                .bind(query)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+                assert_eq!(found, [true; 3], "{text:?} {query:?}");
+            }
+        }
+    }
+
+    #[sqlx::test]
     async fn words_and_meaning_are_searched_together(pool: PgPool) {
         let app = TestApp::new(pool);
         let _server = embeddings_server(&app).await;

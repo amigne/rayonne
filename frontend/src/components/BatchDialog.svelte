@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api, type Batch, type BatchEstimate, type BatchRequest } from '../lib/api';
   import { countBooks, explain, fill, locale, t } from '../lib/i18n';
+  import { repeat } from '../lib/repeat';
   import Modal from './Modal.svelte';
   import SourceChoice, { answerLanguage, preferredLanguage } from './SourceChoice.svelte';
 
@@ -61,8 +62,7 @@
   onMount(load);
   $effect(() => {
     if (!working) return;
-    const timer = setInterval(load, 3000);
-    return () => clearInterval(timer);
+    return repeat(load, 3000);
   });
 
   const request = $derived<BatchRequest>({
