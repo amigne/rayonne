@@ -35,7 +35,8 @@ of its library turn off **Automatic completion**, in **Manage**. Without any sou
 ## AI
 
 An AI can summarise a book, propose tags and complete a record. It receives the record,
-never the text of the book.
+never the text of the book. For an issue of a newspaper or a magazine, it also receives the
+names of its files and their metadata.
 
 1. Under **AI**, choose the provider: Anthropic, or any service compatible with
    OpenAI, including a server of your own.

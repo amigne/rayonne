@@ -8,6 +8,7 @@
   import { passageRange, type Destination } from '../lib/search';
   import { openPartially, type PartialFile } from '../lib/remote';
   import { theme } from '../lib/theme';
+  import { inTime } from '../lib/wait';
   import ePub, { type Book, type Contents, type Location, type Rendition } from 'epubjs';
   import ComicPages from './ComicPages.svelte';
   import PartMissing from './PartMissing.svelte';
@@ -149,36 +150,94 @@
 
   /** epub.js waits for ever for a place that the book does not have. */
   const DISPLAY_MS = 10_000;
+  /** And for ever for some files that are damaged. */
+  const OPEN_MS = 60_000;
+
+  /** The last place shown, and whether epub.js is still looking for another one. */
+  let shownCfi: string | undefined;
+  let isGoing = false;
 
   async function openEpub(buf: ArrayBuffer, saved: Place | null): Promise<void> {
     const open = ePub(buf);
     epubBook = open;
+    const failed = new Promise<never>((_, reject) => open.on('openFailed', reject));
+    failed.catch(() => {});
     const el = await waitContainer();
-    await new Promise((resolve, reject) => {
-      open.on('openFailed', reject);
-      open.ready.then(resolve, reject);
-    });
+    // Not `ready`, which never comes when the table of contents is missing.
+    await inTime(Promise.race([open.opened, failed]), OPEN_MS);
+    // epub.js only has it with the table of contents, but always looks into it.
+    (open as { pageList?: unknown }).pageList ??= { pageFromCfi: () => -1, destroy() {} };
+    const found = passage ? await findPassage(passage).catch(() => null) : null;
+    if (epubBook !== open) return;
     // When the user changes the theme.
     unsubTheme = theme.subscribe(() => applyEpubTheme());
-    const found = passage ? await findPassage(passage).catch(() => null) : null;
-    if (found) {
-      looking = true;
-      before = saved;
+    isGoing = true;
+    const places = [found, saved?.cfi].filter((place) => typeof place === 'string');
+    let shown: string | undefined;
+    for (const place of places) {
+      looking = place === found;
+      before = looking ? saved : null;
+      try {
+        await displayEpub(open, el, place);
+        shown = place;
+        break;
+      } catch {
+        if (epubBook !== open) return;
+        rendition?.destroy();
+      }
     }
-    const place = found ?? saved?.cfi;
-    try {
-      await displayEpub(open, el, place);
-      if (found) markPassage(found);
-    } catch (e) {
-      if (!place || epubBook !== open || !el.isConnected) throw e;
-      // The file was replaced since. The place is kept until pages are turned.
-      looking = true;
-      before = null;
-      rendition?.destroy();
+    if (!shown) {
+      // The file was replaced since, or it is slow. The place is kept until pages are
+      // turned, and can be asked for again.
+      looking = places.length > 0;
+      before = looking ? saved : null;
       await displayEpub(open, el);
     }
+    isGoing = false;
+    if (epubBook !== open) return;
+    resizing = new ResizeObserver(fit);
+    resizing.observe(el);
+    if (found && shown === found) markPassage(found);
     for (const a of annotations) {
       if (a.location?.cfi) applyHighlight(a.location.cfi);
+    }
+  }
+
+  let resizing: ResizeObserver | undefined;
+
+  /** epub.js only follows the size of the window, not that of what is around the book. */
+  function fit(): void {
+    // Or it would forget the place that it is looking for.
+    if (isGoing) return;
+    (rendition as { manager?: { resize(): void } } | null)?.manager?.resize();
+  }
+
+  /** Goes to a place of the EPUB. Without it, comes back to where it was. */
+  async function goToCfi(cfi: string | undefined): Promise<boolean> {
+    const [open, el, from] = [epubBook, container, shownCfi];
+    if (!open || !el || !rendition) return false;
+    error = '';
+    const again = isGoing;
+    isGoing = true;
+    if (again) rendition.destroy();
+    const going = again ? displayEpub(open, el, cfi) : inTime(rendition.display(cfi), DISPLAY_MS);
+    const mine = rendition;
+    try {
+      await going;
+      if (rendition === mine) isGoing = false;
+      fit();
+      return true;
+    } catch {
+      // Unless something else was asked for since.
+      if (epubBook !== open || rendition !== mine) return false;
+      error = $t('place_lost');
+      mine.destroy();
+      const back = displayEpub(open, el, from);
+      const last = rendition;
+      await back.catch((e) => (error = $explain(e)));
+      if (rendition === last) isGoing = false;
+      fit();
+      return false;
     }
   }
 
@@ -194,6 +253,7 @@
       const cfi = loc?.start?.cfi;
       if (!cfi) return;
       opened ??= cfi;
+      shownCfi = cfi;
       savePos({ cfi }, loc.atEnd === true && cfi !== opened);
     });
     // Selecting text highlights it.
@@ -213,19 +273,16 @@
         if (a.location?.cfi) applyHighlight(a.location.cfi);
       }
     });
-    const shown = rendition.display(place);
-    const failed = new Promise((_, reject) => {
-      rendition?.on('displayerror', reject);
-      if (place) setTimeout(() => reject(new Error('no such place')), DISPLAY_MS);
-    });
-    await Promise.race([shown, failed]);
+    const failed = new Promise((_, reject) => rendition?.on('displayerror', reject));
+    const shown = Promise.race([rendition.display(place), failed]);
+    await inTime(shown, place ? DISPLAY_MS : OPEN_MS);
   }
 
   /** Address of a passage, for epub.js. */
   async function findPassage(p: Destination): Promise<string | null> {
     const open = epubBook;
     if (!open) return null;
-    await open.ready;
+    await open.opened;
     const section = open.spine.get(p.location.spine ?? 0);
     if (!section) return null;
     if (p.length === undefined) {
@@ -250,11 +307,12 @@
     if (at?.page) pdf?.show({ ...at, page: at.page });
   }
 
-  function resume(): void {
+  async function resume(): Promise<void> {
+    // The place is still there if it cannot be shown.
+    if (kind === 'epub' && !(await goToCfi(before?.cfi))) return;
     looking = false;
     if (kind === 'pdf') showPdf(before);
     else if (kind === 'comic') void comic?.show(before?.page ?? 0);
-    else void rendition?.display(before?.cfi);
     before = null;
   }
 
@@ -322,7 +380,7 @@
 
   function goTo(a: Annotation): void {
     if (kind === 'epub' && a.location?.cfi) {
-      rendition?.display(a.location.cfi);
+      void goToCfi(a.location.cfi);
     } else if (kind === 'comic' && typeof a.location?.page === 'number') {
       void comic?.show(a.location.page);
     } else if (kind === 'pdf' && a.location?.page) {
@@ -438,12 +496,14 @@
       leaving.abort();
       unsubTheme?.();
       unsubTheme = undefined;
+      resizing?.disconnect();
       try {
         rendition?.destroy?.();
         epubBook?.destroy?.();
       } catch {
         /* ignore */
       }
+      epubBook = null;
     };
   });
 

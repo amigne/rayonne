@@ -716,22 +716,24 @@ impl Database {
             ("tags", "books_tags_link", "tag", library.tags.get(&book.id)),
         ] {
             for n in names.into_iter().flatten() {
-                let id = self.number(table, &n.name, |db| match table {
+                // Calibre writes the commas of an author this way.
+                let name = match table {
+                    "authors" => n.name.replace(',', "|"),
+                    _ => n.name.clone(),
+                };
+                let id = self.number(table, &name, |db| match table {
                     "tags" => db.insert(
                         "INSERT INTO tags (name, link) VALUES (?1, ?2)",
                         params![n.name, n.link],
                     ),
                     _ => {
-                        let (name, sort) = match table {
-                            "authors" => (n.name.replace(',', "|"), Some(sorted(n))),
+                        let sort = match table {
+                            "authors" => Some(sorted(n)),
                             "series" => {
                                 let sort = n.sort.clone();
-                                (
-                                    n.name.clone(),
-                                    sort.or_else(|| Some(title_sort(&n.name, None))),
-                                )
+                                sort.or_else(|| Some(title_sort(&n.name, None)))
                             }
-                            _ => (n.name.clone(), n.sort.clone()),
+                            _ => n.sort.clone(),
                         };
                         let sql =
                             format!("INSERT INTO {table} (name, sort, link) VALUES (?1, ?2, ?3)");
@@ -1158,7 +1160,12 @@ tous pour un.</p>');
         let library = app.library().await;
         let writer = app.member(library, "read_write", false).await;
         let long = "é".repeat(400);
-        for (title, author) in [("Le Test", "Ada Lovelace"), (&long, "ada lovelace")] {
+        for (title, author) in [
+            ("Le Test", "Ada Lovelace"),
+            (&long, "ada lovelace"),
+            ("One", "Lovelace, Ada"),
+            ("Two", "Lovelace| Ada"),
+        ] {
             let book = app.book(library, "EPUB", b"x").await;
             let edit =
                 serde_json::json!({ "title": title, "authors": [author], "tags": ["t", "T"] });
@@ -1170,7 +1177,12 @@ tous pour un.</p>');
             .unwrap();
         let exported = CalibreLibrary::open(&folder).unwrap();
         // Calibre does not tell capitals from small letters.
-        assert_eq!(exported.books[0].authors, exported.books[1].authors);
+        let authors = |title: &str| {
+            let book = exported.books.iter().find(|b| b.title == title);
+            book.unwrap().authors.clone()
+        };
+        assert_eq!(authors("Le Test"), authors(&long));
+        assert_eq!(authors("One"), authors("Two"));
         assert!(exported.books.iter().all(|b| b.tags.len() == 1));
         let first = exported
             .books
@@ -1182,7 +1194,7 @@ tous pour un.</p>');
         assert!(exported.books.iter().all(|b| b.path.len() < 255));
         let report = crate::import::report(&app.pool, library, &exported).await;
         std::fs::remove_dir_all(&folder).ok();
-        assert_eq!(report.unwrap().duplicate_books, 2);
+        assert_eq!(report.unwrap().duplicate_books, 4);
     }
 
     #[sqlx::test]

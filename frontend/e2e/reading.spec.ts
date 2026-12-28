@@ -90,8 +90,50 @@ for (const [what, chapters] of [
     await record.getByRole('button', { name: person.t('read'), exact: true }).click();
     const heading = inside.getByRole('heading', { name: /Chapter [14]/ });
     await expect(heading).toBeInViewport({ timeout: 20_000 });
+    if (chapters > 1) return;
+    // It can be asked for again: the file could have been slow.
+    await person.button('resume_reading').click();
+    await expect(page.getByText(person.t('place_lost'))).toBeVisible({ timeout: 20_000 });
+    await expect(heading).toBeInViewport({ timeout: 20_000 });
+    await expect(person.button('resume_reading')).toBeVisible();
   });
 }
+
+test('an EPUB without its table of contents opens, and a lost highlight does not block it', async ({
+  page,
+  person,
+}) => {
+  await person.createLibrary(unique('Reading'));
+  await person.addBooks(epub('Felix Holt', 'George Eliot', 4, '', [], false));
+  const lost = {
+    id: '00000000-0000-0000-0000-000000000000',
+    format: 'EPUB',
+    location: { cfi: 'epubcfi(/6/40!/4/2/1:0)' },
+    excerpt: 'Lost words',
+    note: null,
+    color: 'yellow',
+    shared: false,
+  };
+  await page.route('**/annotations?*', (route) =>
+    route.fulfill({ json: { annotations: [lost], shared: [] } }),
+  );
+  const record = await person.open('Felix Holt');
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  await readers[0].shown(page, 1);
+  const saved = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/position'));
+  await person.button('next').click();
+  await readers[0].shown(page, 2);
+  await saved;
+  await page
+    .locator('.reader')
+    .getByRole('button', { name: person.t('annotations') })
+    .click();
+  await page.getByRole('button', { name: /Lost words/ }).click();
+  await expect(page.getByText(person.t('place_lost'))).toBeVisible({ timeout: 20_000 });
+  await readers[0].shown(page, 2);
+  await person.button('next').click();
+  await readers[0].shown(page, 3);
+});
 
 test('a place that cannot be read is not lost', async ({ page, person }) => {
   await person.createLibrary(unique('Reading'));

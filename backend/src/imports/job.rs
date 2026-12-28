@@ -375,13 +375,16 @@ impl Run<'_> {
             Halt::Wait(problem, seconds) => {
                 let wait = self.importer.wait(self.import.failures);
                 sqlx::query(
-                    "UPDATE imports SET problem = $2, failures = failures + 1, \
-                     resume_at = now() + make_interval(secs => $3) WHERE id = $1",
+                    // Someone can have stopped it meanwhile: this is then seen at once.
+                    "UPDATE imports SET problem = $2, failures = $4, \
+                     resume_at = now() + make_interval(secs => CASE WHEN stop THEN 0 ELSE $3 END) \
+                     WHERE id = $1",
                 )
                 .bind(id)
                 .bind(problem)
                 // Not more than a day, whatever the source says.
                 .bind(wait.max(seconds.min(86_400) as f64))
+                .bind(self.import.failures + 1)
                 .execute(self.pool())
                 .await?;
             }
@@ -389,7 +392,8 @@ impl Run<'_> {
             Halt::Refused if self.import.refusals == 0 && self.import.source != "server" => {
                 sqlx::query(
                     "UPDATE imports SET problem = 'webdav_unreachable', refusals = 1, \
-                     resume_at = now() + make_interval(secs => $2) WHERE id = $1",
+                     resume_at = now() + make_interval(secs => CASE WHEN stop THEN 0 ELSE $2 END) \
+                     WHERE id = $1",
                 )
                 .bind(id)
                 .bind(self.importer.wait(1))
@@ -408,7 +412,9 @@ impl Run<'_> {
                     _ => false,
                 };
                 sqlx::query(
-                    "UPDATE imports SET state = 'needs_access', problem = 'webdav_refused', \
+                    "UPDATE imports SET problem = 'webdav_refused', \
+                     state = CASE WHEN stop THEN 'running' ELSE 'needs_access' END, \
+                     resume_at = CASE WHEN stop THEN now() ELSE resume_at END, \
                      access = NULL, access_left = access_left OR $2 WHERE id = $1",
                 )
                 .bind(id)
@@ -558,6 +564,7 @@ impl Run<'_> {
         }
 
         let limit = MAX_DATABASE_BYTES;
+        let failures = self.import.failures;
         let got = self.get("metadata.db", 0, limit, &path).await;
         match got.map_err(|halt| match halt {
             // It was never there.
@@ -566,7 +573,11 @@ impl Run<'_> {
         })? {
             Ok(()) => {}
             Err("too_large") => return Err(Halt::End("failed", Some("webdav_too_large"))),
-            Err(_) => return Err(Halt::Wait("webdav_unreachable", 0)),
+            Err(_) => {
+                // The folder answers, but not for this file: the waits still get longer.
+                self.import.failures = failures;
+                return Err(Halt::Wait("webdav_unreachable", 0));
+            }
         }
         let folder = self.folder.clone();
         let read = work(move || Ok(CalibreLibrary::open_chosen(folder))).await?;

@@ -71,6 +71,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+      # The first start creates the database, and one after a crash can take as long.
+      start_period: 5m
 
   app:
     <<: *rayonne

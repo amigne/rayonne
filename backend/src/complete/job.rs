@@ -23,6 +23,7 @@ use super::{
 use crate::ai::Model;
 use crate::audit;
 use crate::batches::ask_all;
+use crate::discarded;
 use crate::error::AppError;
 use crate::isbn::{self, Edition};
 use crate::kind::Kind;
@@ -342,7 +343,14 @@ impl Completer {
             .write(job, asked, answers, unanswered, verdict, cover)
             .await;
         if let Some(better) = better.filter(|_| !matches!(is_used, Ok(true))) {
-            self.store.delete(&better.key)?;
+            // Removed from storage by another task, which tries again if it fails.
+            sqlx::query("INSERT INTO discarded_files (object_key) VALUES ($1)")
+                .bind(&better.key)
+                .execute(&self.pool)
+                .await?;
+            if let Err(e) = discarded::remove(&self.pool, &self.store).await {
+                tracing::warn!(error = %e, "removing a cover that is not used");
+            }
         }
         is_used.map(drop)
     }
