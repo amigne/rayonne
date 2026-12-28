@@ -4,9 +4,6 @@ Images for `linux/amd64` and `linux/arm64` are published at
 `ghcr.io/amigne/rayonne`. Docker takes the right one by itself, and nothing is
 compiled on the server.
 
-There is no image before the first release. Until then, build it from the sources
-(see below).
-
 The guides for administrators explain how to
 [install and configure](users/en/admin-installation.md) Rayonne, and how to
 [back it up, restore it and upgrade it](users/en/admin-backup.md). This page has the
@@ -129,7 +126,7 @@ To release it:
 1. Merge `dev-X.Y.Z` into `dev` with a pull request.
 2. In `dev`, remove the suffix of the version as above. In `CHANGELOG.md`, replace *Unreleased* with
    the version and the date, change the sentence below it, and make its link at the end lead to the
-   release. For the first one, remove what says at the top of this page that there is no image. In `docs/users/*/admin-installation.md`, write the version
+   release. In `docs/users/*/admin-installation.md`, write the version
    in the address of `docker-compose.yml` and in `RAYONNE_VERSION`: `check-version.sh` compares the
    first one.
 3. Merge `dev` into `master` with a pull request.
