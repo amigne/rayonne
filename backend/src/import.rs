@@ -178,7 +178,7 @@ async fn insert_upload(
         (Field::Series, &meta.series),
     ]) {
         if let Some(name) = name {
-            let known = Spellings::load(&mut *db, field, library_id).await?;
+            let known = Spellings::load(&mut *db, field, library_id, [name.as_str()]).await?;
             let name = known.same(name);
             *id = Some(upsert_named(&mut *db, field.name(), library_id, &name).await?);
         }
@@ -186,7 +186,9 @@ async fn insert_upload(
     let spell = |known: Spellings, names: &[String]| -> Vec<String> {
         names.iter().map(|name| known.same(name)).collect()
     };
-    let known = Spellings::load(&mut *db, Field::Authors, library_id).await?;
+    let people = meta.roles.values().flatten().chain(&meta.authors);
+    let people = people.map(String::as_str);
+    let known = Spellings::load(&mut *db, Field::Authors, library_id, people).await?;
     let mut roles = Roles::new();
     for (role, names) in &meta.roles {
         let mut names: Vec<String> = names.iter().map(|name| known.same(name)).collect();
@@ -198,7 +200,8 @@ async fn insert_upload(
     let mut seen = HashSet::new();
     authors.retain(|name| seen.insert(name.clone()));
     let authors = roles::with_main(authors, &roles);
-    let known = Spellings::load(&mut *db, Field::Tags, library_id).await?;
+    let tags = meta.tags.iter().map(String::as_str);
+    let known = Spellings::load(&mut *db, Field::Tags, library_id, tags).await?;
     let tags = spell(known, &meta.tags);
     let book_id: Uuid = sqlx::query_scalar(
         "INSERT INTO books (library_id, title, title_sort, author_sort, publisher_id, series_id, series_index, pubdate, \
@@ -221,26 +224,10 @@ async fn insert_upload(
     .await?;
 
     roles::store(&mut *db, library_id, book_id, &authors, &roles).await?;
-    for name in &tags {
-        let id = upsert_named(&mut *db, "tags", library_id, name).await?;
-        sqlx::query(
-            "INSERT INTO book_tags (book_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-        )
-        .bind(book_id)
-        .bind(id)
-        .execute(&mut *db)
-        .await?;
-    }
+    add_tags(&mut *db, library_id, book_id, &tags).await?;
     // What a file says is not always a language.
     if let Some(code) = meta.language.as_deref().and_then(languages::code) {
-        let id = upsert_language(&mut *db, library_id, code).await?;
-        sqlx::query(
-            "INSERT INTO book_languages (book_id, language_id, position) VALUES ($1, $2, 0)",
-        )
-        .bind(book_id)
-        .bind(id)
-        .execute(&mut *db)
-        .await?;
+        add_languages(&mut *db, library_id, book_id, &[code]).await?;
     }
     for (kind, val) in &meta.identifiers {
         sqlx::query(
@@ -441,6 +428,52 @@ pub async fn upsert_named(
         .await
 }
 
+/// Links tags to a book, all together, so that the search follows once.
+pub async fn add_tags(
+    db: &mut PgConnection,
+    library: Uuid,
+    book: Uuid,
+    names: &[String],
+) -> sqlx::Result<()> {
+    let mut ids = Vec::with_capacity(names.len());
+    for name in names {
+        ids.push(upsert_named(&mut *db, "tags", library, name).await?);
+    }
+    sqlx::query(
+        "INSERT INTO book_tags (book_id, tag_id) SELECT $1, unnest($2::uuid[]) \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(book)
+    .bind(ids)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The same for languages, in their order.
+pub async fn add_languages(
+    db: &mut PgConnection,
+    library: Uuid,
+    book: Uuid,
+    codes: &[impl AsRef<str>],
+) -> sqlx::Result<()> {
+    let mut ids = Vec::with_capacity(codes.len());
+    for code in codes {
+        ids.push(upsert_language(&mut *db, library, code.as_ref()).await?);
+    }
+    sqlx::query(
+        "INSERT INTO book_languages (book_id, language_id, position) \
+         SELECT $1, n.id, n.position - 1 \
+         FROM unnest($2::uuid[]) WITH ORDINALITY AS n (id, position) \
+         ORDER BY n.position ON CONFLICT DO NOTHING",
+    )
+    .bind(book)
+    .bind(ids)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 pub async fn upsert_language(
     db: impl PgExecutor<'_>,
     library_id: Uuid,
@@ -555,29 +588,8 @@ pub async fn import_book(
         roles::store(&mut *db, library_id, book_id, &authors, &book.roles).await?;
     }
 
-    for name in &book.tags {
-        let tag_id = upsert_named(&mut *db, "tags", library_id, name).await?;
-        sqlx::query(
-            "INSERT INTO book_tags (book_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-        )
-        .bind(book_id)
-        .bind(tag_id)
-        .execute(&mut *db)
-        .await?;
-    }
-
-    for (pos, code) in book.languages.iter().enumerate() {
-        let lang_id = upsert_language(&mut *db, library_id, code).await?;
-        sqlx::query(
-            "INSERT INTO book_languages (book_id, language_id, position) VALUES ($1, $2, $3) \
-             ON CONFLICT (book_id, language_id) DO NOTHING",
-        )
-        .bind(book_id)
-        .bind(lang_id)
-        .bind(pos as i32)
-        .execute(&mut *db)
-        .await?;
-    }
+    add_tags(&mut *db, library_id, book_id, &book.tags).await?;
+    add_languages(&mut *db, library_id, book_id, &book.languages).await?;
 
     if book.kind.is_some() {
         complete::told_type(&mut *db, book_id).await?;

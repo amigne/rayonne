@@ -29,7 +29,7 @@ no size limit.
 
 ### Databases created before the first release
 
-The first release creates its database with one migration, which stands for the 50 that made
+The first release creates its database with a migration that stands for the 50 that made
 it until then, and for what was added last. A server refuses to start with a database that
 applied the former ones. To update such a database, without losing anything:
 

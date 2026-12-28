@@ -222,15 +222,20 @@ impl Library {
                 .fetch_all(pool)
                 .await?;
         let records: i64 = records::weights(pool, &books).await?.iter().sum();
-        // What the answers of the API do not have, and the room of short values.
+        // What the answers of the API do not have, and the room of short values. Names, and
+        // values of columns that are kept once, are there twice while the database is written.
         let more: i64 = sqlx::query_scalar(
             "WITH b AS (SELECT * FROM books WHERE library_id = $1 AND deleted_at IS NULL), \
              n AS (SELECT name, sort, link FROM authors WHERE library_id = $1 \
                UNION ALL SELECT name, sort, link FROM series WHERE library_id = $1 \
                UNION ALL SELECT name, sort, link FROM publishers WHERE library_id = $1 \
                UNION ALL SELECT name, NULL, link FROM tags WHERE library_id = $1) \
-             SELECT (COALESCE((SELECT sum(200 + octet_length(name) \
+             SELECT (COALESCE((SELECT sum(400 + 2 * octet_length(name) \
                  + COALESCE(octet_length(sort), 0) + octet_length(link)) FROM n), 0) \
+               + COALESCE((SELECT sum(500 + octet_length(label) + octet_length(name) \
+                 + octet_length(display::text)) FROM custom_columns WHERE library_id = $1), 0) \
+               + 150 * (SELECT count(*) FROM book_languages l JOIN b ON b.id = l.book_id) \
+               + 350 * (SELECT count(*) FROM book_formats l JOIN b ON b.id = l.book_id) \
                + COALESCE((SELECT sum(COALESCE(octet_length(author_sort), 0) \
                  + COALESCE(octet_length(calibre_uuid), 0) \
                  + COALESCE(octet_length(issue_number), 0) \
@@ -238,10 +243,12 @@ impl Library {
                + 100 * (SELECT count(*) FROM book_authors l JOIN b ON b.id = l.book_id) \
                + 100 * (SELECT count(*) FROM book_tags l JOIN b ON b.id = l.book_id) \
                + 150 * (SELECT count(*) FROM book_identifiers l JOIN b ON b.id = l.book_id) \
-               + 150 * (SELECT count(*) FROM custom_column_values l JOIN b ON b.id = l.book_id) \
+               + COALESCE((SELECT sum(250 + octet_length(l.value)) \
+                 FROM custom_column_values l JOIN b ON b.id = l.book_id), 0) \
                + COALESCE((SELECT sum(150 + octet_length(a.name)) FROM book_roles r \
                  JOIN b ON b.id = r.book_id JOIN authors a ON a.id = r.author_id), 0) \
                + COALESCE((SELECT sum(200 + octet_length(a.title) + octet_length(a.authors::text) \
+                 + 100 * cardinality(a.authors) \
                  + COALESCE(octet_length(a.section), 0)) \
                  FROM articles a JOIN b ON b.id = a.book_id), 0))::int8",
         )
@@ -1422,5 +1429,21 @@ tous pour un.</p>');
         }
         let weight = Library::weigh(&app.pool, library).await.unwrap();
         assert!((800_000..1_500_000).contains(&weight), "{weight}");
+
+        // Lists of short values, which take more than their texts.
+        sqlx::query(
+            "WITH l AS (INSERT INTO languages (library_id, code) \
+               SELECT $1, 'x' || n FROM generate_series(1, 100) n RETURNING id), \
+             b AS (SELECT id FROM books WHERE library_id = $1), \
+             a AS (INSERT INTO articles (book_id, position, title, authors) \
+               SELECT id, 1, 'A', array_fill('b'::text, ARRAY[50]) FROM b) \
+             INSERT INTO book_languages (book_id, language_id) SELECT b.id, l.id FROM b, l",
+        )
+        .bind(library)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let more = Library::weigh(&app.pool, library).await.unwrap() - weight;
+        assert!((400_000..500_000).contains(&more), "{more}");
     }
 }

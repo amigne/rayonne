@@ -53,6 +53,27 @@ pub struct ExtractedMeta {
     pub cover: Option<Vec<u8>>,
 }
 
+/// Of the names of a file together, as for the records that people write.
+const MAX_NAMES_BYTES: usize = 64 << 10;
+
+impl ExtractedMeta {
+    /// Leaves out the names that go beyond the limit.
+    fn bound(&mut self) {
+        let mut left = MAX_NAMES_BYTES;
+        let mut fits = |name: &String| {
+            let fits = name.len() <= left;
+            left -= if fits { name.len() } else { 0 };
+            fits
+        };
+        self.authors.retain(&mut fits);
+        self.tags.retain(&mut fits);
+        self.roles
+            .values_mut()
+            .for_each(|names| names.retain(&mut fits));
+        self.roles.retain(|_, names| !names.is_empty());
+    }
+}
+
 fn reject<T>(code: &'static str, message: String) -> Result<T, AppError> {
     Err(AppError::Rejected(code, message))
 }
@@ -110,6 +131,7 @@ async fn inspect_now(
         meta.title = title_from_filename(filename);
     }
     style::of_file(&mut meta);
+    meta.bound();
     Ok((format, meta))
 }
 
@@ -848,5 +870,19 @@ mod tests {
         let (status, cover) = app.get(&writer, &format!("/books/{id}/cover")).await;
         assert_eq!(status, StatusCode::OK);
         assert!(cover.starts_with(&[0xFF, 0xD8]));
+    }
+
+    #[test]
+    fn a_file_does_not_give_too_many_names() {
+        let names = |n: usize| (0..n).map(|i| format!("{i:0500}")).collect::<Vec<_>>();
+        let mut meta = ExtractedMeta {
+            authors: names(100),
+            tags: names(50),
+            roles: Roles::from([(Role::Writer, names(500))]),
+            ..ExtractedMeta::default()
+        };
+        meta.bound();
+        assert_eq!((meta.authors.len(), meta.tags.len()), (100, 31));
+        assert!(meta.roles.is_empty());
     }
 }

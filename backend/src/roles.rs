@@ -175,34 +175,40 @@ pub async fn store(
     for name in roles.values().flatten() {
         add(&mut people, name);
     }
-    for (position, name) in people.iter().enumerate() {
+    // Of the authors, then of the roles. Written together, so that the search follows once.
+    let mut ids = Vec::with_capacity(people.len());
+    let (mut played, mut held, mut positions) = (Vec::new(), Vec::new(), Vec::new());
+    for name in &people {
         let id = upsert_named(&mut *db, "authors", library, name).await?;
-        sqlx::query(
-            "INSERT INTO book_authors (book_id, author_id, position, main) \
-             VALUES ($1, $2, $3, $4)",
-        )
-        .bind(book)
-        .bind(id)
-        .bind(position as i32)
-        .bind(position < authors.len())
-        .execute(&mut *db)
-        .await?;
+        ids.push(id);
         for (role, names) in roles {
-            let Some(position) = names.iter().position(|n| n == name) else {
-                continue;
-            };
-            sqlx::query(
-                "INSERT INTO book_roles (book_id, author_id, role, position) \
-                 VALUES ($1, $2, $3, $4)",
-            )
-            .bind(book)
-            .bind(id)
-            .bind(role)
-            .bind(position as i32)
-            .execute(&mut *db)
-            .await?;
+            if let Some(position) = names.iter().position(|n| n == name) {
+                played.push(id);
+                held.push(role.name());
+                positions.push(position as i32);
+            }
         }
     }
+    sqlx::query(
+        "INSERT INTO book_authors (book_id, author_id, position, main) \
+         SELECT $1, n.id, n.position - 1, n.position <= $3 \
+         FROM unnest($2::uuid[]) WITH ORDINALITY AS n (id, position)",
+    )
+    .bind(book)
+    .bind(ids)
+    .bind(authors.len() as i64)
+    .execute(&mut *db)
+    .await?;
+    sqlx::query(
+        "INSERT INTO book_roles (book_id, author_id, role, position) \
+         SELECT $1, n.* FROM unnest($2::uuid[], $3::text[], $4::int[]) n",
+    )
+    .bind(book)
+    .bind(played)
+    .bind(held)
+    .bind(positions)
+    .execute(&mut *db)
+    .await?;
     Ok(())
 }
 

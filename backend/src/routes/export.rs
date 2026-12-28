@@ -240,6 +240,10 @@ async fn download(
         let room = tokio::time::timeout(WAIT, ROOM.acquire_many(weight)).await;
         let room = room.map_err(|_| too_many())?;
         let room = room.map_err(anyhow::Error::from)?;
+        // It may have grown in the meantime.
+        if Library::weigh(&state.pool, end.0.library).await? / 1024 > i64::from(weight) + 1024 {
+            return Err(too_many());
+        }
         let library = Library::read(&state.pool, end.0.library, end.0.with_text).await?;
         Ok::<_, AppError>((library, room))
     };

@@ -254,7 +254,9 @@ fn pictures(file: &[u8]) -> Result<(Vec<Picture>, bool)> {
         }
         let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
         let sources = attribute_values(&html, &[("img", "src"), ("image", "href")]);
-        for source in sources.into_iter().take(MAX_PAGES - found.len()) {
+        let sources = sources.into_iter();
+        let sources = sources.filter(|source| source.len() <= crate::text::MAX_HREF_BYTES);
+        for source in sources.take(MAX_PAGES - found.len()) {
             let path = match source.strip_prefix('/') {
                 Some(whole) => percent_decode(whole),
                 None => resolve(parent, &source),

@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use futures_util::TryStreamExt;
 use serde::Serialize;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -21,6 +22,10 @@ use crate::taste::About;
 
 /// Percentage of the books recommended, unless the administrator chose another.
 const SHARE: usize = 25;
+/// Authors of the works found, as libraries write them, and their books: far more than
+/// usual ones have.
+const MAX_AUTHORS: usize = 5000;
+const MAX_OWNED: usize = 20_000;
 /// Time given to a source to answer all the questions.
 const PATIENCE: Duration = Duration::from_secs(60);
 
@@ -355,20 +360,22 @@ impl Shelf {
             .flat_map(|work| &work.authors)
             .map(|name| Field::Authors.key(name))
             .collect();
-        let authors: Vec<(Uuid, String)> =
-            sqlx::query_as(sqlx::AssertSqlSafe(format!("{AUTHORS}{KNOWN})")))
-                .bind(user)
-                .fetch_all(pool)
-                .await?;
-        let authors: Vec<Uuid> = authors
-            .into_iter()
-            .filter(|(_, name)| wanted.contains(&Field::Authors.key(name)))
-            .map(|(id, _)| id)
-            .collect();
+        let sql = format!("{AUTHORS}{KNOWN})");
+        // One by one: libraries can have more of them than there is memory for.
+        let mut all = sqlx::query_as::<_, (Uuid, String)>(sqlx::AssertSqlSafe(sql))
+            .bind(user)
+            .fetch(pool);
+        let mut authors = Vec::new();
+        while let Some((id, name)) = all.try_next().await? {
+            if authors.len() < MAX_AUTHORS && wanted.contains(&Field::Authors.key(&name)) {
+                authors.push(id);
+            }
+        }
+        drop(all);
         let owned: Vec<Owned> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "WITH known AS ({KNOWN}) SELECT b.title, \
+            "WITH known AS ({KNOWN}) (SELECT b.title, \
                ARRAY(SELECT v.name FROM book_authors l JOIN authors v ON v.id = l.author_id \
-                 WHERE l.book_id = b.id) AS authors, \
+                 WHERE l.book_id = b.id AND v.id = ANY($2)) AS authors, \
                (SELECT v.name FROM series v WHERE v.id = b.series_id) AS series, b.series_index, \
                EXISTS (SELECT 1 FROM known k WHERE k.book_id = b.id) AS known, \
                EXISTS (SELECT 1 FROM dismissals d WHERE d.book_id = b.id AND d.user_id = $1) \
@@ -378,6 +385,7 @@ impl Shelf {
                b.id IN (SELECT book_id FROM known) OR b.deleted_at IS NULL AND EXISTS ( \
                  SELECT 1 FROM library_members m \
                  WHERE m.library_id = b.library_id AND m.user_id = $1)) \
+             ORDER BY known DESC LIMIT {MAX_OWNED}) \
              UNION ALL SELECT title, authors, series, 0, FALSE, TRUE FROM absent_dismissals \
              WHERE user_id = $1"
         )))

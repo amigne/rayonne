@@ -73,6 +73,29 @@ struct Job {
     user_id: Option<Uuid>,
 }
 
+/// The names in a value: a text, a list, a list for each role, or something that has a name.
+fn texts(value: &mut Value) -> Vec<&mut String> {
+    let text = |value| match value {
+        &mut Value::String(ref mut text) => Some(text),
+        _ => None,
+    };
+    match value {
+        Value::Array(list) => list.iter_mut().filter_map(text).collect(),
+        Value::Object(map) => {
+            let mut texts = Vec::new();
+            for (key, value) in map {
+                match value {
+                    Value::Array(list) => texts.extend(list.iter_mut().filter_map(text)),
+                    value if key == "name" => texts.extend(text(value)),
+                    _ => {}
+                }
+            }
+            texts
+        }
+        value => text(value).into_iter().collect(),
+    }
+}
+
 impl Completer {
     pub fn new(
         pool: PgPool,
@@ -528,24 +551,11 @@ impl Completer {
             let Some(value) = values.get_mut(&names) else {
                 continue;
             };
-            let known = Spellings::load(&self.pool, field, library).await?;
-            let spell = |value: &mut Value| {
-                if let Value::String(name) = value {
-                    *name = known.same(name);
-                }
-            };
-            match value {
-                Value::Array(list) => list.iter_mut().for_each(spell),
-                Value::Object(map) => {
-                    for (key, value) in map.iter_mut() {
-                        match value {
-                            Value::Array(list) => list.iter_mut().for_each(spell),
-                            value if key == "name" => spell(value),
-                            _ => {}
-                        }
-                    }
-                }
-                value => spell(value),
+            let mut texts = texts(value);
+            let asked = texts.iter().map(|text| text.as_str());
+            let known = Spellings::load(&self.pool, field, library, asked).await?;
+            for text in &mut texts {
+                **text = known.same(text);
             }
         }
         Ok(())

@@ -345,6 +345,11 @@ impl About {
     }
 }
 
+/// Books that a user knows, among which recommendations are not looked for.
+const MAX_KNOWN: i64 = 50_000;
+/// Of their titles, which is enough to tell them apart.
+const MAX_KNOWN_CHARS: usize = 300;
+
 /// Books that a user read, rated or refused, in any library: another copy is not
 /// news to them.
 #[derive(Default)]
@@ -353,7 +358,8 @@ struct Known(HashMap<String, Vec<Option<f64>>>);
 impl Known {
     fn key(title: &str, authors: &[String]) -> Option<String> {
         let author = Field::Authors.key(authors.first()?);
-        Some(format!("{}\n{author}", Field::Tags.key(title)))
+        let title: String = title.chars().take(MAX_KNOWN_CHARS).collect();
+        Some(format!("{}\n{author}", Field::Tags.key(&title)))
     }
 
     /// Volumes of a series may all have the same title.
@@ -376,13 +382,14 @@ impl Known {
 async fn known(pool: &PgPool, user: Uuid) -> sqlx::Result<Known> {
     let books: Vec<(String, Vec<String>, Option<f64>)> =
         sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT b.title, {AUTHORS}, CASE WHEN b.series_id IS NOT NULL THEN b.series_index END \
+            "SELECT left(b.title, {MAX_KNOWN_CHARS}), ({AUTHORS})[1:1], CASE WHEN b.series_id IS NOT NULL THEN b.series_index END \
          FROM books b WHERE b.id IN ( \
            SELECT book_id FROM reading_status WHERE user_id = $1 \
            UNION SELECT book_id FROM appreciations WHERE user_id = $1 AND criterion <> 'ebook' \
-           UNION SELECT book_id FROM dismissals WHERE user_id = $1)"
+           UNION SELECT book_id FROM dismissals WHERE user_id = $1) LIMIT $2"
         )))
         .bind(user)
+        .bind(MAX_KNOWN)
         .fetch_all(pool)
         .await?;
     let mut known = Known::default();

@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
+use futures_util::TryStreamExt;
 use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::complete::{self, decide::Field as Written};
@@ -114,25 +116,38 @@ impl Field {
     }
 }
 
-/// The names in use in a library, with their number of books, most used first.
+/// Of the names compared, with [`NAME_COST`] for each one: about 140,000 usual ones.
+const MAX_NAMES_BYTES: i64 = 16 << 20;
+/// Bytes that a name takes besides its text.
+const NAME_COST: i64 = 100;
+
+/// Comparisons at the same time. Each one keeps its names several times in memory.
+static COMPARISONS: Semaphore = Semaphore::const_new(2);
+
+/// The names in use in a library, with their number of books, most used first. Those that
+/// go past the limit, the least used, are left out.
 async fn in_use(
     db: impl PgExecutor<'_>,
     field: Field,
     library: Uuid,
 ) -> sqlx::Result<Vec<(String, i64)>> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT v.name, count(*) FROM {} v {} \
-         WHERE v.library_id = $1 AND b.deleted_at IS NULL \
-         GROUP BY v.name ORDER BY count(*) DESC, v.name",
+        "SELECT name, books FROM ( \
+           SELECT v.name, count(*) AS books, sum(octet_length(v.name) + $2) OVER ( \
+             ORDER BY count(*) DESC, v.name ROWS UNBOUNDED PRECEDING) AS bytes \
+           FROM {} v {} WHERE v.library_id = $1 AND b.deleted_at IS NULL GROUP BY v.name) used \
+         WHERE bytes <= $3 ORDER BY books DESC, name",
         field.name(),
         field.join()
     )))
     .bind(library)
+    .bind(NAME_COST)
+    .bind(MAX_NAMES_BYTES)
     .fetch_all(db)
     .await
 }
 
-/// The spellings that a library uses. Where it has several, the most used one.
+/// The spellings that a library uses of some names. Where it has several, the most used one.
 pub struct Spellings {
     field: Field,
     exact: HashMap<String, String>,
@@ -140,19 +155,48 @@ pub struct Spellings {
 }
 
 impl Spellings {
-    pub async fn load(db: impl PgExecutor<'_>, field: Field, library: Uuid) -> sqlx::Result<Self> {
+    /// Those of these names only: a library can have more of them than there is memory for.
+    pub async fn load<'a>(
+        db: impl PgExecutor<'_>,
+        field: Field,
+        library: Uuid,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> sqlx::Result<Self> {
         let (mut exact, mut loose) = (HashMap::new(), HashMap::new());
-        for (name, _) in in_use(db, field, library).await? {
+        for name in names {
+            exact.insert(field.key(name), None);
+            loose.insert(field.loose_key(name), None);
+        }
+        exact.remove("");
+        let sql = format!(
+            "SELECT v.name FROM {} v {} WHERE v.library_id = $1 AND b.deleted_at IS NULL \
+             GROUP BY v.name ORDER BY count(*) DESC, v.name",
+            field.name(),
+            field.join()
+        );
+        let mut used = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql))
+            .bind(library)
+            .fetch(db);
+        while let Some(name) = used.try_next().await? {
             let key = field.key(&name);
-            if !key.is_empty() {
-                exact.entry(key).or_insert_with(|| name.clone());
-                loose.entry(field.loose_key(&name)).or_insert(name);
+            if key.is_empty() {
+                continue;
+            }
+            for known in [exact.get_mut(&key), loose.get_mut(&field.loose_key(&name))] {
+                if let Some(known @ None) = known {
+                    *known = Some(name.clone());
+                }
             }
         }
+        drop(used);
+        let found = |all: HashMap<String, Option<String>>| {
+            let all = all.into_iter();
+            all.filter_map(|(key, name)| Some((key, name?))).collect()
+        };
         Ok(Self {
             field,
-            exact,
-            loose,
+            exact: found(exact),
+            loose: found(loose),
         })
     }
 
@@ -183,6 +227,8 @@ pub async fn duplicates(
 ) -> sqlx::Result<Vec<Vec<(String, i64)>>> {
     // Given back before the comparison, which can be long.
     let mut db = pool.acquire().await?;
+    // After the connection: whoever has a place must not wait for one.
+    let place = COMPARISONS.acquire().await;
     let names = in_use(&mut *db, field, library).await?;
     let distinct: Vec<Vec<String>> =
         sqlx::query_scalar("SELECT names FROM distinct_names WHERE library_id = $1 AND field = $2")
@@ -193,6 +239,8 @@ pub async fn duplicates(
     drop(db);
     // Away from the threads that serve requests: there can be many names.
     let compare = move || {
+        // It goes on for those who leave.
+        let _place = place;
         let mut by_name: HashMap<&str, Vec<&Vec<String>>> = HashMap::new();
         for names in &distinct {
             for name in names {
@@ -490,5 +538,46 @@ mod tests {
             groups(Field::Series, &series),
             [["Les Rougon-Macquart", "Rougon Macquart"]]
         );
+    }
+
+    #[sqlx::test]
+    async fn only_the_most_used_names_are_compared(pool: PgPool) {
+        let app = crate::test_support::TestApp::new(pool.clone());
+        let library = app.library().await;
+        // Together, they are over the limit.
+        sqlx::query(
+            "WITH book AS (INSERT INTO books (library_id, title) \
+               SELECT $1, 'Book ' || n FROM generate_series(1, 2) n RETURNING id, title), \
+             tag AS (INSERT INTO tags (library_id, name) \
+               SELECT $1, n || repeat('x', 900) FROM generate_series(1, 20000) n \
+               UNION ALL SELECT $1, 'Used twice' RETURNING id, name) \
+             INSERT INTO book_tags (book_id, tag_id) SELECT book.id, tag.id FROM book, tag \
+             WHERE book.title = 'Book 1' OR tag.name = 'Used twice'",
+        )
+        .bind(library)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let names = in_use(&pool, Field::Tags, library).await.unwrap();
+        assert_eq!(names[0], ("Used twice".to_string(), 2));
+        assert!((16_000..17_500).contains(&names.len()), "{}", names.len());
+
+        // The others are still found.
+        let last = format!("9999{}", "x".repeat(900));
+        let asked = [
+            "USED TWICE",
+            "Used twices",
+            "Other",
+            "",
+            &last.to_uppercase(),
+        ];
+        let known = Spellings::load(&pool, Field::Tags, library, asked);
+        let known = known.await.unwrap();
+        assert_eq!((known.exact.len(), known.loose.len()), (2, 2));
+        assert_eq!(known.same("USED TWICE"), "Used twice");
+        assert_eq!(known.same("Used twices"), "Used twices");
+        assert_eq!(known.alike("Used twices"), "Used twice");
+        assert_eq!(known.same(&last.to_uppercase()), last);
+        assert_eq!(known.alike("Other"), "Other");
     }
 }

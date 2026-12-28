@@ -21,7 +21,7 @@ use crate::complete::decide::Field;
 use crate::complete::{self, covers};
 use crate::error::AppError;
 use crate::filters::Scope;
-use crate::import::{upsert_language, upsert_named};
+use crate::import::{add_languages, add_tags, upsert_named};
 use crate::issues::{self, Among, IssueEdit, PERIODICAL};
 use crate::kind::Kind;
 use crate::languages;
@@ -422,17 +422,7 @@ pub async fn apply(
             .bind(book_id)
             .execute(&mut *db)
             .await?;
-        for (position, code) in languages.iter().enumerate() {
-            let id = upsert_language(&mut *db, library_id, code).await?;
-            sqlx::query(
-                "INSERT INTO book_languages (book_id, language_id, position) VALUES ($1, $2, $3)",
-            )
-            .bind(book_id)
-            .bind(id)
-            .bind(position as i32)
-            .execute(&mut *db)
-            .await?;
-        }
+        add_languages(&mut *db, library_id, book_id, languages.as_slice()).await?;
         if first_language(&mut *db, book_id).await? != spoken {
             // The articles change. A sort text that someone made in Calibre stays.
             let (title, sort): (String, Option<String>) =
@@ -467,14 +457,7 @@ pub async fn apply(
             .bind(book_id)
             .execute(&mut *db)
             .await?;
-        for name in clean_list(tags) {
-            let id = upsert_named(&mut *db, "tags", library_id, &name).await?;
-            sqlx::query("INSERT INTO book_tags (book_id, tag_id) VALUES ($1, $2)")
-                .bind(book_id)
-                .bind(id)
-                .execute(&mut *db)
-                .await?;
-        }
+        add_tags(&mut *db, library_id, book_id, &clean_list(tags)).await?;
     }
 
     if let Some(identifiers) = &edit.identifiers {

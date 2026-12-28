@@ -151,8 +151,9 @@ impl CalibreBook {
         self.identifiers.truncate(MAX_NAMES);
         self.authors.retain(&mut fits);
         self.tags.retain(&mut fits);
+        // The database keeps an index of them, where long ones do not fit.
         self.identifiers
-            .retain(|(kind, value)| fits(kind) && fits(value));
+            .retain(|(kind, value)| kind.len() <= 100 && value.len() <= 2000 && fits(value));
         cut(&mut self.uuid, 100);
         self.isbn.iter_mut().for_each(|isbn| cut(isbn, 100));
         self.unknown_languages.truncate(10);
@@ -193,6 +194,16 @@ impl CalibreBook {
         let names = self.roles.values_mut().flatten();
         let all = texts.into_iter().flatten().chain(names);
         all.for_each(|text| cut(text, 500));
+        let mut left = MAX_NAMES_BYTES;
+        for names in self.roles.values_mut() {
+            names.truncate(MAX_NAMES);
+            names.retain(|name| {
+                let fits = name.len() <= left;
+                left -= if fits { name.len() } else { 0 };
+                fits
+            });
+        }
+        self.roles.retain(|_, names| !names.is_empty());
     }
 
     /// Its formats, then its cover, whose size is not known.
@@ -340,6 +351,14 @@ impl Database {
             |r| r.get(0),
         )?;
         ensure!(wrong == 0, "a view replaces a table");
+        // SQLite does not look at the time during one computation, which can take hours.
+        let computed: i64 = conn.query_row(
+            "SELECT count(*) FROM sqlite_schema s, pragma_table_xinfo(s.name) c \
+             WHERE s.type = 'table' AND s.rootpage <> 0 AND c.hidden IN (2, 3)",
+            [],
+            |r| r.get(0),
+        )?;
+        ensure!(computed == 0, "a column is computed");
         Ok(Self {
             conn,
             left: Cell::new(MAX_READ_BYTES),
@@ -424,14 +443,36 @@ fn settings(display: &str) -> String {
     value.to_string()
 }
 
-/// Whether a text is a moment as Calibre writes them, which PostgreSQL takes.
+/// Whether a text is a moment as Calibre writes them, which PostgreSQL takes:
+/// `2011-05-06 07:08:09.123456+00:00`, or a part of it.
 fn is_moment(text: &str) -> bool {
-    let day = text.get(..10).is_some_and(is_date);
-    let rest = text.get(10..).unwrap_or_default();
-    day && rest.len() <= 30
-        && rest
-            .chars()
-            .all(|c| c.is_ascii_digit() || " T:.+-Z".contains(c))
+    /// What follows two digits below a number.
+    fn after(text: &str, below: u8) -> Option<&str> {
+        let (digits, rest) = text.split_at_checked(2)?;
+        let is_number = digits.bytes().all(|b| b.is_ascii_digit());
+        (is_number && digits.parse::<u8>().ok()? < below).then_some(rest)
+    }
+    fn time(text: &str) -> Option<&str> {
+        let mut rest = after(text.strip_prefix([' ', 'T'])?, 24)?;
+        rest = after(rest.strip_prefix(':')?, 60)?;
+        if let Some(seconds) = rest.strip_prefix(':') {
+            rest = after(seconds, 60)?;
+        }
+        if let Some(parts) = rest.strip_prefix('.') {
+            rest = parts.trim_start_matches(|c: char| c.is_ascii_digit());
+            if !(1..=9).contains(&(parts.len() - rest.len())) {
+                return None;
+            }
+        }
+        match rest.strip_prefix(['+', '-']) {
+            Some(zone) => after(after(zone, 15)?.strip_prefix(':')?, 60),
+            None => Some(rest.strip_prefix('Z').unwrap_or(rest)),
+        }
+    }
+    let Some((day, rest)) = text.split_at_checked(10) else {
+        return false;
+    };
+    is_date(day) && (rest.is_empty() || time(rest) == Some(""))
 }
 
 /// Takes out the columns that Rayonne added to what it exported, and gives their
@@ -802,7 +843,10 @@ impl CalibreLibrary {
                 // The shortest text that gives the same number back.
                 ValueRef::Real(n) => format!("{n:?}"),
                 ValueRef::Text(text) | ValueRef::Blob(text) => {
-                    String::from_utf8_lossy(text).into_owned()
+                    let value = String::from_utf8_lossy(text).into_owned();
+                    // What is not text gets longer.
+                    conn.take(value.len().saturating_sub(text.len()))?;
+                    value
                 }
             };
             let extra: Option<f64> = row.get(1)?;
@@ -1108,6 +1152,7 @@ mod tests {
         for moment in [
             "2011-05-06 07:08:09.123456+00:00",
             "2011-05-06T07:08:09Z",
+            "2011-05-06 07:08-05:00",
             "2011-05-06",
         ] {
             assert!(is_moment(moment), "{moment}");
@@ -1119,6 +1164,11 @@ mod tests {
             "99999-01-01",
             "2011-05-06 BC",
             "now",
+            "2011-05-06 25:99",
+            "2011-05-06 07:08:61",
+            "2011-05-06 07:08:09+99:00",
+            "2011-05-06 07:08:09.",
+            "2011-05-06é",
         ] {
             assert!(!is_moment(other), "{other}");
         }
@@ -1138,6 +1188,15 @@ mod tests {
             let sql = format!("DROP TABLE {table}; CREATE VIEW {table} AS {endless} {view}");
             let error = changed(&sql).err().unwrap().to_string();
             assert!(error.contains("a view"), "{table}: {error}");
+        }
+        for kind in ["VIRTUAL", "STORED"] {
+            let slow = "instr(hex(zeroblob(15000000)), hex(zeroblob(7500000)) || 'b')";
+            let sql = format!(
+                "DROP TABLE comments; CREATE TABLE comments (id INTEGER PRIMARY KEY, \
+                 book INTEGER, text TEXT GENERATED ALWAYS AS ({slow}) {kind})"
+            );
+            let error = changed(&sql).err().unwrap().to_string();
+            assert!(error.contains("computed"), "{error}");
         }
         // Calibre has views of its own.
         let own = format!("CREATE VIEW meta AS {endless} SELECT i FROM n");
