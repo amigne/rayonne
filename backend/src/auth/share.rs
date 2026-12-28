@@ -37,10 +37,16 @@ static SHARES: Mutex<Option<Shares>> = Mutex::new(None);
 /// they are received and read.
 const MAX_WRITTEN: usize = 2;
 static WRITERS: Mutex<Option<Shares>> = Mutex::new(None);
+/// Requests that send a file or a cover, which the server keeps until their end, in memory or
+/// in a temporary file. They can last, so each person has other places for them, as many.
+static SENDERS: Mutex<Option<Shares>> = Mutex::new(None);
+/// Without a byte of a file. A slow line takes the time that it needs.
+const MAX_SILENCE: Duration = Duration::from_secs(60);
 
 /// Where a request keeps its place until its end.
 #[derive(Clone)]
-struct Place {
+pub struct Place {
+    shares: &'static Mutex<Option<Shares>>,
     kept: Arc<Mutex<Option<OwnedSemaphorePermit>>>,
     /// Closed when the client leaves.
     client: Arc<Semaphore>,
@@ -56,19 +62,15 @@ impl Drop for Client {
 }
 
 /// Requests that wait for a file or for another server, and only ask the database for a few
-/// rows. They have their own limits: [`to_write`] for those that add a file or a cover,
-/// `words::Turn` for the comparisons with a library, `webdav::Turn` for the reports of imports,
-/// the rooms of `comic.rs` for pages and covers, and one use for each ticket.
+/// rows. Most have their own limits: `words::Turn` for the comparisons with a library,
+/// `webdav::Turn` for the reports of imports, the rooms of `comic.rs` for pages and covers, and
+/// one use for each ticket of an export. Files are sent in small blocks.
 fn is_apart(method: &Method, path: &str) -> bool {
     matches!(
         (method.as_str(), path),
-        (
-            "POST",
-            "/libraries/:id/books" | "/books/:id/formats" | "/libraries/:id/import"
-        ) | ("GET" | "PUT", "/books/:id/cover")
-            | ("POST", "/recommendations/absent")
-            | ("GET", "/exports/:ticket")
-            | ("GET" | "POST", "/links/:ticket")
+        ("POST", "/libraries/:id/import" | "/recommendations/absent")
+            | ("GET", "/books/:id/cover")
+            | ("GET", "/exports/:ticket" | "/links/:ticket")
             | (
                 "GET",
                 "/books/:id/formats/:format" | "/books/:id/formats/:format/read"
@@ -86,8 +88,8 @@ fn is_apart(method: &Method, path: &str) -> bool {
     )
 }
 
-/// Those that end with a call to [`to_write`].
-fn is_written(method: &Method, path: &str) -> bool {
+/// Requests that send a file or a cover, and end with a call to [`to_write`].
+fn sends_a_file(method: &Method, path: &str) -> bool {
     matches!(
         (method.as_str(), path),
         (
@@ -102,19 +104,21 @@ fn is_written(method: &Method, path: &str) -> bool {
 /// before.
 pub async fn keep(path: MatchedPath, mut request: Request, next: Next) -> Response {
     let route = rights::below_api(path.as_str());
-    if is_written(request.method(), route) {
-        return to_its_end(next.run(request)).await;
-    }
     if is_apart(request.method(), route) {
         return next.run(request).await;
     }
+    let sends = sends_a_file(request.method(), route);
     let client = Client(Arc::new(Semaphore::new(0)));
     let kept = Arc::default();
     request.extensions_mut().insert(Place {
+        shares: if sends { &SENDERS } else { &SHARES },
         kept: Arc::clone(&kept),
         client: client.0.clone(),
     });
-    let request = request.map(|body| in_time(body, MAX_SENDING));
+    let request = request.map(|body| match sends {
+        true => without_silence(body, MAX_SILENCE),
+        false => in_time(body, MAX_SENDING),
+    });
     let work = async move {
         let response = next.run(request).await;
         drop(kept.lock().unwrap().take());
@@ -135,13 +139,29 @@ async fn to_its_end(work: impl Future<Output = Response> + Send + 'static) -> Re
 fn in_time(body: Body, time: Duration) -> Body {
     let end = tokio::time::Instant::now() + time;
     let parts = Box::pin(body.into_data_stream());
-    Body::from_stream(stream::unfold(parts, move |mut parts| async move {
+    let body = stream::unfold(parts, move |mut parts| async move {
         let part = match tokio::time::timeout_at(end, parts.next()).await {
             Ok(part) => part?,
             Err(late) => Err(axum::Error::new(late)),
         };
         Some((part, parts))
-    }))
+    });
+    // It can be asked again after its end.
+    Body::from_stream(body.fuse())
+}
+
+/// Fails when nothing of the body comes for this time.
+fn without_silence(body: Body, time: Duration) -> Body {
+    let parts = Box::pin(body.into_data_stream());
+    let body = stream::unfold(parts, move |mut parts| async move {
+        let part = match tokio::time::timeout(time, parts.next()).await {
+            Ok(part) => part?,
+            Err(late) => Err(axum::Error::new(late)),
+        };
+        Some((part, parts))
+    });
+    // It can be asked again after its end.
+    Body::from_stream(body.fuse())
 }
 
 fn share_of(shares: &Mutex<Option<Shares>>, who: (Uuid, bool), most: usize) -> Arc<Semaphore> {
@@ -163,25 +183,32 @@ pub async fn to_write(person: &AuthUser) -> Result<OwnedSemaphorePermit, AppErro
 
 /// Waits for a place for this person, without a connection to the database.
 pub async fn take(parts: &Parts, person: &AuthUser) -> Result<(), AppError> {
-    let who = (person.id, person.limits.is_some());
-    let Some(place) = parts.extensions.get::<Place>() else {
-        return Ok(());
-    };
-    // Several parts of a request ask who sent it.
-    if place.kept.lock().unwrap().is_some() {
-        return Ok(());
+    match parts.extensions.get::<Place>() {
+        Some(place) => place.take(person).await,
+        None => Ok(()),
     }
-    let most = if who.1 { MAX_OF_PROGRAMS } else { MAX_AT_ONCE };
-    let share = share_of(&SHARES, who, most);
-    let permit = tokio::select! {
-        biased;
-        // Nobody reads this answer.
-        _ = place.client.acquire() => return Err(AppError::TooFast(5)),
-        permit = tokio::time::timeout(PATIENCE, share.acquire_owned()) => permit,
-    };
-    let permit = permit.map_err(|_| AppError::TooFast(5))?;
-    *place.kept.lock().unwrap() = Some(permit.map_err(anyhow::Error::from)?);
-    Ok(())
+}
+
+impl Place {
+    /// Same, for a route that finds by itself who the person is.
+    pub async fn take(&self, person: &AuthUser) -> Result<(), AppError> {
+        let who = (person.id, person.limits.is_some());
+        // Several parts of a request ask who sent it.
+        if self.kept.lock().unwrap().is_some() {
+            return Ok(());
+        }
+        let most = if who.1 { MAX_OF_PROGRAMS } else { MAX_AT_ONCE };
+        let share = share_of(self.shares, who, most);
+        let permit = tokio::select! {
+            biased;
+            // Nobody reads this answer.
+            _ = self.client.acquire() => return Err(AppError::TooFast(5)),
+            permit = tokio::time::timeout(PATIENCE, share.acquire_owned()) => permit,
+        };
+        let permit = permit.map_err(|_| AppError::TooFast(5))?;
+        *self.kept.lock().unwrap() = Some(permit.map_err(anyhow::Error::from)?);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -220,6 +247,30 @@ mod tests {
         assert!(read(endless, Duration::from_millis(50)).await.is_err());
     }
 
+    #[tokio::test]
+    async fn a_file_may_come_slowly_but_not_stop() {
+        let time = Duration::from_millis(200);
+        let read = |body| axum::body::to_bytes(without_silence(body, time), 100);
+        // Longer than that in all.
+        let slow = stream::iter(0..6).then(|_| async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            Ok::<_, std::io::Error>("f")
+        });
+        assert_eq!(read(Body::from_stream(slow)).await.unwrap(), "ffffff");
+        let start = stream::iter([Ok::<_, std::io::Error>("f")]);
+        let endless = Body::from_stream(start.chain(stream::pending()));
+        assert!(read(endless).await.is_err());
+
+        for body in [
+            without_silence(Body::from("f"), time),
+            in_time(Body::from("f"), time),
+        ] {
+            let mut parts = body.into_data_stream();
+            assert!(parts.next().await.is_some());
+            assert!(parts.next().await.is_none() && parts.next().await.is_none());
+        }
+    }
+
     #[test]
     fn what_only_reads_the_database_takes_a_place() {
         let path = "/books/:id/proposals";
@@ -234,7 +285,7 @@ mod tests {
             "/books/:id/formats",
             "/links/:ticket",
         ] {
-            assert!(is_apart(&Method::POST, route) && is_written(&Method::POST, route));
+            assert!(sends_a_file(&Method::POST, route) && !is_apart(&Method::POST, route));
         }
         let (busy, program) = (person(Uuid::new_v4(), false), person(Uuid::new_v4(), true));
         let soon = |who| tokio::time::timeout(Duration::from_millis(100), to_write(who));

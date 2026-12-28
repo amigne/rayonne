@@ -11,13 +11,13 @@ use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap, Method};
 use axum::response::Response;
 use axum::routing::get;
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use serde_json::{json, Value};
 use sqlx::types::Json as Jsonb;
 use uuid::Uuid;
 
 use super::is_on;
-use crate::auth::{self, rights::Right, AuthUser};
+use crate::auth::{self, rights::Right, share::Place, AuthUser};
 use crate::error::AppError;
 use crate::form::Form;
 use crate::routes::edit::BookEdit;
@@ -189,10 +189,14 @@ impl Drop for Turn {
 async fn send(
     State(state): State<AppState>,
     Path(ticket): Path<String>,
+    place: Option<Extension<Place>>,
     form: Form,
 ) -> Result<Json<Value>, AppError> {
     let _turn = Turn::take(&ticket)?;
     let (link, user) = open(&state, &ticket).await?;
+    if let Some(Extension(place)) = place {
+        place.take(&user).await?;
+    }
     user.ensure(Right::Add)?;
     let (status, book) = match (link.library_id, link.book_id) {
         (Some(library), _) => {
