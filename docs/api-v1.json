@@ -1,0 +1,4803 @@
+{
+  "components": {
+    "schemas": {
+      "Book": {
+        "properties": {
+          "added_at": {
+            "description": "When it was added to a library",
+            "format": "date-time",
+            "type": "string"
+          },
+          "authors": {
+            "description": "The main people",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "can_write": {
+            "description": "Whether the owner of the token can change it",
+            "type": "boolean"
+          },
+          "changed_at": {
+            "description": "When its version last changed",
+            "format": "date-time",
+            "type": "string"
+          },
+          "comments": {
+            "description": "The summary, in HTML",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "custom": {
+            "additionalProperties": {
+              "description": "Values",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "Values of the columns that came from Calibre, by label",
+            "type": "object"
+          },
+          "files": {
+            "description": "One in each format",
+            "items": {
+              "$ref": "#/components/schemas/File"
+            },
+            "type": "array"
+          },
+          "has_cover": {
+            "description": "Whether there is a cover to get",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Of the book. It never changes",
+            "format": "uuid",
+            "type": "string"
+          },
+          "identifiers": {
+            "description": "One of each type",
+            "items": {
+              "properties": {
+                "type": {
+                  "description": "Such as isbn, doi or asin",
+                  "type": "string"
+                },
+                "val": {
+                  "description": "Its value",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "val"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "issue": {
+            "description": "Of a newspaper or a magazine, whose name is `series`. Null for other documents",
+            "properties": {
+              "date": {
+                "description": "YYYY-MM-DD, YYYY-Www, YYYY-MM or YYYY, as the frequency allows",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "edition": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "frequency": {
+                "description": "Applies to all the issues of the publication",
+                "enum": [
+                  null,
+                  "daily",
+                  "weekly",
+                  "monthly",
+                  "other"
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "issn": {
+                "description": "Of the publication, as 1234-567X. Empty to delete it",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "number": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "number",
+              "date",
+              "edition",
+              "frequency",
+              "issn"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "languages": {
+            "description": "As ISO 639-3 codes, such as fra, the main one first",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "library_id": {
+            "description": "The library that has it",
+            "format": "uuid",
+            "type": "string"
+          },
+          "pending": {
+            "description": "What the server has still to do: clean the file, complete the record, recognise the text of scanned pages, or read the text for the search. Empty once all is done",
+            "items": {
+              "enum": [
+                "cleaning",
+                "record",
+                "scan",
+                "text"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "pubdate": {
+            "description": "First day of what is known: a year counts from 1 January",
+            "format": "date",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publisher": {
+            "description": "Its name",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "roles": {
+            "additionalProperties": {
+              "description": "Names",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "Names by role: writer, artist, inker, colorist, letterer, cover_artist, translator",
+            "properties": {
+              "artist": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "colorist": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "cover_artist": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "inker": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "letterer": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "translator": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "writer": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "series": {
+            "description": "Or the name of the newspaper or magazine",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "series_index": {
+            "description": "Place in the series. 1 without a series",
+            "type": "number"
+          },
+          "status": {
+            "description": "Of the owner of the token. Null without the right to personal data",
+            "enum": [
+              "unread",
+              "reading",
+              "read",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "description": "In the order of the alphabet",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Made from the rest for the issues that have none",
+            "type": "string"
+          },
+          "title_sort": {
+            "description": "The title without its article",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "enum": [
+              "book",
+              "comic",
+              "newspaper",
+              "magazine"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "description": "Changes with the record and the files, not with `status` nor `pending`. The header `ETag` has it too",
+            "type": "string"
+          }
+        },
+        "required": [
+          "added_at",
+          "authors",
+          "can_write",
+          "changed_at",
+          "comments",
+          "custom",
+          "files",
+          "has_cover",
+          "id",
+          "identifiers",
+          "issue",
+          "languages",
+          "library_id",
+          "pending",
+          "pubdate",
+          "publisher",
+          "roles",
+          "series",
+          "series_index",
+          "status",
+          "tags",
+          "title",
+          "title_sort",
+          "type",
+          "version"
+        ],
+        "type": "object"
+      },
+      "Change": {
+        "properties": {
+          "book": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Book"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "As it is now. Null if it is not there any more"
+          },
+          "deleted": {
+            "description": "It is not in this library any more: in the trash, deleted for good, or moved to another library",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Of the book",
+            "format": "uuid",
+            "type": "string"
+          },
+          "library_id": {
+            "description": "The library where it changed",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "book",
+          "deleted",
+          "id",
+          "library_id"
+        ],
+        "type": "object"
+      },
+      "Error": {
+        "properties": {
+          "code": {
+            "description": "Does not change. New ones may come",
+            "type": "string"
+          },
+          "error": {
+            "description": "In English, for people. It can change",
+            "type": "string"
+          },
+          "params": {
+            "description": "Values that go with the code, such as a limit",
+            "type": "object"
+          }
+        },
+        "required": [
+          "error",
+          "code"
+        ],
+        "type": "object"
+      },
+      "File": {
+        "properties": {
+          "can_download": {
+            "description": "Whether this token gets it",
+            "type": "boolean"
+          },
+          "format": {
+            "description": "Such as EPUB or PDF. A book has one file at most in each",
+            "type": "string"
+          },
+          "name": {
+            "description": "Without its extension",
+            "type": "string"
+          },
+          "original_sha256": {
+            "description": "Of the file as it was added, if the server has cleaned it since",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha256": {
+            "description": "Of the file as it is downloaded",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "size": {
+            "description": "In bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "can_download",
+          "format",
+          "name",
+          "original_sha256",
+          "sha256",
+          "size"
+        ],
+        "type": "object"
+      },
+      "Library": {
+        "properties": {
+          "can_download": {
+            "description": "Whether this token gets the files of this library",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Of the library",
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "description": "As people see it",
+            "type": "string"
+          },
+          "role": {
+            "description": "Of the owner of the token. Changing books needs read_write, deleting them for good needs admin",
+            "enum": [
+              "read",
+              "read_write",
+              "admin"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "can_download",
+          "id",
+          "name",
+          "role"
+        ],
+        "type": "object"
+      },
+      "ReadingStatus": {
+        "properties": {
+          "status": {
+            "description": "Of the owner of the token",
+            "enum": [
+              "unread",
+              "reading",
+              "read"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "Record": {
+        "additionalProperties": false,
+        "properties": {
+          "authors": {
+            "description": "The main people, the first one first",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "comments": {
+            "description": "The summary, as text or simple HTML",
+            "type": "string"
+          },
+          "custom": {
+            "additionalProperties": {
+              "description": "Values",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "Values by label, for the columns that the library has",
+            "type": "object"
+          },
+          "identifiers": {
+            "description": "One of each type",
+            "items": {
+              "properties": {
+                "type": {
+                  "description": "Such as isbn, doi or asin",
+                  "type": "string"
+                },
+                "val": {
+                  "description": "Its value",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "val"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "issue": {
+            "additionalProperties": false,
+            "description": "For newspapers and magazines, whose name is `series`. With an empty title, theirs is made from all this",
+            "properties": {
+              "date": {
+                "description": "YYYY-MM-DD, YYYY-Www, YYYY-MM or YYYY, as the frequency allows",
+                "type": "string"
+              },
+              "edition": {
+                "type": "string"
+              },
+              "frequency": {
+                "description": "Applies to all the issues of the publication",
+                "enum": [
+                  "",
+                  "daily",
+                  "weekly",
+                  "monthly",
+                  "other"
+                ],
+                "type": "string"
+              },
+              "issn": {
+                "description": "Of the publication, as 1234-567X. Empty to delete it",
+                "type": "string"
+              },
+              "number": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "languages": {
+            "description": "As ISO 639 codes, or names in English or French. The main one first",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "pubdate": {
+            "description": "YYYY-MM-DD",
+            "type": "string"
+          },
+          "publisher": {
+            "description": "Its name",
+            "type": "string"
+          },
+          "roles": {
+            "additionalProperties": false,
+            "description": "Names by role. They replace those that the book has. Writers and artists are authors too",
+            "properties": {
+              "artist": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "colorist": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "cover_artist": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "inker": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "letterer": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "translator": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "writer": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "series": {
+            "description": "Or the name of the newspaper or magazine",
+            "type": "string"
+          },
+          "series_index": {
+            "description": "Place in the series",
+            "type": "number"
+          },
+          "tags": {
+            "description": "They replace those that the book has",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Empty for an issue of a newspaper or a magazine: it is then made from the rest",
+            "type": "string"
+          },
+          "type": {
+            "description": "Type of the document. The values that do not suit it are kept",
+            "enum": [
+              "book",
+              "comic",
+              "newspaper",
+              "magazine"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "TrashedBook": {
+        "properties": {
+          "authors": {
+            "description": "The main people",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "deleted_at": {
+            "description": "When it was moved to the trash",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "Of the book",
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "description": "Its title",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "book",
+              "comic",
+              "newspaper",
+              "magazine"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "authors",
+          "deleted_at",
+          "id",
+          "title",
+          "type"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "token": {
+        "description": "An API token, made in the settings of an account",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Adds, finds, reads, changes, downloads and deletes the documents of libraries. `docs/api.md` is its guide: it also says what may change without a new version. Programs must ignore the fields that they do not know in answers.",
+    "title": "Rayonne API for programs",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/books": {
+      "get": {
+        "description": "A parameter given several times takes any of its values. A book must suit all the parameters. Needs the right `catalogue`.",
+        "operationId": "find_books",
+        "parameters": [
+          {
+            "description": "Words of the title, of the names, of the summary or of the tags",
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "By relevance when `q` is given, else by title. Books without a value come last",
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "enum": [
+                "title",
+                "author",
+                "series",
+                "publisher",
+                "published",
+                "added",
+                "pages",
+                "rating",
+                "status"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Direction of `sort`",
+            "in": "query",
+            "name": "order",
+            "schema": {
+              "default": "asc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only these libraries, without those that the user cannot access. All by default",
+            "in": "query",
+            "name": "library",
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "Books in a page, 200 at most",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Books to leave out at the start",
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Documents of one of these types",
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "items": {
+                "enum": [
+                  "book",
+                  "comic",
+                  "newspaper",
+                  "magazine"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "Books by one of these authors",
+            "in": "query",
+            "name": "author",
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "Books of one of these series",
+            "in": "query",
+            "name": "series",
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "Issues of one of these newspapers or magazines",
+            "in": "query",
+            "name": "publication",
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "Issues of newspapers and magazines that come out this often",
+            "in": "query",
+            "name": "frequency",
+            "schema": {
+              "items": {
+                "enum": [
+                  "daily",
+                  "weekly",
+                  "monthly",
+                  "other"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "Books with one of these tags",
+            "in": "query",
+            "name": "tag",
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "Books in one of these languages",
+            "in": "query",
+            "name": "language",
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "Books of one of these publishers",
+            "in": "query",
+            "name": "publisher",
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "Books that have one of these formats",
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "Books with one of these reading statuses of the user",
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "items": {
+                "enum": [
+                  "unread",
+                  "reading",
+                  "read"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "Lowest rating, up to 5: the user's own, else the average of the shared ones, else Calibre's",
+            "in": "query",
+            "name": "rating",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "description": "Books added from this moment on",
+            "in": "query",
+            "name": "added_from",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Books added before this moment",
+            "in": "query",
+            "name": "added_before",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Published from this day on. A week, a month or a year counts from its first day",
+            "in": "query",
+            "name": "published_from",
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Published before this day",
+            "in": "query",
+            "name": "published_before",
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only books and comics with doubtful values",
+            "in": "query",
+            "name": "to_check",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Books with one of these ISBNs, of 10 or 13 digits, with or without hyphens",
+            "in": "query",
+            "name": "isbn",
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "Books with one of these identifiers, as type:value",
+            "in": "query",
+            "name": "identifier",
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "Books that have one of these files, as they are or as they were before the server cleaned them",
+            "in": "query",
+            "name": "sha256",
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "books": [
+                    {
+                      "added_at": "2026-12-27T10:00:00Z",
+                      "authors": [
+                        "Alexandre Dumas"
+                      ],
+                      "can_write": true,
+                      "changed_at": "2026-12-27T10:00:04Z",
+                      "comments": null,
+                      "custom": {},
+                      "files": [
+                        {
+                          "can_download": true,
+                          "format": "EPUB",
+                          "name": "monte-cristo",
+                          "original_sha256": null,
+                          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                          "size": 1482753
+                        }
+                      ],
+                      "has_cover": true,
+                      "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90",
+                      "identifiers": [
+                        {
+                          "type": "isbn",
+                          "val": "9782070405374"
+                        }
+                      ],
+                      "issue": null,
+                      "languages": [
+                        "fra"
+                      ],
+                      "library_id": "a1d4c7f0-2b3e-4c5d-8e6f-7a8b9c0d1e2f",
+                      "pending": [],
+                      "pubdate": "1845-01-01",
+                      "publisher": "Pétion",
+                      "roles": {},
+                      "series": null,
+                      "series_index": 1.0,
+                      "status": "unread",
+                      "tags": [
+                        "Aventure"
+                      ],
+                      "title": "Le Comte de Monte-Cristo",
+                      "title_sort": "Comte de Monte-Cristo, Le",
+                      "type": "book",
+                      "version": "64a7f2b81c3d0"
+                    }
+                  ],
+                  "limit": 50,
+                  "offset": 0,
+                  "total": 1
+                },
+                "schema": {
+                  "properties": {
+                    "books": {
+                      "description": "Those of this page",
+                      "items": {
+                        "$ref": "#/components/schemas/Book"
+                      },
+                      "type": "array"
+                    },
+                    "limit": {
+                      "description": "Books in a page",
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "description": "Books before this page",
+                      "type": "integer"
+                    },
+                    "total": {
+                      "description": "Books found in all",
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "books",
+                    "limit",
+                    "offset",
+                    "total"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`, `search_too_long`, `search_too_wide`, `date_invalid`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `catalogue`",
+                  "params": {
+                    "right": "catalogue"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_large",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_large`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`, `search_busy`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Find books",
+        "x-right": "catalogue"
+      },
+      "patch": {
+        "description": "100 books and 2 MB at most. Each one is changed or not, whatever becomes of the others: the answer is 200 even if none is. A book can only be there once. Past 32 MiB of records, the answer has null instead of those that are left: read them apart. Needs the right `edit`.",
+        "operationId": "change_several_records",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "changes": [
+                  {
+                    "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90",
+                    "record": {
+                      "tags": [
+                        "Aventure",
+                        "Classique"
+                      ]
+                    },
+                    "version": "64a7f2b81c3d0"
+                  }
+                ]
+              },
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "changes": {
+                    "description": "One for each book",
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "description": "Of the book",
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "record": {
+                          "$ref": "#/components/schemas/Record"
+                        },
+                        "version": {
+                          "description": "The one that the program read. The record is only changed if it still has it",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "record"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "changes"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "results": [
+                    {
+                      "book": {
+                        "added_at": "2026-12-27T10:00:00Z",
+                        "authors": [
+                          "Alexandre Dumas"
+                        ],
+                        "can_write": true,
+                        "changed_at": "2026-12-27T10:00:04Z",
+                        "comments": null,
+                        "custom": {},
+                        "files": [
+                          {
+                            "can_download": true,
+                            "format": "EPUB",
+                            "name": "monte-cristo",
+                            "original_sha256": null,
+                            "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                            "size": 1482753
+                          }
+                        ],
+                        "has_cover": true,
+                        "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90",
+                        "identifiers": [
+                          {
+                            "type": "isbn",
+                            "val": "9782070405374"
+                          }
+                        ],
+                        "issue": null,
+                        "languages": [
+                          "fra"
+                        ],
+                        "library_id": "a1d4c7f0-2b3e-4c5d-8e6f-7a8b9c0d1e2f",
+                        "pending": [],
+                        "pubdate": "1845-01-01",
+                        "publisher": "Pétion",
+                        "roles": {},
+                        "series": null,
+                        "series_index": 1.0,
+                        "status": "unread",
+                        "tags": [
+                          "Aventure"
+                        ],
+                        "title": "Le Comte de Monte-Cristo",
+                        "title_sort": "Comte de Monte-Cristo, Le",
+                        "type": "book",
+                        "version": "64a7f2b81c3d0"
+                      },
+                      "error": null,
+                      "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90"
+                    }
+                  ]
+                },
+                "schema": {
+                  "properties": {
+                    "results": {
+                      "description": "In the order of the request",
+                      "items": {
+                        "properties": {
+                          "book": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/Book"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "As it is now. Null if there is an error"
+                          },
+                          "error": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/Error"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Null if it was done"
+                          },
+                          "id": {
+                            "description": "Of the book",
+                            "format": "uuid",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "book",
+                          "error",
+                          "id"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "results"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`, `too_many_chosen`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `edit`",
+                  "params": {
+                    "right": "edit"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_large",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_large`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Change several records",
+        "x-right": "edit"
+      }
+    },
+    "/books/trash": {
+      "post": {
+        "description": "100 books at most, each with its result: the answer is 200 even if none is moved. Needs the right `trash`.",
+        "operationId": "move_several_books_to_trash",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "books": [
+                  "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90"
+                ]
+              },
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "books": {
+                    "description": "Those to move",
+                    "items": {
+                      "description": "Of a book",
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "books"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "results": [
+                    {
+                      "error": null,
+                      "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90"
+                    }
+                  ]
+                },
+                "schema": {
+                  "properties": {
+                    "results": {
+                      "description": "In the order of the request",
+                      "items": {
+                        "properties": {
+                          "error": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/Error"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Null if it was done"
+                          },
+                          "id": {
+                            "description": "Of the book",
+                            "format": "uuid",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "error",
+                          "id"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "results"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`, `too_many_chosen`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `trash`",
+                  "params": {
+                    "right": "trash"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Move several books to the trash",
+        "x-right": "trash"
+      }
+    },
+    "/books/{id}": {
+      "delete": {
+        "description": "It must be in the trash, and the owner of the token must be an administrator of the library. Needs the right `delete`.",
+        "operationId": "delete_book_for_good",
+        "parameters": [
+          {
+            "description": "Of the book",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90"
+                },
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "description": "Of the book",
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `delete`",
+                  "params": {
+                    "right": "delete"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "book_not_found",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`book_not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "not_in_trash",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`not_in_trash`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Delete a book for good",
+        "x-right": "delete"
+      },
+      "get": {
+        "description": "Needs the right `catalogue`.",
+        "operationId": "get_record",
+        "parameters": [
+          {
+            "description": "Of the book",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "added_at": "2026-12-27T10:00:00Z",
+                  "authors": [
+                    "Alexandre Dumas"
+                  ],
+                  "can_write": true,
+                  "changed_at": "2026-12-27T10:00:04Z",
+                  "comments": null,
+                  "custom": {},
+                  "files": [
+                    {
+                      "can_download": true,
+                      "format": "EPUB",
+                      "name": "monte-cristo",
+                      "original_sha256": null,
+                      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                      "size": 1482753
+                    }
+                  ],
+                  "has_cover": true,
+                  "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90",
+                  "identifiers": [
+                    {
+                      "type": "isbn",
+                      "val": "9782070405374"
+                    }
+                  ],
+                  "issue": null,
+                  "languages": [
+                    "fra"
+                  ],
+                  "library_id": "a1d4c7f0-2b3e-4c5d-8e6f-7a8b9c0d1e2f",
+                  "pending": [],
+                  "pubdate": "1845-01-01",
+                  "publisher": "Pétion",
+                  "roles": {},
+                  "series": null,
+                  "series_index": 1.0,
+                  "status": "unread",
+                  "tags": [
+                    "Aventure"
+                  ],
+                  "title": "Le Comte de Monte-Cristo",
+                  "title_sort": "Comte de Monte-Cristo, Le",
+                  "type": "book",
+                  "version": "64a7f2b81c3d0"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Book"
+                }
+              }
+            },
+            "description": "Done",
+            "headers": {
+              "ETag": {
+                "description": "The version of the record, for `If-Match`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `catalogue`",
+                  "params": {
+                    "right": "catalogue"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "book_not_found",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`book_not_found`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Get a record",
+        "x-right": "catalogue"
+      },
+      "patch": {
+        "description": "Only the fields that are sent change. An empty text or list clears a field. With `If-Match`, the record is only changed if it still has this version. Needs the right `edit`.",
+        "operationId": "change_record",
+        "parameters": [
+          {
+            "description": "The `ETag` of the record that the program read",
+            "in": "header",
+            "name": "If-Match",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Of the book",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "series": "",
+                "tags": [
+                  "Aventure",
+                  "Classique"
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/Record"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "added_at": "2026-12-27T10:00:00Z",
+                  "authors": [
+                    "Alexandre Dumas"
+                  ],
+                  "can_write": true,
+                  "changed_at": "2026-12-27T10:00:04Z",
+                  "comments": null,
+                  "custom": {},
+                  "files": [
+                    {
+                      "can_download": true,
+                      "format": "EPUB",
+                      "name": "monte-cristo",
+                      "original_sha256": null,
+                      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                      "size": 1482753
+                    }
+                  ],
+                  "has_cover": true,
+                  "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90",
+                  "identifiers": [
+                    {
+                      "type": "isbn",
+                      "val": "9782070405374"
+                    }
+                  ],
+                  "issue": null,
+                  "languages": [
+                    "fra"
+                  ],
+                  "library_id": "a1d4c7f0-2b3e-4c5d-8e6f-7a8b9c0d1e2f",
+                  "pending": [],
+                  "pubdate": "1845-01-01",
+                  "publisher": "Pétion",
+                  "roles": {},
+                  "series": null,
+                  "series_index": 1.0,
+                  "status": "unread",
+                  "tags": [
+                    "Aventure"
+                  ],
+                  "title": "Le Comte de Monte-Cristo",
+                  "title_sort": "Comte de Monte-Cristo, Le",
+                  "type": "book",
+                  "version": "64a7f2b81c3d0"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Book"
+                }
+              }
+            },
+            "description": "Done",
+            "headers": {
+              "ETag": {
+                "description": "The version of the record, for `If-Match`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`, `title_needed`, `date_invalid`, `book_language_unknown`, `issue_date_invalid`, `issue_date_unsuitable`, `issn_invalid`, `names_invalid`, `name_too_long`, `publication_needed`, `frequency_unknown`, `column_single`, `column_value`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `edit`",
+                  "params": {
+                    "right": "edit"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "book_not_found",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`book_not_found`, `column_not_found`"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "record_changed",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`record_changed`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_large",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_large`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Change a record",
+        "x-right": "edit"
+      }
+    },
+    "/books/{id}/cover": {
+      "get": {
+        "description": "Needs the right `catalogue`.",
+        "operationId": "get_cover",
+        "parameters": [
+          {
+            "description": "Of the book",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "contentMediaType": "image/jpeg",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `catalogue`",
+                  "params": {
+                    "right": "catalogue"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "book_not_found",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`book_not_found`, `no_cover`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Get the cover",
+        "x-right": "catalogue"
+      },
+      "put": {
+        "description": "The body of the request is the image itself, in JPEG, 10 MiB at most. Needs the right `edit`.",
+        "operationId": "replace_cover",
+        "parameters": [
+          {
+            "description": "Of the book",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "image/jpeg": {
+              "example": "(the image)",
+              "schema": {
+                "contentMediaType": "image/jpeg",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "added_at": "2026-12-27T10:00:00Z",
+                  "authors": [
+                    "Alexandre Dumas"
+                  ],
+                  "can_write": true,
+                  "changed_at": "2026-12-27T10:00:04Z",
+                  "comments": null,
+                  "custom": {},
+                  "files": [
+                    {
+                      "can_download": true,
+                      "format": "EPUB",
+                      "name": "monte-cristo",
+                      "original_sha256": null,
+                      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                      "size": 1482753
+                    }
+                  ],
+                  "has_cover": true,
+                  "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90",
+                  "identifiers": [
+                    {
+                      "type": "isbn",
+                      "val": "9782070405374"
+                    }
+                  ],
+                  "issue": null,
+                  "languages": [
+                    "fra"
+                  ],
+                  "library_id": "a1d4c7f0-2b3e-4c5d-8e6f-7a8b9c0d1e2f",
+                  "pending": [],
+                  "pubdate": "1845-01-01",
+                  "publisher": "Pétion",
+                  "roles": {},
+                  "series": null,
+                  "series_index": 1.0,
+                  "status": "unread",
+                  "tags": [
+                    "Aventure"
+                  ],
+                  "title": "Le Comte de Monte-Cristo",
+                  "title_sort": "Comte de Monte-Cristo, Le",
+                  "type": "book",
+                  "version": "64a7f2b81c3d0"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Book"
+                }
+              }
+            },
+            "description": "Done",
+            "headers": {
+              "ETag": {
+                "description": "The version of the record, for `If-Match`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`, `cover_not_jpeg`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `edit`",
+                  "params": {
+                    "right": "edit"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "book_not_found",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`book_not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_large",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_large`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Replace the cover",
+        "x-right": "edit"
+      }
+    },
+    "/books/{id}/formats": {
+      "post": {
+        "description": "The record does not change. Sending the same file again changes nothing. `replace` needs the right to edit too. Needs the right `add`.",
+        "operationId": "add_file_to_book_or_replace_one",
+        "parameters": [
+          {
+            "description": "Replaces the file that the book has in this format, which is lost",
+            "in": "query",
+            "name": "replace",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Adds the file even if another book of the library has it",
+            "in": "query",
+            "name": "elsewhere",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Of the book",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "example": {
+                "file": "(the file)"
+              },
+              "schema": {
+                "properties": {
+                  "file": {
+                    "contentMediaType": "application/octet-stream",
+                    "description": "With its name, whose extension tells the format",
+                    "type": "string"
+                  },
+                  "format": {
+                    "description": "The format, if the name of the file does not tell it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "book": {
+                    "added_at": "2026-12-27T10:00:00Z",
+                    "authors": [
+                      "Alexandre Dumas"
+                    ],
+                    "can_write": true,
+                    "changed_at": "2026-12-27T10:00:04Z",
+                    "comments": null,
+                    "custom": {},
+                    "files": [
+                      {
+                        "can_download": true,
+                        "format": "EPUB",
+                        "name": "monte-cristo",
+                        "original_sha256": null,
+                        "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                        "size": 1482753
+                      }
+                    ],
+                    "has_cover": true,
+                    "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90",
+                    "identifiers": [
+                      {
+                        "type": "isbn",
+                        "val": "9782070405374"
+                      }
+                    ],
+                    "issue": null,
+                    "languages": [
+                      "fra"
+                    ],
+                    "library_id": "a1d4c7f0-2b3e-4c5d-8e6f-7a8b9c0d1e2f",
+                    "pending": [],
+                    "pubdate": "1845-01-01",
+                    "publisher": "Pétion",
+                    "roles": {},
+                    "series": null,
+                    "series_index": 1.0,
+                    "status": "unread",
+                    "tags": [
+                      "Aventure"
+                    ],
+                    "title": "Le Comte de Monte-Cristo",
+                    "title_sort": "Comte de Monte-Cristo, Le",
+                    "type": "book",
+                    "version": "64a7f2b81c3d0"
+                  },
+                  "status": "added"
+                },
+                "schema": {
+                  "properties": {
+                    "book": {
+                      "$ref": "#/components/schemas/Book"
+                    },
+                    "status": {
+                      "description": "What was done",
+                      "enum": [
+                        "added",
+                        "replaced",
+                        "unchanged"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "book",
+                    "status"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`, `file_needed`, `wrong_content`, `damaged`, `no_images`, `volumes`, `unsupported_archive`, `archive_limits`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `add`",
+                  "params": {
+                    "right": "add"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "book_not_found",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`book_not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "format_exists",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`format_exists`, `file_elsewhere`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "file_too_large",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`file_too_large`"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unsupported_format",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unsupported_format`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Add a file to a book, or replace one",
+        "x-right": "add"
+      }
+    },
+    "/books/{id}/formats/{format}": {
+      "delete": {
+        "description": "It is lost. The last file of a book cannot be deleted: move the book to the trash instead. Needs the right `delete`.",
+        "operationId": "delete_one_file_book",
+        "parameters": [
+          {
+            "description": "Of the book",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Such as EPUB, in any case",
+            "in": "path",
+            "name": "format",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "added_at": "2026-12-27T10:00:00Z",
+                  "authors": [
+                    "Alexandre Dumas"
+                  ],
+                  "can_write": true,
+                  "changed_at": "2026-12-27T10:00:04Z",
+                  "comments": null,
+                  "custom": {},
+                  "files": [
+                    {
+                      "can_download": true,
+                      "format": "EPUB",
+                      "name": "monte-cristo",
+                      "original_sha256": null,
+                      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                      "size": 1482753
+                    }
+                  ],
+                  "has_cover": true,
+                  "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90",
+                  "identifiers": [
+                    {
+                      "type": "isbn",
+                      "val": "9782070405374"
+                    }
+                  ],
+                  "issue": null,
+                  "languages": [
+                    "fra"
+                  ],
+                  "library_id": "a1d4c7f0-2b3e-4c5d-8e6f-7a8b9c0d1e2f",
+                  "pending": [],
+                  "pubdate": "1845-01-01",
+                  "publisher": "Pétion",
+                  "roles": {},
+                  "series": null,
+                  "series_index": 1.0,
+                  "status": "unread",
+                  "tags": [
+                    "Aventure"
+                  ],
+                  "title": "Le Comte de Monte-Cristo",
+                  "title_sort": "Comte de Monte-Cristo, Le",
+                  "type": "book",
+                  "version": "64a7f2b81c3d0"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Book"
+                }
+              }
+            },
+            "description": "Done",
+            "headers": {
+              "ETag": {
+                "description": "The version of the record, for `If-Match`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `delete`",
+                  "params": {
+                    "right": "delete"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "book_not_found",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`book_not_found`, `format_not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "last_file",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`last_file`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Delete one file of a book",
+        "x-right": "delete"
+      },
+      "get": {
+        "description": "The owner of the token must have the right to download in this library. `Range: bytes=1000-` gives the rest of a file after a cut, with `If-Range` and its `ETag` to be sure that it is the same. Needs the right `download`.",
+        "operationId": "download_file",
+        "parameters": [
+          {
+            "description": "bytes=first-last or bytes=first-. Some old files are sent whole all the same",
+            "in": "header",
+            "name": "Range",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` of the file. If it has changed, it is sent whole",
+            "in": "header",
+            "name": "If-Range",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Of the book",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Such as EPUB, in any case",
+            "in": "path",
+            "name": "format",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Done",
+            "headers": {
+              "Content-Disposition": {
+                "description": "With the name of the file",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Changes with the file",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The part that was asked",
+            "headers": {
+              "Content-Range": {
+                "description": "Which part, and the size of the file",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Changes with the file",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `download`",
+                  "params": {
+                    "right": "download"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`, `download_forbidden`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "format_not_found",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`format_not_found`, `file_missing`"
+          },
+          "416": {
+            "description": "The file is not that long: `Content-Range` tells its size"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Download a file",
+        "x-right": "download"
+      }
+    },
+    "/books/{id}/move": {
+      "post": {
+        "description": "It keeps its identifier and all that people wrote about it. The owner of the token must be able to change both libraries, and the token must have the right to add too. Moving it where it is changes nothing. Needs the right `edit`.",
+        "operationId": "move_book_to_another_library",
+        "parameters": [
+          {
+            "description": "Of the book",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "library": "a1d4c7f0-2b3e-4c5d-8e6f-7a8b9c0d1e2f"
+              },
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "confirm": {
+                    "default": false,
+                    "description": "Moves it even if some people lose access to it",
+                    "type": "boolean"
+                  },
+                  "library": {
+                    "description": "Where it goes",
+                    "format": "uuid",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "library"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "added_at": "2026-12-27T10:00:00Z",
+                  "authors": [
+                    "Alexandre Dumas"
+                  ],
+                  "can_write": true,
+                  "changed_at": "2026-12-27T10:00:04Z",
+                  "comments": null,
+                  "custom": {},
+                  "files": [
+                    {
+                      "can_download": true,
+                      "format": "EPUB",
+                      "name": "monte-cristo",
+                      "original_sha256": null,
+                      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                      "size": 1482753
+                    }
+                  ],
+                  "has_cover": true,
+                  "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90",
+                  "identifiers": [
+                    {
+                      "type": "isbn",
+                      "val": "9782070405374"
+                    }
+                  ],
+                  "issue": null,
+                  "languages": [
+                    "fra"
+                  ],
+                  "library_id": "a1d4c7f0-2b3e-4c5d-8e6f-7a8b9c0d1e2f",
+                  "pending": [],
+                  "pubdate": "1845-01-01",
+                  "publisher": "Pétion",
+                  "roles": {},
+                  "series": null,
+                  "series_index": 1.0,
+                  "status": "unread",
+                  "tags": [
+                    "Aventure"
+                  ],
+                  "title": "Le Comte de Monte-Cristo",
+                  "title_sort": "Comte de Monte-Cristo, Le",
+                  "type": "book",
+                  "version": "64a7f2b81c3d0"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Book"
+                }
+              }
+            },
+            "description": "Done",
+            "headers": {
+              "ETag": {
+                "description": "The version of the record, for `If-Match`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`, `move_column`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `edit`",
+                  "params": {
+                    "right": "edit"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`, `move_download`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "book_not_found",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`book_not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "move_access_lost",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`move_access_lost`, `move_duplicate`, `move_in_trash`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Move a book to another library",
+        "x-right": "edit"
+      }
+    },
+    "/books/{id}/restore": {
+      "post": {
+        "description": "Doing it twice changes nothing. Needs the right `trash`.",
+        "operationId": "take_book_out_trash",
+        "parameters": [
+          {
+            "description": "Of the book",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "added_at": "2026-12-27T10:00:00Z",
+                  "authors": [
+                    "Alexandre Dumas"
+                  ],
+                  "can_write": true,
+                  "changed_at": "2026-12-27T10:00:04Z",
+                  "comments": null,
+                  "custom": {},
+                  "files": [
+                    {
+                      "can_download": true,
+                      "format": "EPUB",
+                      "name": "monte-cristo",
+                      "original_sha256": null,
+                      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                      "size": 1482753
+                    }
+                  ],
+                  "has_cover": true,
+                  "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90",
+                  "identifiers": [
+                    {
+                      "type": "isbn",
+                      "val": "9782070405374"
+                    }
+                  ],
+                  "issue": null,
+                  "languages": [
+                    "fra"
+                  ],
+                  "library_id": "a1d4c7f0-2b3e-4c5d-8e6f-7a8b9c0d1e2f",
+                  "pending": [],
+                  "pubdate": "1845-01-01",
+                  "publisher": "Pétion",
+                  "roles": {},
+                  "series": null,
+                  "series_index": 1.0,
+                  "status": "unread",
+                  "tags": [
+                    "Aventure"
+                  ],
+                  "title": "Le Comte de Monte-Cristo",
+                  "title_sort": "Comte de Monte-Cristo, Le",
+                  "type": "book",
+                  "version": "64a7f2b81c3d0"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Book"
+                }
+              }
+            },
+            "description": "Done",
+            "headers": {
+              "ETag": {
+                "description": "The version of the record, for `If-Match`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `trash`",
+                  "params": {
+                    "right": "trash"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "book_not_found",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`book_not_found`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Take a book out of the trash",
+        "x-right": "trash"
+      }
+    },
+    "/books/{id}/status": {
+      "put": {
+        "description": "For the owner of the token only. Needs the right `personal`.",
+        "operationId": "tell_whether_book_read",
+        "parameters": [
+          {
+            "description": "Of the book",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "status": "read"
+              },
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "unread",
+                      "reading",
+                      "read"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "status": "read"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingStatus"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `personal`",
+                  "params": {
+                    "right": "personal"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "book_not_found",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`book_not_found`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Tell whether a book is read",
+        "x-right": "personal"
+      }
+    },
+    "/books/{id}/trash": {
+      "post": {
+        "description": "It can be restored. Doing it twice changes nothing. Needs the right `trash`.",
+        "operationId": "move_book_to_trash",
+        "parameters": [
+          {
+            "description": "Of the book",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90"
+                },
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "description": "Of the book",
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `trash`",
+                  "params": {
+                    "right": "trash"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "book_not_found",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`book_not_found`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Move a book to the trash",
+        "x-right": "trash"
+      }
+    },
+    "/changes": {
+      "get": {
+        "description": "The books added, changed or deleted since a moment, the oldest change first, each one once and as it is now. Without `since`, all the books. Go on with `next` as `since`: at once if `more` is true, later otherwise. Deleted books are told for 90 days; after that, the answer is 410 with `changes_expired`, and all the books have to be read again. A book can be told although nothing changed in it. When people lose access to a library, its books are not told as deleted. Needs the right `catalogue`.",
+        "operationId": "follow_what_changes",
+        "parameters": [
+          {
+            "description": "The `next` of the last answer, or a time in ISO 8601",
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Changes in an answer, 200 at most",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only these libraries, without those that the user cannot access. All by default",
+            "in": "query",
+            "name": "library",
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "changes": [
+                    {
+                      "book": {
+                        "added_at": "2026-12-27T10:00:00Z",
+                        "authors": [
+                          "Alexandre Dumas"
+                        ],
+                        "can_write": true,
+                        "changed_at": "2026-12-27T10:00:04Z",
+                        "comments": null,
+                        "custom": {},
+                        "files": [
+                          {
+                            "can_download": true,
+                            "format": "EPUB",
+                            "name": "monte-cristo",
+                            "original_sha256": null,
+                            "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                            "size": 1482753
+                          }
+                        ],
+                        "has_cover": true,
+                        "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90",
+                        "identifiers": [
+                          {
+                            "type": "isbn",
+                            "val": "9782070405374"
+                          }
+                        ],
+                        "issue": null,
+                        "languages": [
+                          "fra"
+                        ],
+                        "library_id": "a1d4c7f0-2b3e-4c5d-8e6f-7a8b9c0d1e2f",
+                        "pending": [],
+                        "pubdate": "1845-01-01",
+                        "publisher": "Pétion",
+                        "roles": {},
+                        "series": null,
+                        "series_index": 1.0,
+                        "status": "unread",
+                        "tags": [
+                          "Aventure"
+                        ],
+                        "title": "Le Comte de Monte-Cristo",
+                        "title_sort": "Comte de Monte-Cristo, Le",
+                        "type": "book",
+                        "version": "64a7f2b81c3d0"
+                      },
+                      "deleted": false,
+                      "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90",
+                      "library_id": "a1d4c7f0-2b3e-4c5d-8e6f-7a8b9c0d1e2f"
+                    }
+                  ],
+                  "more": false,
+                  "next": "1798365604000000.1798365604000000.00000000000000000000000000000000"
+                },
+                "schema": {
+                  "properties": {
+                    "changes": {
+                      "description": "The oldest one first",
+                      "items": {
+                        "$ref": "#/components/schemas/Change"
+                      },
+                      "type": "array"
+                    },
+                    "more": {
+                      "description": "Others are waiting",
+                      "type": "boolean"
+                    },
+                    "next": {
+                      "description": "Where to go on from, for `since`. Do not count on its form",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "changes",
+                    "more",
+                    "next"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `catalogue`",
+                  "params": {
+                    "right": "catalogue"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "changes_expired",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`changes_expired`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Follow what changes",
+        "x-right": "catalogue"
+      }
+    },
+    "/libraries": {
+      "get": {
+        "description": "Those that the token reaches. Needs the right `catalogue`.",
+        "operationId": "list_libraries",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "libraries": [
+                    {
+                      "can_download": true,
+                      "id": "a1d4c7f0-2b3e-4c5d-8e6f-7a8b9c0d1e2f",
+                      "name": "Romans",
+                      "role": "read_write"
+                    }
+                  ]
+                },
+                "schema": {
+                  "properties": {
+                    "libraries": {
+                      "description": "By name",
+                      "items": {
+                        "$ref": "#/components/schemas/Library"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "libraries"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `catalogue`",
+                  "params": {
+                    "right": "catalogue"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List the libraries",
+        "x-right": "catalogue"
+      }
+    },
+    "/libraries/{id}/books": {
+      "post": {
+        "description": "What `record` says goes before what the file says. If the library has this file, nothing changes: the answer has the book that is there, brought back from the trash if needed. A request can then be sent again after a cut. Needs the right `add`.",
+        "operationId": "add_book",
+        "parameters": [
+          {
+            "description": "Of the library",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "example": {
+                "file": "(the file)",
+                "record": {
+                  "authors": [
+                    "Alexandre Dumas"
+                  ],
+                  "title": "Le Comte de Monte-Cristo"
+                }
+              },
+              "schema": {
+                "properties": {
+                  "cover": {
+                    "contentMediaType": "image/jpeg",
+                    "description": "A JPEG image, 10 MiB at most",
+                    "type": "string"
+                  },
+                  "file": {
+                    "contentMediaType": "application/octet-stream",
+                    "description": "With its name, whose extension tells the format",
+                    "type": "string"
+                  },
+                  "format": {
+                    "description": "The format, if the name of the file does not tell it",
+                    "type": "string"
+                  },
+                  "record": {
+                    "$ref": "#/components/schemas/Record"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "book": {
+                    "added_at": "2026-12-27T10:00:00Z",
+                    "authors": [
+                      "Alexandre Dumas"
+                    ],
+                    "can_write": true,
+                    "changed_at": "2026-12-27T10:00:04Z",
+                    "comments": null,
+                    "custom": {},
+                    "files": [
+                      {
+                        "can_download": true,
+                        "format": "EPUB",
+                        "name": "monte-cristo",
+                        "original_sha256": null,
+                        "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                        "size": 1482753
+                      }
+                    ],
+                    "has_cover": true,
+                    "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90",
+                    "identifiers": [
+                      {
+                        "type": "isbn",
+                        "val": "9782070405374"
+                      }
+                    ],
+                    "issue": null,
+                    "languages": [
+                      "fra"
+                    ],
+                    "library_id": "a1d4c7f0-2b3e-4c5d-8e6f-7a8b9c0d1e2f",
+                    "pending": [],
+                    "pubdate": "1845-01-01",
+                    "publisher": "Pétion",
+                    "roles": {},
+                    "series": null,
+                    "series_index": 1.0,
+                    "status": "unread",
+                    "tags": [
+                      "Aventure"
+                    ],
+                    "title": "Le Comte de Monte-Cristo",
+                    "title_sort": "Comte de Monte-Cristo, Le",
+                    "type": "book",
+                    "version": "64a7f2b81c3d0"
+                  },
+                  "status": "added"
+                },
+                "schema": {
+                  "properties": {
+                    "book": {
+                      "$ref": "#/components/schemas/Book"
+                    },
+                    "status": {
+                      "description": "duplicate and restored: the library had this file, and `record` and `cover` were not used",
+                      "enum": [
+                        "added",
+                        "duplicate",
+                        "restored"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "book",
+                    "status"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`, `file_needed`, `wrong_content`, `damaged`, `no_images`, `volumes`, `unsupported_archive`, `archive_limits`, `cover_not_jpeg`, `title_needed`, `date_invalid`, `book_language_unknown`, `issue_date_invalid`, `issue_date_unsuitable`, `issn_invalid`, `publication_needed`, `frequency_unknown`, `column_single`, `column_value`, `names_invalid`, `name_too_long`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `add`",
+                  "params": {
+                    "right": "add"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "column_not_found",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`column_not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "file_too_large",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`file_too_large`"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unsupported_format",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unsupported_format`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Add a book",
+        "x-right": "add"
+      }
+    },
+    "/libraries/{id}/trash": {
+      "get": {
+        "description": "The last one first. The owner of the token must be able to change the library. Needs the right `trash`.",
+        "operationId": "list_books_in_trash",
+        "parameters": [
+          {
+            "description": "Books in a page, 200 at most",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Books to leave out at the start",
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Of the library",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "books": [
+                    {
+                      "authors": [
+                        "Alexandre Dumas"
+                      ],
+                      "deleted_at": "2026-12-27T10:00:00Z",
+                      "id": "3f2b8c1e-6d0a-4a57-9a43-5f0c2d1b7e90",
+                      "title": "Le Comte de Monte-Cristo",
+                      "type": "book"
+                    }
+                  ],
+                  "limit": 50,
+                  "offset": 0,
+                  "total": 1
+                },
+                "schema": {
+                  "properties": {
+                    "books": {
+                      "description": "Those of this page",
+                      "items": {
+                        "$ref": "#/components/schemas/TrashedBook"
+                      },
+                      "type": "array"
+                    },
+                    "limit": {
+                      "description": "Books in a page",
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "description": "Books before this page",
+                      "type": "integer"
+                    },
+                    "total": {
+                      "description": "Books found in all",
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "books",
+                    "limit",
+                    "offset",
+                    "total"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "bad_request",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "unauthorized",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "token_right_missing",
+                  "error": "this token does not have the right `trash`",
+                  "params": {
+                    "right": "trash"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`forbidden`, `token_right_missing`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_many_requests",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_many_requests`",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "internal",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`internal`"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List the books in the trash",
+        "x-right": "trash"
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ]
+}

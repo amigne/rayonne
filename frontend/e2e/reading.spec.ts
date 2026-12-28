@@ -1,0 +1,272 @@
+import type { Locator, Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { comic, epub, pdf, type Sample } from './books';
+import { expect, openRead, test, unique } from './fixtures';
+
+const readers: { book: Sample; title: string; shown: (page: Page, n: number) => unknown }[] = [
+  {
+    title: 'Ulysses',
+    book: epub('Ulysses', 'James Joyce'),
+    shown: (page, n) =>
+      expect(
+        page.frameLocator('.reader__epub iframe').getByRole('heading', { name: `Chapter ${n}` }),
+      ).toBeInViewport(),
+  },
+  {
+    title: 'Atlas',
+    book: pdf('Atlas'),
+    shown: async (page, n) => {
+      await expect(page.locator('.reader__bar')).toContainText(`${n} / 4`);
+      await expect(page.locator('.pdfViewer').getByText(`Sheet ${n}`)).toBeInViewport();
+    },
+  },
+  {
+    title: 'Tintin',
+    book: comic('Tintin'),
+    shown: async (page, n) => {
+      await expect(page.locator('.reader__bar')).toContainText(`${n} / 4`);
+      const image = page.getByRole('img', { name: `Page ${n}`, exact: true });
+      await expect(image).toBeInViewport();
+      expect(await image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(200);
+    },
+  },
+];
+
+for (const { title, book, shown } of readers) {
+  test(`reading ${book.name}, and resuming later`, async ({ newPerson, newAccount }) => {
+    const account = await newAccount();
+    const reader = await newPerson();
+    await reader.signIn(account);
+    await reader.createLibrary(unique('Reading'));
+    await reader.addBooks(book);
+
+    const record = await reader.open(title);
+    await record.getByRole('button', { name: reader.t('read'), exact: true }).click();
+    await shown(reader.page, 1);
+    await reader.button('next').click();
+    await shown(reader.page, 2);
+    await reader.button('next').click();
+    await shown(reader.page, 3);
+    await reader.button('prev').click();
+    await shown(reader.page, 2);
+    await reader.button('next').click();
+    await shown(reader.page, 3);
+    await reader.button('back').click();
+    await expect(reader.dialog(title)).toBeVisible();
+
+    // From another browser, so that only the server knows the place.
+    const later = await newPerson();
+    await later.signIn(account);
+    const same = await later.open(title);
+    await same.getByRole('button', { name: later.t('read'), exact: true }).click();
+    await shown(later.page, 3);
+  });
+}
+
+for (const [what, chapters] of [
+  ['with fewer chapters', 1],
+  ['whose last chapter is shorter', 4],
+] as const) {
+  test(`reading an EPUB that was replaced by one ${what}`, async ({ page, person }) => {
+    const title = 'Middlemarch';
+    await person.createLibrary(unique('Reading'));
+    await person.addBooks(epub(title, 'George Eliot', 4, 'The end'));
+    const record = await openRead(person, title, 'The end');
+    await record.getByRole('button', { name: 'The end', exact: true }).click();
+    const inside = page.frameLocator('.reader__epub iframe');
+    await expect(inside.getByRole('heading', { name: 'The end' })).toBeInViewport();
+    const saved = page.waitForResponse(
+      (r) => r.request().method() === 'PUT' && !!r.request().postData()?.includes('/8!'),
+    );
+    await person.button('prev').click();
+    await saved;
+    await person.button('back').click();
+
+    await record.locator('input[type=file]').setInputFiles(epub(title, 'George Eliot', chapters));
+    const question = person.dialog(person.t('format_replace').replace('{format}', 'EPUB'));
+    await question.getByRole('button', { name: person.t('format_replace_yes') }).click();
+    const done = person.t('format_replaced').replace('{format}', 'EPUB').replace('{title}', title);
+    await expect(page.getByText(done)).toBeVisible();
+    await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+    const heading = inside.getByRole('heading', { name: /Chapter [14]/ });
+    await expect(heading).toBeInViewport({ timeout: 20_000 });
+    if (chapters > 1) return;
+    // It can be asked for again: the file could have been slow.
+    await person.button('resume_reading').click();
+    await expect(page.getByText(person.t('place_lost'))).toBeVisible({ timeout: 20_000 });
+    await expect(heading).toBeInViewport({ timeout: 20_000 });
+    await expect(person.button('resume_reading')).toBeVisible();
+  });
+}
+
+test('an EPUB without its table of contents opens, and a lost highlight does not block it', async ({
+  page,
+  person,
+}) => {
+  await person.createLibrary(unique('Reading'));
+  await person.addBooks(epub('Felix Holt', 'George Eliot', 4, '', [], false));
+  const lost = {
+    id: '00000000-0000-0000-0000-000000000000',
+    format: 'EPUB',
+    location: { cfi: 'epubcfi(/6/40!/4/2/1:0)' },
+    excerpt: 'Lost words',
+    note: null,
+    color: 'yellow',
+    shared: false,
+  };
+  await page.route('**/annotations?*', (route) =>
+    route.fulfill({ json: { annotations: [lost], shared: [] } }),
+  );
+  const record = await person.open('Felix Holt');
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  await readers[0].shown(page, 1);
+  const saved = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/position'));
+  await person.button('next').click();
+  await readers[0].shown(page, 2);
+  await saved;
+  await page
+    .locator('.reader')
+    .getByRole('button', { name: person.t('annotations') })
+    .click();
+  await page.getByRole('button', { name: /Lost words/ }).click();
+  await expect(page.getByText(person.t('place_lost'))).toBeVisible({ timeout: 20_000 });
+  await readers[0].shown(page, 2);
+  await person.button('next').click();
+  await readers[0].shown(page, 3);
+});
+
+test('a passage of an EPUB is highlighted once it is entirely selected', async ({
+  page,
+  person,
+}) => {
+  await person.createLibrary(unique('Reading'));
+  await person.addBooks(epub('Silas Marner', 'George Eliot'));
+  const record = await person.open('Silas Marner');
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  await readers[0].shown(page, 1);
+  const heading = page.frameLocator('.reader__epub iframe').getByRole('heading').first();
+  const select = (length: number): Promise<void> =>
+    heading.evaluate((element, end) => {
+      const text = element.ownerDocument.createTreeWalker(element, 4).nextNode()!;
+      element.ownerDocument.getSelection()!.setBaseAndExtent(text, 0, text, end);
+    }, length);
+  const words = (await heading.innerText()).trim();
+  await expect(person.button('highlight')).toBeDisabled();
+  await select(2);
+  await expect(person.button('highlight')).toBeEnabled();
+  // People stop for a moment before they go on.
+  await page.waitForTimeout(600);
+  await select(words.length);
+  await page.waitForTimeout(600);
+  const list = (count: number): Locator =>
+    page.getByRole('button', { name: `${person.t('annotations')} (${count})` });
+  await expect(list(0)).toBeVisible();
+  await person.button('highlight').click();
+  await list(1).click();
+  await expect(page.getByRole('button', { name: `“${words}”` })).toBeVisible();
+  await expect(person.button('highlight')).toBeDisabled();
+});
+
+test('a place that cannot be read is not lost', async ({ page, person }) => {
+  await person.createLibrary(unique('Reading'));
+  await person.addBooks(epub('Romola', 'George Eliot'));
+  await page.route('**/position?*', (route) => route.fulfill({ status: 503 }));
+  const sent: string[] = [];
+  page.on('request', (r) => r.method() === 'PUT' && sent.push(r.url()));
+  const record = await person.open('Romola');
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  await expect(page.locator('.reader .error')).toBeVisible();
+  await person.button('back').click();
+  expect(sent.filter((url) => url.endsWith('/position'))).toEqual([]);
+  await page.unroute('**/position?*');
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  await readers[0].shown(page, 1);
+});
+
+test('a file keeps its name, whatever its letters', async ({ page, person }) => {
+  await person.createLibrary(unique('Names'));
+  await person.addBooks({ ...epub('Summer', 'A. Author'), name: 'Été «日本».epub' });
+  const record = await person.open('Summer');
+
+  const started = page.waitForEvent('download');
+  await record.getByRole('button', { name: `${person.t('download')} EPUB` }).click();
+  const file = await started;
+  expect(file.suggestedFilename()).toBe('Été «日本».epub');
+  // The server may have made it smaller already: only its kind is sure.
+  const start = readFileSync(await file.path())
+    .subarray(0, 4)
+    .toString('latin1');
+  expect(start).toBe('PK\x03\x04');
+
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  const chapter = page.frameLocator('.reader__epub iframe').getByRole('heading');
+  await expect(chapter.first()).toBeInViewport();
+});
+
+test('a PDF reader that does not load says why, and comes back to the document', async ({
+  page,
+  person,
+}) => {
+  await person.createLibrary(unique('Updates'));
+  await person.addBooks(pdf('Atlas'));
+  const logged: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'error') logged.push(message.text());
+  });
+  const read = async () => {
+    const record = await person.open('Atlas');
+    await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  };
+  const sheet = page.locator('.pdfViewer').getByText('Sheet 1');
+
+  // Blocked, by an extension for example.
+  const script = '**/assets/PdfPages-*.js*';
+  await page.route(script, (route) => route.abort());
+  await read();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText(person.t('pdf_reader_missing'));
+  expect(logged.join()).toContain('A part of the interface could not be loaded');
+  await page.unroute(script);
+  await alert.getByRole('button', { name: person.t('part_retry') }).click();
+  await expect(sheet).toBeInViewport();
+  await expect(page.locator('.reader__bar')).toContainText('1 / 4');
+
+  // Gone, since the server was updated: only what the page asks by itself tells it.
+  await page.reload();
+  await page.route(script, (route) => route.fulfill({ status: 404 }));
+  await page.route(
+    (url) => url.pathname === '/',
+    (route) =>
+      route.request().isNavigationRequest()
+        ? route.fallback()
+        : route.fulfill({
+            contentType: 'text/html',
+            body: '<script type="module" src="/assets/index-next.js"></script><div id="app"></div>',
+          }),
+  );
+  await read();
+  await expect(alert).toContainText(person.t('part_outdated'));
+  await page.unroute(script);
+  await alert.getByRole('button', { name: person.t('part_reload') }).click();
+  await expect(sheet).toBeInViewport();
+
+  // The program that reads the file, which is loaded after the rest.
+  const worker = '**/assets/pdf.worker*';
+  await page.reload();
+  await page.route(worker, (route) => route.abort());
+  await read();
+  await expect(alert).toContainText(person.t('part_outdated'));
+  await page.unroute(worker);
+
+  // One failure of the first request is not told.
+  await page.reload();
+  let failed = false;
+  await page.route('**/formats/PDF/read', (route) => {
+    if (failed) return route.fallback();
+    failed = true;
+    return route.abort();
+  });
+  await read();
+  await expect(sheet).toBeInViewport();
+  expect(failed).toBe(true);
+});

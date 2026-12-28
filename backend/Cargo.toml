@@ -1,17 +1,19 @@
 [package]
 name = "rayonne"
-version = "0.1.0"
+version = "0.0.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
-description = "Rayonne — gestionnaire de bibliothèques d'ebooks multi-utilisateur"
+description = "Rayonne: libraries of ebooks for many users"
 
 [dependencies]
-axum = "0.7"
+axum = { version = "0.7", features = ["multipart"] }
+# The one of axum, to read the boundary of forms as it does.
+multer = "3"
 tokio = { version = "1", features = ["full"] }
-tower-http = { version = "0.6", features = ["fs"] }
-sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "postgres", "migrate", "uuid"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "set-header"] }
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-rustls", "postgres", "migrate", "uuid"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
@@ -19,9 +21,52 @@ dotenvy = "0.15"
 argon2 = "0.5"
 rand = "0.8"
 sha2 = "0.10"
+hmac = "0.12"
 hex = "0.4"
 uuid = { version = "1", features = ["v4", "serde"] }
 totp-rs = { version = "5", features = ["otpauth", "gen_secret"] }
 aes-gcm = "0.10"
-rusqlite = { version = "0.32", features = ["bundled"] }
+qrcodegen = "1.8"
+x-wing = { version = "0.1.1", features = ["getrandom", "zeroize"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+rusqlite = { version = "0.43", features = ["bundled", "hooks", "limits"] }
 base64 = "0.22"
+zip = "9"
+# Looks at whole archives before they are opened.
+memchr = "2"
+flate2 = "1"
+crc32fast = "1"
+rar-reader = "0.1"
+image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png", "gif", "webp"] }
+roxmltree = "0.20"
+html-escape = "0.3"
+httpdate = "1"
+nix = { version = "0.32", default-features = false, features = ["fs"] }
+encoding_rs = "0.8"
+whatlang = "0.18"
+unicode-normalization = "0.1"
+thiserror = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls-tls"] }
+axum-extra = { version = "0.9", default-features = false, features = ["query"] }
+oxipng = { version = "10", default-features = false }
+rten = "0.28"
+rten-tensor = "0.28"
+memmap2 = "0.9.12"
+rmcp = { version = "3.17", default-features = false, features = ["server", "transport-streamable-http-server"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+
+# Without it, the tests that recognise a page take minutes.
+[profile.dev.package.rten]
+opt-level = 3
+[profile.dev.package.rten-gemm]
+opt-level = 3
+[profile.dev.package.rten-simd]
+opt-level = 3
+[profile.dev.package.rten-tensor]
+opt-level = 3
+[profile.dev.package.rten-vecmath]
+opt-level = 3

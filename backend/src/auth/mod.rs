@@ -1,29 +1,126 @@
 pub mod bootstrap;
+pub mod rights;
+pub mod share;
+pub mod totp_secret;
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use argon2::password_hash::{
     rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
 };
 use argon2::Argon2;
-use axum::extract::FromRequestParts;
+use axum::extract::{FromRequestParts, MatchedPath};
 use axum::http::request::Parts;
+use axum::response::{IntoResponse, Response};
+use base64::Engine;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
+use tokio::sync::{Semaphore, SemaphorePermit};
 use totp_rs::{Algorithm, Secret, TOTP};
 
+use crate::audit;
 use crate::error::AppError;
 use crate::routes::AppState;
 
-/// Hache un mot de passe avec Argon2id.
+use rights::{Access, Limits, Right};
+
+/// How long someone waits while the server checks the passwords of others.
+const PASSWORD_WAIT: Duration = Duration::from_secs(10);
+
+/// For whom the server works on a password.
+#[derive(Clone, Copy)]
+enum For {
+    /// Those who have an account, an invitation or a link.
+    Known,
+    /// Anyone. There is no end to them: they must not take the places of the others.
+    Strangers,
+}
+
+/// Works on a password away from the threads that serve requests, on some of the processors.
+async fn on_password<T: Send + 'static>(
+    whom: For,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, AppError> {
+    let place = tokio::time::timeout(PASSWORD_WAIT, PLACES[whom as usize].acquire()).await;
+    let place = place.map_err(|_| AppError::TooManyRequests)?;
+    let place = place.map_err(|e| AppError::Internal(e.to_string()))?;
+    in_place(place, work).await
+}
+
+static PLACES: LazyLock<[Semaphore; 2]> = LazyLock::new(|| {
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    [2, 4].map(|part| Semaphore::new((processors / part).max(1)))
+});
+
+/// How long the last work on a password took, in milliseconds.
+static LAST_WORK: AtomicU64 = AtomicU64::new(50);
+
+async fn in_place<T: Send + 'static>(
+    place: SemaphorePermit<'static>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, AppError> {
+    let done = tokio::task::spawn_blocking(move || {
+        // Until the end, even if nobody waits for it any more.
+        let _place = place;
+        let start = Instant::now();
+        let done = work();
+        LAST_WORK.store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
+        done
+    });
+    done.await.map_err(|e| AppError::Internal(e.to_string()))
+}
+
+/// Hashes a password with Argon2id.
+pub async fn new_hash(password: &str) -> Result<String, AppError> {
+    let password = password.to_string();
+    on_password(For::Known, move || hash_password(&password)).await?
+}
+
+/// Same as [`new_hash`], for someone who has nothing yet.
+pub async fn new_hash_of_stranger(password: &str) -> Result<String, AppError> {
+    let password = password.to_string();
+    on_password(For::Strangers, move || hash_password(&password)).await?
+}
+
+/// See [`verify_password`].
+pub async fn is_password(password: &str, hash: &str) -> Result<bool, AppError> {
+    let (password, hash) = (password.to_string(), hash.to_string());
+    on_password(For::Known, move || verify_password(&password, &hash)).await
+}
+
+/// See [`check_password`].
+pub async fn is_password_of(password: &str, hash: Option<&str>) -> Result<bool, AppError> {
+    let (password, hash) = (password.to_string(), hash.map(str::to_string));
+    if hash.is_some() {
+        return on_password(For::Known, move || {
+            check_password(&password, hash.as_deref())
+        })
+        .await;
+    }
+    let Ok(place) = PLACES[For::Strangers as usize].try_acquire() else {
+        // The answer is known. Waiting for a place, or refusing for lack of one, would tell
+        // that this address has no account.
+        tokio::time::sleep(Duration::from_millis(LAST_WORK.load(Ordering::Relaxed))).await;
+        return Ok(false);
+    };
+    in_place(place, move || check_password(&password, None)).await
+}
+
+/// Same as [`new_hash`], for commands and tests.
 pub fn hash_password(password: &str) -> Result<String, AppError> {
     let salt = SaltString::generate(&mut OsRng);
     let hash = Argon2::default()
         .hash_password(password.as_bytes(), &salt)
-        .map_err(|e| AppError::Internal(format!("hachage Argon2 : {e}")))?;
+        .map_err(|e| AppError::Internal(format!("Argon2 hash : {e}")))?;
     Ok(hash.to_string())
 }
 
-/// Vérifie un mot de passe contre son empreinte Argon2.
-pub fn verify_password(password: &str, hash: &str) -> bool {
+/// Checks a password against its hash.
+fn verify_password(password: &str, hash: &str) -> bool {
+    #[cfg(test)]
+    tests::VERIFIED.with_borrow_mut(|hashes| hashes.push(hash.to_string()));
     match PasswordHash::new(hash) {
         Ok(parsed) => Argon2::default()
             .verify_password(password.as_bytes(), &parsed)
@@ -32,19 +129,31 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
     }
 }
 
-/// Génère un jeton de session opaque (hex de 32 octets aléatoires).
+/// A hash like those of the accounts, of a password that nobody knows.
+static NO_ACCOUNT: LazyLock<String> =
+    LazyLock::new(|| hash_password(&generate_token()).expect("hash of a random password"));
+
+/// Checks the password of an account, or of none: the work is the same.
+fn check_password(password: &str, hash: Option<&str>) -> bool {
+    // Made at the first call whatever the account, and only then.
+    let no_account = NO_ACCOUNT.as_str();
+    let matches = verify_password(password, hash.unwrap_or(no_account));
+    matches && hash.is_some()
+}
+
+/// Makes a token (32 random bytes in hexadecimal).
 pub fn generate_token() -> String {
     let mut bytes = [0u8; 32];
     OsRng.fill_bytes(&mut bytes);
     hex::encode(bytes)
 }
 
-/// Empreinte stockée en base pour un jeton (le jeton brut n'est jamais stocké).
+/// What is stored of a token, never the token itself.
 pub fn token_hash(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
-/// Génère un nouveau secret TOTP encodé en base32.
+/// Makes a TOTP secret, in base32.
 pub fn new_totp_secret() -> String {
     Secret::generate_secret().to_encoded().to_string()
 }
@@ -52,7 +161,7 @@ pub fn new_totp_secret() -> String {
 fn build_totp(secret_b32: &str, account: &str) -> Result<TOTP, AppError> {
     let bytes = Secret::Encoded(secret_b32.to_string())
         .to_bytes()
-        .map_err(|e| AppError::Internal(format!("secret TOTP invalide : {e:?}")))?;
+        .map_err(|e| AppError::Internal(format!("invalid TOTP secret: {e:?}")))?;
     TOTP::new(
         Algorithm::SHA1,
         6,
@@ -65,25 +174,69 @@ fn build_totp(secret_b32: &str, account: &str) -> Result<TOTP, AppError> {
     .map_err(|e| AppError::Internal(format!("initialisation TOTP : {e}")))
 }
 
-/// Vérifie un code TOTP (tolérance de ±1 pas de 30 s).
-pub fn verify_totp(secret_b32: &str, account: &str, code: &str) -> bool {
-    match build_totp(secret_b32, account) {
-        Ok(totp) => totp.check_current(code).unwrap_or(false),
-        Err(_) => false,
-    }
+/// The period of 30 seconds a code belongs to. The previous and the next ones
+/// are accepted too, since clocks differ.
+pub fn totp_step(secret_b32: &str, code: &str) -> Option<i64> {
+    let totp = build_totp(secret_b32, "").ok()?;
+    let now = totp_now();
+    let step = (now.saturating_sub(1)..=now + 1).find(|s| totp.generate(s * 30) == code)?;
+    i64::try_from(step).ok()
 }
 
-/// URL `otpauth://` pour l'enrôlement (présentée en QR code côté interface).
+fn totp_now() -> u64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.map_or(0, |d| d.as_secs()) / 30
+}
+
+/// The code of the current period, or of a later one.
+#[cfg(test)]
+pub fn totp_code(secret_b32: &str, later: u64) -> String {
+    let totp = build_totp(secret_b32, "").unwrap();
+    totp.generate((totp_now() + later) * 30)
+}
+
+/// The `otpauth://` address that the QR code holds.
 pub fn totp_url(secret_b32: &str, account: &str) -> Result<String, AppError> {
     Ok(build_totp(secret_b32, account)?.get_url())
 }
 
-/// Utilisateur authentifié, extrait de l'en-tête `Authorization: Bearer <jeton>`.
+/// Who is signed in, from the header `Authorization: Bearer <token>`.
 #[derive(Debug, Clone)]
 pub struct AuthUser {
     pub id: uuid::Uuid,
     pub email: String,
     pub is_global_admin: bool,
+    /// Of the API token that a program sent. None for someone who signed in.
+    pub limits: Option<Limits>,
+}
+
+impl AuthUser {
+    /// Names them in the entry of the audit log.
+    pub fn told(&self) {
+        audit::actor(self.id, &self.email);
+        if let Some(limits) = &self.limits {
+            audit::detail("api_token", limits.name.as_str());
+        }
+    }
+
+    pub fn has(&self, right: Right) -> bool {
+        let rights = self.limits.as_ref().and_then(|l| l.rights.as_ref());
+        rights.is_none_or(|rights| rights.contains(&right))
+    }
+
+    /// Requires a right that depends on what is asked, besides that of the route.
+    pub fn ensure(&self, right: Right) -> Result<(), AppError> {
+        match self.has(right) {
+            true => Ok(()),
+            false => Err(AppError::MissingRight(right.name())),
+        }
+    }
+
+    /// The only libraries that the token reaches, or none if it reaches all those of its
+    /// owner. For queries: `$1::uuid[] IS NULL OR library_id = ANY($1)`.
+    pub fn only_libraries(&self) -> Option<&[uuid::Uuid]> {
+        self.limits.as_ref()?.libraries.as_deref()
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -93,67 +246,238 @@ struct AuthRow {
     is_global_admin: bool,
 }
 
+/// Finds who a session token belongs to.
+async fn session_user(pool: &sqlx::PgPool, token: &str) -> Result<Option<AuthUser>, AppError> {
+    let row: Option<AuthRow> = sqlx::query_as(
+        "SELECT u.id, u.email::text AS email, u.is_global_admin \
+         FROM sessions s JOIN users u ON u.id = s.user_id \
+         WHERE s.token_hash = $1 AND s.expires_at > now() AND u.deactivated_at IS NULL",
+    )
+    .bind(token_hash(token))
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(AuthRow::signed_in))
+}
+
+#[derive(sqlx::FromRow)]
+struct TokenRow {
+    #[sqlx(flatten)]
+    owner: AuthRow,
+    token: uuid::Uuid,
+    name: String,
+    rights: Option<Vec<String>>,
+    libraries: Option<Vec<uuid::Uuid>>,
+}
+
+/// Finds who a personal API token belongs to, unless it is over. Refuses what the token
+/// has no right to do.
+async fn api_token_user(
+    state: &AppState,
+    token: &str,
+    parts: &mut Parts,
+) -> Result<Option<AuthUser>, AppError> {
+    /// The request has been counted: several parts of a route may ask who sends it.
+    #[derive(Clone)]
+    struct Counted;
+
+    let pool = &state.pool;
+    let hash = token_hash(token);
+    let Some(row) = valid_token(pool, Some(&hash), None).await? else {
+        return Ok(None);
+    };
+    if parts.extensions.insert(Counted).is_none() {
+        state.token_rate.spend(&hash).map_err(AppError::TooFast)?;
+    }
+    used(pool, row.token).await;
+    let user = row.limited();
+    let path = parts.extensions.get::<MatchedPath>();
+    let access = path.and_then(|path| {
+        let path = path.as_str();
+        rights::access(&parts.method, rights::below_api(path))
+    });
+    if access == Some(Access::Person) {
+        return Err(AppError::Forbidden);
+    }
+    if let Some(right) = user
+        .limits
+        .as_ref()
+        .and_then(|limits| limits.missing(access))
+    {
+        return Err(AppError::MissingRight(right));
+    }
+    Ok(Some(user))
+}
+
+/// Remembers when a token was used, to the minute: programs send many requests at once.
+async fn used(pool: &sqlx::PgPool, token: uuid::Uuid) {
+    let _ = sqlx::query(
+        "UPDATE api_tokens SET last_used_at = now() WHERE id = $1 \
+         AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
+    )
+    .bind(token)
+    .execute(pool)
+    .await;
+}
+
+/// Counts a request of an assistant that someone connected, as those of the other tokens.
+pub async fn count(state: &AppState, connection: uuid::Uuid) -> Result<(), AppError> {
+    let rate = state.token_rate.spend(&connection.to_string());
+    rate.map_err(AppError::TooFast)?;
+    used(&state.pool, connection).await;
+    Ok(())
+}
+
+/// The token that has this hash or this identifier, unless it is over.
+async fn valid_token(
+    pool: &sqlx::PgPool,
+    hash: Option<&str>,
+    id: Option<uuid::Uuid>,
+) -> sqlx::Result<Option<TokenRow>> {
+    sqlx::query_as(
+        "SELECT u.id, u.email::text AS email, u.is_global_admin, t.id AS token, t.name, t.rights, \
+         CASE WHEN NOT t.all_libraries THEN ARRAY(SELECT l.library_id \
+           FROM api_token_libraries l WHERE l.token_id = t.id) END AS libraries \
+         FROM api_tokens t JOIN users u ON u.id = t.user_id \
+         WHERE (t.token_hash = $1 OR t.id = $2) AND NOT t.revoked AND u.deactivated_at IS NULL \
+         AND (t.expires_at IS NULL OR t.expires_at > now())",
+    )
+    .bind(hash)
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Who a token belongs to, with what it can do now. None if it is over.
+pub async fn token_owner(pool: &sqlx::PgPool, id: uuid::Uuid) -> sqlx::Result<Option<AuthUser>> {
+    let row = valid_token(pool, None, Some(id)).await?;
+    Ok(row.map(TokenRow::limited))
+}
+
+impl TokenRow {
+    fn limited(self) -> AuthUser {
+        let mut user = self.owner.signed_in();
+        let rights = self.rights.as_ref();
+        user.limits = Some(Limits {
+            token: self.token,
+            rights: rights.map(|names| names.iter().filter_map(|n| Right::from_name(n)).collect()),
+            libraries: self.libraries,
+            name: self.name,
+        });
+        user.told();
+        user
+    }
+}
+
+impl AuthRow {
+    fn signed_in(self) -> AuthUser {
+        audit::actor(self.id, &self.email);
+        AuthUser {
+            id: self.id,
+            email: self.email,
+            is_global_admin: self.is_global_admin,
+            limits: None,
+        }
+    }
+}
+
+/// What follows the scheme in the `Authorization` header.
+pub fn authorization<'a>(parts: &'a Parts, scheme: &str) -> Option<&'a str> {
+    let header = parts.headers.get(axum::http::header::AUTHORIZATION)?;
+    let (found, value) = header.to_str().ok()?.split_once(' ')?;
+    found.eq_ignore_ascii_case(scheme).then_some(value.trim())
+}
+
 #[axum::async_trait]
 impl FromRequestParts<AppState> for AuthUser {
     type Rejection = AppError;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
-        let token = parts
-            .headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|h| h.strip_prefix("Bearer "))
-            .ok_or(AppError::Unauthorized)?;
-
-        let row: Option<AuthRow> = sqlx::query_as(
-            r#"
-            SELECT u.id, u.email::text AS email, u.is_global_admin
-            FROM sessions s
-            JOIN users u ON u.id = s.user_id
-            WHERE s.token_hash = $1 AND s.expires_at > now()
-            "#,
-        )
-        .bind(token_hash(token))
-        .fetch_optional(&state.pool)
-        .await?;
-
-        let row = match row {
-            Some(r) => r,
-            None => {
-                // Repli sur un jeton d'API personnel (révocable).
-                let hash = token_hash(token);
-                let api: Option<AuthRow> = sqlx::query_as(
-                    r#"
-                    SELECT u.id, u.email::text AS email, u.is_global_admin
-                    FROM api_tokens t
-                    JOIN users u ON u.id = t.user_id
-                    WHERE t.token_hash = $1 AND NOT t.revoked
-                    "#,
-                )
-                .bind(&hash)
-                .fetch_optional(&state.pool)
-                .await?;
-                let r = api.ok_or(AppError::Unauthorized)?;
-                let _ =
-                    sqlx::query("UPDATE api_tokens SET last_used_at = now() WHERE token_hash = $1")
-                        .bind(&hash)
-                        .execute(&state.pool)
-                        .await;
-                r
-            }
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
+        let token = authorization(parts, "Bearer").ok_or(AppError::Unauthorized)?;
+        let token = token.to_string();
+        let user = match session_user(&state.pool, &token).await? {
+            Some(user) => Some(user),
+            None => api_token_user(state, &token, parts).await?,
         };
-        Ok(AuthUser {
-            id: row.id,
-            email: row.email,
-            is_global_admin: row.is_global_admin,
-        })
+        let user = user.ok_or(AppError::Unauthorized)?;
+        share::take(parts, &user).await?;
+        Ok(user)
     }
 }
 
-/// Vérifie que l'utilisateur est administrateur global.
+/// Someone who signed in, not a program with an API token. Otherwise, whoever
+/// steals a token could make others, which would outlive it.
+pub struct SessionUser(pub AuthUser);
+
+#[axum::async_trait]
+impl FromRequestParts<AppState> for SessionUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
+        let token = authorization(parts, "Bearer").ok_or(AppError::Unauthorized)?;
+        let token = token.to_string();
+        if let Some(user) = session_user(&state.pool, &token).await? {
+            share::take(parts, &user).await?;
+            return Ok(Self(user));
+        }
+        match api_token_user(state, &token, parts).await? {
+            Some(_) => Err(AppError::Forbidden),
+            None => Err(AppError::Unauthorized),
+        }
+    }
+}
+
+/// A user, or their reading application: these only know how to send a name and
+/// a password, which is then an API token.
+///
+/// Only for what such applications read. Browsers remember these passwords and
+/// send them by themselves, even when another site makes the request.
+pub struct ReaderUser(pub AuthUser);
+
+#[axum::async_trait]
+impl FromRequestParts<AppState> for ReaderUser {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        if let Some(basic) = authorization(parts, "Basic").map(basic_password) {
+            let user = match basic {
+                Some(token) => api_token_user(state, &token, parts).await,
+                None => Ok(None),
+            };
+            let user = user.map_err(IntoResponse::into_response)?;
+            let user = user.ok_or_else(ask_password)?;
+            let place = share::take(parts, &user).await;
+            place.map_err(IntoResponse::into_response)?;
+            return Ok(Self(user));
+        }
+        match AuthUser::from_request_parts(parts, state).await {
+            Ok(user) => Ok(Self(user)),
+            // The web interface sends its token. If it has expired, the browser
+            // must not ask for a password.
+            Err(AppError::Unauthorized) if authorization(parts, "Bearer").is_none() => {
+                Err(ask_password())
+            }
+            Err(e) => Err(e.into_response()),
+        }
+    }
+}
+
+fn basic_password(value: &str) -> Option<String> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(value)
+        .ok()?;
+    let text = String::from_utf8(bytes).ok()?;
+    Some(text.split_once(':')?.1.to_string())
+}
+
+fn ask_password() -> Response {
+    let ask = [(
+        axum::http::header::WWW_AUTHENTICATE,
+        "Basic realm=\"Rayonne\", charset=\"UTF-8\"",
+    )];
+    (ask, AppError::Unauthorized).into_response()
+}
+
+/// Requires a global administrator.
 pub fn ensure_global_admin(user: &AuthUser) -> Result<(), AppError> {
     if user.is_global_admin {
         Ok(())
@@ -162,39 +486,53 @@ pub fn ensure_global_admin(user: &AuthUser) -> Result<(), AppError> {
     }
 }
 
-/// Vérifie que l'utilisateur administre la bibliothèque donnée (ou est admin global).
+/// Requires the right to manage the library: members, settings, import, export
+/// and indexing.
 pub async fn ensure_library_admin(
     pool: &sqlx::PgPool,
     user: &AuthUser,
     library_id: uuid::Uuid,
 ) -> Result<(), AppError> {
-    if user.is_global_admin {
-        return Ok(());
-    }
-    let role: Option<String> = sqlx::query_scalar(
-        "SELECT role::text FROM library_members WHERE user_id = $1 AND library_id = $2",
-    )
-    .bind(user.id)
-    .bind(library_id)
-    .fetch_optional(pool)
-    .await?;
+    ensure_role(pool, user, library_id, &["admin"]).await
+}
 
-    if role.as_deref() == Some("admin") {
+/// Requires the right to change the books of the library.
+pub async fn ensure_library_write(
+    pool: &sqlx::PgPool,
+    user: &AuthUser,
+    library_id: uuid::Uuid,
+) -> Result<(), AppError> {
+    ensure_role(pool, user, library_id, &["read_write", "admin"]).await
+}
+
+async fn ensure_role(
+    pool: &sqlx::PgPool,
+    user: &AuthUser,
+    library_id: uuid::Uuid,
+    allowed: &[&str],
+) -> Result<(), AppError> {
+    let (role, _can_download) = library_access(pool, user, library_id).await?;
+    if allowed.contains(&role.as_str()) {
         Ok(())
     } else {
         Err(AppError::Forbidden)
     }
 }
 
-/// Vérifie l'accès en lecture de l'utilisateur à une bibliothèque et renvoie
-/// son rôle et son droit de téléchargement. Un administrateur global a tout accès.
+/// Requires access to a library, and gives the role of the user and whether they can
+/// download. Only the members of a library have rights on it: a global administrator
+/// manages the server, not the libraries of others. A token has no more rights than its
+/// owner at this moment.
 pub async fn library_access(
     pool: &sqlx::PgPool,
     user: &AuthUser,
     library_id: uuid::Uuid,
 ) -> Result<(String, bool), AppError> {
-    if user.is_global_admin {
-        return Ok(("admin".to_string(), true));
+    if !user
+        .only_libraries()
+        .is_none_or(|reached| reached.contains(&library_id))
+    {
+        return Err(AppError::Forbidden);
     }
     let row: Option<(String, bool)> = sqlx::query_as(
         "SELECT role::text, can_download FROM library_members WHERE user_id = $1 AND library_id = $2",
@@ -203,5 +541,59 @@ pub async fn library_access(
     .bind(library_id)
     .fetch_optional(pool)
     .await?;
-    row.ok_or(AppError::Forbidden)
+    let (role, can_download) = row.ok_or(AppError::Forbidden)?;
+    Ok((role, can_download && user.has(Right::Download)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    thread_local! {
+        /// Hashes that passwords were compared with.
+        pub static VERIFIED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn cost(hash: &str) -> String {
+        let hash = PasswordHash::new(hash).unwrap();
+        let length = hash.hash.unwrap().len();
+        let (algorithm, version) = (hash.algorithm, hash.version);
+        format!("{algorithm} {version:?} {} {length}", hash.params)
+    }
+
+    #[tokio::test]
+    async fn strangers_do_not_take_the_places_of_the_others() {
+        let (end, ended) = std::sync::mpsc::channel::<()>();
+        let ended = std::sync::Arc::new(std::sync::Mutex::new(ended));
+        let wait = || {
+            let ended = ended.clone();
+            on_password(For::Strangers, move || ended.lock().unwrap().recv().is_ok())
+        };
+        let all: Vec<_> = (0..256).map(|_| tokio::spawn(wait())).collect();
+        tokio::task::yield_now().await;
+        assert!(on_password(For::Known, || true).await.unwrap());
+        // Nor does this tell that an address has no account.
+        let start = Instant::now();
+        assert!(!is_password_of("password", None).await.unwrap());
+        assert!(start.elapsed() < PASSWORD_WAIT / 2);
+        drop(end);
+        for one in all {
+            one.await.unwrap().ok();
+        }
+    }
+
+    #[test]
+    fn checking_no_account_is_the_same_work() {
+        let hash = hash_password("password").unwrap();
+        assert!(check_password("password", Some(&hash)));
+        assert!(!check_password("Password", Some(&hash)));
+        assert!(!check_password("password", None));
+
+        let verified = VERIFIED.take();
+        assert_eq!(verified.len(), 3);
+        assert_ne!(verified[2], hash);
+        assert_eq!(cost(&verified[2]), cost(&hash));
+    }
 }

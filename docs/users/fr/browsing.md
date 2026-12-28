@@ -1,0 +1,75 @@
+# Parcourir et chercher
+
+- [Modes d'affichage](#modes-daffichage)
+- [Trier et filtrer](#trier-et-filtrer)
+- [Parcourir les numéros d'un journal](#parcourir-les-numéros-dun-journal)
+- [Enregistrer une vue](#enregistrer-une-vue)
+- [Chercher](#chercher)
+
+## Modes d'affichage
+
+| Mode | Utile pour |
+|---|---|
+| **Liste** | comparer les livres dans un tableau, dont vous choisissez les colonnes |
+| **Grille** | reconnaître les couvertures, à la taille qui vous plaît |
+| **Rayons** | flâner devant des dos de livres, aussi épais que les livres sont longs |
+| **Carrousel** | feuilleter les couvertures une à une |
+
+Dans **Rayons**, laissez le pointeur sur un livre : il sort du rayon et montre sa
+couverture. Dans **Carrousel**, utilisez les flèches du clavier, la souris ou le
+doigt. Vous pouvez aussi lancer les couvertures avec la souris : **Inertie** règle combien
+de temps elles continuent.
+
+![Le mode Rayons : un livre sort du rayon et montre sa couverture](images/shelves.png)
+
+Votre choix est retrouvé sur tous vos appareils.
+
+## Trier et filtrer
+
+Choisissez l'ordre avec le bouton de tri. Le bouton voisin l'inverse.
+
+**Filtres** ajoute des critères : type, auteur, série, étiquette, éditeur, langue, format,
+statut de lecture, note, date de parution ou date d'ajout. Un livre doit remplir tous les critères, mais
+une seule des valeurs de chacun : *auteur* Hugo ou Dumas, **et** *format* EPUB.
+**Effacer les filtres** les retire tous.
+
+Sous **Type**, **Journaux et magazines** choisit les deux à la fois. Ce filtre apparaît quand les
+bibliothèques affichées ont des documents de plusieurs types.
+
+## Parcourir les numéros d'un journal
+
+Sur la fiche d'un numéro, choisissez le nom du journal ou du magazine : tous ses numéros
+s'affichent, dans l'ordre de leurs dates. Vous pouvez aussi ajouter le filtre **Journal ou
+magazine**, ou **Périodicité** pour voir par exemple tous les quotidiens.
+
+Au-dessus de la liste, choisissez une année, puis un mois. Un second clic revient en arrière. Un
+numéro daté d'une semaine, d'un mois ou d'une année compte à partir de son premier jour. Les
+numéros sans date sont à la fin de la liste complète.
+
+La recherche trouve aussi un numéro par son nom, son numéro, sa date ou son édition.
+
+## Enregistrer une vue
+
+Une vue retient le mode d'affichage, les filtres et le tri. Ouvrez **Vues**, puis
+**Enregistrer ou gérer les vues…**, et donnez-lui un nom. Elle fonctionne avec toutes vos bibliothèques.
+
+## Chercher
+
+Le champ de recherche regarde les titres, les auteurs et les séries, même mal
+orthographiés, les descriptions, et le texte des livres EPUB et PDF.
+
+| Vous saisissez | Rayonne trouve |
+|---|---|
+| `verne lune` | les deux mots, dans la fiche ou dans un même passage |
+| `"vingt mille lieues"` | cette expression exacte |
+| `lune -mars` | les livres avec le premier mot, sans le second |
+| `une histoire de baleine géante` | les livres qui en parlent, même avec d'autres mots ou dans une autre langue |
+
+La dernière forme dépend de la configuration du serveur, et du temps que lui prend
+l'indexation des nouveaux livres.
+
+Pour un journal ou un magazine, il regarde aussi les titres et les auteurs de ses articles, et
+montre ceux qui correspondent.
+
+Choisissez un extrait ou un article pour ouvrir le livre à cet endroit. Votre place dans le livre est
+gardée : **Reprendre ma lecture** vous y ramène.

@@ -1,0 +1,752 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import {
+    browse,
+    columns,
+    place,
+    sortBy,
+    sorts,
+    type Column,
+    type Sort,
+    type ViewMode,
+  } from '../lib/browse.svelte';
+  import type { Book, BookPages } from '../lib/books.svelte';
+  import { covers } from '../lib/covers';
+  import { byline, cardTitle, inSeries, issueDate, locale, shownTitle, t } from '../lib/i18n';
+  import { languageName } from '../lib/languages';
+  import { spine, SPINE, THINNEST } from '../lib/looks';
+  import type { Box } from '../lib/taken';
+  import CheckBadge from './CheckBadge.svelte';
+  import Cover from './Cover.svelte';
+  import TakenBook from './TakenBook.svelte';
+  import TypeBadge from './TypeBadge.svelte';
+
+  // Shows a list of any length. Only the books on screen, and a few around, are in
+  // the page: their sizes are known, so that the others only take up space.
+  let {
+    books,
+    origins,
+    selected = null,
+    checking,
+    onOpen,
+  }: {
+    books: BookPages;
+    /** Names of the libraries, if they matter. */
+    origins: Map<string, string> | null;
+    /** The books chosen so far, while the user chooses some. */
+    selected?: ReadonlySet<string> | null;
+    /** Shows which books are to check. */
+    checking: boolean;
+    onOpen: (bookId: string) => void;
+  } = $props();
+
+  interface Layout {
+    /** Books side by side in a line. */
+    perLine: number;
+    /** Height of a line, and the space between two. */
+    line: number;
+    gap: number;
+  }
+
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+
+  let list = $state<HTMLElement | null>(null);
+  let head = $state<HTMLElement | null>(null);
+  let width = $state(0);
+  /** What is on screen, from the start of the list. */
+  let position = $state(0);
+  let viewport = $state(0);
+
+  /** Height of a card: its cover, two lines of title, the authors and the library. */
+  const cardHeight = (cardWidth: number) =>
+    (cardWidth - rem - 2) * 1.5 + (origins ? 7.1 : 5.6) * rem;
+
+  const layout = $derived.by((): Layout => {
+    if (browse.mode === 'list') return { perLine: 1, line: 3.25 * rem, gap: 0 };
+    if (browse.mode === 'shelves') {
+      const room = width - 2 * rem;
+      return { perLine: Math.max(1, Math.floor((room + 2) / (SPINE + 2))), line: 260, gap: rem };
+    }
+    const perLine = Math.max(1, Math.floor((width + rem) / (browse.coverSize + rem)));
+    return { perLine, line: cardHeight((width - rem * (perLine - 1)) / perLine), gap: rem };
+  });
+  const step = $derived(layout.line + layout.gap);
+
+  // The table of the list.
+  const shownColumns = $derived(
+    columns.filter((c) => browse.columns.includes(c) && (c !== 'library' || origins)),
+  );
+  const TITLE = 11;
+  /** Least width of each column, in rem, and its share of what is left. */
+  const widths: Record<Column, [number, number]> = {
+    type: [8, 0.6],
+    author: [9, 2],
+    series: [8, 1.5],
+    tags: [8, 1.5],
+    publisher: [8, 1.2],
+    published: [7, 0.6],
+    language: [6, 0.6],
+    format: [5.5, 0.6],
+    pages: [5, 0.4],
+    rating: [5, 0.4],
+    status: [6, 0.5],
+    added: [7, 0.6],
+    library: [8, 1],
+  };
+  const template = $derived(
+    [
+      `minmax(${TITLE}rem, 3fr)`,
+      ...shownColumns.map((c) => `minmax(${widths[c][0]}rem, ${widths[c][1]}fr)`),
+    ].join(' '),
+  );
+  /** A table that is too wide scrolls sideways; its head cannot follow the page then. */
+  const least = $derived(shownColumns.reduce((sum, c) => sum + widths[c][0], TITLE) * rem);
+  const tooWide = $derived(browse.mode === 'list' && least > width);
+
+  function clickHead(sort: Sort): void {
+    if (browse.sort === sort) browse.descending = !browse.descending;
+    else sortBy(sort);
+  }
+  const isSort = (column: Column | 'title'): column is Column & Sort =>
+    (sorts as readonly string[]).includes(column);
+
+  const lines = $derived(Math.ceil(books.total / layout.perLine));
+  const firstLine = $derived(Math.max(0, Math.floor(position / step) - 2));
+  const lastLine = $derived(Math.ceil((position + viewport) / step) + 2);
+  const first = $derived(Math.min(firstLine * layout.perLine, Math.max(0, books.total - 1)));
+  const last = $derived(Math.min(books.total, lastLine * layout.perLine) - 1);
+  const places = $derived(
+    Array.from({ length: Math.max(0, last - first + 1) }, (_, i) => first + i),
+  );
+
+  /** The lines that are in the page. */
+  const shelves = $derived([...new Set(places.map((i) => Math.floor(i / layout.perLine)))]);
+
+  /** Where the head of the table stays. */
+  // eslint-disable-next-line svelte/prefer-writable-derived -- measured once the page is there
+  let headTop = $state(0);
+  $effect(() => {
+    headTop = document.querySelector<HTMLElement>('.appbar')?.offsetHeight ?? 0;
+  });
+
+  /** Another component shows this mode, and is about to replace this one. */
+  const leaving = $derived(browse.mode === 'carousel');
+
+  /** Height of what stays above the list. */
+  const barHeight = () =>
+    (document.querySelector<HTMLElement>('.appbar')?.offsetHeight ?? 0) +
+    (tooWide ? 0 : (head?.offsetHeight ?? 0));
+
+  /** Looks at what is on screen, and remembers it. */
+  function look(): void {
+    // Not laid out yet: the scrolling is not the user's.
+    if (!list || !shown || leaving) return;
+    position = barHeight() - list.getBoundingClientRect().top;
+    viewport = window.innerHeight - barHeight();
+    const line = Math.min(Math.max(0, Math.floor(position / step)), Math.max(0, lines - 1));
+    const start = line * layout.perLine;
+    // The same book as before, as long as it is in this line: taking the first one
+    // would go a little further back each time the layout changes.
+    const index = place.current?.index ?? 0;
+    place.current = {
+      index: index >= start && index < start + layout.perLine ? index : start,
+      offset: position - line * step,
+      page: window.scrollY,
+    };
+  }
+
+  /** Goes back to the place that was on screen, exactly if the layout is the same. */
+  function restore(exactly: boolean): void {
+    const at = place.current;
+    if (!list) return;
+    const line = Math.floor((at?.index ?? 0) / layout.perLine);
+    const offset = exactly ? (at?.offset ?? 0) : 0;
+    if (at && (exactly || at.index > 0)) {
+      const top = list.getBoundingClientRect().top + window.scrollY - barHeight();
+      window.scrollTo(0, top + line * step + offset);
+    }
+  }
+
+  // Layout and books on screen.
+  let shown = '';
+  let shownMode: ViewMode | undefined;
+  let shownBooks: BookPages | undefined;
+  $effect(() => {
+    const now = `${browse.mode} ${layout.perLine} ${step}`;
+    if (!width || leaving || (now === shown && books === shownBooks)) return;
+    const exactly = !shown || (books !== shownBooks && browse.mode === shownMode);
+    shown = now;
+    shownMode = browse.mode;
+    shownBooks = books;
+    untrack(() => {
+      restore(exactly);
+      look();
+    });
+  });
+
+  $effect(() => books.show(first, last));
+
+  // The book that is taken off its shelf to show its cover, one at a time.
+  interface Taken {
+    book: Book;
+    button: HTMLElement;
+    spine: Box;
+    room: Box;
+  }
+  let taken = $state.raw<Taken | null>(null);
+  /** It has left its place, which looks empty. */
+  let out = $state(false);
+  let back = $state(false);
+  /** What to take once the pointer stays, its cover is there, and the other book is back. */
+  interface Next {
+    book: Book;
+    button: HTMLElement;
+    ready: boolean;
+  }
+  let next: Next | null = null;
+  let waiting: ReturnType<typeof setTimeout> | undefined;
+
+  /** So that a pointer that only crosses the shelf does not take every book. */
+  const DELAY = 120;
+  /** After this time, a book comes without its cover. */
+  const PATIENCE = 1000;
+
+  function take(book: Book, button: HTMLElement): void {
+    if (taken?.button === button && !back) return;
+    forgetNext();
+    const wanted: Next = { book, button, ready: !book.has_cover };
+    next = wanted;
+    waiting = setTimeout(() => {
+      waiting = undefined;
+      takeNext();
+    }, DELAY);
+    if (book.has_cover) {
+      const enough = new Promise((resolve) => setTimeout(resolve, PATIENCE));
+      void Promise.race([covers.first(book.id), enough]).then(() => {
+        wanted.ready = true;
+        takeNext();
+      });
+    }
+    if (taken) back = true;
+  }
+
+  function forgetNext(): void {
+    clearTimeout(waiting);
+    waiting = undefined;
+    if (next && next.book !== taken?.book) covers.release(next.book.id);
+    next = null;
+  }
+
+  function takeNext(): void {
+    if (waiting || taken || !next?.ready || !next.button.isConnected) return;
+    const { book, button } = next;
+    next = null;
+    const { left, top, width, height } = button.getBoundingClientRect();
+    const around = button.closest('.booklist')!.getBoundingClientRect();
+    const foot = document.querySelector<HTMLElement>('.footer')?.offsetHeight ?? 0;
+    const above = barHeight();
+    out = back = false;
+    taken = {
+      book,
+      button,
+      spine: { left, top, width, height },
+      room: {
+        left: around.left,
+        top: above,
+        width: around.width,
+        height: window.innerHeight - foot - above,
+      },
+    };
+  }
+
+  /** The pointer or the focus goes elsewhere, for instance to the cover itself. */
+  function putBack(to: EventTarget | null = null): void {
+    if (to instanceof Element && (to === taken?.button || to.closest('.taken'))) return;
+    forgetNext();
+    if (taken) back = true;
+  }
+
+  function isBack(): void {
+    taken = null;
+    out = back = false;
+    // It waited for this one.
+    takeNext();
+  }
+
+  /** The shelf moves under the book, which would no longer be in front of its place. */
+  function drop(): void {
+    const focused = document.activeElement;
+    // One book may be on its way back while another one waits.
+    const book = [next, taken].find((one) => one?.button === focused)?.book;
+    forgetNext();
+    taken = null;
+    out = back = false;
+    // The focus may have moved the page: the book comes once this is over.
+    if (book && focused instanceof HTMLElement && focused.matches(':focus-visible')) {
+      take(book, focused);
+    }
+  }
+  $effect(() => forgetNext);
+  // The books or the mode are no longer the same.
+  $effect(() => {
+    void books;
+    if (browse.mode !== 'shelves') untrack(drop);
+    return () => untrack(drop);
+  });
+
+  // Covers of the shelves on screen, then of those around, for the books to come off with
+  // them. Nothing is loaded for shelves that go past, nor where there is only a finger.
+  const hovers = matchMedia('(any-hover: hover)').matches;
+  const QUIET = 250;
+  const ahead = $derived.by((): Book[] => {
+    if (!hovers || browse.mode !== 'shelves' || leaving) return [];
+    const seen = (index: number) => {
+      const line = Math.floor(index / layout.perLine);
+      return (line + 1) * step > position && line * step < position + viewport;
+    };
+    return [...places.filter(seen), ...places.filter((index) => !seen(index))]
+      .map((index) => books.get(index))
+      .filter((book) => book !== undefined);
+  });
+  $effect(() => {
+    const now = ahead;
+    covers.keep(new Set(now.map((book) => book.id)));
+    const timer = setTimeout(() => covers.want(now), QUIET);
+    return () => clearTimeout(timer);
+  });
+  $effect(() => () => covers.want([]));
+
+  const number = $derived(new Intl.NumberFormat($locale, { maximumFractionDigits: 1 }));
+  const day = $derived(new Intl.DateTimeFormat($locale, { dateStyle: 'medium' }));
+  // Publication days are the same everywhere.
+  const utcDay = $derived(
+    new Intl.DateTimeFormat($locale, { dateStyle: 'medium', timeZone: 'UTC' }),
+  );
+
+  function cell(book: Book, column: Exclude<Column, 'status'>): string {
+    switch (column) {
+      case 'type':
+        return $t(`type_${book.type}`);
+      case 'author':
+        return book.authors.join(', ');
+      case 'series':
+        return $inSeries(book);
+      case 'tags':
+        return book.tags.join(', ');
+      case 'publisher':
+        return book.publisher ?? '';
+      case 'published':
+        if (book.issue) return book.issue.date ? $issueDate(book.issue.date, true) : '';
+        return book.published ? utcDay.format(new Date(book.published)) : '';
+      case 'language':
+        return book.languages.map($languageName).join(', ');
+      case 'format':
+        return book.formats.join(', ');
+      case 'pages':
+        return book.pages === null ? '' : number.format(book.pages);
+      case 'rating':
+        return book.rating === null ? '' : `★ ${number.format(book.rating)}`;
+      case 'added':
+        return day.format(new Date(book.added));
+      case 'library':
+        return origins?.get(book.library_id) ?? '';
+    }
+  }
+</script>
+
+<svelte:window
+  onscroll={() => {
+    drop();
+    look();
+  }}
+  onresize={() => {
+    drop();
+    look();
+  }}
+/>
+
+{#snippet status(book: Book)}
+  {#if book.status !== 'unread'}
+    <span class="status">{$t(`status_${book.status}`)}</span>
+  {/if}
+{/snippet}
+
+{#snippet header(column: Column | 'title')}
+  {#if isSort(column) || column === 'title'}
+    {const sorted = $derived(browse.sort === column)}
+    <div
+      role="columnheader"
+      aria-sort={sorted ? (browse.descending ? 'descending' : 'ascending') : undefined}
+    >
+      <button onclick={() => clickHead(column)}>
+        {$t(`column_${column}`)}<span aria-hidden="true">
+          {sorted ? (browse.descending ? ' ↓' : ' ↑') : ''}
+        </span>
+      </button>
+    </div>
+  {:else}
+    <div role="columnheader">{$t(`column_${column}`)}</div>
+  {/if}
+{/snippet}
+
+<!-- Lines from `firstLine`, with the books that are in the page. -->
+{#snippet table()}
+  {#each places as index (index)}
+    {const book = $derived(books.get(index))}
+    <div
+      class={['row', book && selected?.has(book.id) && 'selected']}
+      role="row"
+      aria-rowindex={index + 2}
+      style:grid-template-columns={template}
+    >
+      {#if book}
+        <div class="name" role="cell" data-carry={book.id}>
+          <Cover bookId={book.id} hasCover={book.has_cover} alt="" title={$cardTitle(book)} />
+          <button
+            class="card__title"
+            data-book={book.id}
+            aria-pressed={selected?.has(book.id)}
+            onclick={() => onOpen(book.id)}
+          >
+            {$shownTitle(book)}
+          </button>
+          {#if checking && book.to_check}<CheckBadge />{/if}
+        </div>
+        {#each shownColumns as column (column)}
+          <div role="cell" class="cell-{column}">
+            {#if column === 'status'}{@render status(book)}{:else}{cell(book, column)}{/if}
+          </div>
+        {/each}
+      {/if}
+    </div>
+  {/each}
+{/snippet}
+
+{#snippet shelf(line: number)}
+  {const start = $derived(line * layout.perLine)}
+  {const full = $derived(start + layout.perLine <= books.total)}
+  <div class="shelf">
+    {#each places.filter((i) => i >= start && i < start + layout.perLine) as index (index)}
+      {const book = $derived(books.get(index))}
+      {#if book}
+        {const look = $derived(spine(book))}
+        {const by = $derived($byline(book))}
+        <button
+          data-book={book.id}
+          data-carry={book.id}
+          class={[
+            'spine',
+            selected?.has(book.id) && 'selected',
+            out && taken?.book.id === book.id && 'out',
+          ]}
+          aria-pressed={selected?.has(book.id)}
+          style:background-color={look.color}
+          style:color={look.ink}
+          style:height="{look.height}px"
+          style:flex="{full ? look.width : 0} 1 {look.width}px"
+          style:min-width="{THINNEST}px"
+          style:max-width="{look.width * 1.6}px"
+          onclick={() => onOpen(book.id)}
+          onpointerenter={(e) => {
+            // A finger opens the book at once, and another book may be carried over this one.
+            if (e.pointerType !== 'touch' && !e.buttons) take(book, e.currentTarget);
+          }}
+          onpointerleave={(e) => putBack(e.relatedTarget)}
+          onfocus={(e) => {
+            if (e.currentTarget.matches(':focus-visible')) take(book, e.currentTarget);
+          }}
+          onblur={(e) => putBack(e.relatedTarget)}
+          title={[
+            $cardTitle(book),
+            by,
+            book.type !== 'book' && $t(`type_${book.type}`),
+            checking && book.to_check && $t('to_check'),
+            origins?.get(book.library_id),
+          ]
+            .filter(Boolean)
+            .join(' — ')}
+        >
+          <span class="card__title">{$cardTitle(book)}</span>
+          {#if by}<span class="by">{by}</span>{/if}
+        </button>
+      {:else}
+        <div class="spine" style:flex="1 1 {SPINE}px" aria-hidden="true"></div>
+      {/if}
+    {/each}
+  </div>
+{/snippet}
+
+{#if taken}
+  {#key taken}
+    <TakenBook
+      book={taken.book}
+      spine={taken.spine}
+      room={taken.room}
+      selected={selected?.has(taken.book.id) ?? false}
+      {back}
+      onOut={() => (out = true)}
+      onBack={isBack}
+      onOpen={() => taken?.button.click()}
+      onLeave={putBack}
+    />
+  {/key}
+{/if}
+
+<div
+  class={['booklist', browse.mode, tooWide && 'wide']}
+  role={browse.mode === 'list' ? 'table' : undefined}
+  aria-rowcount={browse.mode === 'list' ? books.total + 1 : undefined}
+  bind:clientWidth={width}
+>
+  {#if browse.mode === 'list'}
+    <div
+      class="head row"
+      role="row"
+      aria-rowindex="1"
+      style:grid-template-columns={template}
+      style:top={tooWide ? undefined : `${headTop}px`}
+      style:min-width="{tooWide ? least : 0}px"
+      bind:this={head}
+    >
+      {@render header('title')}
+      {#each shownColumns as column (column)}{@render header(column)}{/each}
+    </div>
+  {/if}
+  <div
+    class="all"
+    role={browse.mode === 'list' ? 'rowgroup' : undefined}
+    style:height="{lines * step - layout.gap}px"
+    style:min-width="{tooWide ? least : 0}px"
+    bind:this={list}
+  >
+    <div
+      class="shown"
+      style:top="{firstLine * step}px"
+      style:gap="{layout.gap}px"
+      style:grid-auto-rows="{layout.line}px"
+      style:grid-template-columns="repeat({browse.mode === 'grid' ? layout.perLine : 1}, minmax(0,
+      1fr))"
+    >
+      {#if browse.mode === 'list'}
+        {@render table()}
+      {:else if browse.mode === 'shelves'}
+        {#each shelves as line (line)}
+          {@render shelf(line)}
+        {/each}
+      {:else}
+        {#each places as index (index)}
+          {const book = $derived(books.get(index))}
+          {#if book}
+            <button
+              data-book={book.id}
+              data-carry={book.id}
+              class={['card', selected?.has(book.id) && 'selected']}
+              aria-pressed={selected?.has(book.id)}
+              onclick={() => onOpen(book.id)}
+            >
+              <Cover
+                bookId={book.id}
+                hasCover={book.has_cover}
+                alt={$shownTitle(book)}
+                title={$cardTitle(book)}
+                by={$byline(book)}
+              />
+              <div class="card__meta">
+                <span class="card__title">{$cardTitle(book)}</span>
+                <span class="card__authors">{$byline(book)}</span>
+                {#if origins}<span class="origin">{origins.get(book.library_id)}</span>{/if}
+              </div>
+              <span class="badges">
+                <TypeBadge type={book.type} />
+                {#if checking && book.to_check}<CheckBadge />{/if}
+                {@render status(book)}
+              </span>
+            </button>
+          {:else}
+            <div class="card" aria-hidden="true"></div>
+          {/if}
+        {/each}
+      {/if}
+    </div>
+  </div>
+</div>
+
+<style>
+  .selected {
+    outline: 3px solid var(--accent);
+    outline-offset: -3px;
+  }
+  .row.selected {
+    background: var(--accent-weak);
+  }
+
+  .all {
+    position: relative;
+    /* The place is kept here, not by the browser. */
+    overflow-anchor: none;
+  }
+  .shown {
+    position: absolute;
+    display: grid;
+    width: 100%;
+  }
+
+  .card {
+    position: relative;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .card .card__title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow-wrap: anywhere;
+  }
+  .card__authors {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .status {
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-size: var(--text-xs);
+    white-space: nowrap;
+  }
+  .badges .status {
+    margin-left: auto;
+  }
+
+  .list {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+  .wide {
+    overflow-x: auto;
+  }
+  .row {
+    position: relative;
+    display: grid;
+    align-items: center;
+    border-bottom: 1px solid var(--line);
+    font-size: var(--text-sm);
+  }
+  .row:not(.head):hover {
+    background: var(--accent-weak);
+  }
+  .row > div {
+    padding: 0 var(--space-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .wide .row {
+    background: var(--surface);
+  }
+  .wide .row > :first-child {
+    position: sticky;
+    z-index: 1;
+    left: 0;
+    background: inherit;
+  }
+  .row.head {
+    z-index: 2;
+    background: var(--surface-2);
+    border-radius: var(--radius) var(--radius) 0 0;
+    font-weight: var(--weight-medium);
+  }
+  .list:not(.wide) .head {
+    position: sticky;
+  }
+  .head > div {
+    padding-block: var(--space-2);
+  }
+  .head button {
+    max-width: 100%;
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+  }
+  .cell-pages,
+  .cell-rating {
+    font-variant-numeric: tabular-nums;
+  }
+  .cell-rating {
+    color: var(--star);
+  }
+  .row .name {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .name :global(.cover) {
+    flex: none;
+    width: 28px;
+    height: 42px;
+    padding: 0;
+    border-radius: var(--radius-xs);
+  }
+  .name button {
+    padding: 0;
+    border: none;
+    background: none;
+    text-align: left;
+    white-space: nowrap;
+  }
+  /* The whole row opens the book. */
+  .name button::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+
+  .shelf {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--space-0);
+    padding: 0 var(--space-4);
+    border: 1px solid var(--line);
+    border-bottom: 10px solid var(--shelf);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    box-shadow: var(--shadow-sm);
+  }
+  .spine {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    height: 212px;
+    padding: var(--space-2) 0;
+    border: none;
+    border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+    /* Round edges; the middle, where the text is, keeps its colour. */
+    background: var(--line) var(--spine-shade);
+    font-size: var(--text-xs);
+    line-height: var(--leading-tight);
+    writing-mode: vertical-rl;
+    white-space: nowrap;
+  }
+  /* Its place stays there, for the pointer too. */
+  .spine.out {
+    opacity: 0;
+  }
+  .spine span {
+    min-height: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .spine .card__title {
+    flex: 0 1 auto;
+    font-size: inherit;
+  }
+  .by {
+    flex: 0 1 auto;
+    max-height: 40%;
+  }
+</style>

@@ -1,0 +1,8 @@
+# Findings that are not secrets, one by one. Adding one needs the agreement of the
+# maintainer: see AGENTS.md.
+
+# Example value of RAYONNE_MASTER_KEY, which nobody uses: 00112233…
+b28a105b54d9030ae86756aced2952e1940a7176fdcc0bdf8d56b6ee408bc68e:.env.example:generic-api-key:8
+
+# Example of a request, with "rayonne_..." for the token.
+ddeb78aa0508a0b432c054745ef26752bc5c06168a1e9bac6cc4ee861aa9c6b5:docs/account-security.md:curl-auth-header:37

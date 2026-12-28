@@ -1,0 +1,10 @@
+# pnpm 12 fails (ERR_PNPM_IGNORED_BUILDS) until the build scripts of dependencies are
+# allowed here. Those of core-js and es5-ext only show a message; esbuild installs its
+# program. Written by `pnpm approve-builds`.
+allowBuilds:
+  core-js: true
+  es5-ext: true
+  esbuild: true
+# epubjs asks for a version with known vulnerabilities.
+overrides:
+  'epubjs>@xmldom/xmldom': ^0.8.15

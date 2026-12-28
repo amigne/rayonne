@@ -1,32 +1,268 @@
 <script lang="ts">
-  import { t, locale, setLocale } from './lib/i18n';
+  import { untrack } from 'svelte';
+  import { api, ApiError, getToken, setToken, TOKEN_KEY, type User } from './lib/api';
+  import { explain, fill, t } from './lib/i18n';
+  import { browse, forgetBrowsing } from './lib/browse.svelte';
+  import { isAdminAddress } from './lib/admin';
+  import { dragEnded, dragStarted, ignoreDrop } from './lib/drop';
+  import { moves } from './lib/moves.svelte';
+  import { notices } from './lib/notices.svelte';
+  import { takeReading } from './lib/parts';
+  import { askedIn } from './lib/connect';
+  import type { Destination } from './lib/search';
+  import { unsaved } from './lib/unsaved.svelte';
+  import MoveBookDialog from './components/MoveBookDialog.svelte';
+  import Notices from './components/Notices.svelte';
+  import UnsavedDialog from './components/UnsavedDialog.svelte';
+  import Login from './components/Login.svelte';
+  import Browse from './components/Browse.svelte';
+  import Detail from './components/Detail.svelte';
+  import Reader from './components/Reader.svelte';
+  import Footer from './components/Footer.svelte';
+  import ImportReminder from './components/ImportReminder.svelte';
+  import ThemeToggle from './components/ThemeToggle.svelte';
+  import AccountMenu from './components/AccountMenu.svelte';
+  import PreferencesDialog from './components/PreferencesDialog.svelte';
+  import AdminView from './components/AdminView.svelte';
+  import ConnectAssistant from './components/ConnectAssistant.svelte';
+  import ChoosePassword from './components/ChoosePassword.svelte';
+  import AcceptInvitation from './components/AcceptInvitation.svelte';
 
-  let health = $state<string>('…');
+  let user = $state<User | null>(null);
+  let ready = $state(false);
+  /** Why the server does not tell who is here: the session may still be good. */
+  let unreachable = $state('');
+  let prefsOpen = $state(false);
+  /** The book shown in the right-side drawer, over the browse grid. */
+  let drawerBook = $state<string | null>(null);
+  // Link to a book, such as those that assistants give: ?book=<id>, kept while signing in.
+  let linked = new URLSearchParams(window.location.search).get('book');
+  let browseView = $state<Browse>();
 
-  async function checkHealth(): Promise<void> {
+  /** An assistant opened this page to connect. It has nothing else. */
+  const connecting = askedIn(window.location);
+
+  // Link of an invitation: ?invite=<token> opens the page that creates the account.
+  let inviteToken = $state(new URLSearchParams(window.location.search).get('invite') ?? '');
+  function forgetParameter(name: string): void {
+    const url = new URL(window.location.href);
+    url.searchParams.delete(name);
+    window.history.replaceState({}, '', url);
+  }
+  function clearInvite(): void {
+    inviteToken = '';
+    forgetParameter('invite');
+  }
+
+  // Link to choose a new password: ?password=<token>, whoever is signed in here.
+  const passwordToken = new URLSearchParams(window.location.search).get('password');
+  function passwordChosen(): void {
+    setToken(null);
+    window.location.assign('/');
+  }
+
+  type View =
+    | { name: 'browse' }
+    // Goes back to the search if it `found` the place, or else to the record.
+    | { name: 'reader'; bookId: string; format: string; passage?: Destination; found?: boolean }
+    | { name: 'admin' };
+
+  /** The administration page is found again when it is loaded again. */
+  const firstView = (u: User): View => ({
+    name: u.is_global_admin && isAdminAddress(window.location.hash) ? 'admin' : 'browse',
+  });
+  let view = $state<View>({ name: 'browse' });
+  const toBooks = (): void =>
+    unsaved.leave(() => {
+      if (connecting) window.location.assign('/');
+      view = { name: 'browse' };
+    });
+
+  async function start(): Promise<void> {
+    ready = false;
+    unreachable = '';
+    const token = getToken();
     try {
-      const res = await fetch('/api/health');
-      const data = await res.json();
-      health = `${data.status} (db: ${data.database})`;
-    } catch {
-      health = 'injoignable';
+      if (token) onLogin(await api.me());
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 401) unreachable = $explain(e);
+      // Someone else may have signed in since.
+      else if (getToken() === token) setToken(null);
+    }
+    ready = true;
+  }
+  $effect(() => {
+    untrack(start);
+  });
+
+  // A book went to another library: it is no longer where the list and the drawer show it.
+  $effect(() => {
+    if (!moves.done) return;
+    untrack(() => {
+      drawerBook = null;
+      void browseView?.refresh();
+    });
+  });
+
+  function onLogin(u: User): void {
+    user = u;
+    view = firstView(u);
+    const reading = takeReading();
+    if (linked) {
+      drawerBook = linked;
+      linked = null;
+      forgetParameter('book');
+    } else if (reading) {
+      view = { name: 'reader', ...reading };
+    }
+    if (u.tokens_ending.length) {
+      const names = u.tokens_ending.join(', ');
+      notices.add({ text: $fill($t('token_ending'), { names }), error: false });
     }
   }
 
-  $effect(() => {
-    checkHealth();
-  });
+  async function logout(): Promise<void> {
+    try {
+      await api.logout();
+    } catch {
+      /* already closed */
+    }
+    setToken(null);
+    user = null;
+    drawerBook = null;
+    forgetBrowsing();
+    notices.clear();
+    moves.cancel();
+    // What is still in progress must not go on with the account of the next person.
+    window.location.reload();
+  }
+
+  /** Someone signed in or out in another tab: this one would act with their account. */
+  function onStorage(e: StorageEvent): void {
+    if ((e.key === TOKEN_KEY || e.key === null) && e.oldValue !== e.newValue)
+      window.location.reload();
+  }
 </script>
 
-<main>
-  <header>
-    <h1>Rayonne</h1>
-    <nav>
-      <button class={$locale === 'fr' ? 'active' : ''} onclick={() => setLocale('fr')}>FR</button>
-      <button class={$locale === 'en' ? 'active' : ''} onclick={() => setLocale('en')}>EN</button>
-    </nav>
-  </header>
+<svelte:window
+  onstorage={onStorage}
+  ondragstart={dragStarted}
+  ondragend={dragEnded}
+  ondragover={ignoreDrop}
+  ondrop={ignoreDrop}
+/>
 
-  <p class="tagline">{$t('tagline')}</p>
-  <p class="status">{$t('backend')} : <strong>{health}</strong></p>
-</main>
+{#if ready && user && view.name === 'browse' && !connecting && !passwordToken}
+  <!-- The main view has the whole window, with its own sidebar and top bar. -->
+  <Browse
+    bind:this={browseView}
+    {user}
+    onAdmin={() => (view = { name: 'admin' })}
+    onLogout={logout}
+    onPreferences={() => (prefsOpen = true)}
+    onOpen={(id) => (drawerBook = id)}
+    onRead={(id, format, passage) =>
+      (view = { name: 'reader', bookId: id, format, passage, found: true })}
+  />
+  {#if drawerBook}
+    <!-- The book opens in a drawer, over the list. -->
+    <Detail
+      bookId={drawerBook}
+      onRead={(id, format, passage) => {
+        drawerBook = null;
+        view = { name: 'reader', bookId: id, format, passage };
+      }}
+      onClose={() => (drawerBook = null)}
+      onChanged={() => void browseView?.refresh()}
+      onOpen={(id) => (drawerBook = id)}
+      onPublication={(name) => {
+        drawerBook = null;
+        browseView?.showPublication(name);
+      }}
+    />
+  {/if}
+{:else}
+  <div class="app">
+    <header class="appbar">
+      <button class="brand" onclick={toBooks} aria-label="Rayonne">
+        <span class="brand__mark" aria-hidden="true">R</span>
+        <span class="brand__name">Rayonne</span>
+      </button>
+      <div class="spacer"></div>
+      {#if user && !connecting}
+        <ImportReminder
+          onShow={(library) =>
+            unsaved.leave(() => {
+              browse.catalogue = browse.query = '';
+              browse.libraries = [library];
+              view = { name: 'browse' };
+            })}
+        />
+      {/if}
+      <ThemeToggle />
+      {#if user && !connecting}
+        <AccountMenu
+          {user}
+          onAdmin={() => (view = { name: 'admin' })}
+          onLogout={() => unsaved.leave(logout)}
+          onPreferences={() => (prefsOpen = true)}
+        />
+      {/if}
+    </header>
+
+    <main class="content">
+      {#if !ready}
+        <p class="muted">{$t('loading')}</p>
+      {:else if passwordToken}
+        <ChoosePassword token={passwordToken} onDone={passwordChosen} />
+      {:else if unreachable}
+        <div class="why" role="alert">
+          <p class="error">{$t('server_missing')} {unreachable}</p>
+          <button class="primary" onclick={start}>{$t('part_retry')}</button>
+        </div>
+      {:else if inviteToken && !user}
+        <AcceptInvitation token={inviteToken} onDone={clearInvite} />
+      {:else if !user}
+        {#if connecting}<p class="why">{$t('connect_sign_in')}</p>{/if}
+        <Login {onLogin} />
+      {:else if connecting}
+        <ConnectAssistant asked={connecting} {user} onLogout={logout} />
+      {:else if view.name === 'reader'}
+        <Reader
+          bookId={view.bookId}
+          format={view.format}
+          passage={view.passage}
+          onBack={() => {
+            if (view.name !== 'reader') return;
+            const { bookId, found } = view;
+            view = { name: 'browse' };
+            // Back from a search goes to the grid; otherwise the drawer reopens.
+            drawerBook = found ? null : bookId;
+          }}
+        />
+      {:else if view.name === 'admin'}
+        <AdminView {user} onBack={toBooks} />
+      {/if}
+    </main>
+
+    <Footer />
+  </div>
+{/if}
+
+<UnsavedDialog />
+<!-- Over a page of the administration, there is no drawer to open a book in. -->
+<Notices onOpen={view.name === 'browse' ? (id) => (drawerBook = id) : undefined} />
+{#if moves.asked}
+  {#key moves.asked}<MoveBookDialog asked={moves.asked} />{/key}
+{/if}
+
+{#if prefsOpen && user}
+  <PreferencesDialog {user} onUser={(u) => (user = u)} onClose={() => (prefsOpen = false)} />
+{/if}
+
+<style>
+  .why {
+    margin: var(--space-4) auto 0;
+    text-align: center;
+  }
+</style>

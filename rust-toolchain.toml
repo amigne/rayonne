@@ -1,2 +1,6 @@
 [toolchain]
-channel = "stable"
+# One exact version, so that CI, the Docker image and developers have the same compiler
+# and the same Clippy: a new "stable" once brought warnings that broke CI. Keep the
+# version of the Dockerfile the same.
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
