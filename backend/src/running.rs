@@ -9,6 +9,8 @@ use sqlx::{PgConnection, PgPool};
 /// Any number, as long as nothing else uses it in this database.
 const LOCK: i64 = 0x0072_756e_6e69_6e67;
 const CHECK_EVERY: Duration = Duration::from_secs(10);
+const TRY_EVERY: Duration = Duration::from_millis(100);
+const TRIES: usize = 20;
 
 const BUSY: &str = "a command is changing the keys or the files. Start again once it is done";
 
@@ -52,13 +54,21 @@ pub async fn alone(pool: &PgPool) -> Result<PgConnection> {
     )
 }
 
+/// Asks for the lock for a moment: that of a process that has just ended is still there until
+/// the database notices it.
 async fn lock(pool: &PgPool, sql: &'static str) -> Result<Option<PgConnection>, sqlx::Error> {
     let mut connection = pool.acquire().await?;
-    let taken: bool = sqlx::query_scalar(sql)
-        .bind(LOCK)
-        .fetch_one(&mut *connection)
-        .await?;
-    Ok(taken.then(|| connection.detach()))
+    for _ in 0..TRIES {
+        let taken: bool = sqlx::query_scalar(sql)
+            .bind(LOCK)
+            .fetch_one(&mut *connection)
+            .await?;
+        if taken {
+            return Ok(Some(connection.detach()));
+        }
+        tokio::time::sleep(TRY_EVERY).await;
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -73,6 +83,7 @@ mod tests {
         let refused = announce(&pool).await.unwrap_err();
         assert_eq!(refused.to_string(), BUSY);
 
+        // The next one does not wait for the database to notice.
         command.close().await.unwrap();
         // A server and a worker.
         announce(&pool).await.unwrap();

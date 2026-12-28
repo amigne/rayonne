@@ -70,7 +70,11 @@ pub async fn rotate(pool: &PgPool, old: &Key, new: &Key) -> Result<usize> {
             return Ok(None);
         }
         let secret = if stored.starts_with(PREFIX) {
-            open(old, user, stored)?
+            // What neither key opens was lost before, and stays as it is.
+            let Ok(secret) = open(old, user, stored) else {
+                return Ok(None);
+            };
+            secret
         } else {
             stored.to_string()
         };
@@ -216,13 +220,23 @@ mod tests {
         let bob = account(&pool, "bob@example.org", Some(SECRET), Some(SECRET)).await;
 
         assert_eq!(lost(&pool, &NEW).await.unwrap(), ["ada@example.org"]);
-        assert!(rotate(&pool, &[9; 32], &NEW).await.is_err());
+        // Lost with an older key, one of them while it was being set up.
+        let eve = account(&pool, "eve@example.org", None, None).await;
+        let lost_before = seal(&[9; 32], eve, SECRET).unwrap();
+        sqlx::query("UPDATE users SET totp_secret = $1, totp_pending_secret = $1 WHERE id = $2")
+            .bind(&lost_before)
+            .bind(eve)
+            .execute(&pool)
+            .await
+            .unwrap();
         assert_eq!(rotate(&pool, &OLD, &NEW).await.unwrap(), 2);
         assert_eq!(rotate(&pool, &OLD, &NEW).await.unwrap(), 0);
         for user in [ada, bob] {
             let [on, _] = stored(&pool, user).await;
             assert_eq!(open(&NEW, user, &on.unwrap()).unwrap(), SECRET);
         }
-        assert!(lost(&pool, &NEW).await.unwrap().is_empty());
+        assert_eq!(lost(&pool, &NEW).await.unwrap(), ["eve@example.org"]);
+        let kept = Some(lost_before);
+        assert_eq!(stored(&pool, eve).await, [kept.clone(), kept]);
     }
 }

@@ -115,6 +115,11 @@ async fn opens(pool: &PgPool, store: &Arc<EncryptedStore>, master: &Key) -> Resu
     Ok((asked == 0).then_some(true))
 }
 
+/// Whether a command that protects everything with another key was interrupted.
+pub async fn is_changing(pool: &PgPool) -> Result<bool> {
+    Ok(Check::read(pool).await?.is_some_and(|check| check.changing))
+}
+
 /// Before a command protects everything with another key: neither key can start the server
 /// until it is done.
 pub async fn begin_change(pool: &PgPool, former: &Key) -> Result<()> {
