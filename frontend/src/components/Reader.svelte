@@ -165,10 +165,13 @@
     const el = await waitContainer();
     // Not `ready`, which never comes when the table of contents is missing.
     await inTime(Promise.race([open.opened, failed]), OPEN_MS);
+    // epub.js only has it with the table of contents, but always looks into it.
+    (open as { pageList?: unknown }).pageList ??= { pageFromCfi: () => -1, destroy() {} };
     const found = passage ? await findPassage(passage).catch(() => null) : null;
     if (epubBook !== open) return;
     // When the user changes the theme.
     unsubTheme = theme.subscribe(() => applyEpubTheme());
+    isGoing = true;
     const places = [found, saved?.cfi].filter((place) => typeof place === 'string');
     let shown: string | undefined;
     for (const place of places) {
@@ -190,10 +193,23 @@
       before = looking ? saved : null;
       await displayEpub(open, el);
     }
+    isGoing = false;
+    if (epubBook !== open) return;
+    resizing = new ResizeObserver(fit);
+    resizing.observe(el);
     if (found && shown === found) markPassage(found);
     for (const a of annotations) {
       if (a.location?.cfi) applyHighlight(a.location.cfi);
     }
+  }
+
+  let resizing: ResizeObserver | undefined;
+
+  /** epub.js only follows the size of the window, not that of what is around the book. */
+  function fit(): void {
+    // Or it would forget the place that it is looking for.
+    if (isGoing) return;
+    (rendition as { manager?: { resize(): void } } | null)?.manager?.resize();
   }
 
   /** Goes to a place of the EPUB. Without it, comes back to where it was. */
@@ -209,14 +225,18 @@
     try {
       await going;
       if (rendition === mine) isGoing = false;
+      fit();
       return true;
     } catch {
       // Unless something else was asked for since.
       if (epubBook !== open || rendition !== mine) return false;
-      isGoing = false;
       error = $t('place_lost');
       mine.destroy();
-      await displayEpub(open, el, from).catch((e) => (error = $explain(e)));
+      const back = displayEpub(open, el, from);
+      const last = rendition;
+      await back.catch((e) => (error = $explain(e)));
+      if (rendition === last) isGoing = false;
+      fit();
       return false;
     }
   }
@@ -476,6 +496,7 @@
       leaving.abort();
       unsubTheme?.();
       unsubTheme = undefined;
+      resizing?.disconnect();
       try {
         rendition?.destroy?.();
         epubBook?.destroy?.();

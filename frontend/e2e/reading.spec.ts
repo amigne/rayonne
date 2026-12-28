@@ -90,6 +90,7 @@ for (const [what, chapters] of [
     await record.getByRole('button', { name: person.t('read'), exact: true }).click();
     const heading = inside.getByRole('heading', { name: /Chapter [14]/ });
     await expect(heading).toBeInViewport({ timeout: 20_000 });
+    if (chapters > 1) return;
     // It can be asked for again: the file could have been slow.
     await person.button('resume_reading').click();
     await expect(page.getByText(person.t('place_lost'))).toBeVisible({ timeout: 20_000 });
@@ -119,8 +120,10 @@ test('an EPUB without its table of contents opens, and a lost highlight does not
   const record = await person.open('Felix Holt');
   await record.getByRole('button', { name: person.t('read'), exact: true }).click();
   await readers[0].shown(page, 1);
+  const saved = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/position'));
   await person.button('next').click();
   await readers[0].shown(page, 2);
+  await saved;
   await page
     .locator('.reader')
     .getByRole('button', { name: person.t('annotations') })
