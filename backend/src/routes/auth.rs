@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, HeaderMap};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -23,6 +23,7 @@ pub fn routes() -> Router<AppState> {
         .route("/auth/accept-invitation", post(accept_invitation))
         .route("/auth/logout", post(logout))
         .route("/me", get(me).patch(update_me))
+        .layer(DefaultBodyLimit::max(super::MAX_SMALL_BODY))
 }
 
 #[derive(Deserialize)]
@@ -118,7 +119,7 @@ async fn register(
     let name = checked_name(&req.name)?;
     verify_captcha(&state, req.captcha_token.as_deref()).await?;
 
-    let hash = auth::new_hash(&req.password).await?;
+    let hash = auth::new_hash_of_stranger(&req.password).await?;
     let id: Option<uuid::Uuid> = sqlx::query_scalar(
         "INSERT INTO users (email, password_hash, is_global_admin, name) \
          VALUES ($1, $2, false, $3) ON CONFLICT (email) DO NOTHING RETURNING id",
@@ -158,7 +159,7 @@ struct InvitationData {
 
 /// An invitation gives nothing that its author could no longer give.
 async fn load_invitation(
-    pool: &sqlx::PgPool,
+    db: &mut sqlx::PgConnection,
     token: &str,
 ) -> Result<Option<InvitationData>, AppError> {
     let row: Option<InvitationData> = sqlx::query_as(
@@ -170,10 +171,10 @@ async fn load_invitation(
            SELECT FROM users u WHERE u.id = i.invited_by AND u.is_global_admin \
            AND u.deactivated_at IS NULL AND (i.library_id IS NULL OR EXISTS ( \
              SELECT FROM library_members m WHERE m.user_id = u.id \
-             AND m.library_id = i.library_id AND m.role = 'admin'))))",
+             AND m.library_id = i.library_id AND m.role = 'admin')))) FOR UPDATE OF i",
     )
     .bind(auth::token_hash(token))
-    .fetch_optional(pool)
+    .fetch_optional(db)
     .await?;
     Ok(row)
 }
@@ -184,7 +185,8 @@ async fn invitation_info(
     State(state): State<AppState>,
     axum::extract::Path(token): axum::extract::Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    match load_invitation(&state.pool, &token).await? {
+    let mut db = state.pool.acquire().await?;
+    match load_invitation(&mut db, &token).await? {
         Some(inv) => Ok(Json(json!({ "valid": true, "email": inv.email }))),
         None => Ok(Json(json!({ "valid": false }))),
     }
@@ -203,11 +205,13 @@ async fn accept_invitation(
     State(state): State<AppState>,
     Json(req): Json<AcceptInvitation>,
 ) -> Result<Json<Value>, AppError> {
-    let inv = load_invitation(&state.pool, &req.token)
-        .await?
-        .ok_or_else(|| {
-            AppError::rejected("invitation_invalid", "unknown, used or expired invitation")
-        })?;
+    let invalid =
+        || AppError::rejected("invitation_invalid", "unknown, used or expired invitation");
+    // Before the work, which must not keep a connection.
+    let mut db = state.pool.acquire().await?;
+    let known = load_invitation(&mut db, &req.token).await?;
+    known.ok_or_else(invalid)?;
+    drop(db);
 
     let name = checked_name(&req.name)?;
     if name.is_empty() {
@@ -217,6 +221,9 @@ async fn accept_invitation(
     let hash = auth::new_hash(&req.password).await?;
 
     let mut tx = state.pool.begin().await?;
+    // Another one may have replaced it in the meantime, with other rights.
+    let inv = load_invitation(&mut tx, &req.token).await?;
+    let inv = inv.ok_or_else(invalid)?;
     let id: Option<uuid::Uuid> = sqlx::query_scalar(
         "INSERT INTO users (email, password_hash, is_global_admin, name) \
          VALUES ($1, $2, $3, $4) ON CONFLICT (email) DO NOTHING RETURNING id",
@@ -303,7 +310,12 @@ async fn login(
         Some(user) => format!("user:{}", user.id),
         None => format!("email:{}", req.email.to_lowercase()),
     };
-    if !state.limiter.take(&key) {
+    // Made-up addresses must not make the server forget the attempts on accounts.
+    let limiter = match &user {
+        Some(_) => &state.limiter,
+        None => &state.unknown_limiter,
+    };
+    if !limiter.take(&key) {
         // The failures that led here have their entries.
         return Err(AppError::TooManyRequests);
     }
@@ -324,7 +336,12 @@ async fn login(
         }
     }
     let hash = user.as_ref().map(|user| user.password_hash.as_str());
-    let accepted = auth::is_password_of(&req.password, hash).await?;
+    let accepted = auth::is_password_of(&req.password, hash).await;
+    if let Err(AppError::TooManyRequests) = accepted {
+        // Nothing was checked.
+        limiter.give_back(&key);
+    }
+    let accepted = accepted?;
     let Some(user) = user.filter(|_| accepted) else {
         return Err(AppError::WrongCredentials);
     };
@@ -469,6 +486,18 @@ mod tests {
     use sqlx::PgPool;
 
     use crate::test_support::TestApp;
+
+    #[sqlx::test]
+    async fn only_small_requests_are_read_before_signing_in(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let anyone = app.user().await;
+        let long = "x".repeat(20_000);
+        for path in ["/auth/login", "/auth/accept-invitation", "/auth/password"] {
+            let body = json!({ "email": "", "token": "", "name": "", "password": long });
+            let status = app.post(&anyone, path, body).await;
+            assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+        }
+    }
 
     #[sqlx::test]
     async fn letter_case_does_not_matter_in_the_address(pool: PgPool) {

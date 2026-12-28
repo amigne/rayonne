@@ -14,7 +14,7 @@ use crate::auth::{self, SessionUser};
 use crate::error::AppError;
 use crate::{audit, discarded, settings};
 
-const MAX_NAME: usize = 200;
+const MAX_NAME: usize = 100;
 
 pub fn routes() -> Router<AppState> {
     Router::new()

@@ -1,7 +1,7 @@
 //! Changing a password that is known, or one that was forgotten, and ending sessions.
 //! See `docs/account-security.md`.
 
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -28,6 +28,7 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/users/:id/password-link", post(give_link))
         .route("/auth/password-links/:token", get(link_info))
         .route("/auth/password", post(choose))
+        .layer(DefaultBodyLimit::max(super::MAX_SMALL_BODY))
 }
 
 /// Ends the sessions of an account, but the one of this token if there is one.

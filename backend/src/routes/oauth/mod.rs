@@ -15,7 +15,7 @@ mod secrets;
 mod tests;
 
 use axum::extract::rejection::FormRejection;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
@@ -66,6 +66,7 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         .route("/oauth/request", post(describe))
         .route("/oauth/decision", post(decide))
         .route("/oauth/token", post(token).layer(from_browsers))
+        .layer(DefaultBodyLimit::max(super::MAX_SMALL_BODY))
 }
 
 /// Where assistants look for what they need to know, at the root of the server.

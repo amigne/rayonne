@@ -41,6 +41,8 @@ replacing the recovery codes ask for the password again.
 - Turning it on gives ten recovery codes. Each replaces the app once. Only their
   hashes are stored, so they cannot be shown again, but they can be replaced.
 - Five wrong attempts block the account, or the confirmation, for 15 minutes.
+  Whoever knows the address of an account can cause it: on a public server, also limit
+  the requests from each IP address in the reverse proxy.
 
 The secret shared with the app is encrypted in the database with the master key of
 the server: see [encryption.md](encryption.md).

@@ -27,16 +27,25 @@ use rights::{Access, Limits, Right};
 /// How long someone waits while the server checks the passwords of others.
 const PASSWORD_WAIT: Duration = Duration::from_secs(10);
 
-/// Works on a password away from the threads that serve requests, on half of the processors at
-/// most: anyone can ask for it.
+/// For whom the server works on a password.
+#[derive(Clone, Copy)]
+enum For {
+    /// Those who have an account, an invitation or a link.
+    Known,
+    /// Anyone. There is no end to them: they must not take the places of the others.
+    Strangers,
+}
+
+/// Works on a password away from the threads that serve requests, on some of the processors.
 async fn on_password<T: Send + 'static>(
+    whom: For,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, AppError> {
-    static PLACES: LazyLock<Semaphore> = LazyLock::new(|| {
+    static PLACES: LazyLock<[Semaphore; 2]> = LazyLock::new(|| {
         let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
-        Semaphore::new((processors / 2).max(1))
+        [2, 4].map(|part| Semaphore::new((processors / part).max(1)))
     });
-    let place = tokio::time::timeout(PASSWORD_WAIT, PLACES.acquire()).await;
+    let place = tokio::time::timeout(PASSWORD_WAIT, PLACES[whom as usize].acquire()).await;
     let place = place.map_err(|_| AppError::TooManyRequests)?;
     let done = tokio::task::spawn_blocking(move || {
         // Until the end, even if nobody waits for it any more.
@@ -49,19 +58,29 @@ async fn on_password<T: Send + 'static>(
 /// Hashes a password with Argon2id.
 pub async fn new_hash(password: &str) -> Result<String, AppError> {
     let password = password.to_string();
-    on_password(move || hash_password(&password)).await?
+    on_password(For::Known, move || hash_password(&password)).await?
+}
+
+/// Same as [`new_hash`], for someone who has nothing yet.
+pub async fn new_hash_of_stranger(password: &str) -> Result<String, AppError> {
+    let password = password.to_string();
+    on_password(For::Strangers, move || hash_password(&password)).await?
 }
 
 /// See [`verify_password`].
 pub async fn is_password(password: &str, hash: &str) -> Result<bool, AppError> {
     let (password, hash) = (password.to_string(), hash.to_string());
-    on_password(move || verify_password(&password, &hash)).await
+    on_password(For::Known, move || verify_password(&password, &hash)).await
 }
 
 /// See [`check_password`].
 pub async fn is_password_of(password: &str, hash: Option<&str>) -> Result<bool, AppError> {
     let (password, hash) = (password.to_string(), hash.map(str::to_string));
-    on_password(move || check_password(&password, hash.as_deref())).await
+    let whom = match hash {
+        Some(_) => For::Known,
+        None => For::Strangers,
+    };
+    on_password(whom, move || check_password(&password, hash.as_deref())).await
 }
 
 /// Same as [`new_hash`], for commands and tests.
@@ -511,6 +530,23 @@ mod tests {
         let length = hash.hash.unwrap().len();
         let (algorithm, version) = (hash.algorithm, hash.version);
         format!("{algorithm} {version:?} {} {length}", hash.params)
+    }
+
+    #[tokio::test]
+    async fn strangers_do_not_take_the_places_of_the_others() {
+        let (end, ended) = std::sync::mpsc::channel::<()>();
+        let ended = std::sync::Arc::new(std::sync::Mutex::new(ended));
+        let wait = || {
+            let ended = ended.clone();
+            on_password(For::Strangers, move || ended.lock().unwrap().recv().is_ok())
+        };
+        let all: Vec<_> = (0..256).map(|_| tokio::spawn(wait())).collect();
+        tokio::task::yield_now().await;
+        assert!(on_password(For::Known, || true).await.unwrap());
+        drop(end);
+        for one in all {
+            one.await.unwrap().ok();
+        }
     }
 
     #[test]
