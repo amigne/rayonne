@@ -65,8 +65,9 @@ curl -sS --fail-with-body -H "Authorization: Bearer $TOKEN" \
 ```
 
 `status` is `added`, or `duplicate` if the library had this file: nothing changes then, not even the
-record. After a cut, just send it again. To know whether a file is there before sending it, ask for
-its SHA-256.
+record. It is `restored` if the book that has this file was in the trash: it leaves it, as it was.
+After a cut, just send it again. To know whether a file is there before sending it, ask for its
+SHA-256.
 
 Find it by its ISBN, however it is written, or by its file:
 
@@ -230,8 +231,9 @@ print(copy[book["id"]]["title"])
 ## Rules
 
 **Pages.** Lists have `limit` (50 by default, 200 at most) and `offset`, and answer with `total`. Sort
-with `sort` and `order`. To read a whole library, use `/changes` instead: books that move in the
-list while you read it are not missed.
+with `sort` and `order`. To read a whole library, use `/changes` instead, whose `limit` is 100 by
+default and that has `since` in place of `offset`: books that move in the list while you read it are
+not missed.
 
 **Dates.** Moments are in UTC, such as `2026-12-27T10:00:00Z`. Days are `YYYY-MM-DD`.
 
