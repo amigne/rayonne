@@ -135,7 +135,7 @@ To release it:
 6. Once the image is published, create the release of this tag on GitHub, with the part of
    `CHANGELOG.md` about it. Say if `docker-compose.yml` has to be downloaded again.
 7. In `dev`, start the next version: `VERSION` and the same files with its number and `-dev`, and a
-   new *Unreleased* section in `CHANGELOG.md`.
+   new *Unreleased* section in `CHANGELOG.md`. Then create `dev-X.Y.Z` from it.
 
 The `Image` workflow checks that the tag is exactly the version, builds the image on a
 machine of each architecture, starts it, signs in, and publishes `1.0.0`, one tag

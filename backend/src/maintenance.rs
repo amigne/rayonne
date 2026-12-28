@@ -147,6 +147,7 @@ async fn rotate_master_key() -> Result<()> {
         "the new master key is the old one"
     );
     let _alone = running::alone(&pool).await?;
+    master_key::verify_former(&pool, &store, &config.master_key).await?;
     ensure!(
         master_key::is_one_of(&pool, &[&config.master_key, &new]).await?,
         "RAYONNE_MASTER_KEY is not the key of this database and of its files. Nothing was changed"

@@ -44,10 +44,12 @@
     status = '';
     error = '';
     const mine = ++last;
+    // Someone can open another book in the meantime.
+    const [book, what] = [bookId, target];
     queue = queue.then(async () => {
       try {
-        if (next.rating) await api.setAppreciation(bookId, target, next);
-        else await api.deleteAppreciation(bookId, target);
+        if (next.rating) await api.setAppreciation(book, what, next);
+        else await api.deleteAppreciation(book, what);
         saved = next;
         if (mine === last) {
           status = $t('saved');
