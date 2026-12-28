@@ -367,7 +367,7 @@
     let cancelled = false;
     const leaving = new AbortController();
     const fmt = format.toUpperCase();
-    kind =
+    const opened =
       fmt === 'EPUB'
         ? 'epub'
         : fmt === 'PDF'
@@ -375,16 +375,17 @@
           : fmt === 'CBZ' || fmt === 'CBR'
             ? 'comic'
             : 'other';
+    kind = opened;
 
     (async () => {
-      if (kind === 'other') return;
+      if (opened === 'other') return;
       try {
         const [content, saved, kept] = await Promise.all([
-          kind === 'comic'
+          opened === 'comic'
             ? api.comicPages(bookId, fmt)
-            : kind === 'pdf'
+            : opened === 'pdf'
               ? openPartially(`/books/${bookId}/formats/${fmt}/read`, leaving.signal)
-              : authBlob(`/books/${bookId}/formats/${fmt}/read`),
+              : authBlob(`/books/${bookId}/formats/${fmt}/read`, leaving.signal),
           // Without it, the book would open at its start, and the place would be lost.
           api.getPosition(bookId, fmt).then((r) => r.position),
           api
@@ -393,7 +394,7 @@
             .catch(() => null),
         ]);
         if (cancelled) return;
-        settings = kept ?? { double_page: kind === 'epub', rtl: false };
+        settings = kept ?? { double_page: opened === 'epub', rtl: false };
         await loadAnnotations(fmt);
         if (cancelled) return;
         if (content instanceof Blob) {

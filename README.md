@@ -41,7 +41,8 @@ These pages explain how the features work, and their limits:
 | Audit log | [audit.md](docs/audit.md) |
 | Building the image, and releases | [deployment.md](docs/deployment.md) |
 
-The server describes its API for programs at `/api/docs`.
+The server describes its API for programs at `/api/docs`. This page needs Internet access: your browser
+gets what displays it from `cdn.redoc.ly`.
 
 ## Calibre libraries from Nextcloud and over WebDAV
 

@@ -79,7 +79,13 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    dotenvy::dotenv().ok();
+    match dotenvy::dotenv() {
+        Err(e) if !e.not_found() => {
+            // Not the error itself, which can have a secret.
+            anyhow::bail!("`.env` has a line that cannot be read: values with spaces need quotes")
+        }
+        _ => {}
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let is_worker = args == ["worker"];
     if scans::paddle::run(&args)? {

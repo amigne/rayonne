@@ -32,11 +32,13 @@ class FakeRendition {
   spread(spread: string): void {
     this.spreads.push(spread);
   }
-  next(): void {
+  next(): Promise<void> {
     this.turns.push('next');
+    return Promise.resolve();
   }
-  prev(): void {
+  prev(): Promise<void> {
     this.turns.push('prev');
+    return Promise.resolve();
   }
   destroy(): void {
     this.destroyed = true;
@@ -47,6 +49,7 @@ let renditions: FakeRendition[];
 let resize: () => void;
 let moved: [string, boolean][];
 let view: EpubView;
+let width: number;
 const revoked = vi.fn();
 const last = (): FakeRendition => renditions.at(-1)!;
 const settle = (): Promise<unknown> => vi.advanceTimersByTimeAsync(0);
@@ -75,7 +78,8 @@ beforeEach(() => {
   renditions = [];
   moved = [];
   const el = document.createElement('div');
-  Object.defineProperties(el, { clientWidth: { value: 800 }, clientHeight: { value: 600 } });
+  width = 800;
+  Object.defineProperties(el, { clientWidth: { get: () => width }, clientHeight: { value: 600 } });
   const book = {
     opened: Promise.resolve(),
     on: () => {},
@@ -109,6 +113,7 @@ test('a change of size or of pages waits until the place is known', async () => 
   last().asked[0].done();
   await settle();
   // The page is there, but epub.js would still come back to the former place.
+  width = 700;
   resize();
   expect(last().resized).toEqual([]);
   expect(last().spreads).toEqual([]);
@@ -116,7 +121,7 @@ test('a change of size or of pages waits until the place is known', async () => 
   expect(await started).toEqual({ place: 'saved' });
   expect(last().spreads).toEqual(['auto']);
   expect(last().asked.map((a) => a.place)).toEqual(['saved', 'saved']);
-  expect(last().resized).toEqual([[800, 600, 'saved']]);
+  expect(last().resized).toEqual([[700, 600, 'saved']]);
 });
 
 test('going elsewhere keeps the new place when the size changes on the way', async () => {
@@ -127,11 +132,12 @@ test('going elsewhere keeps the new place when the size changes on the way', asy
   last().asked.at(-1)!.done();
   await settle();
   const before = last().resized.length;
+  width = 700;
   resize();
   expect(last().resized).toHaveLength(before);
   last().emit('relocated', { start: { cfi: 'far' } });
   expect(await gone).toBe('shown');
-  expect(last().resized.at(-1)).toEqual([800, 600, 'far']);
+  expect(last().resized.at(-1)).toEqual([700, 600, 'far']);
 });
 
 test('a place that the book does not have leads back to the former one', async () => {
@@ -155,7 +161,7 @@ test('only the last place that is asked for counts', async () => {
   expect(renditions).toHaveLength(2);
   await shown('highlight');
   expect(await gone).toBe('shown');
-  await vi.advanceTimersByTimeAsync(10_000);
+  // At once, not when it would have failed.
   expect(await started).toBeNull();
   expect(last().destroyed).toBe(false);
 });
@@ -175,6 +181,27 @@ test('the end counts once pages are turned, also while the book opens', async ()
     ['second', true],
     ['end', false],
   ]);
+});
+
+test('a change of size waits for the page that is turned, and keeps the place', async () => {
+  void view.start([]);
+  await settle();
+  await shown('first');
+  view.turn(true);
+  width = 700;
+  resize();
+  await settle();
+  expect(last().resized).toEqual([]);
+  last().emit('relocated', { start: { cfi: 'second' } });
+  await settle();
+  expect(last().resized).toEqual([[700, 600, 'second']]);
+  // The page starts a little before.
+  last().emit('relocated', { start: { cfi: 'before second' }, atEnd: true });
+  expect(view.place).toBe('second');
+  expect(moved.at(-1)).toEqual(['second', false]);
+  // Following a link to the end is not reading up to there.
+  last().emit('relocated', { start: { cfi: 'end' }, atEnd: true });
+  expect(moved.at(-1)).toEqual(['end', false]);
 });
 
 test('images and fonts leave the memory with the book', () => {

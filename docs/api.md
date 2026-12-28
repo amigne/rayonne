@@ -2,7 +2,7 @@
 
 Programs can add, find, read, change, download and delete the documents of your libraries, below
 `/api/v1`. A page of your server, `/api/docs`, describes each route: parameters, answers, errors
-and rights. `/api/v1/openapi.json` is the same for tools, some of which make a library for your
+and rights. Your browser gets what displays it from `cdn.redoc.ly`. `/api/v1/openapi.json` is the same for tools, some of which make a library for your
 language from it.
 
 The interface has an API of its own, at the other addresses below `/api`. It is internal: it

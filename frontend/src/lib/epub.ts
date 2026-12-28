@@ -8,6 +8,12 @@ const OPEN_MS = 60_000;
 /** Between the moment when a page is shown and that when epub.js knows which one it is. */
 const LOCATE_MS = 2_000;
 
+/** Waits until epub.js knows which page it shows. It says nothing if it is still the same. */
+async function located(on: Rendition): Promise<void> {
+  const known = new Promise<void>((resolve) => on.once('relocated', () => resolve()));
+  await inTime(known, LOCATE_MS).catch(() => {});
+}
+
 export interface EpubEvents {
   /** There is a new rendition, that knows nothing of the former one. */
   renewed: () => void;
@@ -38,6 +44,13 @@ export class EpubView {
   #isGoing = false;
   #isClosed = false;
   #hasTurned = false;
+  /** Pages that are being turned. */
+  #turning = 0;
+  /** The page was only laid out again: the place is the same. */
+  #isSame = false;
+  #size = '';
+  /** Ends the search of a place when another one is asked for. */
+  #leave: () => void = () => {};
   /** Pages were turned meanwhile, forward or not. */
   #turn: boolean | null = null;
   #double: boolean;
@@ -78,6 +91,7 @@ export class EpubView {
   /** Goes to a place, or comes back when the book does not have it. */
   async go(place: string): Promise<'shown' | 'lost' | 'left'> {
     const from = this.place;
+    this.#turn = null;
     const end = await this.#show(place);
     if (end !== 'lost') return end;
     this.#turn = null;
@@ -91,15 +105,36 @@ export class EpubView {
       this.#turn = forward;
       return;
     }
-    this.#hasTurned = forward;
     this.#events.turning();
-    void (forward ? this.rendition?.next() : this.rendition?.prev());
+    void this.#turnPage(forward);
+  }
+
+  async #turnPage(forward: boolean): Promise<void> {
+    const on = this.rendition;
+    if (!on) return;
+    this.#hasTurned = forward;
+    this.#isSame = false;
+    this.#turning++;
+    try {
+      await inTime(forward ? on.next() : on.prev(), DISPLAY_MS);
+      await located(on);
+    } catch {
+      /* the page stays */
+    }
+    this.#turning--;
+    if (this.#turning) return;
+    this.#hasTurned = false;
+    if (this.#isClosed || this.#isGoing) return;
+    this.setDouble(this.#double);
+    this.#fit();
   }
 
   setDouble(double: boolean): void {
     this.#double = double;
-    if (this.#isGoing || !this.rendition || !this.place || double === this.#shownDouble) return;
+    if (this.#isGoing || this.#turning || !this.rendition || !this.place) return;
+    if (double === this.#shownDouble) return;
     this.#shownDouble = double;
+    this.#isSame = true;
     this.rendition.spread(double ? 'auto' : 'none');
     // As epub.js itself does when the direction changes.
     (this.rendition as Rendition & { manager?: { clear(): void } }).manager?.clear();
@@ -115,11 +150,13 @@ export class EpubView {
       resources?: { replacementUrls?: string[] };
     };
     const urls = [...Object.values(archive?.urlCache ?? {}), ...(resources?.replacementUrls ?? [])];
-    try {
-      this.rendition?.destroy();
-      this.#book.destroy();
-    } catch {
-      /* not opened yet */
+    this.#leave();
+    for (const item of [this.rendition, this.#book]) {
+      try {
+        item?.destroy();
+      } catch {
+        /* not opened yet */
+      }
     }
     for (const url of urls) if (url?.startsWith('blob:')) URL.revokeObjectURL(url);
   }
@@ -128,17 +165,18 @@ export class EpubView {
     const mine = ++this.#last;
     const isLeft = (): boolean => this.#isClosed || mine !== this.#last;
     if (isLeft()) return 'left';
+    this.#leave();
+    const left = new Promise<void>((resolve) => (this.#leave = resolve));
     // One that looks for a place does nothing else until it finds it.
     const on = this.#isGoing || !this.rendition ? this.#renew() : this.rendition;
     this.#isGoing = true;
-    this.#hasTurned = false;
+    this.#hasTurned = this.#isSame = false;
     try {
       const failed = new Promise<never>((_, reject) => on.once('displayerror', reject));
-      const shown = Promise.race([on.display(place), failed]);
+      const shown = Promise.race([on.display(place), failed, left]);
       await inTime(shown, place ? DISPLAY_MS : OPEN_MS);
       if (isLeft()) return 'left';
-      const located = new Promise<void>((resolve) => on.once('relocated', () => resolve()));
-      await inTime(located, LOCATE_MS).catch(() => {});
+      await located(on);
     } catch (e) {
       this.#error = e;
       return isLeft() ? 'left' : 'lost';
@@ -155,9 +193,14 @@ export class EpubView {
   }
 
   #renew(): Rendition {
-    this.rendition?.destroy();
+    try {
+      this.rendition?.destroy();
+    } catch {
+      /* not started yet */
+    }
     this.#shownDouble = this.#double;
     // With its size in pixels, epub.js does not follow that of the window by itself.
+    this.#size = `${this.#el.clientWidth} ${this.#el.clientHeight}`;
     const on = this.#book.renderTo(this.#el, {
       width: this.#el.clientWidth,
       height: this.#el.clientHeight,
@@ -169,6 +212,11 @@ export class EpubView {
     on.on('relocated', (at: Location) => {
       const cfi = at?.start?.cfi;
       if (!cfi || this.rendition !== on) return;
+      // The start of the page is a little before the place: it would go back each time.
+      if (this.#isSame && this.place) {
+        this.#isSame = false;
+        return;
+      }
       this.place = cfi;
       this.#events.moved(cfi, this.#hasTurned && at.atEnd === true);
     });
@@ -179,8 +227,10 @@ export class EpubView {
 
   #fit(): void {
     const { clientWidth: width, clientHeight: height } = this.#el;
-    if (this.#isGoing || !this.rendition || !width || !height) return;
-    // Nothing happens when the size is the same.
+    if (this.#isGoing || this.#turning || !this.rendition || !width || !height) return;
+    if (this.#size === `${width} ${height}`) return;
+    this.#size = `${width} ${height}`;
+    this.#isSame = true;
     (this.rendition as { resize(width: number, height: number, cfi?: string): void }).resize(
       width,
       height,

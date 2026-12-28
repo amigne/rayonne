@@ -184,6 +184,13 @@ function others(): Package[] {
       text: text('Font without any drawing, by the authors of Tesseract'),
       ...apache,
     },
+    {
+      name: 'metadata_sqlite.sql, as calibre_schema.sql',
+      version: 'https://calibre-ebook.com',
+      license: 'GPL-3.0-only',
+      text: `Schema of the libraries of Calibre\nCopyright (C) 2008 Kovid Goyal <kovid@kovidgoyal.net>\n\n${readFileSync(join(ADDED, 'GPL-3.0.txt'), 'utf-8')}`,
+      folder: '',
+    },
   ];
 }
 
