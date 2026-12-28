@@ -58,11 +58,15 @@
     new Intl.DateTimeFormat($locale, { dateStyle: 'medium', timeStyle: 'medium' }),
   );
 
+  /** What someone loses. For the others, an absence says nothing. */
+  const LOSSES = new Set(['active', 'global_admin']);
+
   /** Details as text. Values without a translation, such as counts, are kept. */
   function details(entry: AuditEntry): string {
     return Object.entries(entry.details)
-      .filter(([, value]) => value !== false)
+      .filter(([key, value]) => value !== false || LOSSES.has(key))
       .map(([key, value]) => {
+        if (value === false) return $t(`audit_no_${key}`);
         const label = $t(`audit_detail_${key}`);
         if (value === true) return label;
         const values = (Array.isArray(value) ? value : [value]).map((v) => {

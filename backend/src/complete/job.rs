@@ -451,14 +451,17 @@ impl Completer {
         if !fields.is_empty() {
             let names: Vec<&str> = fields.iter().map(|field| field.name()).collect();
             let details = json!({ "fields": names, "to_check": decision.doubts.len() });
-            audit::automatic(
+            let entry = audit::automatic(
                 &self.pool,
                 "book.complete",
                 job.library_id,
                 (job.book_id, &job.title),
                 details,
-            )
-            .await?;
+            );
+            // The book is saved: an error would delete its new cover.
+            if let Err(e) = entry.await {
+                tracing::error!(error = %e, "audit entry not written");
+            }
         }
         Ok(is_used)
     }

@@ -36,15 +36,19 @@
       error = '';
     } catch (e) {
       if (id !== book.id) return;
-      known = null;
+      // Articles that are being typed stay.
+      if (!editing) known = null;
       error = $explain(e);
     }
   }
   const id = $derived(book.id);
+  let shown = '';
+  // Again when the book changes: another file can replace the one that they come from.
   $effect(() => {
-    known = null;
+    if (book.id !== shown) known = null;
+    shown = book.id;
     error = '';
-    void load(id);
+    void load(shown);
   });
 
   const table = $derived(

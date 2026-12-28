@@ -341,9 +341,14 @@
   async function share(a: Annotation, box: HTMLInputElement): Promise<void> {
     const shared = box.checked;
     error = '';
+    // The one that was just typed may still be on its way.
+    const draft = drafts.get(a.id);
+    const note = draft?.note ?? a.note;
     try {
-      await api.updateAnnotation(a.id, { note: a.note, color: a.color, shared });
+      await api.updateAnnotation(a.id, { note, color: a.color, shared });
       a.shared = shared;
+      a.note = note;
+      if (draft && drafts.get(a.id) === draft) drafts.delete(a.id);
     } catch (e) {
       box.checked = !shared;
       error = $explain(e);
