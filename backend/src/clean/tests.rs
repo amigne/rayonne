@@ -465,6 +465,23 @@ async fn small_files_that_need_much_memory_are_left() {
         assert_eq!(left, Outcome::Left(Reason::TooLarge), "{name}");
     }
 
+    // A copy whose other name is long, named many times.
+    let long = format!("{}.png", "n".repeat(60_000));
+    let picture = crate::test_support::image(ImageFormat::Png, 8, 8);
+    let package = format!(
+        "<package><manifest><item id='a' href='{long}' media-type='image/png'/>\
+         <item id='b' href='b.png' media-type='image/png'/>\
+         <item id='c' href='c.css' media-type='text/css'/></manifest></package>"
+    );
+    let book = zip(&[
+        ("META-INF/container.xml", &container[..]),
+        ("p.opf", package.as_bytes()),
+        (&long, &picture),
+        ("b.png", &picture),
+        ("c.css", "url(b.png)".repeat(100_000).as_bytes()),
+    ]);
+    assert_eq!(run("EPUB", &book).await.0, Outcome::Left(Reason::TooLarge));
+
     // One address leads to all these.
     let mut book = vec![
         ("META-INF/container.xml", &container[..]),

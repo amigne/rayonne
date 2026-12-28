@@ -312,7 +312,7 @@ async fn change_books(
     State(state): State<AppState>,
     user: AuthUser,
     Json(Edits { changes }): Json<Edits>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<Response, AppError> {
     check_number(changes.len())?;
     for change in &changes {
         edit::check_plain(&change.record)?;
@@ -331,7 +331,7 @@ async fn change_books(
         .map(|(change, _)| change.id)
         .collect();
     let bytes = records::weights(&state.pool, &changed).await?.iter().sum();
-    let _room = state.comics.list_room(user.id, bytes).await?;
+    let room = state.comics.list_room(user.id, bytes).await?;
     let records = records::read(&state.pool, &user, &changed).await?;
     let mut records = records.into_iter().peekable();
     let results: Vec<Value> = changes
@@ -342,7 +342,7 @@ async fn change_books(
             json!({ "id": change.id, "book": records.next_if(is_it), "error": error })
         })
         .collect();
-    Ok(Json(json!({ "results": results })))
+    comic::list(json!({ "results": results }), room)
 }
 
 fn check_number(asked: usize) -> Result<(), AppError> {
@@ -472,8 +472,9 @@ async fn list_trash(
     let books: Vec<(Uuid, Kind, String, Jsonb<Value>, String)> =
         sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT b.id, b.kind, b.title, \
-             COALESCE((SELECT jsonb_agg(a.name ORDER BY ba.position) FROM book_authors ba \
-               JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main), '[]'), \
+             to_jsonb(ARRAY(SELECT a.name FROM book_authors ba \
+               JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main \
+               ORDER BY ba.position LIMIT 50)), \
              {} FROM books b WHERE b.library_id = $1 AND b.deleted_at IS NOT NULL \
              ORDER BY b.deleted_at DESC, b.id LIMIT $2 OFFSET $3",
             records::moment("b.deleted_at")

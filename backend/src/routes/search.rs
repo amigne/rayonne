@@ -499,7 +499,7 @@ async fn present(
         "SELECT b.id, b.library_id, b.kind, b.title, \
          ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
                WHERE ba.book_id = b.id AND ba.main \
-         AND b.kind NOT IN ('newspaper', 'magazine') ORDER BY ba.position), b.has_cover, CASE WHEN {PERIODICAL} THEN {ISSUE} END \
+         AND b.kind NOT IN ('newspaper', 'magazine') ORDER BY ba.position LIMIT 50), b.has_cover, CASE WHEN {PERIODICAL} THEN {ISSUE} END \
          FROM books b WHERE b.id = ANY($1) ORDER BY array_position($1, b.id)"
     )))
     .bind(books)
@@ -634,9 +634,9 @@ async fn similar(
 
     let rows = sqlx::query_as::<_, Similar>(sqlx::AssertSqlSafe(format!(
         "SELECT b.id, b.kind, b.title, \
-         (SELECT COALESCE(array_agg(a.name ORDER BY ba.position), '{{}}') \
-          FROM book_authors ba JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main \
-         AND b.kind NOT IN ('newspaper', 'magazine')), \
+         ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
+               WHERE ba.book_id = b.id AND ba.main \
+         AND b.kind NOT IN ('newspaper', 'magazine') ORDER BY ba.position LIMIT 50), \
          b.has_cover, CASE WHEN {PERIODICAL} THEN {ISSUE} END, (e.embedding <=> ref.embedding)::float8 AS dist \
          FROM book_embeddings ref \
          JOIN book_embeddings e ON e.book_id <> ref.book_id \

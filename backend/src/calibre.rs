@@ -52,7 +52,7 @@ pub struct CalibreCustomValue {
     pub extra: Option<f64>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CalibreBook {
     pub id: i64,
     /// If Rayonne exported it.
@@ -108,7 +108,38 @@ impl CalibreFile {
     }
 }
 
+/// Of the names of a book together, and of its texts: far more than any record needs, and
+/// little enough to read many records at once.
+const MAX_NAMES_BYTES: usize = 64 << 10;
+const MAX_TEXTS_BYTES: usize = 1 << 20;
+
 impl CalibreBook {
+    /// Leaves out what goes beyond these limits.
+    fn bound(&mut self) {
+        let mut left = MAX_NAMES_BYTES;
+        let mut fits = |name: &String| {
+            let fits = name.len() <= left;
+            left -= if fits { name.len() } else { 0 };
+            fits
+        };
+        self.authors.retain(&mut fits);
+        self.tags.retain(&mut fits);
+        self.identifiers
+            .retain(|(kind, value)| fits(kind) && fits(value));
+        let mut left = MAX_TEXTS_BYTES;
+        if let Some(comments) = &mut self.comments {
+            comments.truncate(comments.floor_char_boundary(left));
+            left -= comments.len();
+        }
+        self.custom.retain(|value| {
+            // An empty value takes some room too.
+            let size = value.value.len() + 16;
+            let fits = size <= left;
+            left -= if fits { size } else { 0 };
+            fits
+        });
+    }
+
     /// Its formats, then its cover, whose size is not known.
     pub fn files(&self) -> Vec<CalibreFile> {
         let formats = self.formats.iter().map(|format| CalibreFile {
@@ -210,6 +241,7 @@ fn short(mut name: String) -> String {
 /// Much more than a library of 100,000 books needs.
 const MAX_TIME: Duration = Duration::from_secs(600);
 const MAX_READ_BYTES: usize = 512 << 20;
+const MAX_SORTED_BYTES: i64 = 256 << 20;
 /// Longest text or statement.
 const MAX_VALUE_BYTES: i32 = 32 << 20;
 /// People of one role, or tags, of one book: they are compared with each other. As many as a
@@ -240,6 +272,10 @@ impl Database {
         conn.progress_handler(10_000, Some(move || Instant::now() > end))?;
         conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_VALUE_BYTES)?;
         conn.pragma_update(None, "trusted_schema", false)?;
+        // What SQLite sorts would otherwise go to the disk, without a limit. This one is for
+        // all the libraries that are read at the same time.
+        conn.pragma_update(None, "temp_store", "memory")?;
+        conn.pragma_update_and_check(None, "hard_heap_limit", MAX_SORTED_BYTES, |_| Ok(()))?;
         // A view can have the name of a table, and compute rows without an end.
         let wrong: i64 = conn.query_row(
             "SELECT count(*) FROM sqlite_schema WHERE (type = 'view' OR type = 'table' \
@@ -580,7 +616,7 @@ impl CalibreLibrary {
                 }
             }
 
-            books.push(CalibreBook {
+            let mut book = CalibreBook {
                 id,
                 kind: None,
                 uuid: uuid.unwrap_or_default(),
@@ -609,7 +645,9 @@ impl CalibreLibrary {
                 has_cover: has_cover != 0,
                 formats,
                 custom,
-            });
+            };
+            book.bound();
+            books.push(book);
         }
         Ok(books)
     }
@@ -749,6 +787,36 @@ mod tests {
         )
         .unwrap();
         root
+    }
+
+    #[test]
+    fn sorting_stays_within_limits() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT); \
+             CREATE TABLE books_tags_link (book, tag); \
+             INSERT INTO tags VALUES (1, hex(zeroblob(1000000))); \
+             WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) \
+             INSERT INTO books_tags_link SELECT 1, 1 FROM n",
+        )
+        .unwrap();
+        let conn = Database::new(conn, MAX_TIME).unwrap();
+        let sql = "SELECT t.name FROM books_tags_link l JOIN tags t ON t.id = l.tag \
+                   WHERE l.book = ?1 ORDER BY t.name";
+        let error = collect_strings(&conn, sql, 1).unwrap_err();
+        assert!(format!("{error:#}").contains("memory"), "{error:#}");
+    }
+
+    #[test]
+    fn huge_records_lose_what_goes_beyond_the_limits() {
+        let mut book = CalibreBook {
+            tags: vec!["é".repeat(20_000), "Art".to_string(), "x".repeat(40_000)],
+            comments: Some("é".repeat(600_000)),
+            ..Default::default()
+        };
+        book.bound();
+        assert_eq!(book.tags.len(), 2);
+        assert_eq!(book.comments.unwrap().len(), 1 << 20);
     }
 
     #[test]

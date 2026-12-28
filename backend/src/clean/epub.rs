@@ -15,6 +15,8 @@ use crate::text::resolve;
 pub(super) const MAX_TEXTS: usize = 128 << 20;
 /// Tags and attributes of these texts, which take many times more room once read.
 const MAX_MARKS: usize = 4_000_000;
+/// In the lists of all the packages together.
+const MAX_LISTED: usize = 500_000;
 /// Fonts can be read by anyone who has the book: this is no protection.
 const FONTS_ONLY: [&str; 2] = [
     "http://www.idpf.org/2008/embedding",
@@ -277,7 +279,7 @@ pub(super) fn plan(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result
     let scripts = book.has_scripts();
     book.merge(&mut plan, scripts, log);
     book.shrink(zip, &mut plan, scripts, log)?;
-    book.rewrite(&mut plan);
+    book.rewrite(&mut plan)?;
     Ok(plan)
 }
 
@@ -346,12 +348,15 @@ impl Book<'_> {
                     // Another kind of book in the same archive, such as a PDF.
                     continue;
                 }
-                packages.push(*index);
+                if !packages.contains(index) {
+                    packages.push(*index);
+                }
             }
         }
         if packages.is_empty() {
             return Err(Reason::Damaged);
         }
+        let mut listed_files = 0;
         for index in &packages {
             let doc = &self.docs[index];
             // Both must see the same thing.
@@ -405,6 +410,10 @@ impl Book<'_> {
                 });
                 let start = doc.text[..tag.range.start].trim_end().len();
                 for file in self.names.find(&doc.folder, &r).0 {
+                    listed_files += 1;
+                    if listed_files > MAX_LISTED {
+                        return Err(Reason::TooLarge);
+                    }
                     let media_type = tag.get("media-type");
                     self.items.entry(file).or_default().push(Item {
                         doc: *index,
@@ -619,7 +628,9 @@ impl Book<'_> {
     }
 
     /// Writes the new addresses where the former ones were.
-    fn rewrite(&self, plan: &mut Plan) {
+    fn rewrite(&self, plan: &mut Plan) -> Result<(), Reason> {
+        // A new name can be much longer than the former one, at each place.
+        let mut added = 0;
         let mut edits: BTreeMap<usize, BTreeMap<usize, (Range<usize>, String)>> = BTreeMap::new();
         let mut edit = |doc: usize, range: Range<usize>, text: String| {
             let edits = edits.entry(doc).or_default();
@@ -658,6 +669,10 @@ impl Book<'_> {
                 }
                 let anchor = r.value.find('#').map_or("", |at| &r.value[at..]);
                 let address = refs::relative(&text.folder, name) + anchor;
+                added += address.len();
+                if added > MAX_TEXTS {
+                    return Err(Reason::TooLarge);
+                }
                 edit(*doc, r.range.clone(), address);
             }
         }
@@ -679,6 +694,7 @@ impl Book<'_> {
             let content = out.into_bytes();
             plan.changes.insert(doc, Change::Write { name, content });
         }
+        Ok(())
     }
 }
 

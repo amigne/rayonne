@@ -1,10 +1,12 @@
 //! Finds the pages of a file that are only images, and gives these images.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use image::imageops::FilterType;
+use image::DynamicImage;
 use serde_json::{json, Value};
 
 use super::tesseract::limited;
@@ -314,9 +316,12 @@ pub fn draw_epub(file: &[u8], wanted: &[(i32, i32)]) -> Result<Vec<Result<Vec<u8
         let image = images::open(&content).context("the picture cannot be read")?;
         let longest = image.width().max(image.height());
         let side = side.unsigned_abs();
-        let image = match longest == side {
-            true => image,
-            false => image.resize(side, side, FilterType::Triangle),
+        let image = DynamicImage::from(image.into_luma8());
+        let image = match longest.cmp(&side) {
+            Ordering::Equal => image,
+            Ordering::Less => image.resize(side, side, FilterType::Triangle),
+            // The other way needs far more memory than the picture itself.
+            Ordering::Greater => image.thumbnail(side, side),
         };
         let grey = image.into_luma8();
         let mut out = format!("P5\n{} {}\n255\n", grey.width(), grey.height()).into_bytes();
