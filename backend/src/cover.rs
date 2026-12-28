@@ -210,7 +210,9 @@ mod tests {
         // The entry of the compression: a short number, once.
         let entry = [3, 1, 3, 0, 1, 0, 0, 0];
         let at = plain.windows(8).position(|w| w == entry).unwrap();
-        for (place, value) in [(at + 8, 7), (at + 2, 4)] {
+        // The lengths of its pieces, and the same as Deflate.
+        let tag = plain.windows(2).rposition(|w| w == [23, 1]).unwrap();
+        for (place, value) in [(at + 8, 7), (at + 2, 4), (tag + 2, 5), (tag + 7, 9)] {
             let mut other = plain.clone();
             other[place] = value;
             assert!(is_plain_tiff(&plain) && !is_plain_tiff(&other));

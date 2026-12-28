@@ -70,7 +70,7 @@ fn is_apart(method: &Method, path: &str) -> bool {
                 "GET",
                 "/books/:id/formats/:format/pages" | "/books/:id/formats/:format/pages/:page"
             )
-            | ("GET" | "POST", "/books/:id/proposals")
+            | ("POST", "/books/:id/proposals")
             | (
                 "GET",
                 "/books/:id/proposals/covers/:source/:cover"
@@ -181,6 +181,13 @@ mod tests {
         let start = stream::iter([Ok::<_, std::io::Error>("fo")]);
         let endless = Body::from_stream(start.chain(stream::pending()));
         assert!(read(endless, Duration::from_millis(50)).await.is_err());
+    }
+
+    #[test]
+    fn what_only_reads_the_database_takes_a_place() {
+        let path = "/books/:id/proposals";
+        assert!(is_apart(&Method::POST, path));
+        assert!(!is_apart(&Method::GET, path));
     }
 
     #[tokio::test]

@@ -52,6 +52,12 @@ impl From<Vec<u8>> for Content {
     }
 }
 
+impl From<Bytes> for Content {
+    fn from(bytes: Bytes) -> Self {
+        Self { bytes, file: None }
+    }
+}
+
 impl From<Content> for Bytes {
     fn from(content: Content) -> Self {
         content.bytes

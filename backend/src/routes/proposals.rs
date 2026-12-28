@@ -20,6 +20,7 @@ use crate::cover;
 use crate::error::AppError;
 use crate::proposals::{answer, record, Extent};
 use crate::sources::{Lookup, Source};
+use crate::words::Turn;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -63,10 +64,10 @@ async fn propose(
         extent: Extent::Changes,
     };
     let found = source.find(&lookup).await?;
-    let extent = Extent::Changes;
-    answer(&state.pool, library_id, &record, found, extent)
-        .await
-        .map(Json)
+    // It goes through the names of the whole library.
+    let pool = state.pool.clone();
+    let compare = async move { answer(&pool, library_id, &record, found, Extent::Changes).await };
+    Turn::take(user.id).await?.run(compare).await.map(Json)
 }
 
 /// Whether this can be an ISO 639 code.

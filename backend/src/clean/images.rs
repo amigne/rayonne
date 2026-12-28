@@ -396,29 +396,66 @@ fn tiff_number(data: &[u8]) -> impl Fn(usize, usize) -> Option<usize> + '_ {
     }
 }
 
-/// Whether the first image of a TIFF file is not made of JPEG images. Each of its strips
-/// could name the same one, much larger than what is taken from it.
+/// Whether the first image of a TIFF file takes no more than its size to decode. It is made
+/// of pieces, which could all name the same data, or a JPEG image much larger than what is
+/// taken from it.
 pub fn is_plain_tiff(data: &[u8]) -> bool {
+    has_bounded_pieces(data).unwrap_or(false)
+}
+
+fn has_bounded_pieces(data: &[u8]) -> Option<bool> {
     const COMPRESSION: usize = 259;
-    const JPEG: usize = 7;
+    /// Of strips and of tiles.
+    const LENGTHS: [usize; 2] = [279, 325];
     const SHORT: usize = 3;
+    const LONG: usize = 4;
+    /// None, fax, LZW and PackBits. These read a piece up to its declared length.
+    const BOUNDED: [usize; 4] = [1, 4, 5, 32773];
+    /// These read as far as their content tells.
+    const DEFLATE: [usize; 2] = [8, 32946];
+    /// Bytes that all their pieces can read together.
+    const MAX_READ: usize = 32 << 30;
+
     let number = tiff_number(data);
-    let read = || {
-        if number(2, 2)? != 42 {
-            return None;
-        }
-        let list = number(4, 4)?;
-        let count = number(list, 2)?;
-        for entry in (0..count).map(|i| list + 2 + i * 12) {
-            if number(entry, 2)? == COMPRESSION
-                && (number(entry + 2, 2)? != SHORT || number(entry + 8, 2)? == JPEG)
-            {
+    // The large variant has other sizes.
+    if number(2, 2)? != 42 {
+        return None;
+    }
+    let list = number(4, 4)?;
+    let (mut pieces, mut total) = (0_usize, 0_usize);
+    let mut is_deflate = false;
+    for entry in (0..number(list, 2)?).map(|i| list + 2 + i * 12) {
+        let (tag, kind, count) = (
+            number(entry, 2)?,
+            number(entry + 2, 2)?,
+            number(entry + 4, 4)?,
+        );
+        if tag == COMPRESSION {
+            let method = number(entry + 8, 2)?;
+            is_deflate |= DEFLATE.contains(&method);
+            if kind != SHORT || !(is_deflate || BOUNDED.contains(&method)) {
                 return None;
             }
+        } else if LENGTHS.contains(&tag) {
+            let size = match kind {
+                SHORT => 2,
+                LONG => 4,
+                _ => return None,
+            };
+            let values = match count.checked_mul(size)? <= 4 {
+                true => entry + 8,
+                false => number(entry + 8, 4)?,
+            };
+            for i in 0..count {
+                total += number(values + i * size, size)?;
+                if total > data.len() {
+                    return None;
+                }
+            }
+            pieces += count;
         }
-        Some(())
-    };
-    read().is_some()
+    }
+    Some(!is_deflate || pieces.checked_mul(data.len())? <= MAX_READ)
 }
 
 /// Number of images in a TIFF file.

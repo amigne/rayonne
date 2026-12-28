@@ -92,6 +92,19 @@ book=$files/book.pdf
 printf '%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]>>endobj\ntrailer<</Root 1 0 R>>\n' >"$book"
 id=$(curl -fsS -H "Authorization: Bearer $token" -F "file=@$book" \
   "$url/api/libraries/$library/books" | first_id)
+# The server starts itself again to read this one.
+python3 - "$files/book.epub" <<'PYTHON'
+import sys, zipfile
+container = '<container><rootfiles><rootfile full-path="a.opf"/></rootfiles></container>'
+container = container.replace('<container>', '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">')
+package = '<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+package += '<dc:title>Read apart</dc:title></metadata><manifest/><spine/></package>'
+with zipfile.ZipFile(sys.argv[1], 'w') as epub:
+    epub.writestr('META-INF/container.xml', container)
+    epub.writestr('a.opf', package)
+PYTHON
+curl -fsS -H "Authorization: Bearer $token" -F "file=@$files/book.epub" \
+  "$url/api/libraries/$library/books" | grep -q '"title":"Read apart"'
 opens_book() {
   for _ in $(seq 60); do
     if curl -fsS "$url/api/health" >/dev/null 2>&1; then break; fi

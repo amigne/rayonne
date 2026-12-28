@@ -80,6 +80,9 @@ background and by each person who sends one or reads a comic: count 1 GiB for th
 more if many people do so at once. Making a file smaller, or adding text to a scanned PDF, can
 take more than twice the size of the file, up to 512 MiB.
 
+EPUB files and comics are read in processes of their own, four at once for those that people
+send. Each needs little for usual files, and stops at 2 GiB for one made to take more.
+
 Beyond 64 MiB, files are in the temporary folder while they are used: `/tmp`, or that of
 `TMPDIR`. With Docker, it is in the container, on the disk of Docker: mount a folder on `/tmp`
 of `app` and `worker` to use another one. **Give it room for several times your largest file**: an import, each task in the

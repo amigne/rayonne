@@ -22,6 +22,7 @@ use crate::apart::{self, Task};
 use crate::archive::{
     damaged, encrypted, open_zip, too_large, zip_error, MAX_ENTRIES, MAX_UNPACKED_BYTES,
 };
+use crate::content::Content;
 use crate::error::AppError;
 use crate::routes::edit::MAX_COVER_BYTES;
 use crate::storage::EncryptedStore;
@@ -45,7 +46,7 @@ enum Archive {
     Rar(Box<rar_reader::Archive<Source>>),
     /// The variants before RAR 5, with the whole file: nothing limits the memory and the
     /// time that their filters take, so that each entry is read apart.
-    OldRar(Bytes),
+    OldRar(Content),
 }
 
 struct Page {
@@ -87,11 +88,11 @@ fn unsupported(message: &str) -> AppError {
 impl Comic {
     /// Opens an archive. Its type comes from its content: many `.cbr` files are
     /// in fact ZIP archives, and the other way round.
-    pub fn open(data: impl Into<Bytes>) -> Result<Self, AppError> {
+    pub fn open(data: impl Into<Content>) -> Result<Self, AppError> {
         let data = data.into();
         let mut bytes = data.len();
         let (archive, names) = if data.starts_with(b"Rar!\x1a\x07") {
-            let (rar, names) = open_rar(data.clone())?;
+            let (rar, names) = open_rar(data.clone().into())?;
             // What the decoder keeps from one page to the next.
             let window = rar.entries().iter().map(|e| e.dictionary_size).max();
             bytes += window.unwrap_or(0).min(MAX_DECODER_BYTES) as usize;
@@ -101,7 +102,7 @@ impl Comic {
                 false => (Archive::Rar(Box::new(rar)), names),
             }
         } else if data.starts_with(b"PK") {
-            let zip = open_zip(data)?;
+            let zip = open_zip(Bytes::from(data))?;
             let names = zip
                 .file_names()
                 .map(|name| Ok(name.map_err(zip_error)?.into_owned()))
@@ -167,7 +168,7 @@ impl Comic {
             // This runs where threads can wait.
             Some(data) => tokio::runtime::Handle::try_current()
                 .map_err(|e| AppError::Internal(e.to_string()))?
-                .block_on(apart::read(Task::Entry(entry), &data[..])),
+                .block_on(apart::read(Task::Entry(entry), &data)),
             None => self.entry_here(entry),
         }
     }

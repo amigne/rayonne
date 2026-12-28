@@ -14,6 +14,7 @@ use super::paddle::Paddle;
 use super::second::{self, straightened, Known};
 use super::tesseract::{self, Engine, Reading};
 use super::{pages, straight};
+use crate::apart;
 use crate::content::Content;
 use crate::passages;
 use crate::poppler::PdfError;
@@ -334,11 +335,8 @@ impl Reader {
         let mut drawn: Vec<Option<Result<Vec<u8>, PdfError>>> = Vec::new();
         if job.format == "EPUB" {
             let wanted: Vec<(i32, i32)> = pages.iter().map(|p| (p.page, p.side)).collect();
-            let file = file.clone();
-            let work = tokio::task::spawn_blocking(move || pages::draw_epub(&file, &wanted));
-            // An archive that cannot be read, or that makes the reader panic.
-            let images = work.await.unwrap_or_else(|e| Err(e.into()));
-            match images {
+            // The archive cannot always be read.
+            match apart::pictures(&file, wanted).await {
                 Ok(images) => drawn.extend(
                     images
                         .into_iter()

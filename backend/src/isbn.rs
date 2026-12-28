@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::apart::{self, Task};
 use crate::comic::Comic;
 use crate::content::Content;
+use crate::error::AppError;
 use crate::metadata;
 use crate::sources::{isbn13, plain};
 
@@ -389,13 +390,14 @@ fn is_separator(c: char) -> bool {
 }
 
 /// What the metadata of a file say of ISBNs.
-pub async fn declared(format: &str, bytes: Content) -> Vec<String> {
+/// Fails if the file cannot be read for now.
+pub async fn declared(format: &str, bytes: Content) -> Result<Vec<String>, AppError> {
     if format == "PDF" {
-        return metadata::pdf_isbns(&bytes).await;
+        return Ok(metadata::pdf_isbns(&bytes).await);
     }
     let is_epub = format == "EPUB";
-    let isbns = apart::read_json(Task::Isbns { is_epub }, &bytes).await;
-    isbns.unwrap_or_default()
+    let isbns = apart::read_or_tell(Task::Isbns { is_epub }, &bytes).await?;
+    Ok(isbns.unwrap_or_default())
 }
 
 /// Those of an EPUB or of a comic.

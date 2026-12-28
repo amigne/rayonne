@@ -121,9 +121,9 @@ impl Paddle {
     }
 
     async fn ask(&self, image: &[u8]) -> Result<Result<Reading>, PdfError> {
-        let server = std::env::current_exe().map_err(|e| PdfError::File(e.into()))?;
+        let server = crate::apart::program().map_err(|e| PdfError::File(e.into()))?;
         let threads = format!("RTEN_NUM_THREADS={}", self.threads);
-        let (server, folder) = (server.to_string_lossy(), self.folder.to_string_lossy());
+        let folder = self.folder.to_string_lossy();
         let arguments = [
             "-c", LIMITS, "sh", "env", &threads, &server, COMMAND, &folder,
         ];
