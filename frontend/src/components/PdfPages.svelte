@@ -289,6 +289,7 @@
     const layer = document.createElement('div');
     layer.className = `marks ${name}`;
     for (const rect of rects) {
+      if (!Array.isArray(rect)) continue;
       const mark = document.createElement('div');
       const [left, top, width, height] = rect.map((x) => `${x * 100}%`);
       Object.assign(mark.style, { left, top, width, height });
@@ -301,11 +302,12 @@
     const page = pageElement(number);
     // Pages far from the screen are empty and drawn later.
     if (!page?.querySelector('canvas')) return;
-    const here = highlights.filter((h) => h.location.page === number);
+    const here = highlights.filter((h) => h.location?.page === number);
     addLayer(
       page,
       'highlights',
-      here.flatMap((h) => h.location.rects ?? []),
+      // What programs wrote may not be right.
+      here.flatMap(({ location: { rects } }) => (Array.isArray(rects) ? rects : [])),
     );
   }
 
