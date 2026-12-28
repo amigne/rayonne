@@ -110,7 +110,7 @@ are read whole into memory: see [encryption.md](encryption.md#version-1).
   does `missing-files.txt` in the archive.
 - If the download stops, the archive is incomplete: start again. It cannot be
   resumed.
-- At most three exports run at a time.
+- At most six exports run at a time, and two for each person.
 - Books in the trash are not exported.
 - Scanned PDFs are the originals. If some have a [version with text](search.md#pdf-with-text),
   the dialog offers to export these instead, which the API calls `with_text=true`.
