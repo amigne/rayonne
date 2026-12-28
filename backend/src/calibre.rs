@@ -212,8 +212,9 @@ const MAX_TIME: Duration = Duration::from_secs(600);
 const MAX_READ_BYTES: usize = 512 << 20;
 /// Longest text or statement.
 const MAX_VALUE_BYTES: i32 = 32 << 20;
-/// People of one role, or tags, of one book: they are compared with each other.
-const MAX_NAMES: usize = 1000;
+/// People of one role, or tags, of one book: they are compared with each other. As many as a
+/// record takes.
+const MAX_NAMES: usize = 500;
 /// What a value costs in memory besides its text.
 const VALUE_BYTES: usize = 32;
 
