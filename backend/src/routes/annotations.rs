@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use sqlx::AssertSqlSafe;
 use uuid::Uuid;
 
-use super::books::{book_library, MAX_FORMAT_BYTES, MAX_POSITION_BYTES};
+use super::books::{book_library, MAX_FORMAT_NAME_BYTES, MAX_POSITION_BYTES};
 use super::AppState;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
@@ -160,7 +160,7 @@ async fn create_annotation(
     ensure_access(&state, &user, book_id).await?;
     let location = body.location.to_string();
     check_size(&body.excerpt, &body.note, &body.color)?;
-    if body.format.len() > MAX_FORMAT_BYTES || location.len() > MAX_POSITION_BYTES {
+    if body.format.len() > MAX_FORMAT_NAME_BYTES || location.len() > MAX_POSITION_BYTES {
         return Err(too_large());
     }
     let id: Option<Uuid> = sqlx::query_scalar(

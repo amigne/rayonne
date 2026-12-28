@@ -502,7 +502,7 @@ async fn get_position(
     Ok(Json(json!({ "position": position })))
 }
 
-pub const MAX_FORMAT_BYTES: usize = 20;
+pub const MAX_FORMAT_NAME_BYTES: usize = 20;
 /// Of a place in a book.
 pub const MAX_POSITION_BYTES: usize = 8192;
 
@@ -526,7 +526,7 @@ async fn put_position(
     let library_id = book_library(&state.pool, book_id).await?;
     auth::library_access(&state.pool, &user, library_id).await?;
     let position = body.position.to_string();
-    if body.format.len() > MAX_FORMAT_BYTES || position.len() > MAX_POSITION_BYTES {
+    if body.format.len() > MAX_FORMAT_NAME_BYTES || position.len() > MAX_POSITION_BYTES {
         return Err(AppError::rejected(
             "too_large",
             "this position is too large",
