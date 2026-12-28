@@ -132,7 +132,8 @@ mod tests {
         sqlx::raw_sql(
             "ALTER TABLE imports DROP COLUMN IF EXISTS catalogue_tries; \
              ALTER TABLE book_formats DROP COLUMN IF EXISTS index_key, \
-             DROP COLUMN IF EXISTS index_tries; \
+             DROP COLUMN IF EXISTS index_tries, DROP COLUMN IF EXISTS pages_try_key, \
+             DROP COLUMN IF EXISTS pages_tries; \
              ALTER TABLE invitations DROP COLUMN IF EXISTS invited_by; \
              DROP TABLE IF EXISTS password_links, master_key_check; \
              DROP INDEX IF EXISTS sessions_expires_at_idx; \

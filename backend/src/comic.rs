@@ -5,11 +5,14 @@
 //! in size whatever the archive declares.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use uuid::Uuid;
 
 use crate::archive::{
     damaged, encrypted, open_zip, too_large, zip_error, MAX_ENTRIES, MAX_UNPACKED_BYTES,
@@ -20,6 +23,13 @@ use crate::storage::EncryptedStore;
 const MAX_PAGE_BYTES: u64 = 64 << 20;
 /// Memory a RAR decoder may use, mostly for its dictionary.
 const MAX_DECODER_BYTES: u64 = 256 << 20;
+/// Files of a solid archive, all together: a page can need all those before it.
+const MAX_SOLID_BYTES: u64 = 1 << 30;
+/// Pages, of all comics, that are taken out at the same time.
+const MAX_AT_ONCE: usize = 4;
+/// Memory for the pages on their way to one person, in MiB: a slow client keeps them there.
+const MAX_SENT_MIB: u32 = 3 * PAGE_MIB;
+const PAGE_MIB: u32 = (MAX_PAGE_BYTES >> 20) as u32;
 
 type Source = Cursor<Bytes>;
 
@@ -36,6 +46,8 @@ struct Page {
 
 pub struct Comic {
     archive: Mutex<Archive>,
+    /// Who waits for the archive must not hold a thread.
+    turn: Arc<tokio::sync::Mutex<()>>,
     pages: Vec<Page>,
     /// Position of `ComicInfo.xml`, which describes the comic.
     info: Option<usize>,
@@ -103,6 +115,7 @@ impl Comic {
         }
         Ok(Self {
             archive: Mutex::new(archive),
+            turn: Arc::default(),
             pages: images,
             info,
             bytes,
@@ -163,12 +176,16 @@ fn open_rar(data: Bytes) -> Result<(Archive, Vec<String>), AppError> {
             }
         })
         .collect();
+    let max = match rar.is_solid() {
+        true => MAX_SOLID_BYTES,
+        false => MAX_UNPACKED_BYTES,
+    };
     if rar
         .entries()
         .iter()
         .map(|e| e.size)
         .fold(0, u64::saturating_add)
-        > MAX_UNPACKED_BYTES
+        > max
     {
         return Err(too_large());
     }
@@ -272,6 +289,8 @@ pub struct ComicCache {
     /// One file is loaded at a time: this bounds memory, and requests for
     /// several pages of the same comic load it once.
     loading: tokio::sync::Mutex<()>,
+    /// Room for the pages on their way to each person.
+    rooms: Mutex<HashMap<Uuid, Arc<Semaphore>>>,
     budget: usize,
     idle: Duration,
 }
@@ -293,6 +312,7 @@ impl ComicCache {
         Self {
             open: Mutex::default(),
             loading: tokio::sync::Mutex::default(),
+            rooms: Mutex::default(),
             budget,
             idle,
         }
@@ -335,6 +355,44 @@ impl ComicCache {
         Ok(self.insert(&key, Arc::new(comic)))
     }
 
+    /// Content type and content of a page, for someone who reads the comic.
+    pub async fn page(
+        &self,
+        person: Uuid,
+        comic: Arc<Comic>,
+        number: usize,
+    ) -> Result<(&'static str, Bytes), AppError> {
+        static PLACES: Semaphore = Semaphore::const_new(MAX_AT_ONCE);
+        // Those who leave while they wait give their place back. What is started goes on.
+        let mut room = self.room(person, PAGE_MIB).await?;
+        let turn = comic.turn.clone().lock_owned().await;
+        let place = PLACES.acquire().await.map_err(anyhow::Error::from)?;
+        let (content_type, content) = blocking(move || {
+            let _held = (turn, place);
+            comic.page(number)
+        })
+        .await?;
+        let used = (content.len() >> 20) as u32 + 1;
+        drop(room.split(PAGE_MIB.saturating_sub(used) as usize));
+        let sent = Sent {
+            content,
+            _room: room,
+        };
+        Ok((content_type, Bytes::from_owner(sent)))
+    }
+
+    async fn room(&self, person: Uuid, mib: u32) -> Result<OwnedSemaphorePermit, AppError> {
+        let room = {
+            let mut rooms = lock(&self.rooms);
+            // Those that nobody uses.
+            rooms.retain(|id, room| *id == person || Arc::strong_count(room) > 1);
+            let new = || Arc::new(Semaphore::new(MAX_SENT_MIB as usize));
+            rooms.entry(person).or_insert_with(new).clone()
+        };
+        let room = room.acquire_many_owned(mib).await;
+        Ok(room.map_err(anyhow::Error::from)?)
+    }
+
     fn find(&self, object_key: &str) -> Option<Arc<Comic>> {
         let mut open = lock(&self.open);
         let cached = open.iter_mut().find(|c| c.object_key == object_key)?;
@@ -358,6 +416,18 @@ impl ComicCache {
             last_used: Instant::now(),
         });
         comic
+    }
+}
+
+/// A page in memory until it is sent.
+struct Sent {
+    content: Vec<u8>,
+    _room: OwnedSemaphorePermit,
+}
+
+impl AsRef<[u8]> for Sent {
+    fn as_ref(&self) -> &[u8] {
+        &self.content
     }
 }
 
@@ -484,6 +554,28 @@ mod tests {
         cache.insert("c", comic());
         assert!(cache.find("b").is_none());
         assert!(cache.find("a").is_some() && cache.find("c").is_some());
+    }
+
+    #[tokio::test]
+    async fn pages_on_their_way_take_room_of_one_person() {
+        let cache = ComicCache::default();
+        let comic = Arc::new(Comic::open(zip(&[("1.jpg", b"page")])).unwrap());
+        let (person, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut kept = Vec::new();
+        // A small one takes little, once its size is known.
+        for _ in 0..=2 * PAGE_MIB {
+            let page = cache.page(person, comic.clone(), 0).await.unwrap().1;
+            assert_eq!(page, b"page"[..]);
+            kept.push(page);
+        }
+        let full = cache.room(person, 2 * PAGE_MIB);
+        assert!(tokio::time::timeout(Duration::from_millis(20), full)
+            .await
+            .is_err());
+        assert!(cache.page(other, comic, 0).await.is_ok());
+        kept.clear();
+        assert!(cache.room(person, MAX_SENT_MIB).await.is_ok());
+        assert_eq!(cache.rooms.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

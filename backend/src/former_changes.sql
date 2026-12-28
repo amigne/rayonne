@@ -2,7 +2,9 @@
 -- did not have. `0001_init.sql` explains it.
 ALTER TABLE book_formats
     ADD COLUMN index_key text,
-    ADD COLUMN index_tries smallint NOT NULL DEFAULT 0;
+    ADD COLUMN index_tries smallint NOT NULL DEFAULT 0,
+    ADD COLUMN pages_try_key text,
+    ADD COLUMN pages_tries smallint NOT NULL DEFAULT 0;
 
 ALTER TABLE invitations
     ADD COLUMN invited_by uuid REFERENCES users(id) ON DELETE CASCADE;

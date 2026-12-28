@@ -42,7 +42,7 @@ pub fn zip_error(error: zip::result::ZipError) -> AppError {
 
 pub fn open_zip<T: AsRef<[u8]>>(data: T) -> Result<zip::ZipArchive<Cursor<T>>, AppError> {
     // Before the list of files is loaded in memory.
-    if declared_entries(data.as_ref()).is_some_and(|count| count > MAX_ENTRIES) {
+    if has_too_many_files(data.as_ref()) {
         return Err(too_many_files());
     }
     let zip = zip::ZipArchive::new(Cursor::new(data)).map_err(zip_error)?;
@@ -65,20 +65,30 @@ pub fn open_zip<T: AsRef<[u8]>>(data: T) -> Result<zip::ZipArchive<Cursor<T>>, A
     Ok(zip)
 }
 
-/// Number of files according to the last record of the archive. When that sends to another
-/// record, which can be anywhere and tell something else, they are counted, up to one too many.
-fn declared_entries(data: &[u8]) -> Option<usize> {
-    // The record has 22 bytes, then a comment of up to 65,535.
-    let tail = &data[data.len().saturating_sub(22 + 65_535)..];
-    let record = tail.windows(4).rposition(|w| w == b"PK\x05\x06")?;
-    let record = tail.get(record..record + 22)?;
-    let elsewhere = record[4..12].chunks(2).any(|n| n == [0xff; 2])
-        || record[12..20].chunks(4).any(|n| n == [0xff; 4]);
-    if elsewhere {
-        let files = data.windows(4).filter(|w| w == b"PK\x01\x02");
-        return Some(files.take(MAX_ENTRIES + 1).count());
+/// Whether the archive has, or says that it has, too many files. Its last record cannot be
+/// trusted: when it is wrong, an earlier one is used, which says something else.
+fn has_too_many_files(data: &[u8]) -> bool {
+    let mut headers = 0;
+    for at in memchr::memmem::find_iter(data, b"PK") {
+        let record = &data[at..];
+        match record.get(2..4) {
+            Some(b"\x01\x02") => headers += 1,
+            // The one of large archives gives its number of files twice, and memory is set
+            // aside for them. Beyond the size of the archive, it is not believed.
+            Some(b"\x06\x06") => {
+                let numbers = record.get(24..40).unwrap_or_default().chunks_exact(8);
+                let mut numbers = numbers.map(|n| u64::from_le_bytes(n.try_into().unwrap()));
+                if numbers.any(|n| n > MAX_ENTRIES as u64 && n <= data.len() as u64) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        if headers > MAX_ENTRIES {
+            return true;
+        }
     }
-    Some(usize::from(u16::from_le_bytes([record[10], record[11]])))
+    false
 }
 
 #[cfg(test)]
@@ -117,10 +127,23 @@ mod tests {
     fn files_are_counted_wherever_the_record_is() {
         let small = elsewhere(3);
         assert_eq!(open_zip(&small[..]).unwrap().len(), 3);
-        assert_eq!(declared_entries(&small), Some(3));
         let large = elsewhere(MAX_ENTRIES + 10);
-        assert_eq!(declared_entries(&large), Some(MAX_ENTRIES + 1));
-        assert!(refused(&large).unwrap().contains("too many files"));
+        // Then with a last record that is cut, or that is wrong.
+        let mut wrong = b"PK\x05\x06\0\0\0\0\x01\0\x01\0".to_vec();
+        wrong.extend(46u32.to_le_bytes());
+        wrong.extend(0x7fff_fff0u32.to_le_bytes());
+        wrong.extend([0, 0]);
+        for end in [&b""[..], b"PK\x05\x06", &wrong] {
+            let data = [&large[..], end].concat();
+            assert!(refused(&data).unwrap().contains("too many files"));
+        }
+        // Said, without the files.
+        let mut lie = small;
+        let at = memchr::memmem::find(&lie, b"PK\x06\x06").unwrap();
+        lie.splice(0..0, vec![0; MAX_ENTRIES * 2]);
+        let at = at + MAX_ENTRIES * 2;
+        lie[at + 32..at + 40].copy_from_slice(&(MAX_ENTRIES as u64 + 1).to_le_bytes());
+        assert!(refused(&lie).unwrap().contains("too many files"));
     }
 
     #[test]

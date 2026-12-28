@@ -281,7 +281,9 @@ async fn add_text(
         "--json-key=qpdf",
         "--json-stream-data=none",
     ];
-    let (status, objects) = qpdf(&[&keys[..], &[&input.path]].concat()).await?;
+    // They take much more room in memory once they are read.
+    let (status, objects) =
+        qpdf_within(MAX_OBJECTS_BYTES, &[&keys[..], &[&input.path]].concat()).await?;
     ensure_done(status)?;
     let objects = serde_json::from_slice(&objects).context("objects of the file")?;
     let change = memory(layer::change(&objects, &words)?.to_string().as_bytes())?;
@@ -369,11 +371,16 @@ fn memory(content: &[u8]) -> Result<Memory> {
     Ok(Memory { path, _file: file })
 }
 
+const MAX_OBJECTS_BYTES: u64 = 256 << 20;
+
 /// Runs qpdf, with limits. Returns its status and what it writes.
 async fn qpdf(arguments: &[&str]) -> Result<(Option<i32>, Vec<u8>), PdfError> {
-    let arguments = [&["-c", LIMITS, "sh", TOOL], arguments].concat();
     // Far more than for the largest original.
-    let max = 4 << 30;
+    qpdf_within(4 << 30, arguments).await
+}
+
+async fn qpdf_within(max: u64, arguments: &[&str]) -> Result<(Option<i32>, Vec<u8>), PdfError> {
+    let arguments = [&["-c", LIMITS, "sh", TOOL], arguments].concat();
     let (output, status) = poppler::execute("sh", &arguments, &[][..], max, TIMEOUT).await?;
     Ok((status.code(), output))
 }

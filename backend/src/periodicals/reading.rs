@@ -762,6 +762,8 @@ fn check(digits: &str) -> Option<char> {
 }
 
 /// Those that a text names as such.
+///
+/// Each one is looked for in catalogues, one after the other: no more than a few.
 pub fn issns(text: &str) -> Vec<String> {
     /// How far from the word they can be.
     const NEAR: usize = 60;
@@ -778,6 +780,9 @@ pub fn issns(text: &str) -> Vec<String> {
         for part in after[..near].split(|c| !is_part(c)) {
             let part = part.replace(|c: char| matches!(c, '\u{2010}'..='\u{2015}'), "-");
             found.extend(issn(part.trim_matches('-')).filter(|issn| !found.contains(issn)));
+            if found.len() == MAX_ISSNS {
+                return found;
+            }
         }
     }
     found
@@ -802,10 +807,16 @@ pub fn barcodes(text: &str) -> Vec<String> {
             let bare: String = code[3..10].iter().map(u32::to_string).collect();
             let issn = check(&bare).map(|last| format!("{}-{}{last}", &bare[..4], &bare[4..]));
             found.extend(issn.filter(|issn| !found.contains(issn)));
+            if found.len() == MAX_ISSNS {
+                return found;
+            }
         }
     }
     found
 }
+
+/// Of one issue, which has one or two.
+const MAX_ISSNS: usize = 4;
 
 #[cfg(test)]
 mod tests {
@@ -967,5 +978,13 @@ mod tests {
         let printed = format!("{} {} {}", &whole[..1], &whole[1..7], &whole[7..]);
         assert_eq!(barcodes(&format!("x {printed} y")), ["0395-2037"]);
         assert_eq!(barcodes(&code("978039520300")), Vec::<String>::new());
+
+        // Files can have any number of them.
+        let all: Vec<String> = (0..100).map(|n| format!("97700010{n:02}00")).collect();
+        let codes: Vec<String> = all.iter().map(|bare| code(bare)).collect();
+        assert_eq!(barcodes(&codes.join("x")).len(), MAX_ISSNS);
+        let named: String = barcodes(&codes[..4].join("x")).join(" ISSN ");
+        let named = format!("ISSN {named} ISSN 0395-2037");
+        assert_eq!(issns(&named).len(), MAX_ISSNS);
     }
 }

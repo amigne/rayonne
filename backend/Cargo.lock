@@ -2175,6 +2175,7 @@ dependencies = [
  "httpdate",
  "image",
  "lettre",
+ "memchr",
  "memmap2",
  "nix",
  "oxipng",

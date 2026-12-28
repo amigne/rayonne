@@ -13,7 +13,7 @@ use uuid::Uuid;
 use super::books::{book_library, open_format};
 use super::AppState;
 use crate::auth::{self, AuthUser};
-use crate::comic::{blocking, Comic};
+use crate::comic::Comic;
 use crate::error::AppError;
 
 pub fn routes() -> Router<AppState> {
@@ -59,7 +59,7 @@ async fn comic_page(
     Path((book_id, format, page)): Path<(Uuid, String, usize)>,
 ) -> Result<Response, AppError> {
     let comic = open_comic(&state, &user, book_id, &format).await?;
-    let (content_type, content) = blocking(move || comic.page(page)).await?;
+    let (content_type, content) = state.comics.page(user.id, comic, page).await?;
     Ok(([(header::CONTENT_TYPE, content_type)], content).into_response())
 }
 
