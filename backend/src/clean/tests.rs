@@ -429,6 +429,29 @@ async fn protected_signed_and_damaged_files_are_left_alone() {
 }
 
 #[tokio::test]
+async fn files_that_share_their_content_are_left() {
+    let page = noise(ImageFormat::Bmp, 3);
+    let archive = |copies: usize| {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("0.bmp", options).unwrap();
+        zip.write_all(&page).unwrap();
+        for i in 1..=copies {
+            zip.shallow_copy_file("0.bmp", &format!("{i}.bmp")).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    };
+    assert!(matches!(
+        run("CBZ", &archive(0)).await.0,
+        Outcome::Cleaned(_)
+    ));
+    assert_eq!(
+        run("CBZ", &archive(30)).await.0,
+        Outcome::Left(Reason::Damaged)
+    );
+}
+
+#[tokio::test]
 async fn small_files_that_need_much_memory_are_left() {
     let texts = vec![b'x'; 80 << 20];
     let page = image(ImageFormat::Png, 200, 200);

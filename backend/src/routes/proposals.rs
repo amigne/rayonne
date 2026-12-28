@@ -4,7 +4,7 @@
 //! Each source is asked on its own, so that one that fails or takes its time
 //! does not hold the others back.
 
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -24,7 +24,10 @@ use crate::words::Turn;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/books/:id/proposals", post(propose))
+        .route(
+            "/books/:id/proposals",
+            post(propose).layer(DefaultBodyLimit::max(super::MAX_SMALL_BODY)),
+        )
         .route("/books/:id/proposals/covers/:source/:cover", get(cover))
 }
 

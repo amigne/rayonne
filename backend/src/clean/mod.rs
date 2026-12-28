@@ -118,6 +118,10 @@ fn work(format: &str, data: &[u8], log: &mut Log) -> Result<Option<Vec<u8>>, Rea
     if zip.metadata().has_duplicate_names() {
         return Err(Reason::Damaged);
     }
+    // Files that share their content could make a new archive of any size.
+    if zip.has_overlapping_files().map_err(|_| Reason::Damaged)? {
+        return Err(Reason::Damaged);
+    }
     let entries = entries(&mut zip)?;
     let plan = match format {
         "EPUB" => epub::plan(&mut zip, &entries, log)?,

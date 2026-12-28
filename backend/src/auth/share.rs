@@ -105,7 +105,10 @@ fn sends_a_file(method: &Method, path: &str) -> bool {
 pub async fn keep(path: MatchedPath, mut request: Request, next: Next) -> Response {
     let route = rights::below_api(path.as_str());
     if is_apart(request.method(), route) {
-        return next.run(request).await;
+        // What these have is short, and read at once.
+        return next
+            .run(request.map(|body| in_time(body, MAX_SENDING)))
+            .await;
     }
     let sends = sends_a_file(request.method(), route);
     let client = Client(Arc::new(Semaphore::new(0)));

@@ -1,4 +1,4 @@
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
@@ -23,7 +23,9 @@ pub fn routes() -> Router<AppState> {
         .route("/libraries/:id/members/:user_id", delete(remove_member))
         .route(
             "/libraries/:id/import",
-            get(last_import).post(import_library),
+            get(last_import)
+                .post(import_library)
+                .layer(DefaultBodyLimit::max(super::MAX_SMALL_BODY)),
         )
         .route("/libraries/:id/import/resume", post(resume_import))
         .route("/libraries/:id/import/stop", post(stop_import))
@@ -700,6 +702,10 @@ mod tests {
         assert_eq!(end.await, (StatusCode::OK, json!({ "deleted": false })));
         let source = json!({ "nextcloud": { "ticket": ticket, "remote_path": "/Books" } });
         let import = format!("/libraries/{library}/import");
+        // It is not kept in memory.
+        let long = json!({ "path": "x".repeat(20_000) });
+        let (status, _) = app.post_any(&admin, &import, long).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
         let (_, body) = app.post_any(&admin, &import, source).await;
         assert_eq!(body["code"], "nextcloud_over");
     }
