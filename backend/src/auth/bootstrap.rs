@@ -18,16 +18,21 @@ pub async fn ensure_admin(pool: &PgPool) -> anyhow::Result<()> {
         return Ok(());
     };
 
-    let email = email.trim();
-    // Later, nothing would tell why this account cannot sign in.
-    settings::validate_email(email)
-        .map_err(|_| anyhow::anyhow!("RAYONNE_ADMIN_EMAIL is not an email address"))?;
-    settings::validate_password(&password)
-        .map_err(|_| anyhow::anyhow!("RAYONNE_ADMIN_PASSWORD needs at least 8 characters"))?;
-    create(pool, email, &password).await
+    create(pool, email.trim(), &password).await
 }
 
 async fn create(pool: &PgPool, email: &str, password: &str) -> anyhow::Result<()> {
+    let is_there =
+        "SELECT EXISTS (SELECT FROM users WHERE is_global_admin AND deactivated_at IS NULL)";
+    if sqlx::query_scalar(is_there).fetch_one(pool).await? {
+        tracing::info!("there is an administrator already");
+        return Ok(());
+    }
+    // Later, nothing would tell why this account cannot sign in.
+    settings::validate_email(email)
+        .map_err(|_| anyhow::anyhow!("RAYONNE_ADMIN_EMAIL is not an email address"))?;
+    settings::validate_password(password)
+        .map_err(|_| anyhow::anyhow!("RAYONNE_ADMIN_PASSWORD needs at least 8 characters"))?;
     let hash = hash_password(password).map_err(|e| anyhow::anyhow!("{e:?}"))?;
 
     let id: Option<uuid::Uuid> = sqlx::query_scalar(
@@ -66,8 +71,11 @@ mod tests {
                 .unwrap()
         };
         let first = "first@example.org";
+        assert!(create(&pool, "first", "password").await.is_err());
+        assert!(create(&pool, first, "short").await.is_err());
         create(&pool, first, "password").await.unwrap();
-        create(&pool, first, "password").await.unwrap();
+        // The settings of before do nothing any more.
+        create(&pool, "first", "short").await.unwrap();
         assert_eq!(emails().await, [first]);
 
         // Someone else took over, and removed this account.

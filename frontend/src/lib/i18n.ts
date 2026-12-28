@@ -1383,6 +1383,8 @@ export const messages: Record<Locale, Dict> = {
     no_account: 'Pas encore de compte ?',
     register_intro: 'Créez votre compte.',
     captcha_required: 'Veuillez valider le captcha.',
+    captcha_unreachable:
+      'Le captcha ne se charge pas. Autorisez challenges.cloudflare.com dans votre navigateur, puis rechargez la page.',
     error_network: 'Le serveur ne répond pas. Vérifiez votre connexion.',
     rejected_address_invalid: 'L’adresse doit commencer par http:// ou https://.',
     rejected_already_member: 'Cette personne a déjà accès à la bibliothèque.',
@@ -2825,6 +2827,8 @@ export const messages: Record<Locale, Dict> = {
     no_account: 'No account yet?',
     register_intro: 'Create your account.',
     captcha_required: 'Please complete the captcha.',
+    captcha_unreachable:
+      'The captcha cannot be loaded. Allow challenges.cloudflare.com in your browser, then reload the page.',
     error_network: 'The server does not answer. Check your connection.',
     rejected_address_invalid: 'The address must start with http:// or https://.',
     rejected_already_member: 'This person already has access to the library.',

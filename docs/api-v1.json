@@ -1170,7 +1170,7 @@
         "x-right": "catalogue"
       },
       "patch": {
-        "description": "100 books at most. Each one is changed or not, whatever becomes of the others: the answer is 200 even if none is. Needs the right `edit`.",
+        "description": "100 books and 2 MB at most. Each one is changed or not, whatever becomes of the others: the answer is 200 even if none is. Needs the right `edit`.",
         "operationId": "change_several_records",
         "parameters": [],
         "requestBody": {
@@ -1385,6 +1385,20 @@
               }
             },
             "description": "`forbidden`, `token_right_missing`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_large",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_large`"
           },
           "429": {
             "content": {

@@ -146,13 +146,13 @@ async fn main() -> anyhow::Result<()> {
         work.await;
         return Ok(());
     }
-    if std::env::var("RAYONNE_WORKER").as_deref() != Ok("external") {
-        tokio::spawn(work);
-    }
-
     auth::bootstrap::ensure_admin(&pool)
         .await
         .context("creating the first administrator")?;
+
+    if std::env::var("RAYONNE_WORKER").as_deref() != Ok("external") {
+        tokio::spawn(work);
+    }
 
     if std::env::var("RAYONNE_WEBDAV_MAX_BYTES").is_ok_and(|v| !v.is_empty()) {
         tracing::warn!("RAYONNE_WEBDAV_MAX_BYTES does nothing any more: imports have no limit");

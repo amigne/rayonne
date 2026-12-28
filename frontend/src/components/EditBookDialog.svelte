@@ -430,7 +430,9 @@
                 <option value="1">{$t('yes')}</option>
                 <option value="0">{$t('no')}</option>
               {:else}
-                {#each c.choices as choice (choice)}<option value={choice}>{choice}</option>{/each}
+                {#each new Set(c.choices) as choice (choice)}<option value={choice}>
+                    {choice}
+                  </option>{/each}
               {/if}
             </select>
           {:else if c.datatype === 'rating'}

@@ -389,7 +389,7 @@ fn routes() -> Vec<Route> {
             method: "patch",
             path: "/books",
             summary: "Change several records",
-            more: "100 books at most. Each one is changed or not, whatever becomes of the others: the answer is 200 even if none is.",
+            more: "100 books and 2 MB at most. Each one is changed or not, whatever becomes of the others: the answer is 200 even if none is.",
             parameters: json!([]),
             body: json_body(
                 input(&["changes"], json!({ "changes": list(
@@ -403,7 +403,7 @@ fn routes() -> Vec<Route> {
                 json!({ "changes": [{ "id": BOOK, "version": "64a7f2b81c3d0", "record": { "tags": ["Aventure", "Classique"] } }] }),
             ),
             answer: Reply::Json(result(true), json!({ "results": [{ "id": BOOK, "book": book(), "error": null }] })),
-            errors: &["too_many_chosen"],
+            errors: &["too_large", "too_many_chosen"],
         },
         Route {
             method: "post",

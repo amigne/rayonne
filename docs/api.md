@@ -261,7 +261,7 @@ one was done. With `If-Match`, `412` can mean that your own change was made: rea
 | `409` | the current state does not allow it, such as `format_exists` or `last_file` |
 | `410` | `changes_expired`: read all the books again |
 | `412` | `record_changed`: read the record again |
-| `413`, `415` | the file is too large, or its format is not supported |
+| `413`, `415` | the file or the request is too large, or the format of the file is not supported. A request on several books has 2 MB at most: send fewer of them |
 | `429` | too many requests: wait for the seconds of `Retry-After` |
 
 **Limits.** Each token can make 600 requests a minute, unless the administrator chose otherwise. The
