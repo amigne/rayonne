@@ -412,12 +412,12 @@ impl CalibreLibrary {
     }
 
     fn read_books(conn: &Database, columns: &[CalibreCustomColumn]) -> Result<Vec<CalibreBook>> {
-        // Calibre 9 removed this column, which was often empty before: the ISBN is then only
-        // among the identifiers.
+        // Calibre 9 removed this column, and those before only write among the identifiers.
         let isbn =
-            "(SELECT val FROM identifiers i WHERE i.book = books.id AND lower(type) = 'isbn')";
+            "(SELECT val FROM identifiers i WHERE i.book = books.id AND lower(type) = 'isbn' \
+             AND val <> '')";
         let isbn = match has_column(conn, "books", "isbn")? {
-            true => format!("COALESCE(NULLIF(isbn, ''), {isbn})"),
+            true => format!("COALESCE({isbn}, NULLIF(isbn, ''))"),
             false => isbn.to_string(),
         };
         let mut stmt = conn.prepare(&format!(

@@ -534,6 +534,32 @@ async fn what_was_said_of_the_former_isbn_is_forgotten(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn an_isbn_only_among_the_identifiers_is_that_of_the_book(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    let shelves = shelves(&app, &[STRANGER]).await;
+    *shelves.busy.lock().unwrap() = true;
+    let path = add(&app, &writer, library, &epub("L'étranger", &with_isbn())).await;
+    work(&app).await;
+    // As the first imports from Calibre left it.
+    sqlx::query("UPDATE books SET isbn = ''")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE completions SET resume_at = NULL")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    *shelves.busy.lock().unwrap() = false;
+    let done = tokio::time::timeout(std::time::Duration::from_secs(60), work(&app)).await;
+    assert!(done.is_ok(), "completed again without end");
+    let book = app.get_json(&writer, &path).await;
+    assert_eq!(book["completion"]["state"], "done");
+    assert_eq!(book["publisher"], "Gallimard");
+}
+
+#[sqlx::test]
 async fn a_new_type_asks_again(pool: PgPool) {
     let app = TestApp::new(pool);
     let library = app.library().await;

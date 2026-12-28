@@ -182,7 +182,7 @@
     const p = states[candidate.origins[0].id].answer!.proposals;
     if (field === 'series') {
       form.series = p.series ?? '';
-      form.series_index = p.series_index ?? 1;
+      form.series_index = p.series_index ?? original.series_index ?? 1;
     } else if (field === 'authors') {
       form.authors = p.authors ?? [];
     } else if (field === 'roles') {
