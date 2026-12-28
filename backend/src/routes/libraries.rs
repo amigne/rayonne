@@ -617,7 +617,8 @@ mod tests {
             .fetch_all(&app.pool)
             .await
             .unwrap();
-            let expected = (name == "nine").then(|| "9782070000000".to_string());
+            // The one before only had it among the identifiers too.
+            let expected = Some("9782070000000".to_string());
             assert_eq!(isbns, [expected, None], "{name}");
         }
 

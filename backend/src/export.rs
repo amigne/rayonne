@@ -88,6 +88,7 @@ struct Book {
     pubdate: Option<String>,
     added_at: String,
     last_modified: String,
+    /// When it is not among the identifiers, where Calibre reads it.
     isbn: Option<String>,
     comments: Option<String>,
     cover: Option<String>,
@@ -242,7 +243,9 @@ impl Library {
              CASE WHEN {PERIODICAL} THEN COALESCE( \
                substring(issue_number FROM '^[0-9]{{1,9}}$')::float8, series_index) \
              ELSE series_index END AS series_index, \
-             calibre_rating AS rating, {} AS pubdate, {} AS added_at, {} AS last_modified, isbn, \
+             calibre_rating AS rating, {} AS pubdate, {} AS added_at, {} AS last_modified, \
+             CASE WHEN NOT EXISTS (SELECT FROM book_identifiers i WHERE i.book_id = b.id \
+               AND i.type = 'isbn') THEN isbn END AS isbn, \
              comments, cover_object_key AS cover \
              FROM books b WHERE library_id = $1 AND deleted_at IS NULL \
              ORDER BY added_at, title, id",
