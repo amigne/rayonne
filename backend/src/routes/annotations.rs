@@ -164,6 +164,24 @@ fn check_size(
     }
 }
 
+/// Whether readers can use it: a wrong one, once shared, would stop those of the others.
+fn is_place(location: &Value) -> bool {
+    let is_line = |line: &Value| {
+        let sides = line.as_array();
+        sides.is_some_and(|sides| sides.len() == 4 && sides.iter().all(Value::is_number))
+    };
+    let is_right = |(name, value): (&String, &Value)| match name.as_str() {
+        "cfi" => value.is_string(),
+        "page" | "top" => value.is_number(),
+        "rects" => value
+            .as_array()
+            .is_some_and(|lines| lines.iter().all(is_line)),
+        _ => true,
+    };
+    let fields = location.as_object();
+    fields.is_some_and(|fields| fields.iter().all(is_right))
+}
+
 #[derive(Deserialize)]
 struct NewAnnotation {
     format: String,
@@ -182,6 +200,9 @@ async fn create_annotation(
     Json(body): Json<NewAnnotation>,
 ) -> Result<Json<Value>, AppError> {
     ensure_access(&state, &user, book_id).await?;
+    if !is_place(&body.location) {
+        return Err(AppError::malformed("`location` is not a place of a book"));
+    }
     let location = body.location.to_string();
     check_size(&body.excerpt, &body.note, &body.color)?;
     if body.format.len() > MAX_FORMAT_NAME_BYTES || location.len() > MAX_POSITION_BYTES {
@@ -377,6 +398,18 @@ mod tests {
             json!({ "format": "EPUB", "position": { "cfi": long } }),
         ] {
             let status = app.put_json(&reader, &place, body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+        // A wrong place would stop the readers of the others.
+        for location in [
+            Value::Null,
+            json!([1]),
+            json!({ "page": "1" }),
+            json!({ "page": 1, "rects": 5 }),
+            json!({ "page": 1, "rects": [[0, 0, 1]] }),
+        ] {
+            let body = json!({ "format": "PDF", "location": location, "color": "yellow" });
+            let status = app.post(&reader, &list, body).await;
             assert_eq!(status, StatusCode::BAD_REQUEST);
         }
         // Whatever the names of the formats.

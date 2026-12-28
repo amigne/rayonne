@@ -40,11 +40,12 @@ struct Confirmation {
 
 /// Asks for the password again: whoever finds an open session must not be able
 /// to take the account over.
+/// Returns the hash that was checked: it can change before what follows is written.
 pub(super) async fn confirm(
     state: &AppState,
     user: &AuthUser,
     password: &str,
-) -> Result<(), AppError> {
+) -> Result<String, AppError> {
     let key = format!("confirm:{}", user.id);
     if !state.limiter.take(&key) {
         return Err(AppError::TooManyRequests);
@@ -63,11 +64,14 @@ pub(super) async fn confirm(
     }
     if !checked? {
         // Not a 401, which means that the session is over.
-        let message = "wrong password".to_string();
-        return Err(AppError::Rejected("wrong_password", message));
+        return Err(wrong_password());
     }
     state.limiter.reset(&key);
-    Ok(())
+    Ok(hash)
+}
+
+pub(super) fn wrong_password() -> AppError {
+    AppError::rejected("wrong_password", "wrong password")
 }
 
 async fn is_on(pool: &PgPool, user: Uuid) -> Result<bool, AppError> {

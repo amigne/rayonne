@@ -389,7 +389,8 @@ async fn update_views(
          WHERE user_id IN (SELECT user_id FROM library_members WHERE library_id = $3) \
          AND jsonb_typeof(settings #> ARRAY['filters', $1]) = 'array' \
          AND (settings #> ARRAY['filters', $1]) ?| $4 \
-         AND NOT (settings #> ARRAY['filters', $1]) ? $2",
+         AND NOT (settings #> ARRAY['filters', $1]) ? $2 \
+         AND octet_length(settings::text) + 4 * octet_length($2) < 32768",
         )
         .bind(filter)
         .bind(into)

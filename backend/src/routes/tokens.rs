@@ -505,7 +505,8 @@ mod tests {
             app.book(one, "EPUB", b"one").await,
             app.book(other, "EPUB", b"other").await,
         );
-        let note = json!({ "format": "EPUB", "location": "1", "excerpt": "a", "note": "b" });
+        let note =
+            json!({ "format": "EPUB", "location": { "cfi": "x" }, "excerpt": "a", "note": "b" });
         let notes = format!("/books/{hidden}/annotations");
         let note = app.post_json(&owner, &notes, note).await;
         let every: Vec<&str> = Right::ALL.iter().map(|r| r.name()).collect();

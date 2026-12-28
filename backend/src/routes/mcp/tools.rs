@@ -524,10 +524,7 @@ pub async fn call(
             let token = user.limits.as_ref().map(|limits| limits.token.to_string());
             let token = token.unwrap_or_default();
             // Something must be left before anything is read.
-            state
-                .text_rate
-                .spend_all(&token, 0)
-                .map_err(AppError::TooFast)?;
+            state.text_rate.check(&token).map_err(AppError::TooFast)?;
             let wanted = Wanted {
                 format: asked.format,
                 chapter: asked.chapter,
@@ -538,7 +535,7 @@ pub async fn call(
             };
             let mut found = reading::read(state, user, asked.document, &wanted).await?;
             let length = found["length"].as_u64().unwrap_or(0) as usize;
-            let _ = state.text_rate.spend_all(&token, length);
+            state.text_rate.charge(&token, length);
             found.as_object_mut().unwrap().remove("length");
             found["notice"] = NOTICE.into();
             found["title"] = title.into();
