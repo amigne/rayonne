@@ -153,7 +153,8 @@ pub async fn check(
         let authors = authors.into_iter().map(Some);
         let authors: Vec<String> = authors.filter_map(|a| text(a, MAX_NAME_CHARS)).collect();
         if !authors.is_empty() {
-            let known = Spellings::load(pool, Field::Authors, library_id).await?;
+            let names = authors.iter().take(MAX_AUTHORS).map(String::as_str);
+            let known = Spellings::load(pool, Field::Authors, library_id, names).await?;
             for author in authors.iter().take(MAX_AUTHORS) {
                 let author = known.alike(author);
                 if !proposals.authors.contains(&author) {
@@ -163,11 +164,17 @@ pub async fn check(
         }
     }
     if record.kind == Kind::Comic && record.roles.is_empty() && !facts.roles.is_empty() {
-        let known = Spellings::load(pool, Field::Authors, library_id).await?;
-        for (role, names) in facts.roles {
+        let roles = facts.roles.into_iter().map(|(role, names)| {
             let names = names.into_iter().take(MAX_AUTHORS).map(Some);
             let names = names.filter_map(|name| text(name, MAX_NAME_CHARS));
-            let names: Vec<String> = names.map(|name| known.alike(&name)).collect();
+            (role, names.collect())
+        });
+        let roles: Vec<(_, Vec<String>)> = roles.collect();
+        let names = roles.iter().flat_map(|(_, names)| names);
+        let names = names.map(String::as_str);
+        let known = Spellings::load(pool, Field::Authors, library_id, names).await?;
+        for (role, names) in roles {
+            let names: Vec<String> = names.iter().map(|name| known.alike(name)).collect();
             if !names.is_empty() {
                 proposals.roles.insert(role, names);
             }
@@ -175,17 +182,18 @@ pub async fn check(
     }
     let publisher = text(facts.publisher, MAX_NAME_CHARS);
     if let Some(publisher) = publisher.filter(|name| new(name, &record.publisher)) {
-        let known = Spellings::load(pool, Field::Publishers, library_id).await?;
+        let known = Spellings::load(pool, Field::Publishers, library_id, [&*publisher]).await?;
         proposals.publisher = Some(known.alike(&publisher));
     }
     let series = text(facts.series, MAX_NAME_CHARS);
     if let Some(series) = series.filter(|name| new(name, &record.series)) {
-        let known = Spellings::load(pool, Field::Series, library_id).await?;
+        let known = Spellings::load(pool, Field::Series, library_id, [&*series]).await?;
         proposals.series = Some(known.alike(&series));
         proposals.series_index = facts.series_number.filter(|n| *n >= 0.0);
     }
     if !facts.tags.is_empty() {
-        let known = Spellings::load(pool, Field::Tags, library_id).await?;
+        let names = facts.tags.iter().map(|tag| tag.trim());
+        let known = Spellings::load(pool, Field::Tags, library_id, names).await?;
         for tag in facts.tags {
             let tag = known.alike(tag.trim());
             let length = tag.chars().count();

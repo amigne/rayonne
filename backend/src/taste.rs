@@ -51,9 +51,9 @@ const FRESH: &str = "b.library_id = ANY($1) AND b.deleted_at IS NULL \
 const AUTHORS: &str =
     "ARRAY(SELECT v.name FROM book_authors l JOIN authors v ON v.id = l.author_id \
      WHERE l.book_id = b.id AND l.main AND b.kind NOT IN ('newspaper', 'magazine') \
-     ORDER BY l.position)";
+     ORDER BY l.position LIMIT 50)";
 const TAGS: &str = "ARRAY(SELECT v.name FROM book_tags l JOIN tags v ON v.id = l.tag_id \
-     WHERE l.book_id = b.id ORDER BY v.name)";
+     WHERE l.book_id = b.id ORDER BY v.name LIMIT 50)";
 const SERIES: &str = "(SELECT v.name FROM series v WHERE v.id = b.series_id)";
 const VECTOR: &str =
     "(SELECT e.embedding::vector::real[] FROM book_embeddings e WHERE e.book_id = b.id)";
@@ -345,6 +345,11 @@ impl About {
     }
 }
 
+/// Books that a user knows, among which recommendations are not looked for.
+const MAX_KNOWN: i64 = 50_000;
+/// Of their titles, which is enough to tell them apart.
+const MAX_KNOWN_CHARS: usize = 300;
+
 /// Books that a user read, rated or refused, in any library: another copy is not
 /// news to them.
 #[derive(Default)]
@@ -353,7 +358,8 @@ struct Known(HashMap<String, Vec<Option<f64>>>);
 impl Known {
     fn key(title: &str, authors: &[String]) -> Option<String> {
         let author = Field::Authors.key(authors.first()?);
-        Some(format!("{}\n{author}", Field::Tags.key(title)))
+        let title: String = title.chars().take(MAX_KNOWN_CHARS).collect();
+        Some(format!("{}\n{author}", Field::Tags.key(&title)))
     }
 
     /// Volumes of a series may all have the same title.
@@ -376,13 +382,14 @@ impl Known {
 async fn known(pool: &PgPool, user: Uuid) -> sqlx::Result<Known> {
     let books: Vec<(String, Vec<String>, Option<f64>)> =
         sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT b.title, {AUTHORS}, CASE WHEN b.series_id IS NOT NULL THEN b.series_index END \
+            "SELECT left(b.title, {MAX_KNOWN_CHARS}), ({AUTHORS})[1:1], CASE WHEN b.series_id IS NOT NULL THEN b.series_index END \
          FROM books b WHERE b.id IN ( \
            SELECT book_id FROM reading_status WHERE user_id = $1 \
            UNION SELECT book_id FROM appreciations WHERE user_id = $1 AND criterion <> 'ebook' \
-           UNION SELECT book_id FROM dismissals WHERE user_id = $1)"
+           UNION SELECT book_id FROM dismissals WHERE user_id = $1) LIMIT $2"
         )))
         .bind(user)
+        .bind(MAX_KNOWN)
         .fetch_all(pool)
         .await?;
     let mut known = Known::default();
@@ -667,6 +674,8 @@ struct Taste<'a> {
     authors: HashMap<String, Liking>,
     series: HashMap<String, Liking>,
     tags: HashMap<String, Liking>,
+    /// Of each book, by their key.
+    own_tags: Vec<HashMap<String, &'a String>>,
     subjects: &'a HashMap<String, f64>,
     usual: (f64, f64),
 }
@@ -694,6 +703,14 @@ impl<'a> Taste<'a> {
             authors: likings(Field::Authors, |r| r.authors.iter().collect()),
             series: likings(Field::Series, |r| r.series.iter().collect()),
             tags: likings(Field::Tags, |r| r.tags.iter().collect()),
+            own_tags: rated
+                .iter()
+                .map(|book| {
+                    // The first one, if several have the same key.
+                    let tags = book.tags.iter().rev();
+                    tags.map(|tag| (Field::Tags.key(tag), tag)).collect()
+                })
+                .collect(),
             rated,
             opinions,
             subjects,
@@ -756,13 +773,12 @@ impl<'a> Taste<'a> {
 
         // As the user's books spell them, since a source may do it in another way.
         let keys: HashSet<String> = book.tags.iter().map(|t| Field::Tags.key(t)).collect();
-        let mut tags: Vec<(f64, &String, usize)> = keys
+        let mut tags: Vec<(f64, &String, usize, &String)> = keys
             .iter()
             .filter_map(|key| {
                 let best = self.tags.get(key)?.best?;
-                let mut names = self.rated[best].tags.iter();
-                let name = names.find(|name| Field::Tags.key(name) == *key)?;
-                Some((self.tag(name)?, name, best))
+                let name = *self.own_tags[best].get(key)?;
+                Some((self.tag(name)?, name, best, key))
             })
             .collect();
         tags.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
@@ -770,9 +786,8 @@ impl<'a> Taste<'a> {
         if value > 0.0 {
             // Only those of the book given as the reason.
             let because = tags[0].2;
-            let own = |t: &&(f64, &String, usize)| {
-                let mut names = self.rated[because].tags.iter();
-                t.0 > 0.0 && names.any(|name| Field::Tags.key(name) == Field::Tags.key(t.1))
+            let own = |t: &&(f64, &String, usize, &String)| {
+                t.0 > 0.0 && self.own_tags[because].contains_key(t.3)
             };
             let names = tags.iter().filter(own).take(3);
             let names = names.map(|t| t.1.clone()).collect();

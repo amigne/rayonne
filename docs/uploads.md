@@ -24,7 +24,7 @@ The API answers with a message and a code, which the interface translates.
 | `damaged` | the archive cannot be read, or an EPUB has no package document |
 | `no_images` | a comic without images |
 | `volumes` | one part of a RAR archive cut in several |
-| `archive_limits` | more than 20,000 files, or more than 4 GiB once unpacked |
+| `archive_limits` | more than 20,000 files, or more than 4 GiB once unpacked, 1 GiB for a solid RAR archive |
 
 Files larger than `RAYONNE_MAX_UPLOAD_BYTES` (200 MiB by default) get a `413`: see
 [Large files](#large-files).
@@ -50,7 +50,7 @@ them in the background has limits, beyond which a file is left as it is and the 
 | --- | --- |
 | Making it smaller | 512 MiB |
 | PDF with text, made from a scan | 512 MiB; the page of the book says so |
-| Reading a comic online | archives of 20,000 files and 4 GiB once unpacked, 64 MiB for a page |
+| Reading a comic online | archives of 20,000 files and 4 GiB once unpacked (1 GiB for a solid RAR archive), 64 MiB for a page, and 20 seconds of processor time for a page of a RAR archive older than RAR 5 |
 | Text, chapters and pages of a PDF | the time that its tools may take |
 
 Each of these steps has one file at a time, in a temporary file if it is larger than 64 MiB.
@@ -71,7 +71,7 @@ In an EPUB:
   changed. It is not done in books with scripts, which could look for them.
 
 In a CBZ, only what systems and programs leave behind is removed, such as `Thumbs.db` or
-`__MACOSX`. In both, PNG and JPEG images are compressed better, and BMP and TIFF images
+`__MACOSX`. In both, PNG and JPEG images are compressed better, and BMP images
 become PNG images. JPEG images need `jpegtran`, from the `libjpeg-turbo-progs` package,
 which the Docker image includes. Without it, they stay as they are.
 
@@ -79,7 +79,10 @@ Nothing of this loses quality. Before it replaces the original, the new file is 
 with it: same text, chapters, table of contents, metadata and order of the pages, same
 pixels in each image, and references that lead to the same places. If anything differs, or
 if the new file is not smaller, the original stays. So do files that are signed,
-protected, damaged or larger than 512 MiB, and PDF and CBR files. In doubt about a part of a file, it is kept.
+protected, damaged or larger than 512 MiB, those whose files share their content, and PDF and CBR files. In doubt about a part of a file, it is kept.
+
+Each file is cleaned in a process of its own, with 4 GB of addresses beyond its size and six
+hours at most. A file that needs more is left as it is: the log says that it is too large.
 
 The original is removed from the storage about an hour later. The SHA-256 of both files are
 kept, so that either is recognised when it is added again.
@@ -98,8 +101,8 @@ or those of chosen books:
   `image_not_smaller`, which the interface translates, the name of a file in the archive,
   and sizes. A file that was left alone has a `result` that says why: `format`,
   `protected`, `signed`, `damaged`, `too_large`, `refused` with what the last check found,
-  `unavailable` when storage failed, or `interrupted` when it stopped the server three
-  times.
+  `unavailable` when storage failed, or `interrupted` when its cleaning was
+  stopped three times, by a restart or for want of memory.
 
 The log is in the database, and is deleted with the book. It keeps 2,000 decisions for each
 file, and says how many are missing beyond that. The logs of the server do not have these
@@ -114,6 +117,8 @@ names.
 | CBZ, CBR | `ComicInfo.xml`: title, series and number, writers and pencillers, language, publisher, summary, genres and tags, date. Cover: first page |
 
 A language that is not [one that Calibre knows](calibre.md#languages) is left out.
+
+EPUB and comics are read in a process of their own, with 2 GB of addresses beyond the size of the file and 2 minutes of processor time at most. A file that needs more is refused.
 
 Without a title, the file name is used. That is also the case when a PDF only has
 the name of its source file, such as `Microsoft Word - report.doc`.

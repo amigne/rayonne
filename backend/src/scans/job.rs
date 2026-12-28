@@ -14,6 +14,7 @@ use super::paddle::Paddle;
 use super::second::{self, straightened, Known};
 use super::tesseract::{self, Engine, Reading};
 use super::{pages, straight};
+use crate::apart;
 use crate::content::Content;
 use crate::passages;
 use crate::poppler::PdfError;
@@ -305,6 +306,7 @@ impl Reader {
 
     /// Leaves a file until its language is installed.
     async fn miss(&self, job: &Job, code: &str) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
         sqlx::query(
             "UPDATE scans SET state = 'language', missing = $3, language = NULL \
              WHERE book_id = $1 AND format = $2 AND state = 'waiting'",
@@ -312,8 +314,13 @@ impl Reader {
         .bind(job.book_id)
         .bind(&job.format)
         .bind(code)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+        if self.done(&mut tx, job).await?.count > 0 {
+            // The search gets pages by groups: those of the last one too.
+            passages::refresh(&mut tx, job.book_id, &job.format).await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 
@@ -328,11 +335,8 @@ impl Reader {
         let mut drawn: Vec<Option<Result<Vec<u8>, PdfError>>> = Vec::new();
         if job.format == "EPUB" {
             let wanted: Vec<(i32, i32)> = pages.iter().map(|p| (p.page, p.side)).collect();
-            let file = file.clone();
-            let work = tokio::task::spawn_blocking(move || pages::draw_epub(&file, &wanted));
-            // An archive that cannot be read, or that makes the reader panic.
-            let images = work.await.unwrap_or_else(|e| Err(e.into()));
-            match images {
+            // The archive cannot always be read.
+            match apart::pictures(&file, wanted).await {
                 Ok(images) => drawn.extend(
                     images
                         .into_iter()
@@ -362,9 +366,12 @@ impl Reader {
                 let reading = Reading { angle, ..reading };
                 // An illustration may have a few words.
                 let has_words = is_page || reading.lines.len() > 5;
-                let is_doubtful =
-                    has_words && straight::is_doubtful(&reading, &straight::letters(&image));
-                Ok::<_, PdfError>(Outcome::Read(reading, is_doubtful))
+                let outcome = tokio::task::spawn_blocking(move || {
+                    let is_doubtful =
+                        has_words && straight::is_doubtful(&reading, &straight::letters(&image));
+                    Outcome::Read(reading, is_doubtful)
+                });
+                outcome.await.map_err(|e| PdfError::File(e.into()))
             }
         });
         let work: Vec<_> = work.collect();

@@ -7,6 +7,8 @@ description = "Rayonne: libraries of ebooks for many users"
 
 [dependencies]
 axum = { version = "0.7", features = ["multipart"] }
+# The one of axum, to read the boundary of forms as it does.
+multer = "3"
 tokio = { version = "1", features = ["full"] }
 tower-http = { version = "0.6", features = ["cors", "fs", "set-header"] }
 sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-rustls", "postgres", "migrate", "uuid"] }
@@ -30,10 +32,12 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 rusqlite = { version = "0.43", features = ["bundled", "hooks", "limits"] }
 base64 = "0.22"
 zip = "9"
+# Looks at whole archives before they are opened.
+memchr = "2"
 flate2 = "1"
 crc32fast = "1"
 rar-reader = "0.1"
-image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png", "gif", "tiff", "webp"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png", "gif", "webp"] }
 roxmltree = "0.20"
 html-escape = "0.3"
 httpdate = "1"

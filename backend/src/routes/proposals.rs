@@ -4,7 +4,7 @@
 //! Each source is asked on its own, so that one that fails or takes its time
 //! does not hold the others back.
 
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -15,15 +15,19 @@ use uuid::Uuid;
 
 use super::edit::writable_book;
 use super::AppState;
+use crate::apart;
 use crate::auth::AuthUser;
-use crate::cover;
 use crate::error::AppError;
 use crate::proposals::{answer, record, Extent};
 use crate::sources::{Lookup, Source};
+use crate::words::Turn;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/books/:id/proposals", post(propose))
+        .route(
+            "/books/:id/proposals",
+            post(propose).layer(DefaultBodyLimit::max(super::MAX_SMALL_BODY)),
+        )
         .route("/books/:id/proposals/covers/:source/:cover", get(cover))
 }
 
@@ -63,10 +67,11 @@ async fn propose(
         extent: Extent::Changes,
     };
     let found = source.find(&lookup).await?;
-    let extent = Extent::Changes;
-    answer(&state.pool, library_id, &record, found, extent)
-        .await
-        .map(Json)
+    // It goes through the names of the whole library.
+    let pool = state.pool.clone();
+    let compare = async move { answer(&pool, library_id, &record, found, Extent::Changes).await };
+    let turn = Turn::take_patiently(user.id).await?;
+    turn.run(compare).await.map(Json)
 }
 
 /// Whether this can be an ISO 639 code.
@@ -98,9 +103,7 @@ async fn cover(
 
 pub async fn image(source: &Source, id: &str) -> Result<Response, AppError> {
     let image = match source.cover(id).await {
-        Some(image) => tokio::task::spawn_blocking(move || cover::from_image(&image))
-            .await
-            .map_err(|e| AppError::Internal(e.to_string()))?,
+        Some(image) => apart::cover(&image).await?,
         None => None,
     };
     let Some(image) = image else {

@@ -183,6 +183,9 @@ pub struct EncryptedStore {
     recovery: Option<RecoveryPublicKey>,
 }
 
+/// Far more than an image of a cover.
+const MAX_LOADED: u64 = 64 << 20;
+
 impl EncryptedStore {
     /// New objects can be recovered offline when `recovery` is given.
     pub fn new(
@@ -309,13 +312,22 @@ impl EncryptedStore {
             .with_context(|| format!("object {name}"))
     }
 
-    /// Decrypts a whole object in memory: only for what is small.
+    /// Decrypts a whole object in memory: only for what is small. The others are refused.
     pub fn load(&self, name: &str) -> Result<Vec<u8>> {
         let mut plain = self.open(name)?;
-        let mut out = Vec::with_capacity(plain.len.unwrap_or(0) as usize);
-        plain
-            .read_to_end(&mut out)
-            .with_context(|| format!("object {name}"))?;
+        // Not all storage tells it.
+        let len = plain.len.unwrap_or(0);
+        let mut out = Vec::with_capacity(len.min(MAX_LOADED) as usize);
+        if len <= MAX_LOADED {
+            (&mut plain)
+                .take(MAX_LOADED + 1)
+                .read_to_end(&mut out)
+                .with_context(|| format!("object {name}"))?;
+        }
+        ensure!(
+            len.max(out.len() as u64) <= MAX_LOADED,
+            "object {name}: too large to be loaded"
+        );
         Ok(out)
     }
 

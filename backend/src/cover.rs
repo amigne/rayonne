@@ -1,10 +1,13 @@
 //! Covers. They are stored as JPEG, like in Calibre, and at a reasonable size:
 //! a list shows dozens of them.
+//!
+//! Images are untrusted: other modules read them through `apart`.
 
 use std::io::Cursor;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, Rgb, RgbImage};
+use serde::{Deserialize, Serialize};
 
 const MAX_WIDTH: u32 = 1200;
 const MAX_HEIGHT: u32 = 1600;
@@ -40,7 +43,7 @@ pub fn color(data: &[u8]) -> Option<[u8; 3]> {
 }
 
 /// Why a cover is not good enough. See docs/metadata.md.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Flaw {
     Unreadable,
     Small,
@@ -196,6 +199,18 @@ mod tests {
     fn size(data: &[u8]) -> (u32, u32) {
         let reader = ImageReader::with_format(Cursor::new(data), ImageFormat::Jpeg);
         reader.into_dimensions().unwrap()
+    }
+
+    #[test]
+    fn tiff_images_are_not_decoded() {
+        // They could ask for any amount of memory.
+        for start in [b"II*\0\x08\0\0\0", b"MM\0*\0\0\0\x08"] {
+            let mut data = start.to_vec();
+            data.extend([0; 100]);
+            assert!(from_image(&data).is_none() && color(&data).is_none());
+            assert_eq!(flaw(&data), Some(Flaw::Unreadable));
+            assert!(crate::clean::images::open(&data).is_none());
+        }
     }
 
     #[test]

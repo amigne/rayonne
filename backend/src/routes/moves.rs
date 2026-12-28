@@ -45,8 +45,11 @@ pub async fn move_book(
         ));
     }
 
+    // One move at a time: two of them could wait for the names of each other. The others wait
+    // without a connection, which other requests need, then for those of another server.
+    static MOVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _moving = MOVING.lock().await;
     let mut tx = state.pool.begin().await?;
-    // One move at a time: two of them could wait for the names of each other.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('rayonne move'))")
         .execute(&mut *tx)
         .await?;

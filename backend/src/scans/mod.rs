@@ -286,14 +286,22 @@ pub async fn describe(pool: &PgPool, book: Uuid) -> sqlx::Result<Value> {
 
 /// Leaves the files that wait. What was read stays. Returns their number.
 pub async fn stop(pool: &PgPool, library: Uuid) -> sqlx::Result<u64> {
-    let stopped = sqlx::query(
+    let stopped: Vec<(Uuid, String, bool)> = sqlx::query_as(
         "UPDATE scans s SET state = 'left' FROM books b \
-         WHERE b.id = s.book_id AND b.library_id = $1 AND s.state = 'waiting'",
+         WHERE b.id = s.book_id AND b.library_id = $1 AND s.state = 'waiting' \
+         RETURNING s.book_id, s.format, EXISTS (SELECT FROM scan_pages p \
+           WHERE p.book_id = s.book_id AND p.format = s.format AND p.words IS NOT NULL)",
     )
     .bind(library)
-    .execute(pool)
+    .fetch_all(pool)
     .await?;
-    Ok(stopped.rows_affected() + second::stop(pool, library).await?)
+    // The search gets pages by groups: those of the last one too.
+    for (book, format, _) in stopped.iter().filter(|(.., has_pages)| *has_pages) {
+        let mut tx = pool.begin().await?;
+        crate::passages::refresh(&mut tx, *book, format).await?;
+        tx.commit().await?;
+    }
+    Ok(stopped.len() as u64 + second::stop(pool, library).await?)
 }
 
 #[cfg(test)]

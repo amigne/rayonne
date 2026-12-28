@@ -24,7 +24,7 @@ const MAX_ANCHOR_BYTES: usize = 200;
 const MAX_TABLE_BYTES: u64 = 8 << 20;
 const PDF_TIMEOUT: Duration = Duration::from_secs(60);
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct Chapter {
     pub title: String,
     /// 0 for a part, or for a chapter that is in none.

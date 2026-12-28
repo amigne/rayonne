@@ -4,6 +4,7 @@
 mod absent;
 mod ai;
 mod allowance;
+mod apart;
 mod archive;
 mod articles;
 mod audit;
@@ -77,8 +78,17 @@ use anyhow::Context;
 use std::net::SocketAddr;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
+fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Before anything else takes some of its memory.
+    if apart::run(&args)? {
+        return Ok(());
+    }
+    serve(args)
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn serve(args: Vec<String>) -> anyhow::Result<()> {
     match dotenvy::dotenv() {
         Err(dotenvy::Error::LineParse(..)) => {
             // Not the error itself, which can have a secret.
@@ -88,7 +98,6 @@ async fn main() -> anyhow::Result<()> {
         Err(e) if !e.not_found() => eprintln!("`.env` is not read: {e}"),
         _ => {}
     }
-    let args: Vec<String> = std::env::args().skip(1).collect();
     let is_worker = args == ["worker"];
     if scans::paddle::run(&args)? {
         return Ok(());

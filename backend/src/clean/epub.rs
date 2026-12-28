@@ -12,7 +12,11 @@ use super::{images, is_junk, png_name, read, Change, Entry, Plan, Reason, Source
 use crate::text::resolve;
 
 /// All the pages, style sheets and other texts of a book, which stay in memory.
-const MAX_TEXTS: usize = 128 << 20;
+pub(super) const MAX_TEXTS: usize = 128 << 20;
+/// Tags and attributes of these texts, which take many times more room once read.
+const MAX_MARKS: usize = 4_000_000;
+/// In the lists of all the packages together.
+const MAX_LISTED: usize = 500_000;
 /// Fonts can be read by anyone who has the book: this is no protection.
 const FONTS_ONLY: [&str; 2] = [
     "http://www.idpf.org/2008/embedding",
@@ -130,6 +134,9 @@ fn declares_other(text: &str) -> bool {
     })
 }
 
+/// Files whose names only differ by capitals or accents: an address can lead to all of them.
+const MAX_ALIKE: usize = 4;
+
 /// Finds files by the addresses that lead to them.
 pub(super) struct Names {
     exact: HashMap<String, usize>,
@@ -195,11 +202,16 @@ struct Book<'a> {
     places: HashMap<usize, Vec<(usize, usize, bool)>>,
 }
 
+/// How many tags and attributes a text can have.
+fn count_marks(content: &[u8]) -> usize {
+    content.iter().filter(|b| matches!(b, b'<' | b'=')).count()
+}
+
 pub(super) fn plan(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result<Plan, Reason> {
     let protected = protections(zip, entries)?;
     let mut docs = BTreeMap::new();
     let (mut classes, mut hashes) = (Vec::new(), Vec::new());
-    let mut size = 0;
+    let (mut size, mut marks, mut found) = (0, 0, 0);
     for (i, entry) in entries.iter().enumerate() {
         let content = match entry.folder {
             true => Vec::new(),
@@ -214,16 +226,27 @@ pub(super) fn plan(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result
             Class::Markup | Class::Css | Class::Script | Class::Other
         ) {
             size += content.len();
-            if size > MAX_TEXTS {
+            marks += count_marks(&content);
+            if size > MAX_TEXTS || marks > MAX_MARKS {
                 return Err(Reason::TooLarge);
             }
-            docs.insert(i, Doc::new(&entry.name, class, &content));
+            let doc = Doc::new(&entry.name, class, &content);
+            found += doc.refs.len();
+            // Letters of another encoding take more room once they are read.
+            size += doc.text.len().saturating_sub(content.len());
+            if found > refs::MAX_REFS || size > MAX_TEXTS {
+                return Err(Reason::TooLarge);
+            }
+            docs.insert(i, doc);
         }
         classes.push(class);
         hashes.push(Sha256::digest(&content).into());
     }
     let files = entries.iter().enumerate().filter(|(_, e)| !e.folder);
     let names = Names::new(files.map(|(i, e)| (i, e.name.as_str())));
+    if names.loose.values().any(|same| same.len() > MAX_ALIKE) {
+        return Err(Reason::TooLarge);
+    }
     let protected = protected
         .iter()
         .filter_map(|name| names.exact.get(name).copied())
@@ -258,7 +281,7 @@ pub(super) fn plan(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result
     let scripts = book.has_scripts();
     book.merge(&mut plan, scripts, log);
     book.shrink(zip, &mut plan, scripts, log)?;
-    book.rewrite(&mut plan);
+    book.rewrite(&mut plan)?;
     Ok(plan)
 }
 
@@ -280,6 +303,9 @@ fn protections(zip: &mut Source, entries: &[Entry]) -> Result<HashSet<String>, R
         return Ok(files);
     };
     let content = read(zip, index)?;
+    if count_marks(&content) > MAX_MARKS {
+        return Err(Reason::TooLarge);
+    }
     let text = std::str::from_utf8(&content).map_err(|_| Reason::Protected)?;
     let mut waiting = 0;
     for tag in refs::tags(text) {
@@ -324,12 +350,15 @@ impl Book<'_> {
                     // Another kind of book in the same archive, such as a PDF.
                     continue;
                 }
-                packages.push(*index);
+                if !packages.contains(index) {
+                    packages.push(*index);
+                }
             }
         }
         if packages.is_empty() {
             return Err(Reason::Damaged);
         }
+        let mut listed_files = 0;
         for index in &packages {
             let doc = &self.docs[index];
             // Both must see the same thing.
@@ -383,6 +412,10 @@ impl Book<'_> {
                 });
                 let start = doc.text[..tag.range.start].trim_end().len();
                 for file in self.names.find(&doc.folder, &r).0 {
+                    listed_files += 1;
+                    if listed_files > MAX_LISTED {
+                        return Err(Reason::TooLarge);
+                    }
                     let media_type = tag.get("media-type");
                     self.items.entry(file).or_default().push(Item {
                         doc: *index,
@@ -582,13 +615,13 @@ impl Book<'_> {
                     let sizes = (entry.packed, images::packed(&content));
                     log.add(Code::Compressed, &entry.name, None, Some(sizes));
                     let name = entry.name.clone();
-                    plan.changes.insert(i, Change::Write { name, content });
+                    plan.write_image(i, name, content)?;
                 }
                 images::Smaller::Png(content) => {
                     let name = png_name(&entry.name, &mut used);
                     let sizes = (entry.packed, images::packed(&content));
                     log.add(Code::Converted, &entry.name, Some(&name), Some(sizes));
-                    plan.changes.insert(i, Change::Write { name, content });
+                    plan.write_image(i, name, content)?;
                 }
                 images::Smaller::No(code) => log.add(code, &entry.name, None, None),
             }
@@ -597,7 +630,9 @@ impl Book<'_> {
     }
 
     /// Writes the new addresses where the former ones were.
-    fn rewrite(&self, plan: &mut Plan) {
+    fn rewrite(&self, plan: &mut Plan) -> Result<(), Reason> {
+        // A new name can be much longer than the former one, at each place.
+        let mut added = 0;
         let mut edits: BTreeMap<usize, BTreeMap<usize, (Range<usize>, String)>> = BTreeMap::new();
         let mut edit = |doc: usize, range: Range<usize>, text: String| {
             let edits = edits.entry(doc).or_default();
@@ -636,6 +671,10 @@ impl Book<'_> {
                 }
                 let anchor = r.value.find('#').map_or("", |at| &r.value[at..]);
                 let address = refs::relative(&text.folder, name) + anchor;
+                added += address.len();
+                if added > MAX_TEXTS {
+                    return Err(Reason::TooLarge);
+                }
                 edit(*doc, r.range.clone(), address);
             }
         }
@@ -657,6 +696,7 @@ impl Book<'_> {
             let content = out.into_bytes();
             plan.changes.insert(doc, Change::Write { name, content });
         }
+        Ok(())
     }
 }
 

@@ -229,7 +229,11 @@ impl Embedder {
         let response = request.send().await.map_err(unavailable)?;
         let status = response.status();
         if status.is_success() {
-            let answer: Answer = response.json().await.map_err(unavailable)?;
+            // One of the texts can give what is no number.
+            let answer: Answer = response.json().await.map_err(|e| match e.is_decode() {
+                true => Failure::Failed(describe(&e)),
+                false => unavailable(e),
+            })?;
             return Ok(answer.data.into_iter().map(|i| i.embedding).collect());
         }
         let body = response.text().await.unwrap_or_default();

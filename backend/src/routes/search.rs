@@ -23,7 +23,7 @@ use crate::issues::{ISSUE, PERIODICAL};
 use crate::kind::Kind;
 use crate::text::visible_chars;
 use crate::vectors;
-use crate::words::{self, Words};
+use crate::words::{self, Turn, Words};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -247,6 +247,7 @@ pub async fn find(
     if query.is_empty() {
         return Ok((Vec::new(), "off"));
     }
+    words::check(query)?;
     let topic = without_exclusions(query);
     // Quotes ask for these very words.
     let embedder = if query.contains('"') || topic.is_empty() {
@@ -258,12 +259,24 @@ pub async fn find(
     let start = Instant::now();
     let (words, meaning) = tokio::join!(
         async {
-            let words = by_words(state, scope, query, limit).await;
+            let (own, all, text) = (state.clone(), scope.clone(), query.to_string());
+            let search = async move { by_words(&own, &all, &text, limit).await };
+            let words = match Turn::take(scope.person).await {
+                Ok(turn) => turn.run(search).await,
+                Err(busy) => Err(busy),
+            };
             (words, start.elapsed())
         },
         async {
-            let embedder = embedder.as_ref()?;
-            let search = by_meaning(state, scope, embedder, &topic, limit);
+            let embedder = embedder?;
+            let search = async {
+                let vector = embed::to_pg(&embedder.query(&topic).await?);
+                let (state, all) = (state.clone(), scope.clone());
+                let turn = Turn::take(scope.person).await?;
+                let search =
+                    async move { by_meaning(&state, &all, &embedder, vector, limit).await };
+                turn.run(search).await
+            };
             let ranking = match tokio::time::timeout(MEANING_TIMEOUT, search).await {
                 Ok(Ok(ranking)) => Some(ranking),
                 Ok(Err(e)) => {
@@ -300,7 +313,7 @@ pub async fn find(
         by_name.then(scores[b].total_cmp(&scores[a])).then(a.cmp(b))
     });
     books.truncate(limit as usize);
-    let results = present(state, &books, &topic, &words, &meaning).await?;
+    let results = present(state, scope.person, &books, &topic, &words, &meaning).await?;
 
     // The query itself is private and stays out of the log.
     let total = start.elapsed();
@@ -342,11 +355,8 @@ async fn by_words(
     scope.push(&mut select);
     select.push(" ORDER BY m.score DESC, b.title, b.id LIMIT ");
     select.push_bind(limit);
-    let books: Vec<(Uuid, bool)> = select
-        .build_query_as()
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(words::error)?;
+    let books = select.build_query_as().fetch_all(&mut *tx).await;
+    let books: Vec<(Uuid, bool)> = books.map_err(words::error)?;
     let ids: Vec<Uuid> = books.iter().map(|(id, _)| *id).collect();
     let passages = sqlx::query_as(
         // OFFSET 0 makes PostgreSQL read the passages of each book, instead of
@@ -382,10 +392,9 @@ async fn by_meaning(
     state: &AppState,
     scope: &Scope,
     embedder: &Embedder,
-    query: &str,
+    vector: String,
     limit: i64,
 ) -> Result<Ranking, AppError> {
-    let vector = embed::to_pg(&embedder.query(query).await?);
     let mut tx = state.pool.begin().await?;
     if !vectors::hold_space(&mut tx, embedder).await? {
         // The model was just changed: there are no vectors to compare with yet.
@@ -481,6 +490,7 @@ fn best_passages(book: Uuid, rankings: [&Ranking; 2]) -> Vec<&Hit> {
 
 async fn present(
     state: &AppState,
+    person: Uuid,
     books: &[Uuid],
     query: &str,
     words: &Ranking,
@@ -499,7 +509,7 @@ async fn present(
         "SELECT b.id, b.library_id, b.kind, b.title, \
          ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
                WHERE ba.book_id = b.id AND ba.main \
-         AND b.kind NOT IN ('newspaper', 'magazine') ORDER BY ba.position), b.has_cover, CASE WHEN {PERIODICAL} THEN {ISSUE} END \
+         AND b.kind NOT IN ('newspaper', 'magazine') ORDER BY ba.position LIMIT 50), b.has_cover, CASE WHEN {PERIODICAL} THEN {ISSUE} END \
          FROM books b WHERE b.id = ANY($1) ORDER BY array_position($1, b.id)"
     )))
     .bind(books)
@@ -531,7 +541,19 @@ async fn present(
         found.insert(language, matching.into_iter().collect());
     }
 
-    let mut articles = matching_articles(state, books, query).await?;
+    let mut articles = {
+        let (state, books, query) = (state.clone(), books.to_vec(), query.to_string());
+        let search = async move { matching_articles(&state, &books, &query).await };
+        let found = match Turn::take(person).await {
+            Ok(turn) => turn.run(search).await,
+            Err(busy) => Err(busy),
+        };
+        // The results are known: they are shown without what explains them.
+        found.unwrap_or_else(|e| {
+            tracing::warn!(error = ?e, "articles of a search");
+            HashMap::new()
+        })
+    };
     let results = details.into_iter().zip(passages);
     Ok(results
         .map(
@@ -564,12 +586,13 @@ async fn matching_articles(
 ) -> Result<HashMap<Uuid, Vec<Value>>, AppError> {
     let mut tx = state.pool.begin().await?;
     words::set_limits(&mut tx).await?;
-    let found: Vec<(Uuid, Jsonb<Value>)> = sqlx::query_as(
-        "SELECT b.id, jsonb_build_object('title', a.title, 'authors', a.authors, \
+    let found = sqlx::query_as(
+        "SELECT id, article FROM (SELECT b.id, \
+         row_number() OVER (PARTITION BY b.id ORDER BY a.position) AS place, jsonb_build_object('title', a.title, 'authors', a.authors, \
            'section', a.section, 'page', a.page, 'format', ( \
              SELECT f.format FROM book_formats f WHERE f.book_id = b.id \
              AND f.object_key IS NOT NULL AND f.format IN ('PDF', 'CBZ', 'CBR') \
-             ORDER BY f.format = 'PDF' DESC, f.format DESC LIMIT 1)) \
+             ORDER BY f.format = 'PDF' DESC, f.format DESC LIMIT 1)) AS article \
          FROM books b JOIN book_search s ON s.book_id = b.id CROSS JOIN LATERAL ( \
            SELECT a.*, concat_ws(' ', a.title, array_to_string(a.authors, ' ')) AS text \
            FROM articles a WHERE a.book_id = b.id \
@@ -577,22 +600,20 @@ async fn matching_articles(
          WHERE b.id = ANY($1) AND b.kind IN ('newspaper', 'magazine') AND ( \
            search_fold(lower(a.text)) LIKE search_fold(lower($3)) \
            OR search_fold(lower($2)) <% search_fold(lower(a.text)) \
-           OR search_vector(s.language, a.text) @@ search_query_main(s.language, $2)) \
-         ORDER BY b.id, a.position",
+           OR search_vector(s.language, a.text) @@ search_query_main(s.language, $2))) found \
+         WHERE place <= $4 ORDER BY id, place",
     )
     .bind(books)
     .bind(query)
     .bind(words::containing(query))
+    .bind(EXCERPTS as i64)
     .fetch_all(&mut *tx)
-    .await
-    .map_err(words::error)?;
+    .await;
+    let found: Vec<(Uuid, Jsonb<Value>)> = found.map_err(words::error)?;
     tx.commit().await?;
     let mut articles: HashMap<Uuid, Vec<Value>> = HashMap::new();
     for (book, article) in found {
-        let articles = articles.entry(book).or_default();
-        if articles.len() < EXCERPTS {
-            articles.push(article.0);
-        }
+        articles.entry(book).or_default().push(article.0);
     }
     Ok(articles)
 }
@@ -634,9 +655,9 @@ async fn similar(
 
     let rows = sqlx::query_as::<_, Similar>(sqlx::AssertSqlSafe(format!(
         "SELECT b.id, b.kind, b.title, \
-         (SELECT COALESCE(array_agg(a.name ORDER BY ba.position), '{{}}') \
-          FROM book_authors ba JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main \
-         AND b.kind NOT IN ('newspaper', 'magazine')), \
+         ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
+               WHERE ba.book_id = b.id AND ba.main \
+         AND b.kind NOT IN ('newspaper', 'magazine') ORDER BY ba.position LIMIT 50), \
          b.has_cover, CASE WHEN {PERIODICAL} THEN {ISSUE} END, (e.embedding <=> ref.embedding)::float8 AS dist \
          FROM book_embeddings ref \
          JOIN book_embeddings e ON e.book_id <> ref.book_id \

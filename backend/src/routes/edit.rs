@@ -15,14 +15,14 @@ use super::batches::MAX_CHOSEN;
 use super::books::book_library;
 use super::AppState;
 use crate::audit;
-use crate::auth::{self, AuthUser};
+use crate::auth::{self, share, AuthUser};
 use crate::complete::decide::Field;
 use crate::complete::{self, covers};
 use crate::content::Content;
 use crate::discarded;
 use crate::error::AppError;
 use crate::filters::Scope;
-use crate::import::{upsert_language, upsert_named};
+use crate::import::{add_languages, add_tags, set_identifiers, upsert_named};
 use crate::issues::{self, Among, IssueEdit, PERIODICAL};
 use crate::kind::Kind;
 use crate::languages;
@@ -314,6 +314,7 @@ pub async fn apply(
             .await?;
     }
 
+    let before = records::weights(&mut *db, &[book_id]).await?.iter().sum();
     if let Some(title) = &edit.title {
         let title = title.trim();
         // Without one, it is made once the rest is known.
@@ -422,17 +423,7 @@ pub async fn apply(
             .bind(book_id)
             .execute(&mut *db)
             .await?;
-        for (position, code) in languages.iter().enumerate() {
-            let id = upsert_language(&mut *db, library_id, code).await?;
-            sqlx::query(
-                "INSERT INTO book_languages (book_id, language_id, position) VALUES ($1, $2, $3)",
-            )
-            .bind(book_id)
-            .bind(id)
-            .bind(position as i32)
-            .execute(&mut *db)
-            .await?;
-        }
+        add_languages(&mut *db, library_id, book_id, languages.as_slice()).await?;
         if first_language(&mut *db, book_id).await? != spoken {
             // The articles change. A sort text that someone made in Calibre stays.
             let (title, sort): (String, Option<String>) =
@@ -467,19 +458,12 @@ pub async fn apply(
             .bind(book_id)
             .execute(&mut *db)
             .await?;
-        for name in clean_list(tags) {
-            let id = upsert_named(&mut *db, "tags", library_id, &name).await?;
-            sqlx::query("INSERT INTO book_tags (book_id, tag_id) VALUES ($1, $2)")
-                .bind(book_id)
-                .bind(id)
-                .execute(&mut *db)
-                .await?;
-        }
+        add_tags(&mut *db, library_id, book_id, &clean_list(tags)).await?;
     }
 
     if let Some(identifiers) = &edit.identifiers {
         // One value per type; the last one wins.
-        let identifiers: BTreeMap<String, &str> = identifiers
+        let identifiers: BTreeMap<_, _> = identifiers
             .iter()
             .map(|i| (i.kind.trim().to_lowercase(), i.val.trim()))
             .filter(|(kind, val)| !kind.is_empty() && !val.is_empty())
@@ -488,14 +472,8 @@ pub async fn apply(
             .bind(book_id)
             .execute(&mut *db)
             .await?;
-        for (kind, val) in &identifiers {
-            sqlx::query("INSERT INTO book_identifiers (book_id, type, val) VALUES ($1, $2, $3)")
-                .bind(book_id)
-                .bind(kind)
-                .bind(val)
-                .execute(&mut *db)
-                .await?;
-        }
+        let named = identifiers.iter().map(|(kind, val)| (&**kind, *val));
+        set_identifiers(&mut *db, book_id, named.collect()).await?;
         sqlx::query("UPDATE books SET isbn = $2 WHERE id = $1")
             .bind(book_id)
             .bind(identifiers.get("isbn"))
@@ -514,7 +492,7 @@ pub async fn apply(
     for (label, values) in edit.custom.iter().flatten() {
         set_custom(db, library_id, book_id, label, values).await?;
     }
-    Ok(())
+    records::check_growth(db, book_id, before).await
 }
 
 async fn set_custom(
@@ -547,23 +525,25 @@ async fn set_custom(
         return Err(invalid("column_value", "the value does not suit it"));
     }
 
-    sqlx::query("DELETE FROM custom_column_values WHERE column_id = $1 AND book_id = $2")
-        .bind(column_id)
-        .bind(book_id)
-        .execute(&mut *db)
-        .await?;
-    for (position, value) in values.into_iter().enumerate() {
-        sqlx::query(
-            "INSERT INTO custom_column_values (column_id, book_id, value, position) \
-             VALUES ($1, $2, $3, $4)",
-        )
-        .bind(column_id)
-        .bind(book_id)
-        .bind(value)
-        .bind(position as i32)
-        .execute(&mut *db)
-        .await?;
-    }
+    let former: Vec<Option<f64>> = sqlx::query_scalar(
+        "DELETE FROM custom_column_values WHERE column_id = $1 AND book_id = $2 RETURNING extra",
+    )
+    .bind(column_id)
+    .bind(book_id)
+    .fetch_all(&mut *db)
+    .await?;
+    // The number in a series, when only its name changes.
+    let extra = former.into_iter().flatten().next();
+    sqlx::query(
+        "INSERT INTO custom_column_values (column_id, book_id, value, position, extra) \
+         SELECT $1, $2, v, p - 1, $4 FROM unnest($3::text[]) WITH ORDINALITY AS new (v, p)",
+    )
+    .bind(column_id)
+    .bind(book_id)
+    .bind(values)
+    .bind(extra)
+    .execute(&mut *db)
+    .await?;
     Ok(())
 }
 
@@ -646,6 +626,7 @@ pub async fn replace_cover(
     let image = Content::from(image.to_vec());
     // Removed later if the book does not get it.
     let (new_key, ..) = discarded::store(&state.pool, &state.store, &image).await?;
+    let _place = share::to_write(&user).await?;
     let mut tx = state.pool.begin().await?;
     let found: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM books WHERE id = $1 AND deleted_at IS NULL FOR UPDATE")
@@ -1090,5 +1071,32 @@ mod tests {
         assert_eq!(found["values"], json!(["Roman", "Un roman 100%"]));
         let literal = app.get_json(&writer, &format!("{base}%25")).await;
         assert_eq!(literal["values"], json!(["Un roman 100%"]));
+    }
+
+    #[sqlx::test]
+    async fn a_record_does_not_grow_without_end(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let who = app.member(library, "read_write", false).await;
+        let path = format!("/books/{}", app.book(library, "EPUB", b"x").await);
+        let mut answers = Vec::new();
+        for n in 0..6 {
+            let label = format!("texts{n}");
+            custom_column(&app.pool, library, &label, "text", json!({})).await;
+            sqlx::query("UPDATE custom_columns SET is_multiple = true")
+                .execute(&app.pool)
+                .await
+                .unwrap();
+            let texts: Vec<String> = (0..19)
+                .map(|i| format!("{i}{}", "a".repeat(50_000)))
+                .collect();
+            let edit = json!({ "custom": { label: texts } });
+            answers.push(app.patch(&who, &path, edit).await);
+        }
+        assert_eq!(answers[..4], [StatusCode::OK; 4]);
+        assert_eq!(answers[4..], [StatusCode::PAYLOAD_TOO_LARGE; 2]);
+        // It can still become smaller.
+        let less = json!({ "custom": { "texts0": [] } });
+        assert_eq!(app.patch(&who, &path, less).await, StatusCode::OK);
     }
 }

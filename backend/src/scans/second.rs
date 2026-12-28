@@ -14,6 +14,7 @@ use super::paddle::{self, Paddle};
 use super::pages;
 use super::straight::{self, Grey};
 use super::tesseract::Reading;
+use crate::apart;
 use crate::content::Content;
 use crate::passages;
 use crate::poppler::PdfError;
@@ -315,11 +316,9 @@ async fn read(
     page: &Page,
 ) -> Result<Reading, PdfError> {
     let image = if job.format == "EPUB" {
-        let (file, wanted) = (file.clone(), [(page.page, page.side)]);
-        let work = tokio::task::spawn_blocking(move || pages::draw_epub(&file, &wanted));
-        let mut images = work
+        let wanted = vec![(page.page, page.side)];
+        let mut images = apart::pictures(file, wanted)
             .await
-            .unwrap_or_else(|e| Err(e.into()))
             .map_err(PdfError::File)?;
         images.remove(0).map_err(PdfError::File)?
     } else {

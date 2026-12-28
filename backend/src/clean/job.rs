@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::log::Log;
 use super::{Outcome, Reason};
+use crate::apart;
 use crate::storage::EncryptedStore;
 
 const POLL: Duration = Duration::from_secs(10);
@@ -31,8 +32,10 @@ const MAX_WAITING: i64 = 5 << 30;
 pub struct Cleaner {
     pool: PgPool,
     store: Arc<EncryptedStore>,
-    /// Objects that storage could not give, or replace.
+    /// Objects that storage could not give, or replace, or that could not be cleaned for now.
     unavailable: Vec<String>,
+    /// The last ones of these, which wait even if someone asked for them.
+    postponed: Vec<String>,
     /// Whether what people asked for comes next, or the files that wait by themselves.
     asked_next: bool,
 }
@@ -53,6 +56,7 @@ impl Cleaner {
             pool,
             store,
             unavailable: Vec::new(),
+            postponed: Vec::new(),
             asked_next: false,
         }
     }
@@ -69,6 +73,7 @@ impl Cleaner {
             tokio::time::sleep(POLL).await;
             if tokio::time::Instant::now() > retry {
                 self.unavailable.clear();
+                self.postponed.clear();
                 retry = tokio::time::Instant::now() + RETRY;
             }
         }
@@ -86,11 +91,15 @@ impl Cleaner {
         let Some(job) = self.job().await? else {
             return Ok(false);
         };
-        if !matches!(job.format.as_str(), "EPUB" | "CBZ") {
-            let reason = Reason::Format.code();
-            self.record(&job, reason, None, &Log::default()).await?;
-            return Ok(true);
-        }
+        let format = match job.format.as_str() {
+            "EPUB" => "EPUB",
+            "CBZ" => "CBZ",
+            _ => {
+                let reason = Reason::Format.code();
+                self.record(&job, reason, None, &Log::default()).await?;
+                return Ok(true);
+            }
+        };
         if job.clean_tries >= MAX_TRIES {
             tracing::warn!(book = %job.book_id, format = job.format, "file left as it is");
             self.record(&job, "interrupted", None, &Log::default())
@@ -104,12 +113,16 @@ impl Cleaner {
             Ok(data) => data,
             Err(e) => return self.later(&job, e).await,
         };
-        let (file, format) = (data.clone(), job.format.clone());
-        let work = tokio::task::spawn_blocking(move || super::clean(&format, &file)).await;
-        let (outcome, log) = work.unwrap_or_else(|e| {
-            tracing::warn!(book = %job.book_id, error = %e, "file left as it is");
-            (Outcome::Left(Reason::Damaged), Log::default())
-        });
+        let (outcome, log) = match apart::clean(format, &data).await {
+            Ok(done) => done,
+            Err(error) => {
+                // Not the fault of the file, or not only: it waits, and this counts as a try.
+                tracing::warn!(book = %job.book_id, ?error, "the file cannot be cleaned for now");
+                self.postponed.push(job.object_key.clone());
+                self.unavailable.push(job.object_key);
+                return Ok(true);
+            }
+        };
         match outcome {
             Outcome::Cleaned(new) => self.replace(&job, &data, new, &log).await?,
             Outcome::Unchanged => self.record(&job, "unchanged", None, &log).await?,
@@ -258,16 +271,21 @@ impl Cleaner {
         let job = sqlx::query_as(
             "WITH turn AS ( \
                UPDATE cleanings SET worked_at = clock_timestamp() WHERE library_id = ( \
-                 SELECT library_id FROM cleanings WHERE ended_at IS NULL \
+                 SELECT library_id FROM cleanings c WHERE ended_at IS NULL AND EXISTS ( \
+                   SELECT FROM cleaning_files q JOIN book_formats f \
+                   ON f.book_id = q.book_id AND f.format = q.format \
+                   WHERE q.library_id = c.library_id AND q.result IS NULL \
+                   AND f.object_key <> ALL($1)) \
                  ORDER BY worked_at NULLS FIRST, started_at LIMIT 1) \
                RETURNING library_id) \
              SELECT f.book_id, f.format, f.object_key, f.clean_tries, true AS asked \
              FROM turn JOIN cleaning_files q ON q.library_id = turn.library_id \
              JOIN book_formats f ON f.book_id = q.book_id AND f.format = q.format \
              JOIN books b ON b.id = f.book_id \
-             WHERE q.result IS NULL AND f.object_key IS NOT NULL \
+             WHERE q.result IS NULL AND f.object_key IS NOT NULL AND f.object_key <> ALL($1) \
              ORDER BY b.added_at DESC, f.book_id, f.format LIMIT 1",
         )
+        .bind(&self.postponed)
         .fetch_optional(&self.pool)
         .await?;
         Ok(job)

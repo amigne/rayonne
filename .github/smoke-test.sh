@@ -38,6 +38,20 @@ page() { printf 'P5\n64 64\n255\n'; head -c 4096 /dev/zero | tr '\0' '\377'; }
 read_page() { compose run --rm --no-deps -T app rayonne read-page /usr/share/rayonne/pp-ocr; }
 [ "$(page | read_page)" = '{"width":64,"height":64,"lines":[]}' ]
 
+echo "Files read in a process of their own"
+answer=$(printf hello | compose run --rm --no-deps -T app rayonne read-file text "" || true)
+[ "$answer" = '{"code":null,"message":"not an EPUB"}' ]
+answer=$(printf hello | compose run --rm --no-deps -T app rayonne read-file clean CBZ | tail -c +9)
+grep -q '"Format"' <<<"$answer"
+python3 - "$files/comic.cbz" <<'PYTHON'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_LZMA) as comic:
+    comic.writestr('1.png', 'first page')
+PYTHON
+read_comic() { compose run --rm --no-deps -T app rayonne read-file "$@" <"$files/comic.cbz"; }
+[ "$(read_comic count "")" = 1 ]
+[ "$(read_comic entry 0)" = "first page" ]
+
 echo "Licences"
 for file in rayonne/LICENSE rayonne/notices.txt rayonne/rust/COPYRIGHT.html poppler-utils/copyright; do
   compose run --rm --no-deps app test -s "/usr/share/doc/$file"
@@ -88,6 +102,20 @@ book=$files/book.pdf
 printf '%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]>>endobj\ntrailer<</Root 1 0 R>>\n' >"$book"
 id=$(curl -fsS -H "Authorization: Bearer $token" -F "file=@$book" \
   "$url/api/libraries/$library/books" | first_id)
+# The server starts itself again to read this one.
+python3 - "$files/book.epub" <<'PYTHON'
+import sys, zipfile
+container = '<container><rootfiles><rootfile full-path="a.opf"/></rootfiles></container>'
+container = container.replace('<container>', '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">')
+package = '<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+package += '<dc:title>Read apart</dc:title></metadata><manifest/><spine/></package>'
+with zipfile.ZipFile(sys.argv[1], 'w') as epub:
+    epub.writestr('META-INF/container.xml', container)
+    epub.writestr('a.opf', package)
+PYTHON
+added=$(curl -fsS -H "Authorization: Bearer $token" -F "file=@$files/book.epub" \
+  "$url/api/libraries/$library/books")
+grep -q '"title":"Read apart"' <<<"$added"
 opens_book() {
   for _ in $(seq 60); do
     if curl -fsS "$url/api/health" >/dev/null 2>&1; then break; fi

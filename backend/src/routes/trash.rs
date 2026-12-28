@@ -54,7 +54,7 @@ pub async fn list_trash(
         "SELECT b.id, b.kind, b.title, CASE WHEN {PERIODICAL} THEN {ISSUE} END, \
          ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
                WHERE ba.book_id = b.id AND ba.main \
-         AND b.kind NOT IN ('newspaper', 'magazine') ORDER BY ba.position), \
+         AND b.kind NOT IN ('newspaper', 'magazine') ORDER BY ba.position LIMIT 10), \
          to_char(b.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
          FROM books b WHERE b.library_id = $1 AND b.deleted_at IS NOT NULL \
          ORDER BY b.deleted_at DESC, b.title"

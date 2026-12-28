@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type IndexState, type Progress } from '../lib/api';
   import { explain, t } from '../lib/i18n';
+  import { repeat } from '../lib/repeat';
   import Modal from './Modal.svelte';
 
   let { libraryId, onClose }: { libraryId: string; onClose: () => void } = $props();
@@ -20,9 +21,7 @@
   }
 
   $effect(() => {
-    load();
-    const timer = setInterval(load, 5000);
-    return () => clearInterval(timer);
+    return repeat(load, 5000);
   });
 
   async function start(all: boolean): Promise<void> {

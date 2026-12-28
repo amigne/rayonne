@@ -326,11 +326,7 @@ async fn images_keep_all_their_pixels() {
         ("4.jpg", photo),
         (
             "5.jpg",
-            encoded(&DynamicImage::ImageLuma8(grey.clone()), ImageFormat::Jpeg),
-        ),
-        (
-            "6.tif",
-            encoded(&DynamicImage::ImageLuma8(grey), ImageFormat::Tiff),
+            encoded(&DynamicImage::ImageLuma8(grey), ImageFormat::Jpeg),
         ),
     ] {
         let work = tokio::task::spawn_blocking(move || {
@@ -430,6 +426,137 @@ async fn protected_signed_and_damaged_files_are_left_alone() {
     for (format, data) in [("PDF", &b"%PDF-1.4"[..]), ("CBR", &rar(&[("1.jpg", b"x")]))] {
         assert_eq!(run(format, data).await.0, Outcome::Left(Reason::Format));
     }
+}
+
+#[test]
+fn the_result_goes_from_one_process_to_the_other() {
+    let mut log = Log::default();
+    log.add(Code::Converted, "1.bmp", Some("1.png"), Some((9, 5)));
+    let refused = Reason::Refused(Difference::Image, "é".to_string());
+    for outcome in [
+        || Outcome::Cleaned(b"PK new".to_vec()),
+        || Outcome::Unchanged,
+        || Outcome::Left(Reason::TooLarge),
+    ] {
+        let answer = pack(outcome(), log.clone()).unwrap();
+        assert_eq!(unpack(answer), Some((outcome(), log.clone())));
+    }
+    let answer = pack(Outcome::Left(refused), log).unwrap();
+    assert_eq!(unpack(answer[..answer.len() - 1].to_vec()), None);
+    assert_eq!(unpack(vec![1]), None);
+    let (outcome, _) = unpack(answer).unwrap();
+    assert!(matches!(outcome, Outcome::Left(Reason::Refused(Difference::Image, f)) if f == "é"));
+}
+
+#[tokio::test]
+async fn frames_without_an_animation_are_left() {
+    // The size of the frame is that of thousands of computers.
+    let page = image(ImageFormat::Png, 90, 70);
+    let mut frame = b"fcTL".to_vec();
+    for number in [0u32, 1 << 30, 1 << 24, 0, 0, 0, 0] {
+        frame.extend(number.to_be_bytes());
+    }
+    frame.truncate(4 + 26);
+    let mut crc = flate2::Crc::new();
+    crc.update(&frame);
+    let chunk = [&26u32.to_be_bytes()[..], &frame, &crc.sum().to_be_bytes()].concat();
+    let end = page.len() - 12;
+    let page = [&page[..end], &chunk, &page[end..]].concat();
+    let (_, log) = run("CBZ", &zip(&[("1.png", &page)])).await;
+    assert_eq!(codes(&log, "1.png"), [Code::ImageFormat]);
+}
+
+#[test]
+fn new_images_are_kept_within_a_limit() {
+    let mut plan = Plan::default();
+    let mut add = |index| plan.write_image(index, format!("{index}.png"), vec![0; 200 << 20]);
+    assert_eq!((add(0), add(1)), (Ok(()), Ok(())));
+    assert_eq!(add(2), Err(Reason::TooLarge));
+}
+
+#[tokio::test]
+async fn files_that_share_their_content_are_left() {
+    let page = noise(ImageFormat::Bmp, 3);
+    let archive = |copies: usize| {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("0.bmp", options).unwrap();
+        zip.write_all(&page).unwrap();
+        for i in 1..=copies {
+            zip.shallow_copy_file("0.bmp", &format!("{i}.bmp")).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    };
+    assert!(matches!(
+        run("CBZ", &archive(0)).await.0,
+        Outcome::Cleaned(_)
+    ));
+    assert_eq!(
+        run("CBZ", &archive(30)).await.0,
+        Outcome::Left(Reason::Damaged)
+    );
+}
+
+#[tokio::test]
+async fn small_files_that_need_much_memory_are_left() {
+    let texts = vec![b'x'; 80 << 20];
+    let page = image(ImageFormat::Png, 200, 200);
+    let comic = zip(&[("1.png", &page), ("a.txt", &texts), ("b.txt", &texts)]);
+    assert_eq!(run("CBZ", &comic).await.0, Outcome::Left(Reason::TooLarge));
+
+    let tags = "<a".repeat(5_000_000);
+    let container = b"<container><rootfiles><rootfile full-path='p.opf'/></rootfiles></container>";
+    let book = zip(&[
+        ("META-INF/container.xml", &container[..]),
+        ("p.opf", b"<package/>"),
+        ("a.xhtml", tags.as_bytes()),
+    ]);
+    assert_eq!(run("EPUB", &book).await.0, Outcome::Left(Reason::TooLarge));
+
+    // References that are not in tags, and a list of protected files.
+    let quotes = "'.'".repeat(3_000_000);
+    let images = format!("<img srcset='{}'/>", "a,".repeat(3_000_000));
+    let styles = format!("<style>{}</style>", "'.'".repeat(900_000)).repeat(4);
+    for (name, text) in [
+        ("a.css", &quotes),
+        ("b.xhtml", &styles),
+        ("a.xhtml", &images),
+        ("META-INF/encryption.xml", &tags),
+    ] {
+        let book = zip(&[
+            ("META-INF/container.xml", &container[..]),
+            ("p.opf", b"<package/>"),
+            (name, text.as_bytes()),
+        ]);
+        let left = run("EPUB", &book).await.0;
+        assert_eq!(left, Outcome::Left(Reason::TooLarge), "{name}");
+    }
+
+    // A copy whose other name is long, named many times.
+    let long = format!("{}.png", "n".repeat(60_000));
+    let picture = crate::test_support::image(ImageFormat::Png, 8, 8);
+    let package = format!(
+        "<package><manifest><item id='a' href='{long}' media-type='image/png'/>\
+         <item id='b' href='b.png' media-type='image/png'/>\
+         <item id='c' href='c.css' media-type='text/css'/></manifest></package>"
+    );
+    let book = zip(&[
+        ("META-INF/container.xml", &container[..]),
+        ("p.opf", package.as_bytes()),
+        (&long, &picture),
+        ("b.png", &picture),
+        ("c.css", "url(b.png)".repeat(100_000).as_bytes()),
+    ]);
+    assert_eq!(run("EPUB", &book).await.0, Outcome::Left(Reason::TooLarge));
+
+    // One address leads to all these.
+    let mut book = vec![
+        ("META-INF/container.xml", &container[..]),
+        ("p.opf", b"<package/>"),
+    ];
+    book.extend(["page", "Page", "pAge", "paGe", "pagE"].map(|name| (name, &b"text"[..])));
+    let left = run("EPUB", &zip(&book)).await.0;
+    assert_eq!(left, Outcome::Left(Reason::TooLarge));
 }
 
 #[tokio::test]

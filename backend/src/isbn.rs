@@ -4,13 +4,16 @@
 //! books by the same author. The words around each one tell them apart. When they do
 //! not, all are candidates and none is sure.
 
+use axum::body::Bytes;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::apart::{self, Task};
 use crate::comic::Comic;
 use crate::content::Content;
+use crate::error::AppError;
 use crate::metadata;
 use crate::sources::{isbn13, plain};
 
@@ -387,20 +390,24 @@ fn is_separator(c: char) -> bool {
 }
 
 /// What the metadata of a file say of ISBNs.
-pub async fn declared(format: &str, bytes: Content) -> Vec<String> {
+/// Fails if the file cannot be read for now.
+pub async fn declared(format: &str, bytes: Content) -> Result<Vec<String>, AppError> {
     if format == "PDF" {
-        return metadata::pdf_isbns(&bytes).await;
+        return Ok(metadata::pdf_isbns(&bytes).await);
     }
     let is_epub = format == "EPUB";
-    let read = move || match is_epub {
-        true => metadata::epub_isbns(&bytes),
-        false => {
-            let info = Comic::open(bytes).ok().and_then(|c| c.info());
-            info.map(|xml| metadata::comic_isbns(&xml))
-                .unwrap_or_default()
-        }
-    };
-    tokio::task::spawn_blocking(read).await.unwrap_or_default()
+    let isbns = apart::read_or_tell(Task::Isbns { is_epub }, &bytes).await?;
+    Ok(isbns.unwrap_or_default())
+}
+
+/// Those of an EPUB or of a comic.
+pub fn of_archive(is_epub: bool, bytes: Bytes) -> Vec<String> {
+    if is_epub {
+        return metadata::epub_isbns(&bytes);
+    }
+    let info = Comic::open(bytes).ok().and_then(|c| c.info());
+    info.map(|xml| metadata::comic_isbns(&xml))
+        .unwrap_or_default()
 }
 
 /// The ISBN of a book `b`. Imports from Calibre left some only among the identifiers.

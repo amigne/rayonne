@@ -112,6 +112,8 @@ are read whole into memory: see [encryption.md](encryption.md#version-1).
 - If the download stops, the archive is incomplete: start again. It cannot be
   resumed.
 - At most six exports run at a time, and two for each person.
+- The records of a library can have 512 MB together: descriptions, custom columns and articles count,
+  not the files.
 - Books in the trash are not exported.
 - Scanned PDFs are the originals. If some have a [version with text](search.md#pdf-with-text),
   the dialog offers to export these instead, which the API calls `with_text=true`.

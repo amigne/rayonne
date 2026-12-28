@@ -255,7 +255,8 @@ impl Question {
         let (answer, usage) = model.ask(payer, INSTRUCTIONS, &question, &schema).await?;
         let mut verdict = self.read(&answer);
         if !verdict.tags.is_empty() {
-            let known = Spellings::load(pool, names::Field::Tags, library).await?;
+            let tags = verdict.tags.iter().map(String::as_str);
+            let known = Spellings::load(pool, names::Field::Tags, library, tags).await?;
             for tag in &mut verdict.tags {
                 *tag = known.same(tag);
             }

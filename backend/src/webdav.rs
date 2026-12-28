@@ -244,10 +244,11 @@ pub fn busy() -> AppError {
 /// Users with an analysis in progress.
 static IMPORTING: Mutex<Option<HashSet<uuid::Uuid>>> = Mutex::new(None);
 
-struct Turn(uuid::Uuid);
+/// The analysis of a library, for one person.
+pub struct Turn(uuid::Uuid);
 
 impl Turn {
-    fn take(user: uuid::Uuid) -> Result<Self, AppError> {
+    pub fn take(user: uuid::Uuid) -> Result<Self, AppError> {
         let mut importing = IMPORTING.lock().unwrap();
         if importing.get_or_insert_with(HashSet::new).insert(user) {
             return Ok(Self(user));

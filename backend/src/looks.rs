@@ -10,9 +10,8 @@ use anyhow::Result;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::comic::Comic;
+use crate::apart::{self, Task};
 use crate::content::Content;
-use crate::cover;
 use crate::poppler::{self, PdfError};
 use crate::storage::EncryptedStore;
 
@@ -20,6 +19,8 @@ const POLL: Duration = Duration::from_secs(10);
 /// How long to leave files alone after a problem that is not theirs.
 const RETRY: Duration = Duration::from_secs(600);
 const PDF_TIMEOUT: Duration = Duration::from_secs(60);
+/// After this many tries, the length of a file is given up: it stops the program.
+const MAX_TRIES: i16 = 3;
 /// Characters on a page of a paperback, for books that have no pages.
 const PAGE_CHARS: i32 = 1500;
 
@@ -81,7 +82,15 @@ impl Looks {
         let Some(image) = self.load(book, &key).await? else {
             return Ok(true);
         };
-        let color = tokio::task::spawn_blocking(move || cover::color(&image)).await?;
+        let color = match apart::color(&image).await {
+            Ok(color) => color,
+            Err(e) => {
+                // It says nothing of the image.
+                tracing::warn!(%book, "the colour of a cover waits: {e:?}");
+                self.unavailable.push(key);
+                return Ok(true);
+            }
+        };
         // Unless the cover was replaced in the meantime.
         sqlx::query(
             "UPDATE books SET cover_color = $3, cover_color_key = $2 \
@@ -119,7 +128,7 @@ impl Looks {
              FROM book_formats f JOIN books b ON b.id = f.book_id \
              WHERE f.object_key IS NOT NULL AND f.pages_key IS DISTINCT FROM f.object_key \
              AND f.format = ANY($1) AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
-             LIMIT 1",
+             ORDER BY f.pages_tries LIMIT 1",
         )
         .bind(&self.formats)
         .bind(&self.unavailable)
@@ -131,24 +140,46 @@ impl Looks {
         let Some(file) = self.load(book, &key).await? else {
             return Ok(true);
         };
-        let pages = if format == "PDF" {
+        // Before it is opened, in case the process does not survive it.
+        let tries: Option<i16> = sqlx::query_scalar(
+            "UPDATE book_formats SET pages_try_key = object_key, pages_tries = \
+             CASE WHEN pages_try_key = object_key THEN pages_tries + 1 ELSE 1 END \
+             WHERE book_id = $1 AND format = $2 AND object_key = $3 RETURNING pages_tries",
+        )
+        .bind(book)
+        .bind(&format)
+        .bind(&key)
+        .fetch_optional(&self.pool)
+        .await?;
+        let pages = if tries.is_some_and(|tries| tries > MAX_TRIES) {
+            None
+        } else if format == "PDF" {
             match pdf_pages(&file).await {
                 Ok(pages) => pages,
                 Err(PdfError::File(_)) => None,
                 Err(PdfError::NoTool) => {
                     tracing::warn!("pdfinfo (poppler-utils) is not installed: no length of PDFs");
                     self.formats.retain(|f| f != "PDF");
+                    // It was not tried.
+                    sqlx::query("UPDATE book_formats SET pages_tries = 0 WHERE object_key = $1")
+                        .bind(&key)
+                        .execute(&self.pool)
+                        .await?;
                     return Ok(true);
                 }
             }
         } else {
-            // A damaged archive must not stop the others.
-            tokio::task::spawn_blocking(move || Some(Comic::open(file).ok()?.page_count() as i32))
-                .await
-                .unwrap_or(None)
+            match apart::read_or_tell(Task::Count, &file).await {
+                Ok(pages) => pages.ok(),
+                Err(error) => {
+                    tracing::warn!(%book, ?error, "the file cannot be read for now");
+                    self.unavailable.push(key);
+                    return Ok(true);
+                }
+            }
         };
         sqlx::query(
-            "UPDATE book_formats SET pages = $4, pages_key = $3 \
+            "UPDATE book_formats SET pages = $4, pages_key = $3, pages_tries = 0 \
              WHERE book_id = $1 AND format = $2 AND object_key = $3",
         )
         .bind(book)
@@ -235,6 +266,27 @@ mod tests {
         let lengths: Vec<_> = list["books"].as_array().unwrap().iter().collect();
         let lengths: Vec<_> = lengths.iter().map(|b| b["pages"].as_i64()).collect();
         assert_eq!(lengths, [Some(4), Some(3), Some(2), None, None]);
+    }
+
+    #[sqlx::test]
+    async fn a_file_that_stops_the_program_is_given_up(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let reader = app.member(library, "read", false).await;
+        let comic = zip(&[("1.png", b"x")]);
+        let book = app.book(library, "CBZ", &comic).await;
+        // As when it was stopped each time.
+        let tries = "UPDATE book_formats SET pages_try_key = object_key, pages_tries = 3";
+        sqlx::query(tries).execute(&app.pool).await.unwrap();
+        work(&app).await;
+        assert_eq!(pages(&app, &reader, book).await, None);
+        // Another file has all its tries.
+        let key = app.store.store(&comic).unwrap();
+        let tries = "UPDATE book_formats SET object_key = $1, pages_tries = 3";
+        let replace = sqlx::query(tries).bind(&key).execute(&app.pool);
+        replace.await.unwrap();
+        work(&app).await;
+        assert_eq!(pages(&app, &reader, book).await, Some(1));
     }
 
     #[sqlx::test]

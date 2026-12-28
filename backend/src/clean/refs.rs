@@ -103,7 +103,9 @@ pub fn tags(text: &str) -> Vec<Tag<'_>> {
 fn end_of(text: &str, name: &str) -> usize {
     let mut ends = text.match_indices("</").map(|(i, _)| i);
     let ends_here = |i: &usize| {
-        let rest = text[i + 2..].split(['>', ' ', '\n', '\r', '\t']).next();
+        let rest = text[i + 2..]
+            .split(['>', '<', ' ', '\n', '\r', '\t'])
+            .next();
         let rest = rest.unwrap_or_default();
         let local = rest.rsplit(':').next().unwrap_or(rest);
         local.eq_ignore_ascii_case(name)
@@ -231,15 +233,24 @@ const NAMES: [&str; 14] = [
     "version",
 ];
 
+/// Enough for any book. Each one takes far more memory than its text: beyond, the search stops.
+pub const MAX_REFS: usize = 2_000_000;
+
 /// What a page, an SVG image or any other XML file refers to.
 pub fn in_markup(text: &str) -> Found {
     let mut found = Found::default();
     for tag in tags(text) {
+        if found.refs.len() > MAX_REFS {
+            return found;
+        }
         if tag.name.starts_with('/') {
             continue;
         }
         let typed = tag.attributes.iter().any(|a| a.local() == "type");
         for a in &tag.attributes {
+            if found.refs.len() > MAX_REFS {
+                return found;
+            }
             let name = a.local();
             if name == "base" || (tag.name == "base" && name == "href") {
                 found.based = true;
@@ -261,7 +272,8 @@ pub fn in_markup(text: &str) -> Found {
                     ..r
                 }));
             } else if name.ends_with("srcset") {
-                for part in value.split(',').flat_map(|p| p.split_whitespace().next()) {
+                let parts = value.split(',').flat_map(|p| p.split_whitespace().next());
+                for part in parts.take(MAX_REFS + 1) {
                     found.refs.push(Ref {
                         range: a.range(),
                         value: part.to_string(),
@@ -346,7 +358,8 @@ pub fn in_css(text: &str) -> Vec<Ref> {
     };
     let mut import = false;
     let mut i = 0;
-    while i < bytes.len() {
+    let mut count = 0;
+    while i < bytes.len() && count <= MAX_REFS {
         let rest = &bytes[i..];
         if rest.starts_with(b"/*") {
             i += text[i..].find("*/").map_or(rest.len(), |end| end + 2);
@@ -363,12 +376,14 @@ pub fn in_css(text: &str) -> Vec<Ref> {
                 }
             };
             push(from, to, true);
+            count += 1;
             i = text[to..].find(')').map_or(text.len(), |end| to + end + 1);
             import = false;
         } else if matches!(rest[0], b'"' | b'\'') {
             let to = string_end(i + 1, rest[0]);
             if import || text[i + 1..to].contains('.') {
                 push(i + 1, to, import);
+                count += 1;
             }
             i = (to + 1).min(text.len());
             while !text.is_char_boundary(i) {

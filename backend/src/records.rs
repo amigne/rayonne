@@ -4,7 +4,7 @@
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::types::Json as Jsonb;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
 use crate::auth::{rights::Right, AuthUser};
@@ -50,6 +50,53 @@ pub struct Record {
 
 /// The version of a record, for `book_changes c`.
 const VERSION: &str = "to_hex((extract(epoch FROM c.changed_at) * 1000000)::int8)";
+
+/// Of the texts of several records together.
+pub const MAX_BYTES: i64 = 32 << 20;
+/// Of those of one record. One that is larger already can only become smaller.
+const MAX_OWN_BYTES: i64 = 4 << 20;
+
+/// Refuses a change that makes a record too large, from what it weighed before.
+pub async fn check_growth(db: &mut PgConnection, book: Uuid, before: i64) -> Result<(), AppError> {
+    let after: i64 = weights(db, &[book]).await?.iter().sum();
+    match after > MAX_OWN_BYTES && after > before {
+        true => Err(AppError::TooLarge("this record is too large")),
+        false => Ok(()),
+    }
+}
+
+/// About how many bytes the record of each of these books has, once in JSON.
+pub async fn weights(db: impl PgExecutor<'_>, books: &[Uuid]) -> sqlx::Result<Vec<i64>> {
+    sqlx::query_scalar(
+        "SELECT (1000 + COALESCE(octet_length(to_json(b.comments)::text), 0) \
+         + COALESCE(octet_length(b.isbn), 0) + COALESCE(octet_length(b.title), 0) + COALESCE(octet_length(b.title_sort), 0) \
+         + COALESCE((SELECT sum(octet_length(to_json(v.value)::text)) FROM custom_column_values v \
+           WHERE v.book_id = b.id), 0) \
+         + COALESCE((SELECT sum(octet_length(a.name)) FROM book_authors l \
+           JOIN authors a ON a.id = l.author_id WHERE l.book_id = b.id), 0) \
+         + COALESCE((SELECT sum(octet_length(t.name)) FROM book_tags l \
+           JOIN tags t ON t.id = l.tag_id WHERE l.book_id = b.id), 0) \
+         + COALESCE((SELECT sum(octet_length(f.original_name)) FROM book_formats f \
+           WHERE f.book_id = b.id), 0) \
+         + COALESCE((SELECT sum(octet_length(i.type) + octet_length(i.val)) FROM book_identifiers i \
+           WHERE i.book_id = b.id), 0))::int8 \
+         FROM unnest($1::uuid[]) WITH ORDINALITY AS p (id, place) \
+         LEFT JOIN books b ON b.id = p.id ORDER BY p.place",
+    )
+    .bind(books)
+    .fetch_all(db)
+    .await
+}
+
+/// Bytes of these records, which are refused when they are too large together.
+pub async fn weigh(pool: &PgPool, books: &[Uuid]) -> Result<i64, AppError> {
+    let bytes = weights(pool, books).await?.iter().sum();
+    if bytes > MAX_BYTES && books.len() > 1 {
+        let message = "these records are too large together: ask for fewer with `limit`";
+        return Err(AppError::TooLarge(message));
+    }
+    Ok(bytes)
+}
 
 /// Reads the records of books, in the order asked. Those that this person cannot see, and
 /// those in the trash, are left out.

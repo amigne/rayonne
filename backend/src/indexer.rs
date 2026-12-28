@@ -11,8 +11,10 @@ use anyhow::{anyhow, Result};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::apart::{self, Task};
 use crate::content::Content;
 use crate::contents;
+use crate::error::AppError;
 use crate::isbn;
 use crate::passages;
 use crate::scans;
@@ -92,6 +94,13 @@ impl Indexer {
         }
     }
 
+    /// Leaves a file for a while, when this is not its fault. It counts as a try.
+    fn later(&mut self, book: Uuid, object_key: String, error: AppError) -> bool {
+        tracing::warn!(%book, ?error, "the file cannot be read for now");
+        self.unavailable.push(object_key);
+        true
+    }
+
     /// Counts one more try of a file, before anything is read from it. Returns false if
     /// there were too many.
     async fn begin(&self, book: Uuid, format: &str, object_key: &str) -> Result<bool> {
@@ -162,9 +171,10 @@ impl Indexer {
                 }
             }
         } else {
-            tokio::task::spawn_blocking(move || contents::epub(&bytes))
-                .await
-                .unwrap_or_else(|e| Err(e.into()))
+            match apart::read_or_tell(Task::Chapters, &bytes).await {
+                Ok(chapters) => chapters,
+                Err(e) => return Ok(self.later(book, key, e)),
+            }
         };
         let chapters = chapters.unwrap_or_else(|e| {
             tracing::warn!(%book, format, error = %format!("{e:#}"), "no chapters");
@@ -214,7 +224,10 @@ impl Indexer {
             self.end(book, &format, &key).await?;
             return Ok(true);
         }
-        let declared = isbn::declared(&format, bytes).await;
+        let declared = match isbn::declared(&format, bytes).await {
+            Ok(declared) => declared,
+            Err(e) => return Ok(self.later(book, key, e)),
+        };
         let passages: Vec<(i64, i64, String, bool)> = sqlx::query_as(
             "SELECT * FROM (SELECT row_number() OVER (ORDER BY position), count(*) OVER (), \
                content, recognised FROM passages WHERE book_id = $1 AND format = $2) \
@@ -269,9 +282,10 @@ impl Indexer {
                 }
             }
         } else {
-            tokio::task::spawn_blocking(move || text::epub(&bytes))
-                .await
-                .unwrap_or_else(|e| Err(e.into()))
+            match apart::read_or_tell(Task::Text, &bytes).await {
+                Ok(passages) => passages,
+                Err(e) => return Ok(self.later(job.book_id, job.object_key, e)),
+            }
         };
         self.save(&job, passages).await?;
         self.end(job.book_id, &job.format, &job.object_key).await?;
@@ -341,9 +355,10 @@ impl Indexer {
                 }
             }
         } else {
-            tokio::task::spawn_blocking(move || scans::pages::of_epub(&bytes))
-                .await
-                .unwrap_or_else(|e| Err(e.into()))
+            match apart::read_or_tell(Task::Pages, &bytes).await {
+                Ok(found) => found,
+                Err(e) => return Ok(self.later(book, key, e)),
+            }
         };
         // The search for its text already told what is wrong with it.
         let found = found.unwrap_or_default();

@@ -21,7 +21,7 @@ use uuid::Uuid;
 use super::edit::{self, BookEdit};
 use super::AppState;
 use crate::audit;
-use crate::auth::{self, rights::Right, AuthUser, ReaderUser};
+use crate::auth::{self, rights::Right, share, AuthUser, ReaderUser};
 use crate::comic::blocking;
 use crate::complete::{self, TO_CHECK};
 use crate::content::{Builder, Content};
@@ -35,7 +35,7 @@ use crate::roles::{self, Roles};
 use crate::scans;
 use crate::sealed::Plain;
 use crate::sources::Source;
-use crate::words::{self, Words};
+use crate::words::{self, Turn, Words};
 use crate::{import, metadata};
 
 pub fn routes(max_upload_bytes: usize) -> Router<AppState> {
@@ -108,7 +108,9 @@ async fn receive(
         match field.name() {
             Some("file") => {
                 if let Some(fname) = field.file_name() {
-                    filename = fname.to_string();
+                    // Its end has the format.
+                    let start = fname.char_indices().nth_back(MAX_FILE_NAME_CHARS - 1);
+                    filename = fname[start.map_or(0, |(at, _)| at)..].to_string();
                     name_known(&filename);
                 }
                 data = Some(content_of(field, map_mp).await?);
@@ -147,6 +149,7 @@ async fn receive(
 }
 
 /// Longest name of a format.
+const MAX_FILE_NAME_CHARS: usize = 255;
 const MAX_FORMAT_BYTES: usize = 100;
 
 /// Receives a part of a form that stays in memory.
@@ -296,6 +299,7 @@ pub async fn add_with(
     let book_id = import::create_book_from_upload(
         &state.pool,
         &state.store,
+        user,
         library_id,
         &meta,
         format,
@@ -394,7 +398,9 @@ pub async fn put_format(
         object_key: &key,
         sha256: &sha,
     };
+    let place = share::to_write(&user).await?;
     let put = import::put_file(&state.pool, book_id, &file, query.replace).await;
+    drop(place);
     if put.is_err() {
         // When the database stops answering, the file may be saved all the same.
         let used =
@@ -674,6 +680,7 @@ pub async fn find(state: &AppState, scope: &Scope, q: &ListQuery) -> Result<Page
     // far as needed. Searches find all their books anyway.
     let (mut query, count) = match search {
         Some(text) => {
+            words::check(text)?;
             let words = Words::new(&state.pool, text).await?;
             let query = words.select(
                 &scope.libraries,
@@ -702,18 +709,26 @@ pub async fn find(state: &AppState, scope: &Scope, q: &ListQuery) -> Result<Page
     query.push(" LIMIT ").push_bind(limit);
     query.push(" OFFSET ").push_bind(offset);
 
-    let mut tx = state.pool.begin().await?;
-    words::set_limits(&mut tx).await?;
-    let page: Vec<(Uuid, i64)> = query
-        .build_query_as()
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(words::error)?;
-    let total: i64 = match count {
-        Some(mut count) => count.build_query_scalar().fetch_one(&mut *tx).await?,
-        None => page.first().map_or(0, |(_, total)| *total),
+    let pool = state.pool.clone();
+    let find = async move {
+        let mut tx = pool.begin().await?;
+        words::set_limits(&mut tx).await?;
+        let page = query.build_query_as().fetch_all(&mut *tx).await;
+        let page: Vec<(Uuid, i64)> = page.map_err(words::error)?;
+        let total: i64 = match count {
+            Some(mut count) => {
+                let count = count.build_query_scalar().fetch_one(&mut *tx).await;
+                count.map_err(words::error)?
+            }
+            None => page.first().map_or(0, |(_, total)| *total),
+        };
+        tx.commit().await?;
+        Ok((page, total))
     };
-    tx.commit().await?;
+    let (page, total) = match search {
+        Some(_) => Turn::take(scope.person).await?.run(find).await?,
+        None => find.await?,
+    };
     Ok(Page {
         books: page.into_iter().map(|(id, _)| id).collect(),
         total,
@@ -737,13 +752,15 @@ async fn list_books(
     let mut query = QueryBuilder::new(
         "SELECT b.id, b.library_id, b.kind, b.title, b.series_index, b.has_cover, \
          (SELECT name FROM series s WHERE s.id = b.series_id) AS series, \
-         COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
+         COALESCE((SELECT array_agg(a.name ORDER BY a.position) FROM ( \
+           SELECT a.name, ba.position FROM book_authors ba \
            JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main \
-         AND b.kind NOT IN ('newspaper', 'magazine')), '{}') AS authors, \
+         AND b.kind NOT IN ('newspaper', 'magazine') ORDER BY 2 LIMIT 50) a), '{}') AS authors, \
          COALESCE((SELECT array_agg(bf.format ORDER BY bf.format) FROM book_formats bf \
            WHERE bf.book_id = b.id), '{}') AS formats, \
-         COALESCE((SELECT array_agg(t.name ORDER BY t.name) FROM book_tags bt \
-           JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = b.id), '{}') AS tags, \
+         COALESCE((SELECT array_agg(t.name ORDER BY t.name) FROM ( \
+           SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id \
+           WHERE bt.book_id = b.id ORDER BY 1 LIMIT 50) t), '{}') AS tags, \
          COALESCE((SELECT array_agg(lg.code ORDER BY bl.position) FROM book_languages bl \
            JOIN languages lg ON lg.id = bl.language_id WHERE bl.book_id = b.id), '{}') AS languages, \
          (SELECT name FROM publishers p WHERE p.id = b.publisher_id) AS publisher, \
@@ -773,7 +790,11 @@ async fn list_books(
     scope.only_to_check();
     let mut count = QueryBuilder::new("SELECT count(*) FROM books b WHERE ");
     scope.push(&mut count);
-    let to_check: i64 = count.build_query_scalar().fetch_one(&state.pool).await?;
+    let mut tx = state.pool.begin().await?;
+    words::set_limits(&mut tx).await?;
+    let to_check = count.build_query_scalar().fetch_one(&mut *tx).await;
+    let to_check: i64 = to_check.map_err(words::error)?;
+    tx.commit().await?;
 
     Ok(Json(json!({
         "total": total, "limit": limit, "offset": offset, "books": books,
@@ -865,8 +886,11 @@ async fn book_detail(
     .await?;
 
     let columns: Vec<(String, String, String, bool, String)> = sqlx::query_as(
-        "SELECT label, name, datatype, is_multiple, display::text FROM custom_columns \
-         WHERE library_id = $1 ORDER BY name",
+        // Several imports can have brought many.
+        "SELECT label, name, datatype, is_multiple, CASE WHEN datatype = 'enumeration' \
+           AND sum(octet_length(display::text)) OVER (ORDER BY name, id) < 2000000 \
+           THEN display::text ELSE '{}' END \
+         FROM custom_columns WHERE library_id = $1 ORDER BY name, id LIMIT 1000",
     )
     .bind(row.library_id)
     .fetch_all(&state.pool)
@@ -960,7 +984,8 @@ pub async fn book_cover(
 
     let key = cover.ok_or_else(|| AppError::rejected("no_cover", "the book has no cover"))?;
     let store = state.store.clone();
-    let bytes = blocking(move || Ok(store.load(&key)?)).await?;
+    let load = move || Ok(store.load(&key)?);
+    let bytes = state.comics.cover(user.id, load).await?;
     Ok(([(header::CONTENT_TYPE, "image/jpeg")], bytes).into_response())
 }
 

@@ -28,7 +28,8 @@ const MAX_TRIES: i16 = 3;
 /// Largest original.
 const MAX_BYTES: usize = 512 << 20;
 /// Kilobytes and seconds of processor.
-const LIMITS: &str = "ulimit -v 4000000 2>/dev/null; ulimit -t 600; exec nice -n 10 \"$@\"";
+const LIMITS: &str =
+    "ulimit -c 0; ulimit -v 4000000 2>/dev/null; ulimit -t 600; exec nice -n 10 \"$@\"";
 /// Pages that are compared, and the longest side of their images.
 const COMPARED: usize = 4;
 const SIDE: i32 = 800;
@@ -233,8 +234,13 @@ impl Copier {
         .execute(&self.pool)
         .await;
         if !matches!(&kept, Ok(kept) if kept.rows_affected() > 0) {
-            let store = self.store.clone();
-            tokio::task::spawn_blocking(move || store.delete(&key)).await??;
+            // When the database stops answering, the copy may be saved all the same.
+            let used =
+                sqlx::query_scalar("SELECT EXISTS (SELECT FROM scan_copies WHERE object_key = $1)");
+            if let Ok(false) = used.bind(&key).fetch_one(&self.pool).await {
+                let store = self.store.clone();
+                tokio::task::spawn_blocking(move || store.delete(&key)).await??;
+            }
         }
         kept?;
         Ok(())
@@ -281,12 +287,17 @@ async fn add_text(
         "--json-key=qpdf",
         "--json-stream-data=none",
     ];
-    let (status, objects) = qpdf(&[&keys[..], &[&input.path]].concat()).await?;
+    // They take much more room in memory once they are read.
+    let (status, objects) =
+        qpdf_within(MAX_OBJECTS_BYTES, &[&keys[..], &[&input.path]].concat()).await?;
     ensure_done(status)?;
     let objects = serde_json::from_slice(&objects).context("objects of the file")?;
-    let change = memory(layer::change(&objects, &words)?.to_string().as_bytes())?;
+    let change = layer::change(&objects, &words)?.ok_or(Problem::TooLarge)?;
+    let change = memory(change.to_string().as_bytes())?;
     let update = format!("--update-from-json={}", change.path);
-    let (status, made) = qpdf(&[&input.path, &update, "-"]).await?;
+    // Far more than any layer of text adds.
+    let most = 2 * original.len() as u64 + (64 << 20);
+    let (status, made) = qpdf_within(most, &[&input.path, &update, "-"]).await?;
     ensure_done(status)?;
     let read: Vec<i32> = words.iter().map(|(page, ..)| *page as i32).collect();
     check(original, &made, &pages, &read).await?;
@@ -369,11 +380,15 @@ fn memory(content: &[u8]) -> Result<Memory> {
     Ok(Memory { path, _file: file })
 }
 
-/// Runs qpdf, with limits. Returns its status and what it writes.
+const MAX_OBJECTS_BYTES: u64 = 48 << 20;
+
+/// Runs qpdf for a question. Returns its status and what it writes.
 async fn qpdf(arguments: &[&str]) -> Result<(Option<i32>, Vec<u8>), PdfError> {
+    qpdf_within(1 << 20, arguments).await
+}
+
+async fn qpdf_within(max: u64, arguments: &[&str]) -> Result<(Option<i32>, Vec<u8>), PdfError> {
     let arguments = [&["-c", LIMITS, "sh", TOOL], arguments].concat();
-    // Far more than for the largest original.
-    let max = 4 << 30;
     let (output, status) = poppler::execute("sh", &arguments, &[][..], max, TIMEOUT).await?;
     Ok((status.code(), output))
 }

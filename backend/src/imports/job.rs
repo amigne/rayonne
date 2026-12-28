@@ -22,10 +22,11 @@ use uuid::Uuid;
 
 use super::place::{Got, Place, Trouble};
 use super::Access;
-use crate::calibre::{CalibreBook, CalibreLibrary};
+use crate::calibre::{CalibreBook, CalibreFile, CalibreLibrary};
 use crate::calibre_dir::CalibreDir;
 use crate::error::AppError;
 use crate::import::{self, ImportOutcome, Stored};
+use crate::routes::edit::MAX_COVER_BYTES;
 use crate::storage::{self, EncryptedStore};
 use crate::webdav::{self, WebDavSource, MAX_DATABASE_BYTES};
 use crate::{audit, complete, nextcloud};
@@ -34,6 +35,8 @@ use crate::{audit, complete, nextcloud};
 const AT_ONCE: usize = 3;
 /// Times that a file is asked for in a row, if nothing more of it comes.
 const TRIES: u32 = 3;
+/// Times that a catalogue is opened, if the program stops each time.
+const MAX_CATALOGUE_TRIES: i16 = 3;
 const FOLDER: &str = "rayonne-import-";
 /// How long Nextcloud is asked to delete an app password.
 const REVOKE_HOURS: i32 = 48;
@@ -141,6 +144,14 @@ enum Halt {
     /// The source refuses the access.
     Refused,
     End(&'static str, Option<&'static str>),
+}
+
+/// Bytes that a file can have. Covers are loaded in memory, unlike the others.
+fn most(file: &CalibreFile) -> u64 {
+    match file.format {
+        Some(_) => u64::MAX,
+        None => MAX_COVER_BYTES as u64,
+    }
 }
 
 impl From<sqlx::Error> for Halt {
@@ -567,6 +578,29 @@ impl Run<'_> {
         self.missing_files().await
     }
 
+    /// Reads a catalogue. One that stops the program each time must not stop it for ever.
+    async fn open<T: Send + 'static>(
+        &self,
+        read: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+    ) -> Result<T, Halt> {
+        let tries: i16 = sqlx::query_scalar(
+            "UPDATE imports SET catalogue_tries = catalogue_tries + 1 WHERE id = $1 \
+             RETURNING catalogue_tries",
+        )
+        .bind(self.import.id)
+        .fetch_one(self.pool())
+        .await?;
+        if tries > MAX_CATALOGUE_TRIES {
+            return Err(Halt::End("failed", Some("import_failed")));
+        }
+        let read = work(read).await;
+        sqlx::query("UPDATE imports SET catalogue_tries = 0 WHERE id = $1")
+            .bind(self.import.id)
+            .execute(self.pool())
+            .await?;
+        Ok(read?)
+    }
+
     /// The catalogue, always the one of the beginning: the library can change since.
     async fn catalogue(&mut self, library: Uuid) -> Result<CalibreLibrary, Halt> {
         let path = self.folder.join("metadata.db");
@@ -578,7 +612,7 @@ impl Run<'_> {
                 std::io::copy(&mut store.open(&key)?, &mut std::fs::File::create(&path)?)?;
                 CalibreLibrary::open(folder)
             };
-            return Ok(work(open).await?);
+            return self.open(open).await;
         }
 
         let limit = MAX_DATABASE_BYTES;
@@ -598,7 +632,9 @@ impl Run<'_> {
             }
         }
         let folder = self.folder.clone();
-        let read = work(move || Ok(CalibreLibrary::open_chosen(folder))).await?;
+        let read = self
+            .open(move || Ok(CalibreLibrary::open_chosen(folder)))
+            .await?;
         let catalogue = read.map_err(|_| Halt::End("failed", Some("import_failed")))?;
 
         let key = match &self.import.catalogue_key {
@@ -697,7 +733,7 @@ impl Run<'_> {
             let path = format!("{}/{}", book.path, file.file_name());
             let to = self.folder.join("file");
             if let Err(reason) = self
-                .get(&path, file.size.max(0) as u64, u64::MAX, &to)
+                .get(&path, file.size.max(0) as u64, most(&file), &to)
                 .await?
             {
                 current.problems.push(Problem {
@@ -861,12 +897,19 @@ impl Run<'_> {
         let known = self.import.current.as_ref();
         let known = known.and_then(|c| Some(c.files.first()?.file.key.clone()));
         if let Err(reason) = self
-            .get(&path, file.size.max(0) as u64, u64::MAX, &to)
+            .get(&path, file.size.max(0) as u64, most(&file), &to)
             .await?
         {
             if let Some(key) = &known {
-                discard(&mut *self.pool().acquire().await?, key).await?;
-                self.keep(&Current::default(), None).await?;
+                // At once: a later try would give a book this file, which will be deleted.
+                let mut tx = self.pool().begin().await?;
+                discard(&mut tx, key).await?;
+                sqlx::query("UPDATE imports SET current = NULL, bytes_current = 0 WHERE id = $1")
+                    .bind(self.import.id)
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                self.import.current = None;
             }
             sqlx::query("UPDATE import_problems SET final = true, reason = $2 WHERE id = $1")
                 .bind(missing.id)
@@ -1071,5 +1114,8 @@ fn is_about_values(e: &sqlx::Error) -> bool {
         return matches!(e, sqlx::Error::Encode(_));
     };
     let code = e.code().unwrap_or_default();
-    code.starts_with("22") || code.starts_with("23")
+    // Values that are wrong, that others forbid, or that are too large for an index.
+    ["22", "23", "54"]
+        .iter()
+        .any(|class| code.starts_with(class))
 }

@@ -19,12 +19,16 @@ pub enum AppError {
     /// Of an API token, by its name.
     MissingRight(&'static str),
     TooManyRequests,
+    /// Too many searches run already.
+    SearchBusy,
     /// An API token made too many requests, and has to wait for these seconds.
     TooFast(u64),
     /// Reading the book is allowed, but not taking its files away.
     NoDownload,
     /// With the size that is accepted, in bytes.
     FileTooLarge(usize),
+    /// The answer would be.
+    TooLarge(&'static str),
     /// Something that cannot be done as it was asked.
     Rejected(&'static str, String),
     /// Same, with values for the translated text.
@@ -80,6 +84,7 @@ pub const CODES: &[&str] = &[
     "email_taken",
     "encrypted",
     "export_expired",
+    "export_too_large",
     "field_unknown",
     "file_elsewhere",
     "file_missing",
@@ -135,6 +140,7 @@ pub const CODES: &[&str] = &[
     "not_a_comic",
     "not_found",
     "not_in_trash",
+    "notes_too_large",
     "page_not_found",
     "password_too_short",
     "price_invalid",
@@ -148,6 +154,8 @@ pub const CODES: &[&str] = &[
     "scan_copy_missing",
     "scans_empty",
     "scans_unavailable",
+    "search_busy",
+    "search_too_long",
     "search_too_wide",
     "second_factor_not_started",
     "second_factor_off",
@@ -255,10 +263,15 @@ impl AppError {
                 "too_many_requests",
                 "too many attempts, try again later",
             ),
+            AppError::SearchBusy => told(
+                StatusCode::TOO_MANY_REQUESTS,
+                "search_busy",
+                "too many searches at the same time, try again later",
+            ),
             AppError::TooFast(seconds) => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "too_many_requests",
-                format!("too many requests with this token: wait for {seconds} s"),
+                format!("too many requests: wait for {seconds} s"),
                 Some(json!({ "seconds": seconds })),
             ),
             AppError::FileTooLarge(max) => {
@@ -270,6 +283,12 @@ impl AppError {
                     Some(json!({ "max": max })),
                 )
             }
+            AppError::TooLarge(message) => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "too_large",
+                message.to_string(),
+                None,
+            ),
             AppError::Rejected(code, message) => (REFUSED, code, message, None),
             AppError::RejectedWith(code, message, params) => (REFUSED, code, message, Some(params)),
             // A character that PostgreSQL does not store, in a text or in JSON.
@@ -315,6 +334,7 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let wait = match self {
             AppError::TooFast(seconds) => Some(seconds),
+            AppError::SearchBusy => Some(5),
             _ => None,
         };
         let (status, code, message, params) = self.told();

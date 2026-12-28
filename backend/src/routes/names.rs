@@ -12,6 +12,7 @@ use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 use crate::names::{self, Field};
+use crate::words::Turn;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -31,20 +32,24 @@ async fn duplicates(
     Path(library): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_write(&state.pool, &user, library).await?;
-    let mut fields = Map::new();
-    for field in Field::ALL {
-        let groups = names::duplicates(&state.pool, field, library).await?;
-        let shown = groups.iter().take(MAX_GROUPS).map(|group| {
-            let names = group.iter();
-            names
-                .map(|(name, books)| json!({ "name": name, "books": books }))
-                .collect::<Value>()
-        });
-        let shown: Value = shown.collect();
-        let answer = json!({ "total": groups.len(), "groups": shown });
-        fields.insert(field.name().to_string(), answer);
-    }
-    Ok(Json(Value::Object(fields)))
+    let turn = Turn::take(user.id).await?;
+    let fields = turn.run(async move {
+        let mut fields = Map::new();
+        for field in Field::ALL {
+            let groups = names::duplicates(&state.pool, field, library).await?;
+            let shown = groups.iter().take(MAX_GROUPS).map(|group| {
+                let names = group.iter();
+                names
+                    .map(|(name, books)| json!({ "name": name, "books": books }))
+                    .collect::<Value>()
+            });
+            let shown: Value = shown.collect();
+            let answer = json!({ "total": groups.len(), "groups": shown });
+            fields.insert(field.name().to_string(), answer);
+        }
+        Ok(fields)
+    });
+    Ok(Json(Value::Object(fields.await?)))
 }
 
 /// All together: the audit log keeps them.
@@ -90,14 +95,26 @@ async fn merge(
         return Err(AppError::rejected("name_invalid", "invalid name"));
     }
     audit::target(field.name(), None, into);
-    // Merging cannot be undone: the log tells what there was.
-    audit::detail("names", request.old.names.clone());
 
-    let mut tx = state.pool.begin().await?;
-    let books = names::merge(&mut tx, field, library, into, &request.old.names)
-        .await
-        .map_err(|e| AppError::Internal(format!("{e:#}")))?;
-    tx.commit().await?;
+    let mut tries = 0;
+    let books = loop {
+        let mut tx = state.pool.begin().await?;
+        match names::merge(&mut tx, field, library, into, &request.old.names).await {
+            Ok(books) => {
+                tx.commit().await?;
+                break books;
+            }
+            Err(e) => {
+                let e = e.downcast::<sqlx::Error>().map_err(AppError::from)?;
+                // Someone saves a book with one of these names, and each waits for the other.
+                let code = e.as_database_error().and_then(|e| e.code());
+                tries += 1;
+                if code.as_deref() != Some("40P01") || tries == 3 {
+                    return Err(e.into());
+                }
+            }
+        }
+    };
     audit::detail("books", books);
     Ok(Json(json!({ "books": books })))
 }
@@ -317,9 +334,6 @@ mod tests {
         .fetch_all(&app.pool)
         .await
         .unwrap();
-        assert_eq!(
-            details,
-            [r#"Fantasy {"books": 2, "names": ["Fantasy", "fantasy"]}"#]
-        );
+        assert_eq!(details, [r#"Fantasy {"books": 2, "names": ["fantasy"]}"#]);
     }
 }

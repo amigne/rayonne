@@ -1091,7 +1091,7 @@
                 }
               }
             },
-            "description": "`bad_request`, `search_too_wide`"
+            "description": "`bad_request`, `search_too_long`, `search_too_wide`, `date_invalid`"
           },
           "401": {
             "content": {
@@ -1124,6 +1124,20 @@
             },
             "description": "`forbidden`, `token_right_missing`"
           },
+          "413": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_large",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_large`"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -1136,7 +1150,7 @@
                 }
               }
             },
-            "description": "`too_many_requests`",
+            "description": "`too_many_requests`, `search_busy`",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait",
@@ -1170,7 +1184,7 @@
         "x-right": "catalogue"
       },
       "patch": {
-        "description": "100 books and 2 MB at most. Each one is changed or not, whatever becomes of the others: the answer is 200 even if none is. Needs the right `edit`.",
+        "description": "100 books and 2 MB at most. Each one is changed or not, whatever becomes of the others: the answer is 200 even if none is. A book can only be there once. Past 32 MiB of records, the answer has null instead of those that are left: read them apart. Needs the right `edit`.",
         "operationId": "change_several_records",
         "parameters": [],
         "requestBody": {
@@ -2146,6 +2160,20 @@
               }
             },
             "description": "`record_changed`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_large",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_large`"
           },
           "429": {
             "content": {

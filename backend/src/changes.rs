@@ -5,9 +5,11 @@ use std::time::Duration;
 
 use serde::Serialize;
 use sqlx::PgPool;
+use tokio::sync::OwnedSemaphorePermit;
 use uuid::Uuid;
 
 use crate::auth::AuthUser;
+use crate::comic::ComicCache;
 use crate::error::AppError;
 use crate::records::{self, Record};
 
@@ -57,11 +59,15 @@ pub struct Changes {
     pub more: bool,
     /// Where to go on from.
     pub next: String,
+    /// In memory, until the answer is sent.
+    #[serde(skip)]
+    pub room: OwnedSemaphorePermit,
 }
 
 /// The oldest change first, and each book once, as it is now.
 pub async fn read(
     pool: &PgPool,
+    comics: &ComicCache,
     user: &AuthUser,
     libraries: &[Uuid],
     since: Option<&str>,
@@ -120,8 +126,24 @@ pub async fn read(
     .bind(i64::MIN)
     .fetch_all(pool)
     .await?;
-    let more = rows.len() as i64 > limit;
+    let mut more = rows.len() as i64 > limit;
     rows.truncate(limit as usize);
+    // As many as can be read together.
+    let books: Vec<Uuid> = rows.iter().map(|row| row.0).collect();
+    let mut bytes = 0;
+    for (i, weight) in records::weights(pool, &books)
+        .await?
+        .into_iter()
+        .enumerate()
+    {
+        if i > 0 && bytes + weight > records::MAX_BYTES {
+            rows.truncate(i);
+            more = true;
+            break;
+        }
+        bytes += weight;
+    }
+    let room = comics.list_room(user.id, bytes).await?;
     let next = match rows.last() {
         Some((book, _, at, _)) if more => Cursor {
             from: start.from,
@@ -159,6 +181,7 @@ pub async fn read(
         changes,
         more,
         next: next.write(),
+        room,
     })
 }
 

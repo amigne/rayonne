@@ -3,6 +3,7 @@
   import { countBooks, explain, fileSize, fill, t } from '../lib/i18n';
   import { languageName } from '../lib/languages';
   import type { ScansState } from '../lib/scans';
+  import { repeat } from '../lib/repeat';
   import Modal from './Modal.svelte';
 
   // The reading of pages that are only images: turns it on and off, starts it for
@@ -40,9 +41,7 @@
     }
   }
   $effect(() => {
-    void load();
-    const timer = setInterval(() => void load(), 3000);
-    return () => clearInterval(timer);
+    return repeat(load, 3000);
   });
 
   async function change(what: () => Promise<unknown>): Promise<void> {

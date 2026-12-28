@@ -12,9 +12,11 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, ensure, Result};
+use rusqlite::config::DbConfig;
 use rusqlite::limits::Limit;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
+use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use crate::articles::{self, Article};
@@ -23,6 +25,7 @@ use crate::error::AppError;
 use crate::issues::IssueEdit;
 use crate::kind::Kind;
 use crate::languages;
+use crate::metadata::is_date;
 use crate::roles::{Role, Roles};
 
 #[derive(Debug, Clone)]
@@ -52,7 +55,7 @@ pub struct CalibreCustomValue {
     pub extra: Option<f64>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CalibreBook {
     pub id: i64,
     /// If Rayonne exported it.
@@ -108,7 +111,107 @@ impl CalibreFile {
     }
 }
 
+/// Of the names of a book together, and of its texts: far more than any record needs, and
+/// little enough to read many records at once.
+const MAX_NAMES_BYTES: usize = 64 << 10;
+const MAX_TEXTS_BYTES: usize = 1 << 20;
+const MAX_TITLE_CHARS: usize = 2000;
+/// Far more than file systems accept.
+const MAX_FILE_NAME_BYTES: usize = 1000;
+const MAX_COLUMNS: usize = 500;
+/// Tables, views, indexes and triggers. Each column has about ten.
+const MAX_OBJECTS: i64 = 20_000;
+/// Of these columns, for one book.
+const MAX_VALUES: usize = 5000;
+/// Of the settings of all the custom columns: they are read each time a book is shown.
+const MAX_SETTINGS_BYTES: usize = 1 << 20;
+
+fn cut(text: &mut String, chars: usize) {
+    if let Some((end, _)) = text.char_indices().nth(chars) {
+        text.truncate(end);
+    }
+}
+
+const MAX_PATH_BYTES: usize = 4096;
+
 impl CalibreBook {
+    /// Leaves out what goes beyond these limits.
+    fn bound(&mut self) {
+        for title in [Some(&mut self.title), self.sort.as_mut()] {
+            title
+                .into_iter()
+                .for_each(|title| cut(title, MAX_TITLE_CHARS));
+        }
+        self.author_sort
+            .iter_mut()
+            .for_each(|sort| cut(sort, MAX_TITLE_CHARS));
+        let mut left = MAX_NAMES_BYTES;
+        let mut fits = |name: &String| {
+            let fits = name.len() <= left;
+            left -= if fits { name.len() } else { 0 };
+            fits
+        };
+        self.authors.truncate(MAX_NAMES);
+        self.tags.truncate(MAX_NAMES);
+        self.identifiers.truncate(MAX_NAMES);
+        self.authors.retain(&mut fits);
+        self.tags.retain(&mut fits);
+        // The database keeps an index of them, where long ones do not fit.
+        self.identifiers
+            .retain(|(kind, value)| kind.len() <= 100 && value.len() <= 2000 && fits(value));
+        cut(&mut self.uuid, 100);
+        self.isbn.iter_mut().for_each(|isbn| cut(isbn, 100));
+        self.unknown_languages.truncate(10);
+        let languages = self.languages.iter_mut().chain(&mut self.unknown_languages);
+        languages.for_each(|language| cut(language, 100));
+        if self.path.len() > MAX_PATH_BYTES {
+            self.path.clear();
+            self.formats.clear();
+            self.has_cover = false;
+        }
+        self.formats.retain(|format| format.format.len() <= 20);
+        self.formats.truncate(50);
+        self.formats
+            .retain(|format| format.name.len() <= MAX_FILE_NAME_BYTES && fits(&format.name));
+        let mut left = MAX_TEXTS_BYTES;
+        if let Some(comments) = &mut self.comments {
+            comments.truncate(comments.floor_char_boundary(left));
+            left -= comments.len();
+        }
+        self.custom.truncate(MAX_VALUES);
+        self.custom.retain(|value| {
+            // An empty value takes some room too.
+            let size = value.value.len() + value.label.len() + 16;
+            let fits = size <= left;
+            left -= if fits { size } else { 0 };
+            fits
+        });
+    }
+
+    /// The same for what the columns of Rayonne gave.
+    fn bound_marked(&mut self) {
+        let issue = &mut self.issue;
+        let texts = [
+            &mut issue.frequency,
+            &mut issue.number,
+            &mut issue.date,
+            &mut issue.edition,
+        ];
+        let names = self.roles.values_mut().flatten();
+        let all = texts.into_iter().flatten().chain(names);
+        all.for_each(|text| cut(text, 500));
+        let mut left = MAX_NAMES_BYTES;
+        for names in self.roles.values_mut() {
+            names.truncate(MAX_NAMES);
+            names.retain(|name| {
+                let fits = name.len() <= left;
+                left -= if fits { name.len() } else { 0 };
+                fits
+            });
+        }
+        self.roles.retain(|_, names| !names.is_empty());
+    }
+
     /// Its formats, then its cover, whose size is not known.
     pub fn files(&self) -> Vec<CalibreFile> {
         let formats = self.formats.iter().map(|format| CalibreFile {
@@ -196,14 +299,24 @@ fn check_locations(book: &CalibreBook) -> Result<()> {
 
 /// Calibre writes the commas of author names as `|`.
 fn author_name(name: String) -> String {
-    name.replace('|', ",")
+    short(name.replace('|', ","))
+}
+
+/// The database has an index of names, which refuses the longest.
+fn short(mut name: String) -> String {
+    cut(&mut name, 500);
+    name
 }
 
 /// Much more than a library of 100,000 books needs.
 const MAX_TIME: Duration = Duration::from_secs(600);
 const MAX_READ_BYTES: usize = 512 << 20;
+const MAX_SORTED_BYTES: i64 = 256 << 20;
 /// Longest text or statement.
 const MAX_VALUE_BYTES: i32 = 32 << 20;
+/// People of one role, or tags, of one book: they are compared with each other. As many as a
+/// record takes.
+const MAX_NAMES: usize = 500;
 /// What a value costs in memory besides its text.
 const VALUE_BYTES: usize = 32;
 
@@ -212,6 +325,7 @@ struct Database {
     conn: Connection,
     /// Bytes that may still be read.
     left: Cell<usize>,
+    end: Instant,
 }
 
 impl Deref for Database {
@@ -228,20 +342,40 @@ impl Database {
         conn.progress_handler(10_000, Some(move || Instant::now() > end))?;
         conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_VALUE_BYTES)?;
         conn.pragma_update(None, "trusted_schema", false)?;
-        // A view can have the name of a table, and compute rows without an end.
-        let wrong: i64 = conn.query_row(
-            "SELECT count(*) FROM sqlite_schema WHERE (type = 'view' OR type = 'table' \
-             AND rootpage = 0) AND (lower(name) IN ('books', 'authors', 'series', 'publishers', \
+        // A view can compute without an end. Nothing here reads one, even through a table.
+        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_VIEW, false)?;
+        // What SQLite sorts would otherwise go to the disk, without a limit. This one is for
+        // the whole process: an import or an export that meets it fails.
+        conn.pragma_update(None, "temp_store", "memory")?;
+        conn.pragma_update_and_check(None, "hard_heap_limit", MAX_SORTED_BYTES, |_| Ok(()))?;
+        // Something else can have the name of a table. SQLite writes itself the start of what
+        // makes one, unlike the other values of a row.
+        // Its table is read as it is: `pragma_table_list` prepares each view many times, which
+        // nothing stops. SQLite reads the types in any case.
+        let (objects, wrong): (i64, i64) = conn.query_row(
+            "SELECT count(*), count(*) FILTER (WHERE (lower(type) = 'view' \
+               OR lower(type) = 'table' AND COALESCE(sql, '') NOT LIKE 'CREATE TABLE %') \
+             AND (lower(name) IN ('books', 'authors', 'series', 'publishers', \
                'tags', 'languages', 'ratings', 'comments', 'identifiers', 'data', \
                'custom_columns') OR name LIKE 'books\\_%\\_link' ESCAPE '\\' \
-               OR name LIKE 'custom\\_column\\_%' ESCAPE '\\')",
+               OR name LIKE 'custom\\_column\\_%' ESCAPE '\\')) FROM sqlite_schema",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        ensure!(objects <= MAX_OBJECTS, "too many tables");
+        ensure!(wrong == 0, "a view replaces a table");
+        // SQLite does not look at the time during one computation, which can take hours.
+        let computed: i64 = conn.query_row(
+            "SELECT count(*) FROM sqlite_schema s, pragma_table_xinfo(s.name) c \
+             WHERE lower(s.type) = 'table' AND s.sql LIKE 'CREATE TABLE %' AND c.hidden IN (2, 3)",
             [],
             |r| r.get(0),
         )?;
-        ensure!(wrong == 0, "a view replaces a table");
+        ensure!(computed == 0, "a column is computed");
         Ok(Self {
             conn,
             left: Cell::new(MAX_READ_BYTES),
+            end,
         })
     }
 
@@ -255,6 +389,16 @@ impl Database {
                     _ => 0,
                 };
         }
+        self.take(size)
+    }
+
+    /// SQLite does not look at the time during short statements.
+    fn check_time(&self) -> Result<()> {
+        ensure!(Instant::now() <= self.end, "too long to read");
+        Ok(())
+    }
+
+    fn take(&self, size: usize) -> rusqlite::Result<()> {
         let left = self.left.get().checked_sub(size).ok_or_else(|| {
             let code = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_TOOBIG);
             rusqlite::Error::SqliteFailure(code, Some("too much to read".to_string()))
@@ -280,7 +424,68 @@ fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
 fn collect_strings(conn: &Database, sql: &str, book_id: i64) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([book_id], |r| conn.text(r, 0))?;
+    let rows = rows.take(MAX_NAMES);
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// The settings of a column as PostgreSQL can keep them. It writes all the digits of numbers,
+/// such as the hundred thousand of `1e100000`.
+fn settings(display: &str) -> String {
+    fn clean(value: &mut Value) {
+        match value {
+            Value::Number(number) => {
+                let size = number.as_f64().map_or(f64::INFINITY, f64::abs);
+                if size != 0.0 && !(1e-6..1e15).contains(&size) {
+                    *value = Value::Null;
+                }
+            }
+            Value::String(text) => text.retain(|c| c != '\0'),
+            Value::Array(values) => values.iter_mut().for_each(clean),
+            Value::Object(values) => {
+                values.retain(|key, _| !key.contains('\0'));
+                values.values_mut().for_each(clean);
+            }
+            _ => {}
+        }
+    }
+    let mut value: Value = serde_json::from_str(display).unwrap_or_default();
+    if !value.is_object() {
+        return "{}".to_string();
+    }
+    clean(&mut value);
+    value.to_string()
+}
+
+/// Whether a text is a moment as Calibre writes them, which PostgreSQL takes:
+/// `2011-05-06 07:08:09.123456+00:00`, or a part of it.
+fn is_moment(text: &str) -> bool {
+    /// What follows two digits below a number.
+    fn after(text: &str, below: u8) -> Option<&str> {
+        let (digits, rest) = text.split_at_checked(2)?;
+        let is_number = digits.bytes().all(|b| b.is_ascii_digit());
+        (is_number && digits.parse::<u8>().ok()? < below).then_some(rest)
+    }
+    fn time(text: &str) -> Option<&str> {
+        let mut rest = after(text.strip_prefix([' ', 'T'])?, 24)?;
+        rest = after(rest.strip_prefix(':')?, 60)?;
+        if let Some(seconds) = rest.strip_prefix(':') {
+            rest = after(seconds, 60)?;
+        }
+        if let Some(parts) = rest.strip_prefix('.') {
+            rest = parts.trim_start_matches(|c: char| c.is_ascii_digit());
+            if !(1..=9).contains(&(parts.len() - rest.len())) {
+                return None;
+            }
+        }
+        match rest.strip_prefix(['+', '-']) {
+            Some(zone) => after(after(zone, 15)?.strip_prefix(':')?, 60),
+            None => Some(rest.strip_prefix('Z').unwrap_or(rest)),
+        }
+    }
+    let Some((day, rest)) = text.split_at_checked(10) else {
+        return false;
+    };
+    is_date(day) && (rest.is_empty() || time(rest) == Some(""))
 }
 
 /// Takes out the columns that Rayonne added to what it exported, and gives their
@@ -295,7 +500,7 @@ fn take_marked(columns: &mut Vec<CalibreCustomColumn>, books: &mut [CalibreBook]
             let mark = marks[&custom.label];
             if let Some(role) = Role::from_name(mark) {
                 let names = book.roles.entry(role).or_default();
-                if !names.contains(&custom.value) {
+                if names.len() < MAX_NAMES && !names.contains(&custom.value) {
                     names.push(custom.value);
                 }
                 continue;
@@ -310,6 +515,7 @@ fn take_marked(columns: &mut Vec<CalibreCustomColumn>, books: &mut [CalibreBook]
                 _ => book.kind = Kind::from_name(&value).or(book.kind),
             }
         }
+        book.bound_marked();
     }
 }
 
@@ -330,8 +536,12 @@ impl CalibreLibrary {
     pub async fn open_apart(root: PathBuf) -> Result<Self, AppError> {
         // Of all the people who ask at the same time.
         static READING: Semaphore = Semaphore::const_new(2);
-        let _place = READING.acquire().await;
-        let read = tokio::task::spawn_blocking(move || Self::open(root));
+        let place = READING.acquire().await;
+        let read = tokio::task::spawn_blocking(move || {
+            // It goes on for those who leave.
+            let _place = place;
+            Self::open(root)
+        });
         let read = read.await.map_err(|e| AppError::Internal(e.to_string()))?;
         read.map_err(Self::unreadable)
     }
@@ -375,10 +585,14 @@ impl CalibreLibrary {
                     table,
                     name: match table {
                         "authors" => author_name(r.get(0)?),
-                        _ => r.get(0)?,
+                        _ => short(r.get(0)?),
                     },
-                    sort: r.get(1)?,
-                    link: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    sort: r.get::<_, Option<String>>(1)?.map(short),
+                    link: {
+                        let mut link = r.get::<_, Option<String>>(2)?.unwrap_or_default();
+                        cut(&mut link, MAX_TITLE_CHARS);
+                        link
+                    },
                 })
             })?;
             names.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
@@ -393,7 +607,7 @@ impl CalibreLibrary {
         };
         let mut stmt = conn.prepare(&format!(
             "SELECT id, label, name, datatype, is_multiple, display, normalized, {editable} \
-             FROM custom_columns ORDER BY id",
+             FROM custom_columns ORDER BY id LIMIT {MAX_COLUMNS}",
         ))?;
         let rows = stmt.query_map([], |r| {
             conn.count(r)?;
@@ -408,7 +622,21 @@ impl CalibreLibrary {
                 editable: r.get::<_, i64>(7)? != 0,
             })
         })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let mut columns = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut left = MAX_SETTINGS_BYTES;
+        for column in &mut columns {
+            cut(&mut column.label, 500);
+            cut(&mut column.name, 500);
+            cut(&mut column.datatype, 50);
+            match left.checked_sub(column.display.len()) {
+                Some(rest) => {
+                    left = rest;
+                    column.display = settings(&column.display);
+                }
+                None => column.display = "{}".to_string(),
+            }
+        }
+        Ok(columns)
     }
 
     fn read_books(conn: &Database, columns: &[CalibreCustomColumn]) -> Result<Vec<CalibreBook>> {
@@ -469,12 +697,14 @@ impl CalibreLibrary {
                 id,
             )?;
             let authors = authors.into_iter().map(author_name).collect();
+            conn.check_time()?;
             let tags = collect_strings(
                 conn,
                 "SELECT t.name FROM books_tags_link l JOIN tags t ON t.id = l.tag \
                  WHERE l.book = ?1 ORDER BY t.name",
                 id,
             )?;
+            let tags = tags.into_iter().map(short).collect();
             let languages = collect_strings(
                 conn,
                 "SELECT lg.lang_code FROM books_languages_link l \
@@ -489,7 +719,8 @@ impl CalibreLibrary {
                     [id],
                     |r| conn.text(r, 0),
                 )
-                .optional()?;
+                .optional()?
+                .map(short);
             let publisher = conn
                 .query_row(
                     "SELECT p.name FROM books_publishers_link l \
@@ -497,7 +728,8 @@ impl CalibreLibrary {
                     [id],
                     |r| conn.text(r, 0),
                 )
-                .optional()?;
+                .optional()?
+                .map(short);
             let rating = match has_ratings {
                 true => conn
                     .query_row(
@@ -534,14 +766,21 @@ impl CalibreLibrary {
                     Ok(CalibreFormat {
                         format: r.get::<_, String>(0)?.to_uppercase(),
                         name: r.get::<_, String>(1)?,
-                        size: r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                        // One that no file has would make the import wait for room.
+                        size: r
+                            .get::<_, Option<i64>>(2)?
+                            .filter(|size| (0..1 << 40).contains(size))
+                            .unwrap_or(0),
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
 
             let mut custom = Vec::new();
             for col in columns {
+                conn.check_time()?;
                 for (value, extra) in Self::read_custom_values(conn, col, id)? {
+                    // It is copied for each value.
+                    conn.take(col.label.len())?;
                     custom.push(CalibreCustomValue {
                         label: col.label.clone(),
                         value,
@@ -550,7 +789,7 @@ impl CalibreLibrary {
                 }
             }
 
-            books.push(CalibreBook {
+            let mut book = CalibreBook {
                 id,
                 kind: None,
                 uuid: uuid.unwrap_or_default(),
@@ -562,13 +801,15 @@ impl CalibreLibrary {
                 issue: IssueEdit::default(),
                 articles: Vec::new(),
                 series,
-                series_index: series_index.unwrap_or(1.0),
-                rating,
+                series_index: series_index
+                    .filter(|index| index.is_finite())
+                    .unwrap_or(1.0),
+                rating: rating.filter(|rating| (0..=10).contains(rating)),
                 publisher,
                 // Year 101 means that the date is unknown.
-                pubdate: pubdate.filter(|date| !date.starts_with("0101-01-01")),
-                timestamp,
-                last_modified,
+                pubdate: pubdate.filter(|date| !date.starts_with("0101-01-01") && is_moment(date)),
+                timestamp: timestamp.filter(|date| is_moment(date)),
+                last_modified: last_modified.filter(|date| is_moment(date)),
                 isbn,
                 tags,
                 languages,
@@ -579,7 +820,9 @@ impl CalibreLibrary {
                 has_cover: has_cover != 0,
                 formats,
                 custom,
-            });
+            };
+            book.bound();
+            books.push(book);
         }
         Ok(books)
     }
@@ -614,10 +857,14 @@ impl CalibreLibrary {
                 // The shortest text that gives the same number back.
                 ValueRef::Real(n) => format!("{n:?}"),
                 ValueRef::Text(text) | ValueRef::Blob(text) => {
-                    String::from_utf8_lossy(text).into_owned()
+                    let value = String::from_utf8_lossy(text).into_owned();
+                    // What is not text gets longer.
+                    conn.take(value.len().saturating_sub(text.len()))?;
+                    value
                 }
             };
-            values.push((value, row.get(1)?));
+            let extra: Option<f64> = row.get(1)?;
+            values.push((value, extra.filter(|extra| extra.is_finite())));
         }
         Ok(values)
     }
@@ -719,6 +966,58 @@ mod tests {
         )
         .unwrap();
         root
+    }
+
+    #[test]
+    fn sorting_stays_within_limits() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT); \
+             CREATE TABLE books_tags_link (book, tag); \
+             INSERT INTO tags VALUES (1, hex(zeroblob(1000000))); \
+             WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) \
+             INSERT INTO books_tags_link SELECT 1, 1 FROM n",
+        )
+        .unwrap();
+        let conn = Database::new(conn, MAX_TIME).unwrap();
+        let sql = "SELECT t.name FROM books_tags_link l JOIN tags t ON t.id = l.tag \
+                   WHERE l.book = ?1 ORDER BY t.name";
+        let error = collect_strings(&conn, sql, 1).unwrap_err();
+        assert!(format!("{error:#}").contains("memory"), "{error:#}");
+    }
+
+    #[test]
+    fn huge_records_lose_what_goes_beyond_the_limits() {
+        let mut book = CalibreBook {
+            tags: vec!["é".repeat(20_000), "Art".to_string(), "x".repeat(40_000)],
+            comments: Some("é".repeat(600_000)),
+            title: "é".repeat(3000),
+            uuid: "u".repeat(300),
+            isbn: Some("1".repeat(300)),
+            formats: vec![
+                CalibreFormat {
+                    format: "PDF".into(),
+                    name: "a".into(),
+                    size: 1
+                };
+                100
+            ],
+            ..Default::default()
+        };
+        book.bound();
+        assert_eq!(book.tags.len(), 2);
+        assert_eq!(book.title.chars().count(), MAX_TITLE_CHARS);
+        let isbn = book.isbn.as_ref().unwrap();
+        assert_eq!(
+            (book.uuid.len(), isbn.len(), book.formats.len()),
+            (100, 100, 50)
+        );
+        book.path = "a".repeat(5000);
+        book.identifiers = vec![Default::default(); 10_000];
+        book.bound();
+        assert_eq!((book.path.len(), book.formats.len()), (0, 0));
+        assert_eq!(book.identifiers.len(), MAX_NAMES);
+        assert_eq!(book.comments.unwrap().len(), 1 << 20);
     }
 
     #[test]
@@ -846,6 +1145,46 @@ mod tests {
     }
 
     #[test]
+    fn settings_and_dates_are_those_that_can_be_kept() {
+        let kept = r#"{"description":"é","enum_values":["a","b"],"n":[0,12,-0.5]}"#;
+        assert_eq!(settings(kept), kept);
+        assert_eq!(
+            settings(r#"{"a":1e100,"b":[1e-200]}"#),
+            r#"{"a":null,"b":[null]}"#
+        );
+        // Too large for a number.
+        for other in ["", "x", "[]", "null", r#"{"a":1e131071}"#] {
+            let kept = settings(other);
+            assert!(kept == "{}" || kept == r#"{"a":null}"#, "{other} {kept}");
+        }
+        assert_eq!(settings(r#"{"a":"b\u0000c"}"#), r#"{"a":"bc"}"#);
+
+        for moment in [
+            "2011-05-06 07:08:09.123456+00:00",
+            "2011-05-06T07:08:09Z",
+            "2011-05-06 07:08-05:00",
+            "2011-05-06",
+        ] {
+            assert!(is_moment(moment), "{moment}");
+        }
+        for other in [
+            "infinity",
+            "",
+            "2011-02-30",
+            "99999-01-01",
+            "2011-05-06 BC",
+            "now",
+            "2011-05-06 25:99",
+            "2011-05-06 07:08:61",
+            "2011-05-06 07:08:09+99:00",
+            "2011-05-06 07:08:09.",
+            "2011-05-06é",
+        ] {
+            assert!(!is_moment(other), "{other}");
+        }
+    }
+
+    #[test]
     fn a_view_cannot_replace_a_table() {
         let endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n)";
         for (table, view) in [
@@ -860,6 +1199,35 @@ mod tests {
             let error = changed(&sql).err().unwrap().to_string();
             assert!(error.contains("a view"), "{table}: {error}");
         }
+        for kind in ["VIRTUAL", "STORED"] {
+            let slow = "instr(hex(zeroblob(15000000)), hex(zeroblob(7500000)) || 'b')";
+            let sql = format!(
+                "DROP TABLE comments; CREATE TABLE comments (id INTEGER PRIMARY KEY, \
+                 book INTEGER, text TEXT GENERATED ALWAYS AS ({slow}) {kind})"
+            );
+            let error = changed(&sql).err().unwrap().to_string();
+            assert!(error.contains("computed"), "{error}");
+        }
+        // What the file says of itself is not trusted: SQLite reads these words in any case.
+        for sql in [
+            "DROP TABLE tags; CREATE VIEW tags AS SELECT 1 AS id, 'x' AS name; \
+             PRAGMA writable_schema = ON; UPDATE sqlite_schema SET type = 'VIEW' WHERE name = 'tags'",
+            "DROP TABLE tags; CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT AS ('x')); \
+             PRAGMA writable_schema = ON; UPDATE sqlite_schema SET type = 'TABLE' WHERE name = 'tags'",
+            "DROP TABLE tags; CREATE VIEW other AS SELECT 1 AS id, 'x' AS name; \
+             CREATE VIRTUAL TABLE tags USING fts5(name, content='other', content_rowid='id'); \
+             PRAGMA writable_schema = ON; UPDATE sqlite_schema SET rootpage = 2 WHERE name = 'tags'",
+        ] {
+            assert!(changed(sql).is_err(), "{sql}");
+        }
+        // Many tables, and a view that cannot be read, are looked at once.
+        let start = Instant::now();
+        let mut many = "CREATE VIEW lost AS SELECT * FROM missing;".to_string();
+        for i in 0..=MAX_OBJECTS {
+            many += &format!("CREATE TABLE t{i} (a);");
+        }
+        assert!(changed(&format!("BEGIN; {many} COMMIT;")).is_err());
+        assert!(start.elapsed().as_secs() < 60);
         // Calibre has views of its own.
         let own = format!("CREATE VIEW meta AS {endless} SELECT i FROM n");
         assert!(changed(&own).is_ok());
@@ -867,13 +1235,49 @@ mod tests {
 
     #[test]
     fn what_is_read_has_limits() {
+        // The memory of SQLite is shared with the other tests, which can reach its limit too.
+        let is_too_much =
+            |error: &str| error.contains("too much to read") || error.contains("out of memory");
         // One long text that many rows name.
         let sql = "UPDATE tags SET name = hex(zeroblob(5000000)); \
             WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n WHERE i < 300) \
             INSERT INTO books_tags_link (id, book, tag) \
             SELECT i, (SELECT min(id) FROM books), (SELECT min(id) FROM tags) FROM n";
         let error = format!("{:#}", changed(sql).err().unwrap());
-        assert!(error.contains("too much to read"), "{error}");
+        assert!(is_too_much(&error), "{error}");
+
+        // The name of a column is cut before it is copied for each of its values.
+        let sql = "UPDATE custom_columns SET label = hex(zeroblob(5000000)) WHERE id = 1; \
+            DROP TABLE custom_column_1; \
+            CREATE TABLE custom_column_1 (id INTEGER PRIMARY KEY, book INTEGER, value TEXT); \
+            UPDATE custom_columns SET normalized = 0 WHERE id = 1; \
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200) \
+            INSERT INTO custom_column_1 SELECT i, (SELECT min(id) FROM books), 'x' FROM n";
+        let read = changed(sql).unwrap();
+        let mut values = read.books.iter().flat_map(|book| &book.custom);
+        assert!(values.all(|value| value.label.len() == 500));
+
+        // The settings of the columns, read each time a book is shown.
+        let sql = "UPDATE custom_columns SET label = hex(zeroblob(5000)), \
+            display = '{\"enum_values\":[' || replace(hex(zeroblob(400000)), '00', '[],') || '1]}'";
+        let read = changed(sql).unwrap();
+        assert_eq!(read.custom_columns[0].label.len(), 500);
+        assert_eq!(read.custom_columns[0].display, "{}");
+
+        // The index of names refuses the longest.
+        let read = changed("UPDATE tags SET name = hex(zeroblob(5000))").unwrap();
+        let tags = read.books.iter().flat_map(|book| &book.tags);
+        assert!(tags.clone().count() > 0 && tags.clone().all(|tag| tag.len() == 500));
+
+        // People are compared with each other.
+        let sql = r#"UPDATE custom_columns SET normalized = 0, display = '{"rayonne":"writer"}' WHERE id = 1;
+            DROP TABLE custom_column_1;
+            CREATE TABLE custom_column_1 (id INTEGER PRIMARY KEY, book INTEGER, value TEXT);
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500)
+            INSERT INTO custom_column_1 SELECT i, (SELECT min(id) FROM books), 'x' || i FROM n"#;
+        let read = changed(sql).unwrap();
+        let writers = read.books.iter().filter_map(|b| b.roles.get(&Role::Writer));
+        assert_eq!(writers.map(Vec::len).sum::<usize>(), MAX_NAMES);
 
         let conn = Connection::open_in_memory().unwrap();
         let conn = Database::new(conn, Duration::from_millis(100)).unwrap();
@@ -882,5 +1286,6 @@ mod tests {
         let start = Instant::now();
         assert!(conn.query_row(endless, [], |r| r.get::<_, i64>(0)).is_err());
         assert!(start.elapsed() < Duration::from_secs(20));
+        assert!(conn.check_time().is_err());
     }
 }

@@ -66,14 +66,22 @@ pub async fn write(
     .bind(same)
     .execute(&mut *db)
     .await?;
+    let locations: Vec<String> = passages.iter().map(|p| p.location.to_string()).collect();
+    let recognised: Vec<bool> = passages.iter().map(|p| p.recognised).collect();
     if same {
         sqlx::query(
-            "UPDATE passages SET tsv = search_vector($3, content) \
-             WHERE book_id = $1 AND format = $2",
+            // The same text can be at other places of another file.
+            "UPDATE passages p SET tsv = search_vector($3, p.content), \
+             location = n.location::jsonb, recognised = n.recognised \
+             FROM unnest($4::text[], $5::bool[]) WITH ORDINALITY \
+             AS n (location, recognised, position) \
+             WHERE p.book_id = $1 AND p.format = $2 AND p.position = n.position - 1",
         )
         .bind(book)
         .bind(format)
         .bind(&language)
+        .bind(locations)
+        .bind(recognised)
         .execute(db)
         .await?;
         return Ok(());
@@ -83,8 +91,6 @@ pub async fn write(
         .bind(format)
         .execute(&mut *db)
         .await?;
-    let locations: Vec<String> = passages.iter().map(|p| p.location.to_string()).collect();
-    let recognised: Vec<bool> = passages.iter().map(|p| p.recognised).collect();
     let texts: Vec<String> = passages.into_iter().map(|p| p.text).collect();
     sqlx::query(
         "INSERT INTO passages (book_id, format, position, location, content, recognised, tsv) \

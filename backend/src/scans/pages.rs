@@ -1,10 +1,13 @@
 //! Finds the pages of a file that are only images, and gives these images.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use image::imageops::FilterType;
+use image::DynamicImage;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::tesseract::limited;
@@ -31,7 +34,7 @@ const FIRST: usize = 12;
 const LAST: usize = 4;
 
 /// A page to read.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Found {
     /// From 1.
     pub page: i32,
@@ -113,7 +116,7 @@ fn covered(list: &str) -> HashMap<usize, f64> {
 }
 
 fn choose(sizes: &[(f64, f64)], covered: &HashMap<usize, f64>, text: &str) -> Vec<Found> {
-    let texts: Vec<&str> = text.split('\u{c}').collect();
+    let texts: Vec<&str> = text.split('\u{c}').take(sizes.len()).collect();
     let mut with_text = 0;
     let mut found = Vec::new();
     for (index, (width, height)) in sizes.iter().enumerate() {
@@ -197,6 +200,8 @@ struct Picture {
     path: String,
 }
 
+const MAX_CHAPTER_BYTES: usize = 16 << 20;
+
 /// What can be read of a file in total: images take as much room once out of the archive,
 /// and pages of text a few times more.
 fn budget(file: &[u8]) -> u64 {
@@ -219,6 +224,9 @@ fn pictures(file: &[u8]) -> Result<(Vec<Picture>, bool)> {
     let mut found = Vec::new();
     let (mut with_text, mut chapters) = (0, 0);
     for (spine, item) in named("itemref").enumerate().take(MAX_CHAPTERS) {
+        if found.len() >= MAX_PAGES {
+            break;
+        }
         let Some(href) = item.attribute("idref").and_then(|id| hrefs.get(id)) else {
             continue;
         };
@@ -235,6 +243,11 @@ fn pictures(file: &[u8]) -> Result<(Vec<Picture>, bool)> {
             found.push(Picture { location, path });
             continue;
         }
+        // No chapter without text is this long.
+        if content.len() > MAX_CHAPTER_BYTES {
+            with_text += 1;
+            continue;
+        }
         let (html, _, _) = encoding_rs::UTF_8.decode(&content);
         if visible_chars(&crate::text::plain(&html)) >= 50 {
             with_text += 1;
@@ -242,16 +255,15 @@ fn pictures(file: &[u8]) -> Result<(Vec<Picture>, bool)> {
         }
         let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
         let sources = attribute_values(&html, &[("img", "src"), ("image", "href")]);
-        for source in sources.into_iter().take(MAX_PAGES - found.len()) {
+        let sources = sources.into_iter();
+        let sources = sources.filter(|source| source.len() <= crate::text::MAX_HREF_BYTES);
+        for source in sources.take(MAX_PAGES - found.len()) {
             let path = match source.strip_prefix('/') {
                 Some(whole) => percent_decode(whole),
                 None => resolve(parent, &source),
             };
             let location = location.clone();
             found.push(Picture { location, path });
-        }
-        if found.len() >= MAX_PAGES {
-            break;
         }
     }
     Ok((found, with_text * 2 > chapters))
@@ -264,8 +276,16 @@ pub fn of_epub(file: &[u8]) -> Result<Vec<Found>> {
     // The same picture can be on several pages.
     let mut sizes: HashMap<String, Option<(u32, u32)>> = HashMap::new();
     let mut size = |path: &str| {
-        let content = zip_entry_within(&mut zip, path, &mut budget).ok()?;
-        let reader = image::ImageReader::new(std::io::Cursor::new(&content));
+        // Larger ones are not drawn, and some decoders copy the whole file.
+        let mut room = budget.min(MAX_BYTES);
+        let before = room;
+        let content = zip_entry_within(&mut zip, path, &mut room);
+        budget -= before - room;
+        let content = content.ok()?;
+        let mut reader = image::ImageReader::new(std::io::Cursor::new(&content));
+        let mut limits = image::Limits::default();
+        limits.max_alloc = Some(MAX_BYTES);
+        reader.limits(limits);
         reader.with_guessed_format().ok()?.into_dimensions().ok()
     };
     let mut found = Vec::new();
@@ -307,9 +327,12 @@ pub fn draw_epub(file: &[u8], wanted: &[(i32, i32)]) -> Result<Vec<Result<Vec<u8
         let image = images::open(&content).context("the picture cannot be read")?;
         let longest = image.width().max(image.height());
         let side = side.unsigned_abs();
-        let image = match longest == side {
-            true => image,
-            false => image.resize(side, side, FilterType::Triangle),
+        let image = DynamicImage::from(image.into_luma8());
+        let image = match longest.cmp(&side) {
+            Ordering::Equal => image,
+            Ordering::Less => image.resize(side, side, FilterType::Triangle),
+            // The other way needs far more memory than the picture itself.
+            Ordering::Greater => image.thumbnail(side, side),
         };
         let grey = image.into_luma8();
         let mut out = format!("P5\n{} {}\n255\n", grey.width(), grey.height()).into_bytes();
@@ -406,5 +429,39 @@ mod tests {
         assert_eq!(ends.len(), 16);
         assert_eq!(ends[11..13], [11, 296]);
         assert!((0..10).all(|i| is_end(i, 10)));
+    }
+
+    #[test]
+    fn an_epub_has_a_limited_number_of_pictures() {
+        use std::io::Write;
+        let image = b"\x89PNG\r\n\x1a\n";
+        let many = |n: usize| "<img src='x'/>".repeat(n).into_bytes();
+        let chapters = [
+            many(MAX_PAGES - 1),
+            image.to_vec(),
+            image.to_vec(),
+            many(100),
+        ];
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        let mut add = |name: &str, content: &[u8]| {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(content).unwrap();
+        };
+        add(
+            "META-INF/container.xml",
+            b"<container><rootfiles><rootfile full-path='p.opf'/></rootfiles></container>",
+        );
+        let (mut items, mut spine) = (String::new(), String::new());
+        for (i, chapter) in chapters.iter().enumerate() {
+            items += &format!("<item id='c{i}' href='{i}'/>");
+            spine += &format!("<itemref idref='c{i}'/>");
+            add(&i.to_string(), chapter);
+        }
+        let package =
+            format!("<package><manifest>{items}</manifest><spine>{spine}</spine></package>");
+        add("p.opf", package.as_bytes());
+        let file = zip.finish().unwrap().into_inner();
+        assert_eq!(pictures(&file).unwrap().0.len(), MAX_PAGES);
     }
 }

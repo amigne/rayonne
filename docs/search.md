@@ -20,7 +20,7 @@ The search by words ranks them in that order. Quotes search for an exact phrase,
 
 The server extracts the text of new and replaced files in the background, one at a time. The first start after an upgrade goes through all existing books. Progress can be read in the database: `book_formats.text_key` equals `object_key` once a file is done, and `text_error` tells why a file has no text.
 
-- **EPUB** files are read by Rayonne. Files protected by DRM cannot be read.
+- **EPUB** files are read by Rayonne, in a separate process with [limits](uploads.md), like the pictures of those that are scanned. Files protected by DRM cannot be read.
 - **PDF** files are read by `pdftotext`, from the `poppler-utils` package, in a separate process. The Docker image includes it. Elsewhere, install it; until then PDFs wait and the rest works. The pages that are only images are [read apart](#scanned-pages).
 - **Comics** and other formats are left out.
 
@@ -111,7 +111,9 @@ The Docker image has `qpdf`. Elsewhere, install it; without it, this version is 
 
 - **The extracted text, recognised or not, is stored unencrypted in the database**, unlike the files. PostgreSQL cannot search encrypted text. Whoever can read the database can read the books, so protect it and its backups accordingly, for example with disk encryption.
 - Only the first 10,000 matching passages are ranked in each language. For words found nearly everywhere, some books may be missing from the results.
-- A search is stopped after 15 seconds.
+- A search is stopped after 15 seconds. It has 1,000 characters at most.
+- At the same time, 6 searches run for everybody, and 2 for one person. Others wait for
+  their turn, for 15 seconds at most.
 
 ### Size and speed
 

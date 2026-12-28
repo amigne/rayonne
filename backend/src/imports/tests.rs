@@ -397,6 +397,36 @@ async fn a_folder_of_the_server_is_imported_without_leaving_it(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_catalogue_that_stops_the_program_is_given_up(pool: PgPool) {
+    let s = Setting::new(pool).await;
+    s.start().await;
+    // As when the program was stopped twice while it read it.
+    let tries = async |tries: i16| {
+        sqlx::query("UPDATE imports SET catalogue_tries = $1")
+            .bind(tries)
+            .execute(&s.app.pool)
+            .await
+            .unwrap();
+    };
+    tries(2).await;
+    s.change(|f| f.broken.push(("epub", StatusCode::BAD_GATEWAY)));
+    let watch = once_asked(&s.seen, "epub", |f| f.down = Some(StatusCode::BAD_GATEWAY));
+    assert_eq!(s.work().await["state"], "running");
+    watch.await.unwrap();
+    let left = "SELECT count(*) FROM imports WHERE catalogue_tries = 0";
+    assert_eq!(s.count(left).await, 1);
+    // Three times.
+    tries(3).await;
+    sqlx::query("UPDATE imports SET resume_at = now()")
+        .execute(&s.app.pool)
+        .await
+        .unwrap();
+    let view = s.work().await;
+    assert_eq!(view["state"], "failed");
+    assert_eq!(view["problem"], "import_failed");
+}
+
+#[sqlx::test]
 async fn a_source_that_does_not_answer_is_waited_for(pool: PgPool) {
     let s = Setting::new(pool).await;
     s.start().await;
@@ -523,6 +553,62 @@ async fn a_file_that_is_cut_goes_on(pool: PgPool) {
     assert_eq!(view["files"][0]["reason"], "unreadable");
     assert_eq!(view["files"][0]["format"], "EPUB");
     s.has_files(&["azw3 1", "pdf"]).await;
+}
+
+/// Covers are loaded in memory, unlike the other files.
+#[sqlx::test]
+async fn a_cover_that_is_too_large_is_left(pool: PgPool) {
+    let s = Setting::new(pool).await;
+    s.change(|f| {
+        let mut folders = vec![f.root.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.ends_with("cover.jpg") {
+                    std::fs::write(path, vec![0; (10 << 20) + 1]).unwrap();
+                }
+            }
+        }
+    });
+    s.start().await;
+    let view = s.work().await;
+    assert_eq!(view["state"], "done");
+    assert_eq!(view["files"].as_array().unwrap().len(), 1);
+    assert_eq!(view["files"][0]["format"], Value::Null);
+    assert_eq!(view["files"][0]["reason"], "too_large");
+    assert_eq!(view["outcome"]["covers_stored"], 0);
+    s.has_files(&["azw3 1", "epub 1", "pdf"]).await;
+}
+
+/// PostgreSQL takes them, but they cannot be shown.
+#[sqlx::test]
+async fn dates_without_end_are_left(pool: PgPool) {
+    let s = Setting::new(pool).await;
+    s.change(|f| {
+        let mut folders = vec![f.root.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.ends_with("metadata.db") {
+                    let database = rusqlite::Connection::open(path).unwrap();
+                    // Calibre has a function of its own for it.
+                    let sql = "DROP TRIGGER IF EXISTS books_update_trg; UPDATE books SET timestamp = 'infinity', pubdate = '-infinity', \
+                               last_modified = 'infinity'";
+                    database.execute_batch(sql).unwrap();
+                }
+            }
+        }
+    });
+    s.start().await;
+    let view = s.work().await;
+    assert_eq!(view["state"], "done");
+    let shown = "SELECT count(*) FROM books WHERE isfinite(added_at) AND pubdate IS NULL \
+                 AND isfinite(last_modified)";
+    assert_eq!(s.count(shown).await, 2);
 }
 
 #[sqlx::test]

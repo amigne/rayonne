@@ -124,7 +124,7 @@ fn batch() -> Value {
     json!({
         "type": "object", "required": ["sources", "language"],
         "properties": {
-            "sources": { "type": "array", "items": { "type": "string", "enum": ["open_library", "bnf", "dnb", "bne", "ai"] } },
+            "sources": { "type": "array", "items": { "type": "string", "enum": ["open_library", "bnf", "dnb", "bne", "grand_comics", "ai"] } },
             "language": { "type": "string", "description": "Of the summary and tags that the AI writes, as an ISO 639 code" },
             "lacking": { "type": "string", "enum": ["authors", "comments", "cover", "isbn", "languages", "pubdate", "publisher", "tags"], "description": "Only books without it" },
             "books": { "type": "array", "items": { "type": "string", "format": "uuid" }, "description": "Only these books" }
@@ -1130,7 +1130,7 @@ pub fn spec() -> Value {
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
                         { "name": "with_text", "in": "query", "description": "Instead of scanned PDFs, their versions with text, if they were made", "schema": { "type": "boolean", "default": false } }
                     ],
-                    "responses": { "200": obj("{ ticket, url, books, bytes }. The link works once, for five minutes"), "400": obj("Too many exports: code too_many_exports"), "403": obj("Not an admin") } }
+                    "responses": { "200": obj("{ ticket, url, books, bytes }. The link works once, for five minutes"), "400": obj("Too many exports: code too_many_exports. Records too large together: code export_too_large"), "403": obj("Not an admin") } }
             },
             "/libraries/{id}/export/{ticket}": {
                 "get": { "summary": "Progress of an export (library admin)", "security": secured(),

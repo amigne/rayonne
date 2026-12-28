@@ -6,7 +6,7 @@
 //! the values of settings must never be given to them.
 
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use axum::extract::{MatchedPath, RawPathParams, Request, State};
@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use crate::auth::{rights, AuthUser};
 use crate::error::AppError;
+use crate::ratelimit::TokenRate;
 use crate::routes::AppState;
 
 pub const DEFAULT_RETENTION_DAYS: u32 = 365;
@@ -234,14 +235,26 @@ pub fn target(kind: &'static str, id: Option<Uuid>, name: &str) {
         e.target_kind = Some(kind);
         e.target_id = id;
         // Names come from users and files.
-        e.target = Some(name.chars().take(300).collect());
+        e.target = Some(name.chars().filter(|c| *c != '\0').take(300).collect());
     });
 }
 
 pub fn detail(key: &str, value: impl Into<Value>) {
+    let mut value = value.into();
+    clean(&mut value);
     with(|e| {
-        e.details.insert(key.to_string(), value.into());
+        e.details.insert(key.to_string(), value);
     });
+}
+
+/// Takes out the only character that PostgreSQL refuses, for the entry to be there anyway.
+fn clean(value: &mut Value) {
+    match value {
+        Value::String(text) => text.retain(|c| c != '\0'),
+        Value::Array(values) => values.iter_mut().for_each(clean),
+        Value::Object(values) => values.values_mut().for_each(clean),
+        _ => {}
+    }
 }
 
 pub fn no_detail(key: &str) {
@@ -337,6 +350,13 @@ async fn locate(pool: &PgPool, place: &str, id: Uuid) -> Result<(), sqlx::Error>
     Ok(())
 }
 
+/// Entries of one person about what was refused or failed.
+const MAX_UNDONE: u32 = 600;
+/// Of each of their details.
+const MAX_UNDONE_BYTES: usize = 4096;
+static UNDONE: LazyLock<TokenRate> =
+    LazyLock::new(|| TokenRate::of(MAX_UNDONE.into(), Duration::from_secs(3600)));
+
 async fn save(pool: &PgPool, action: &str, status: StatusCode) {
     let entry = ENTRY.with(|entry| std::mem::take(&mut *entry.lock().unwrap()));
     let action = entry.action.unwrap_or(action);
@@ -364,7 +384,18 @@ async fn save(pool: &PgPool, action: &str, status: StatusCode) {
         true => entries.into_iter().map(|entry| (outcome, entry)).collect(),
         false => several,
     };
-    for (outcome, entry) in entries {
+    for (outcome, mut entry) in entries {
+        // Nobody can fill the log, or hide something in it, with what does not work.
+        let actor = entry.actor.as_ref().filter(|_| outcome != "success");
+        if let Some((id, _)) = actor {
+            if UNDONE.spend(&id.to_string()).is_err() {
+                tracing::warn!(action, outcome, actor = %id, "too many audit entries");
+                continue;
+            }
+            // What was sent has not been checked.
+            let fits = |value: &Value| value.to_string().len() <= MAX_UNDONE_BYTES;
+            entry.details.retain(|_, value| fits(value));
+        }
         if let Err(e) = insert(pool, action, outcome, entry).await {
             // The action is done: failing the request would not undo it.
             tracing::error!(action, outcome, error = %e, "audit entry not written");
@@ -561,6 +592,68 @@ mod tests {
         // Only hides a suggestion.
         ("POST", "/libraries/:id/names/distinct"),
     ];
+
+    #[sqlx::test]
+    async fn what_does_not_work_does_not_fill_the_log(pool: PgPool) {
+        let (one, other) = (Uuid::new_v4(), Uuid::new_v4());
+        for id in [one, other] {
+            sqlx::query("INSERT INTO users (id, email, password_hash) VALUES ($1, $2, 'x')")
+                .bind(id)
+                .bind(format!("{id}@example.org"))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let pool = &pool;
+        let done = |id: Uuid, status| {
+            let entry = Entry {
+                actor: Some((id, "someone".to_string())),
+                ..Entry::default()
+            };
+            ENTRY.scope(Arc::new(Mutex::new(entry)), async move {
+                save(pool, "account.create", status).await
+            })
+        };
+        // What is too long is left out.
+        let mut long = Entry {
+            actor: Some((other, "someone".to_string())),
+            ..Entry::default()
+        };
+        long.details
+            .insert("fields".to_string(), "a".repeat(5000).into());
+        long.details.insert("books".to_string(), 1.into());
+        let work = async { save(pool, "book.edit", StatusCode::FORBIDDEN).await };
+        ENTRY.scope(Arc::new(Mutex::new(long)), work).await;
+        let kept: Value = sqlx::query_scalar("SELECT details FROM audit_log")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(kept, json!({ "books": 1 }));
+        for _ in 0..MAX_UNDONE + 5 {
+            done(one, StatusCode::FORBIDDEN).await;
+        }
+        done(one, StatusCode::OK).await;
+        // Several books, of which some are not there.
+        let of_one = || Entry {
+            actor: Some((one, "someone".to_string())),
+            ..Entry::default()
+        };
+        let several = Entry {
+            each: vec![("failed", of_one()), ("success", of_one())],
+            ..of_one()
+        };
+        let several = Arc::new(Mutex::new(several));
+        let work = async { save(pool, "book.edit", StatusCode::OK).await };
+        ENTRY.scope(several, work).await;
+        done(other, StatusCode::FORBIDDEN).await;
+        let count =
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit_log WHERE actor_id = $1");
+        let of = |id: Uuid| count.bind(id).fetch_one(pool);
+        assert_eq!(of(one).await.unwrap(), i64::from(MAX_UNDONE) + 2);
+        let count =
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit_log WHERE actor_id = $1");
+        assert_eq!(count.bind(other).fetch_one(pool).await.unwrap(), 2);
+    }
 
     #[test]
     fn every_change_is_recorded_or_left_out_on_purpose() {

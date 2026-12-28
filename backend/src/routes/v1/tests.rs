@@ -594,6 +594,14 @@ async fn a_program_does_all_that_the_description_says(pool: PgPool) {
         ]
     );
 
+    let twice = json!({ "id": second, "record": { "title": "Second" } });
+    let twice = json!({ "changes": [twice, twice] });
+    let refused = program.refused("patch", "/books", twice).await;
+    assert_eq!(refused, refusal(400, "bad_request"));
+    let long = format!("/books?q={}", "a".repeat(1001));
+    let refused = program.refused("get", &long, Value::Null).await;
+    assert_eq!(refused, refusal(400, "search_too_long"));
+
     let seen = program.seen.lock().unwrap();
     for (path, operations) in program.spec["paths"].as_object().unwrap() {
         for method in operations.as_object().unwrap().keys() {
@@ -962,6 +970,33 @@ async fn a_copy_stays_up_to_date(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(left, 0);
+}
+
+#[sqlx::test]
+async fn long_records_are_read_a_few_at_a_time(pool: PgPool) {
+    let app = TestApp::new(pool.clone());
+    let library = app.library().await;
+    let owner = app.member(library, "admin", true).await;
+    for _ in 0..3 {
+        app.book(library, "EPUB", b"x").await;
+    }
+    sqlx::query("UPDATE books SET comments = repeat('x', 20000000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let token = app
+        .program(&owner, Some(&["catalogue"]), Some(&[library]))
+        .await;
+    let program = Program::new(&app, token);
+    let refused = program.refused("get", "/books", Value::Null).await;
+    assert_eq!(refused, (413, "too_large".to_string()));
+    let one = program.get("/books?limit=1").await;
+    assert_eq!(one["books"].as_array().unwrap().len(), 1);
+    let first = program.get("/changes").await;
+    assert_eq!(first["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(first["more"], true);
+    let (mut copy, mut next) = Default::default();
+    assert_eq!(follow(&program, &mut copy, &mut next).await, 3);
 }
 
 #[sqlx::test]

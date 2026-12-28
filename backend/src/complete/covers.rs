@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::decide::{Field, Origin, Reason};
 use super::set_origin;
-use crate::cover;
+use crate::apart;
 use crate::error::AppError;
 use crate::sources::Source;
 use crate::storage::EncryptedStore;
@@ -59,13 +59,17 @@ pub async fn poor(
         return Ok(Some(Poor { key }));
     };
     let store = store.clone();
-    let flaw = tokio::task::spawn_blocking(move || {
-        let image = store.load(&name)?;
-        anyhow::Ok(cover::flaw(&image))
+    let image = tokio::task::spawn_blocking(move || store.load(&name));
+    let image = image.await.map_err(|e| AppError::Internal(e.to_string()))?;
+    let flaw = match image {
+        Ok(image) => apart::flaw(&image).await,
+        Err(e) => Err(e.into()),
+    };
+    // The rest of the record does not wait for it.
+    let flaw = flaw.unwrap_or_else(|e| {
+        tracing::warn!(%book, "a cover cannot be read: {e:?}");
+        None
     });
-    let flaw = flaw
-        .await
-        .map_err(|e| AppError::Internal(e.to_string()))??;
     Ok(flaw.map(|_| Poor { key }))
 }
 
@@ -82,21 +86,22 @@ pub async fn better(
         let Some(image) = source.cover(&one.id).await else {
             continue;
         };
+        let Some(image) = apart::cover(&image).await? else {
+            continue;
+        };
+        if apart::flaw(&image).await?.is_some() {
+            continue;
+        }
         let store = store.clone();
-        let stored = tokio::task::spawn_blocking(move || {
-            let image = cover::from_image(&image).filter(|image| cover::flaw(image).is_none());
-            image.map(|image| store.store(&image)).transpose()
-        });
+        let stored = tokio::task::spawn_blocking(move || store.store(&image));
         let key = stored
             .await
             .map_err(|e| AppError::Internal(e.to_string()))??;
-        if let Some(key) = key {
-            return Ok(Some(Better {
-                key,
-                source: one.source.clone(),
-                is_exact: one.is_exact,
-            }));
-        }
+        return Ok(Some(Better {
+            key,
+            source: one.source.clone(),
+            is_exact: one.is_exact,
+        }));
     }
     Ok(None)
 }

@@ -3,7 +3,7 @@
 //! Duplicates, whose Calibre uuid is already in the target library, are left out. Each
 //! file is encrypted, then stored under a neutral name.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -11,6 +11,7 @@ use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
 use crate::articles;
+use crate::auth::{share, AuthUser};
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
 use crate::comic::blocking;
 use crate::complete::{self, covers};
@@ -34,6 +35,7 @@ use crate::style::title_sort;
 pub async fn create_book_from_upload(
     pool: &PgPool,
     store: &Arc<EncryptedStore>,
+    person: &AuthUser,
     library_id: Uuid,
     meta: &ExtractedMeta,
     format: &str,
@@ -50,6 +52,7 @@ pub async fn create_book_from_upload(
     })
     .await?;
     let added = async {
+        let _place = share::to_write(person).await?;
         let mut tx = pool.begin().await?;
         let kind = Kind::of_formats([format]);
         let book_id = insert_upload(&mut tx, library_id, meta, kind, cover.as_deref()).await?;
@@ -178,7 +181,7 @@ async fn insert_upload(
         (Field::Series, &meta.series),
     ]) {
         if let Some(name) = name {
-            let known = Spellings::load(&mut *db, field, library_id).await?;
+            let known = Spellings::load(&mut *db, field, library_id, [name.as_str()]).await?;
             let name = known.same(name);
             *id = Some(upsert_named(&mut *db, field.name(), library_id, &name).await?);
         }
@@ -186,7 +189,9 @@ async fn insert_upload(
     let spell = |known: Spellings, names: &[String]| -> Vec<String> {
         names.iter().map(|name| known.same(name)).collect()
     };
-    let known = Spellings::load(&mut *db, Field::Authors, library_id).await?;
+    let people = meta.roles.values().flatten().chain(&meta.authors);
+    let people = people.map(String::as_str);
+    let known = Spellings::load(&mut *db, Field::Authors, library_id, people).await?;
     let mut roles = Roles::new();
     for (role, names) in &meta.roles {
         let mut names: Vec<String> = names.iter().map(|name| known.same(name)).collect();
@@ -198,7 +203,8 @@ async fn insert_upload(
     let mut seen = HashSet::new();
     authors.retain(|name| seen.insert(name.clone()));
     let authors = roles::with_main(authors, &roles);
-    let known = Spellings::load(&mut *db, Field::Tags, library_id).await?;
+    let tags = meta.tags.iter().map(String::as_str);
+    let known = Spellings::load(&mut *db, Field::Tags, library_id, tags).await?;
     let tags = spell(known, &meta.tags);
     let book_id: Uuid = sqlx::query_scalar(
         "INSERT INTO books (library_id, title, title_sort, author_sort, publisher_id, series_id, series_index, pubdate, \
@@ -221,38 +227,14 @@ async fn insert_upload(
     .await?;
 
     roles::store(&mut *db, library_id, book_id, &authors, &roles).await?;
-    for name in &tags {
-        let id = upsert_named(&mut *db, "tags", library_id, name).await?;
-        sqlx::query(
-            "INSERT INTO book_tags (book_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-        )
-        .bind(book_id)
-        .bind(id)
-        .execute(&mut *db)
-        .await?;
-    }
+    add_tags(&mut *db, library_id, book_id, &tags).await?;
     // What a file says is not always a language.
     if let Some(code) = meta.language.as_deref().and_then(languages::code) {
-        let id = upsert_language(&mut *db, library_id, code).await?;
-        sqlx::query(
-            "INSERT INTO book_languages (book_id, language_id, position) VALUES ($1, $2, 0)",
-        )
-        .bind(book_id)
-        .bind(id)
-        .execute(&mut *db)
-        .await?;
+        add_languages(&mut *db, library_id, book_id, &[code]).await?;
     }
-    for (kind, val) in &meta.identifiers {
-        sqlx::query(
-            "INSERT INTO book_identifiers (book_id, type, val) VALUES ($1, $2, $3) \
-             ON CONFLICT (book_id, type) DO UPDATE SET val = EXCLUDED.val",
-        )
-        .bind(book_id)
-        .bind(kind)
-        .bind(val)
-        .execute(&mut *db)
-        .await?;
-    }
+    let identifiers = meta.identifiers.iter();
+    let identifiers = identifiers.map(|(kind, val)| (&**kind, &**val)).collect();
+    set_identifiers(&mut *db, book_id, identifiers).await?;
     if let Some(isbn) = &meta.isbn {
         isbn::set(&mut *db, book_id, Some(isbn)).await?;
     }
@@ -308,7 +290,6 @@ pub async fn prepare(
 
     // Before the books, so that nothing has to be compared with what they add.
     // What is already known is kept.
-    let mut tx = pool.begin().await?;
     let mut used = HashSet::new();
     for book in &lib.books {
         used.extend(book.authors.iter().map(|name| ("authors", name)));
@@ -316,34 +297,38 @@ pub async fn prepare(
         used.extend(book.publisher.iter().map(|name| ("publishers", name)));
         used.extend(book.tags.iter().map(|name| ("tags", name)));
     }
-    for n in lib
-        .names
-        .iter()
+    let names = lib.names.iter();
+    let names: Vec<_> = names
         .filter(|n| used.contains(&(n.table, &n.name)))
-    {
-        let sort = if n.table == "tags" { "" } else { "sort, " };
-        let value = if n.table == "tags" { "" } else { "$4, " };
-        let update = match n.table {
-            "tags" => String::new(),
-            table => format!("sort = COALESCE({table}.sort, EXCLUDED.sort), "),
-        };
-        let sql = format!(
-            "INSERT INTO {table} (library_id, name, {sort}link) VALUES ($1, $2, {value}$3) \
+        .collect();
+    // By groups: whoever saves a book with one of these names waits for the end of its group.
+    for names in names.chunks(200) {
+        let mut tx = pool.begin().await?;
+        for n in names {
+            let sort = if n.table == "tags" { "" } else { "sort, " };
+            let value = if n.table == "tags" { "" } else { "$4, " };
+            let update = match n.table {
+                "tags" => String::new(),
+                table => format!("sort = COALESCE({table}.sort, EXCLUDED.sort), "),
+            };
+            let sql = format!(
+                "INSERT INTO {table} (library_id, name, {sort}link) VALUES ($1, $2, {value}$3) \
              ON CONFLICT (library_id, name) DO UPDATE SET {update}\
              link = CASE WHEN {table}.link = '' THEN EXCLUDED.link ELSE {table}.link END",
-            table = n.table
-        );
-        let query = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(library_id)
-            .bind(&n.name)
-            .bind(&n.link);
-        let query = match n.table {
-            "tags" => query,
-            _ => query.bind(&n.sort),
-        };
-        query.execute(&mut *tx).await?;
+                table = n.table
+            );
+            let query = sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(library_id)
+                .bind(&n.name)
+                .bind(&n.link);
+            let query = match n.table {
+                "tags" => query,
+                _ => query.bind(&n.sort),
+            };
+            query.execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
     }
-    tx.commit().await?;
 
     Ok(columns)
 }
@@ -441,6 +426,72 @@ pub async fn upsert_named(
         .await
 }
 
+/// Gives a book identifiers, by type. They replace those of the same types.
+pub async fn set_identifiers(
+    db: &mut PgConnection,
+    book: Uuid,
+    identifiers: BTreeMap<&str, &str>,
+) -> sqlx::Result<()> {
+    let (types, values): (Vec<_>, Vec<_>) = identifiers.into_iter().unzip();
+    sqlx::query(
+        "INSERT INTO book_identifiers (book_id, type, val) \
+         SELECT $1, * FROM unnest($2::text[], $3::text[]) \
+         ON CONFLICT (book_id, type) DO UPDATE SET val = EXCLUDED.val",
+    )
+    .bind(book)
+    .bind(types)
+    .bind(values)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Links tags to a book, all together, so that the search follows once.
+pub async fn add_tags(
+    db: &mut PgConnection,
+    library: Uuid,
+    book: Uuid,
+    names: &[String],
+) -> sqlx::Result<()> {
+    let mut ids = Vec::with_capacity(names.len());
+    for name in names {
+        ids.push(upsert_named(&mut *db, "tags", library, name).await?);
+    }
+    sqlx::query(
+        "INSERT INTO book_tags (book_id, tag_id) SELECT $1, unnest($2::uuid[]) \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(book)
+    .bind(ids)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The same for languages, in their order.
+pub async fn add_languages(
+    db: &mut PgConnection,
+    library: Uuid,
+    book: Uuid,
+    codes: &[impl AsRef<str>],
+) -> sqlx::Result<()> {
+    let mut ids = Vec::with_capacity(codes.len());
+    for code in codes {
+        ids.push(upsert_language(&mut *db, library, code.as_ref()).await?);
+    }
+    sqlx::query(
+        "INSERT INTO book_languages (book_id, language_id, position) \
+         SELECT $1, n.id, n.position - 1 \
+         FROM unnest($2::uuid[]) WITH ORDINALITY AS n (id, position) \
+         ORDER BY n.position ON CONFLICT DO NOTHING",
+    )
+    .bind(book)
+    .bind(ids)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 pub async fn upsert_language(
     db: impl PgExecutor<'_>,
     library_id: Uuid,
@@ -506,20 +557,30 @@ pub async fn import_book(
     let kind = book.kind.unwrap_or_else(|| Kind::of_formats(formats));
     let calibre_uuid = (!book.uuid.is_empty()).then_some(book.uuid.as_str());
 
-    let book_id: Uuid = sqlx::query_scalar(
+    // PostgreSQL takes `infinity`, which is no date to show.
+    let date =
+        |n| format!("CASE WHEN isfinite(${n}::text::timestamptz) THEN ${n}::text::timestamptz END");
+    let book_id: Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "INSERT INTO books (library_id, calibre_id, calibre_uuid, title, title_sort, author_sort, \
          series_id, series_index, publisher_id, pubdate, added_at, last_modified, isbn, comments, \
          calibre_rating, has_cover, kind) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, \
-         COALESCE($11::timestamptz, now()), COALESCE($12::timestamptz, now()), $13, $14, $15, false, $16) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, {}, \
+         LEAST(COALESCE({}, now()), now()), COALESCE({}, now()), $13, $14, $15, false, $16) \
          RETURNING id",
-    )
+        date(10),
+        date(11),
+        date(12),
+    )))
     .bind(library_id)
     .bind(book.id)
     .bind(calibre_uuid)
     .bind(&book.title)
     .bind(book.sort.as_deref())
-    .bind(book.author_sort.as_deref().filter(|_| !kind.is_periodical()))
+    .bind(
+        book.author_sort
+            .as_deref()
+            .filter(|_| !kind.is_periodical()),
+    )
     .bind(series_id)
     .bind(book.series_index)
     .bind(publisher_id)
@@ -545,33 +606,13 @@ pub async fn import_book(
         roles::store(&mut *db, library_id, book_id, &authors, &book.roles).await?;
     }
 
-    for name in &book.tags {
-        let tag_id = upsert_named(&mut *db, "tags", library_id, name).await?;
-        sqlx::query(
-            "INSERT INTO book_tags (book_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-        )
-        .bind(book_id)
-        .bind(tag_id)
-        .execute(&mut *db)
-        .await?;
-    }
-
-    for (pos, code) in book.languages.iter().enumerate() {
-        let lang_id = upsert_language(&mut *db, library_id, code).await?;
-        sqlx::query(
-            "INSERT INTO book_languages (book_id, language_id, position) VALUES ($1, $2, $3) \
-             ON CONFLICT (book_id, language_id) DO NOTHING",
-        )
-        .bind(book_id)
-        .bind(lang_id)
-        .bind(pos as i32)
-        .execute(&mut *db)
-        .await?;
-    }
+    add_tags(&mut *db, library_id, book_id, &book.tags).await?;
+    add_languages(&mut *db, library_id, book_id, &book.languages).await?;
 
     if book.kind.is_some() {
         complete::told_type(&mut *db, book_id).await?;
     }
+    let mut identifiers = BTreeMap::new();
     for (typ, val) in &book.identifiers {
         if let (true, "issn", Some(series), Some(issn)) =
             (kind.is_periodical(), &**typ, series_id, reading::issn(val))
@@ -584,32 +625,39 @@ pub async fn import_book(
                 .await?;
             continue;
         }
-        sqlx::query(
-            "INSERT INTO book_identifiers (book_id, type, val) VALUES ($1, $2, $3) \
-             ON CONFLICT (book_id, type) DO UPDATE SET val = EXCLUDED.val",
-        )
-        .bind(book_id)
-        .bind(typ)
-        .bind(val)
-        .execute(&mut *db)
-        .await?;
+        identifiers.insert(&**typ, &**val);
     }
+    // People see, and change, that of the identifiers.
+    let isbn = book.isbn.as_deref().filter(|isbn| !isbn.is_empty());
+    if !identifiers
+        .keys()
+        .any(|kind| kind.eq_ignore_ascii_case("isbn"))
+    {
+        identifiers.extend(isbn.map(|isbn| ("isbn", isbn)));
+    }
+    set_identifiers(&mut *db, book_id, identifiers).await?;
 
+    let (mut ids, mut values, mut positions, mut extras) = (vec![], vec![], vec![], vec![]);
     for (position, cv) in book.custom.iter().enumerate() {
         if let Some(column_id) = columns.get(&cv.label) {
-            sqlx::query(
-                "INSERT INTO custom_column_values (column_id, book_id, value, position, extra) \
-                 VALUES ($1, $2, $3, $4, $5)",
-            )
-            .bind(column_id)
-            .bind(book_id)
-            .bind(&cv.value)
-            .bind(position as i32)
-            .bind(cv.extra)
-            .execute(&mut *db)
-            .await?;
+            ids.push(*column_id);
+            values.push(cv.value.as_str());
+            positions.push(position as i32);
+            extras.push(cv.extra);
         }
     }
+    sqlx::query(
+        "INSERT INTO custom_column_values (column_id, book_id, value, position, extra) \
+         SELECT c, $1, v, p, e FROM unnest($2::uuid[], $3::text[], $4::int[], $5::float8[]) \
+         AS new (c, v, p, e)",
+    )
+    .bind(book_id)
+    .bind(ids)
+    .bind(values)
+    .bind(positions)
+    .bind(extras)
+    .execute(&mut *db)
+    .await?;
 
     for file in files {
         add_file(&mut *db, book_id, file).await?;

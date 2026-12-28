@@ -43,6 +43,9 @@ book or the account is gone. What a program did has the name of its API token.
   people who are not signed in. Anyone could otherwise fill the log. The failures
   that led to the block are recorded, at most 60 an hour in total for addresses without
   an account.
+- What was refused or failed beyond 600 entries an hour for one person. The log of the server
+  says so. What succeeds is always recorded.
+- Details of more than 4 KiB, for what was refused or failed.
 - Commands run on the server, such as `rayonne rotate-master-key`, except
   `rayonne password-link`.
 

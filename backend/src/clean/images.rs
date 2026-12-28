@@ -20,7 +20,6 @@ pub enum Kind {
     Jpeg,
     Png,
     Bmp,
-    Tiff,
     /// Known, but left as it is.
     Other,
 }
@@ -32,7 +31,6 @@ pub fn kind(data: &[u8]) -> Option<Kind> {
         // Two letters are not enough: this could be a text.
         ImageFormat::Bmp if data.get(6..10) == Some(&[0; 4]) => Kind::Bmp,
         ImageFormat::Bmp => return None,
-        ImageFormat::Tiff => Kind::Tiff,
         _ => Kind::Other,
     })
 }
@@ -62,8 +60,9 @@ struct Decoded {
 fn decode(data: &[u8]) -> Option<Decoded> {
     // Images are untrusted.
     std::panic::catch_unwind(|| {
+        let format = image::guess_format(data).ok()?;
         let mut reader = ImageReader::new(Cursor::new(data));
-        reader.set_format(image::guess_format(data).ok()?);
+        reader.set_format(format);
         let mut limits = Limits::default();
         limits.max_image_width = Some(MAX_SIDE);
         limits.max_image_height = Some(MAX_SIDE);
@@ -168,7 +167,7 @@ pub fn smaller(data: &[u8], stored: u64, convert: bool) -> Smaller {
     if kind == Kind::Other {
         return Smaller::No(Code::ImageFormat);
     }
-    if matches!(kind, Kind::Bmp | Kind::Tiff) && !convert {
+    if kind == Kind::Bmp && !convert {
         return Smaller::No(Code::ImageName);
     }
     let Some(original) = decode(data) else {
@@ -213,11 +212,6 @@ pub fn smaller(data: &[u8], stored: u64, convert: bool) -> Smaller {
             as_png(&original, None).unwrap_or(Err(Code::ImageFormat)),
             true,
         ),
-        Kind::Tiff if tiff_pages(data) != Some(1) => return Smaller::No(Code::ImageFormat),
-        Kind::Tiff => try_with(
-            as_png(&original, None).unwrap_or(Err(Code::ImageFormat)),
-            true,
-        ),
         Kind::Other => {}
     }
     match best {
@@ -238,8 +232,9 @@ fn png_options() -> oxipng::Options {
 }
 
 fn png(data: &[u8]) -> Result<Vec<u8>, Code> {
-    // An animation would need all its images to be compared.
-    if png_chunks(data).any(|name| name == *b"acTL") {
+    // An animation would need all its images to be compared. Without its first mark, its
+    // images would still be compressed, whatever size they say that they have.
+    if png_chunks(data).any(|name| matches!(&name, b"acTL" | b"fcTL" | b"fdAT")) {
         return Err(Code::ImageFormat);
     }
     let work = std::panic::catch_unwind(|| oxipng::optimize_from_memory(data, &png_options()));
@@ -377,28 +372,4 @@ fn jpeg(data: &[u8], progressive: bool) -> Result<Vec<u8>, Code> {
         poppler::PdfError::NoTool => Code::ImageNoTool,
         poppler::PdfError::File(_) => Code::ImageUnreadable,
     })
-}
-
-/// Number of images in a TIFF file.
-fn tiff_pages(data: &[u8]) -> Option<usize> {
-    let little = data.starts_with(b"II");
-    let number = |at: usize, size: usize| -> Option<usize> {
-        let bytes = data.get(at..at.checked_add(size)?)?;
-        let add = |sum: usize, byte: &u8| sum << 8 | usize::from(*byte);
-        Some(match little {
-            true => bytes.iter().rev().fold(0, add),
-            false => bytes.iter().fold(0, add),
-        })
-    };
-    // The large variant has other sizes.
-    if number(2, 2)? != 42 {
-        return None;
-    }
-    let mut at = number(4, 4)?;
-    let mut pages = 0;
-    while at != 0 && pages < 2 {
-        pages += 1;
-        at = number(at + 2 + number(at, 2)? * 12, 4)?;
-    }
-    Some(pages)
 }

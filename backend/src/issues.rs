@@ -212,28 +212,37 @@ pub async fn rebuild_titles(db: &mut PgConnection, among: Among<'_>) -> sqlx::Re
         Among::Books(books) => ("b.id", books.to_vec()),
         Among::Series(series) => ("b.series_id", vec![series]),
     };
-    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT b.id, b.kind, s.name AS publication, s.frequency, b.issue_number AS number, \
-         issue_date(b.pubdate, b.date_precision) AS date, b.issue_edition AS edition \
-         FROM books b JOIN series s ON s.id = b.series_id \
-         WHERE b.title_built AND {PERIODICAL} AND {column} = ANY($1) ORDER BY b.id"
+    let ids: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT b.id FROM books b WHERE b.title_built AND {column} = ANY($1) ORDER BY b.id"
     )))
     .bind(ids)
     .fetch_all(&mut *db)
     .await?;
-    let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-    let titles: Vec<String> = rows.iter().map(|row| row.issue.title()).collect();
-    let sorts: Vec<String> = rows.iter().map(|row| row.issue.sort()).collect();
-    sqlx::query(
-        "UPDATE books b SET title = n.title, title_sort = n.sort, last_modified = now() \
+    // A publication can have many issues.
+    for ids in ids.chunks(500) {
+        let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT b.id, b.kind, s.name AS publication, s.frequency, b.issue_number AS number, \
+         issue_date(b.pubdate, b.date_precision) AS date, b.issue_edition AS edition \
+         FROM books b JOIN series s ON s.id = b.series_id \
+         WHERE b.title_built AND {PERIODICAL} AND b.id = ANY($1) ORDER BY b.id"
+        )))
+        .bind(ids)
+        .fetch_all(&mut *db)
+        .await?;
+        let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+        let titles: Vec<String> = rows.iter().map(|row| row.issue.title()).collect();
+        let sorts: Vec<String> = rows.iter().map(|row| row.issue.sort()).collect();
+        sqlx::query(
+            "UPDATE books b SET title = n.title, title_sort = n.sort, last_modified = now() \
          FROM unnest($1::uuid[], $2::text[], $3::text[]) AS n (id, title, sort) \
          WHERE b.id = n.id AND (b.title, b.title_sort) IS DISTINCT FROM (n.title, n.sort)",
-    )
-    .bind(ids)
-    .bind(titles)
-    .bind(sorts)
-    .execute(&mut *db)
-    .await?;
+        )
+        .bind(ids)
+        .bind(titles)
+        .bind(sorts)
+        .execute(&mut *db)
+        .await?;
+    }
     Ok(())
 }
 

@@ -18,6 +18,7 @@ use std::io::{Cursor, Read, Write};
 
 use flate2::write::DeflateEncoder;
 use flate2::Compression;
+use serde::{Deserialize, Serialize};
 use zip::write::ZipWriter;
 use zip::{CompressionMethod, ZipArchive};
 
@@ -33,7 +34,7 @@ const MAX_ENTRY: u64 = 256 << 20;
 const LEVEL: i64 = 9;
 
 /// Why a file is left as it was.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub enum Reason {
     Format,
     Protected,
@@ -79,6 +80,23 @@ struct Entry {
 #[derive(Default)]
 struct Plan {
     changes: HashMap<usize, Change>,
+    /// Size of the new images, which are kept until the new archive is written.
+    images: usize,
+}
+
+/// Of all the new images of an archive. What an image has besides its pixels can be
+/// compressed to almost nothing in the archive.
+const MAX_IMAGES: usize = 512 << 20;
+
+impl Plan {
+    fn write_image(&mut self, index: usize, name: String, content: Vec<u8>) -> Result<(), Reason> {
+        self.images += content.len();
+        if self.images > MAX_IMAGES {
+            return Err(Reason::TooLarge);
+        }
+        self.changes.insert(index, Change::Write { name, content });
+        Ok(())
+    }
 }
 
 enum Change {
@@ -91,7 +109,35 @@ enum Change {
     },
 }
 
-/// Cleans a file, whose format is the one it is known by.
+/// What [`clean`] gives, from one process to the other: the length of a text in JSON, this
+/// text, then the new file.
+pub fn pack(outcome: Outcome, log: Log) -> serde_json::Result<Vec<u8>> {
+    let (file, reason) = match outcome {
+        Outcome::Cleaned(file) => (file, None),
+        Outcome::Unchanged => (Vec::new(), None),
+        Outcome::Left(reason) => (Vec::new(), Some(reason)),
+    };
+    let text = serde_json::to_vec(&(reason, log))?;
+    let length = (text.len() as u64).to_le_bytes();
+    Ok([&length[..], &text, &file].concat())
+}
+
+/// The other way. `None` if something is missing.
+pub fn unpack(mut answer: Vec<u8>) -> Option<(Outcome, Log)> {
+    let (length, rest) = answer.split_first_chunk()?;
+    let length = usize::try_from(u64::from_le_bytes(*length)).ok()?;
+    let (reason, log) = serde_json::from_slice(rest.get(..length)?).ok()?;
+    answer.drain(..8 + length);
+    let outcome = match reason {
+        Some(reason) => Outcome::Left(reason),
+        None if answer.is_empty() => Outcome::Unchanged,
+        None => Outcome::Cleaned(answer),
+    };
+    Some((outcome, log))
+}
+
+/// Cleans a file, whose format is the one it is known by. This can take much memory, and
+/// even stop the program: see [`crate::apart::clean`].
 pub fn clean(format: &str, data: &[u8]) -> (Outcome, Log) {
     let mut log = Log::default();
     let outcome = match work(format, data, &mut log) {
@@ -116,6 +162,10 @@ fn work(format: &str, data: &[u8], log: &mut Log) -> Result<Option<Vec<u8>>, Rea
     })?;
     // Programs would not agree on the one to read.
     if zip.metadata().has_duplicate_names() {
+        return Err(Reason::Damaged);
+    }
+    // Files that share their content could make a new archive of any size.
+    if zip.has_overlapping_files().map_err(|_| Reason::Damaged)? {
         return Err(Reason::Damaged);
     }
     let entries = entries(&mut zip)?;
@@ -298,6 +348,9 @@ fn comic(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result<Plan, Rea
         } else if !entry.folder && !crate::comic::is_page(&entry.name) {
             let content = read(zip, i)?;
             if images::kind(&content).is_none() {
+                if others.len() + content.len() > epub::MAX_TEXTS {
+                    return Err(Reason::TooLarge);
+                }
                 others.push_str(&String::from_utf8_lossy(&content).to_lowercase());
             }
         }
@@ -319,7 +372,7 @@ fn comic(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result<Plan, Rea
                 let sizes = (entry.packed, images::packed(&content));
                 log.add(Code::Compressed, &entry.name, None, Some(sizes));
                 let name = entry.name.clone();
-                plan.changes.insert(i, Change::Write { name, content });
+                plan.write_image(i, name, content)?;
             }
             images::Smaller::Png(content) => {
                 let name = png_name(&entry.name, &mut used);
@@ -329,7 +382,7 @@ fn comic(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result<Plan, Rea
                 if crate::comic::page_order(&names).starts_with(&order) {
                     let sizes = (entry.packed, images::packed(&content));
                     log.add(Code::Converted, &entry.name, Some(&name), Some(sizes));
-                    plan.changes.insert(i, Change::Write { name, content });
+                    plan.write_image(i, name, content)?;
                 } else {
                     names[i] = old;
                     log.add(Code::ImageOrder, &entry.name, None, None);

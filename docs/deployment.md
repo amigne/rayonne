@@ -29,7 +29,7 @@ no size limit.
 
 ### Databases created before the first release
 
-The first release creates its database with one migration, which stands for the 50 that made
+The first release creates its database with a migration that stands for the 50 that made
 it until then, and for what was added last. A server refuses to start with a database that
 applied the former ones. To update such a database, without losing anything:
 
@@ -77,9 +77,13 @@ alone, without the database or the models for the search and the scans:
 | Receiving the file from a browser | 108 MiB |
 
 Files up to 64 MiB can be held whole in memory, by each of the tasks that work in the
-background and by each person who sends one or reads a comic: count 1 GiB for the server, and
-more if many people do so at once. Making a file smaller, or adding text to a scanned PDF, can
-take more than twice the size of the file, up to 512 MiB.
+background, by each person who reads a comic, and for each file that someone sends, six at once for
+one person and four for their programs: count 1 GiB for the server, and more if many people do so at once. Making a file smaller, or adding text to a scanned PDF, can
+take more than twice the size of the file, up to 512 MiB, and more for very large images. This is
+done in processes of their own: when no memory is left, the system stops them before the server.
+
+EPUB files, comics and covers are read in processes of their own, four at once for those that people
+send. Each needs little for usual files, and stops at 2 GB beyond the size of the file for one made to take more.
 
 Beyond 64 MiB, files are in the temporary folder while they are used: `/tmp`, or that of
 `TMPDIR`. With Docker, it is in the container, on the disk of Docker: mount a folder on `/tmp`

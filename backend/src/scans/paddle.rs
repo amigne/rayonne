@@ -52,7 +52,8 @@ pub const LANGUAGES: [&str; 46] = [
 const TIMEOUT: Duration = Duration::from_secs(1800);
 const MAX_OUTPUT: u64 = 16 << 20;
 /// Kilobytes and seconds of processor. See the measures in `docs/search.md`.
-const LIMITS: &str = "ulimit -v 4000000 2>/dev/null; ulimit -t 1200; exec nice -n 15 \"$@\"";
+const LIMITS: &str =
+    "ulimit -c 0; ulimit -v 4000000 2>/dev/null; ulimit -t 1200; exec nice -n 15 \"$@\"";
 
 /// Longest side of the image in which the lines are looked for.
 const SIDE: usize = 1600;
@@ -121,9 +122,9 @@ impl Paddle {
     }
 
     async fn ask(&self, image: &[u8]) -> Result<Result<Reading>, PdfError> {
-        let server = std::env::current_exe().map_err(|e| PdfError::File(e.into()))?;
+        let server = crate::apart::program().map_err(|e| PdfError::File(e.into()))?;
         let threads = format!("RTEN_NUM_THREADS={}", self.threads);
-        let (server, folder) = (server.to_string_lossy(), self.folder.to_string_lossy());
+        let folder = self.folder.to_string_lossy();
         let arguments = [
             "-c", LIMITS, "sh", "env", &threads, &server, COMMAND, &folder,
         ];

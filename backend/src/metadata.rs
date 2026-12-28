@@ -1,12 +1,15 @@
 //! Checks uploaded files, and reads what they say about themselves.
 
+use std::collections::HashSet;
 use std::io::{Cursor, Read};
 use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Result};
+use axum::body::Bytes;
 use roxmltree::Node;
 use tokio::sync::Semaphore;
 
+use crate::apart::{self, Task};
 use crate::archive::{damaged, open_zip};
 use crate::comic::{blocking, Comic};
 use crate::content::Content;
@@ -31,7 +34,7 @@ const MAX_DESCRIPTION_CHARS: usize = 100_000;
 /// Files that are inspected at the same time. Others wait.
 static INSPECTIONS: Semaphore = Semaphore::const_new(4);
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ExtractedMeta {
     pub title: String,
     pub authors: Vec<String>,
@@ -50,6 +53,27 @@ pub struct ExtractedMeta {
     pub tags: Vec<String>,
     /// JPEG image.
     pub cover: Option<Vec<u8>>,
+}
+
+/// Of the names of a file together, as for the records that people write.
+const MAX_NAMES_BYTES: usize = 64 << 10;
+
+impl ExtractedMeta {
+    /// Leaves out the names that go beyond the limit.
+    fn bound(&mut self) {
+        let mut left = MAX_NAMES_BYTES;
+        let mut fits = |name: &String| {
+            let fits = name.len() <= left;
+            left -= if fits { name.len() } else { 0 };
+            fits
+        };
+        self.authors.retain(&mut fits);
+        self.tags.retain(&mut fits);
+        self.roles
+            .values_mut()
+            .for_each(|names| names.retain(&mut fits));
+        self.roles.retain(|_, names| !names.is_empty());
+    }
 }
 
 fn reject<T>(code: &'static str, message: String) -> Result<T, AppError> {
@@ -101,15 +125,28 @@ async fn inspect_now(
         }
     };
     let mut meta = match format {
-        "EPUB" => blocking(move || of_epub(&data)).await?,
         "PDF" => pdf(&data).await,
-        _ => blocking(move || comic(data)).await?,
+        _ => apart::read_json(Task::Metadata(format), &data).await?,
     };
     if meta.title.is_empty() {
         meta.title = title_from_filename(filename);
     }
-    style::of_file(&mut meta);
-    Ok((format, meta))
+    let meta = blocking(move || {
+        meta.bound();
+        style::of_file(&mut meta);
+        // Names can be written a little longer.
+        meta.bound();
+        Ok(meta)
+    });
+    Ok((format, meta.await?))
+}
+
+/// The metadata of an EPUB or of a comic, before they have limits.
+pub fn of_archive(format: &str, data: Bytes) -> Result<ExtractedMeta, AppError> {
+    match format {
+        "EPUB" => of_epub(&data),
+        _ => comic(data),
+    }
 }
 
 fn content_format(data: &[u8]) -> Result<Option<&'static str>, AppError> {
@@ -146,16 +183,10 @@ fn clean(text: &str) -> Option<String> {
 
 /// Cleans names, and drops the repeated ones.
 fn names<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-    let mut names = Vec::new();
-    for name in texts.into_iter().filter_map(clean) {
-        if names.len() == MAX_NAMES {
-            break;
-        }
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    names
+    let mut seen = HashSet::new();
+    let names = texts.into_iter().filter_map(clean);
+    let names = names.filter(|name| seen.insert(name.clone()));
+    names.take(MAX_NAMES).collect()
 }
 
 /// A year, a month or a day, with anything after it, as `YYYY-MM-DD`.
@@ -231,6 +262,9 @@ pub fn open_package(zip: &mut Zip) -> Result<(String, String)> {
             .ok_or_else(|| anyhow!("no rootfile in container.xml"))?
             .to_string()
     };
+    // Each file that it lists is kept with this folder.
+    let is_short = opf_path.len() <= crate::text::MAX_HREF_BYTES;
+    ensure!(is_short, "the path of the package document is too long");
     let opf_dir = opf_path
         .rsplit_once('/')
         .map(|(d, _)| d.to_string())
@@ -250,8 +284,26 @@ pub fn of_epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
 
     let mut cover_id = None;
     let mut subjects = Vec::new();
+    // Of the last element whose text was read: one inside it would give the same again.
+    let mut end = 0;
     for n in package.descendants().filter(|n| n.is_element()) {
         let text = || clean(&node_text(n));
+        if matches!(
+            n.tag_name().name(),
+            "title"
+                | "creator"
+                | "language"
+                | "publisher"
+                | "description"
+                | "subject"
+                | "date"
+                | "identifier"
+        ) {
+            if n.range().start < end {
+                continue;
+            }
+            end = n.range().end;
+        }
         match n.tag_name().name() {
             "title" if meta.title.is_empty() => meta.title = text().unwrap_or_default(),
             "creator" => meta.authors.extend(text()),
@@ -274,7 +326,9 @@ pub fn of_epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
                     .unwrap_or("unknown")
                     .to_lowercase();
                 let identifier = text().map(|val| (scheme, val));
-                let identifier = identifier.filter(|(scheme, val)| !is_isbn(scheme, val));
+                // The database keeps an index of them, where long ones do not fit.
+                let identifier =
+                    identifier.filter(|(scheme, val)| scheme.len() <= 100 && !is_isbn(scheme, val));
                 if meta.identifiers.len() < MAX_TAGS {
                     meta.identifiers.extend(identifier);
                 }
@@ -317,7 +371,13 @@ fn is_isbn(scheme: &str, value: &str) -> bool {
 /// paper.
 fn package_isbns(package: &roxmltree::Document) -> Vec<String> {
     let nodes = package.descendants();
-    let identifiers = nodes.filter(|n| n.tag_name().name() == "identifier");
+    // One inside another would give the same text again.
+    let mut end = 0;
+    let identifiers = nodes.filter(|n| {
+        let is_new = n.tag_name().name() == "identifier" && n.range().start >= end;
+        end = if is_new { n.range().end } else { end };
+        is_new
+    });
     identifiers
         .filter_map(|n| {
             let scheme = n.attribute((OPF_NS, "scheme")).or(n.attribute("scheme"));
@@ -357,7 +417,7 @@ pub fn comic_isbns(xml: &[u8]) -> Vec<String> {
 
 // ----- Comics -----------------------------------------------------------
 
-fn comic(data: Content) -> Result<ExtractedMeta, AppError> {
+fn comic(data: Bytes) -> Result<ExtractedMeta, AppError> {
     let comic = match Comic::open(data) {
         Ok(comic) => comic,
         // Cannot be read online, but it is a comic, that other programs can open.
@@ -455,23 +515,18 @@ async fn pdf(data: &Content) -> ExtractedMeta {
         run("pdfinfo", &["-meta", "-"], 4 << 20),
         run("pdftoppm", &first_page, MAX_ENTRY_BYTES),
     );
-    let (title, authors) = pdf_info(
-        &String::from_utf8_lossy(&info),
-        &String::from_utf8_lossy(&xmp),
-    );
-    let cover = blocking(move || Ok(cover::from_image(&page))).await;
-    ExtractedMeta {
-        isbn: isbn::find(
-            "PDF",
-            &xmp_isbns(&String::from_utf8_lossy(&xmp)),
-            &isbn::Texts::default(),
-        )
-        .sure,
-        title: title.unwrap_or_default(),
-        authors,
-        cover: cover.ok().flatten(),
-        ..ExtractedMeta::default()
-    }
+    let read = blocking(move || {
+        let xmp = String::from_utf8_lossy(&xmp);
+        let (title, authors) = pdf_info(&String::from_utf8_lossy(&info), &xmp);
+        Ok(ExtractedMeta {
+            isbn: isbn::find("PDF", &xmp_isbns(&xmp), &isbn::Texts::default()).sure,
+            title: title.unwrap_or_default(),
+            authors,
+            cover: cover::from_image(&page),
+            ..ExtractedMeta::default()
+        })
+    });
+    read.await.unwrap_or_default()
 }
 
 /// The ISBNs in the properties of a PDF.
@@ -493,8 +548,12 @@ fn xmp_isbns(xmp: &str) -> Vec<String> {
     };
     let named = |name: &str| name.to_lowercase().contains("isbn");
     let mut found = Vec::new();
+    // Of the last element that was taken.
+    let mut end = 0;
     for node in xmp.descendants().filter(Node::is_element) {
-        if named(node.tag_name().name()) {
+        // One inside another has a text that is there already.
+        if named(node.tag_name().name()) && node.range().start >= end {
+            end = node.range().end;
             found.push(format!("ISBN {}", node_text(node)));
         }
         let attributes = node.attributes().filter(|a| named(a.name()));
@@ -509,12 +568,15 @@ fn pdf_info(info: &str, xmp: &str) -> (Option<String>, Vec<String>) {
     let line = |name| info.lines().find_map(|line| line.strip_prefix(name));
     let xmp = xml::parse(xmp.trim()).ok();
     let list = |name: &'static str| -> Vec<String> {
+        let is_item = |n: &Node| n.tag_name().name() == "li";
+        let is_list = |n: &Node| n.has_tag_name((DC_NS, name));
         let nodes = xmp.iter().flat_map(|xmp| xmp.descendants());
-        let items = nodes
-            .filter(|n| n.has_tag_name((DC_NS, name)))
-            .flat_map(|n| n.descendants())
-            .filter(|n| n.tag_name().name() == "li");
-        items.map(node_text).collect()
+        // One inside another would give the same text again.
+        let items = nodes.filter(is_item).filter(|n| {
+            let around: Vec<Node> = n.ancestors().skip(1).collect();
+            around.iter().any(is_list) && !around.iter().any(is_item)
+        });
+        items.take(MAX_NAMES).map(node_text).collect()
     };
     let title = list("title")
         .into_iter()
@@ -756,6 +818,21 @@ mod tests {
                 vec!["Lovelace, Ada".into(), "Bob".into()]
             )
         );
+        // Each level would give the whole text again.
+        let deep = |name: &str| {
+            let (starts, ends) = (
+                format!("<{name}>").repeat(30),
+                format!("</{name}>").repeat(30),
+            );
+            let text = "a".repeat(1 << 20);
+            format!("<x xmlns:dc='{DC_NS}'>{starts}{text}{ends}</x>")
+        };
+        let found = xmp_isbns(&deep("isbn"));
+        assert_eq!(found.len(), 1);
+        let title = deep("li")
+            .replace("<x xmlns", "<dc:title xmlns")
+            .replace("</x>", "</dc:title>");
+        assert!(pdf_info("", &title).0.is_some());
     }
 
     /// Needs Poppler; without it, checks that the PDF is accepted all the same.
@@ -817,5 +894,19 @@ mod tests {
         let (status, cover) = app.get(&writer, &format!("/books/{id}/cover")).await;
         assert_eq!(status, StatusCode::OK);
         assert!(cover.starts_with(&[0xFF, 0xD8]));
+    }
+
+    #[test]
+    fn a_file_does_not_give_too_many_names() {
+        let names = |n: usize| (0..n).map(|i| format!("{i:0500}")).collect::<Vec<_>>();
+        let mut meta = ExtractedMeta {
+            authors: names(100),
+            tags: names(50),
+            roles: Roles::from([(Role::Writer, names(500))]),
+            ..ExtractedMeta::default()
+        };
+        meta.bound();
+        assert_eq!((meta.authors.len(), meta.tags.len()), (100, 31));
+        assert!(meta.roles.is_empty());
     }
 }
