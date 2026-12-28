@@ -506,7 +506,7 @@
         {#if book.pubdate && !issue}
           <div>
             <dt>{$t('published')}</dt>
-            <dd>{day.format(new Date(book.pubdate))}</dd>
+            <dd>{day.format(new Date(book.pubdate.slice(0, 10)))}</dd>
           </div>
         {/if}
         {#if (book.languages ?? []).length}
