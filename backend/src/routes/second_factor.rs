@@ -40,7 +40,11 @@ struct Confirmation {
 
 /// Asks for the password again: whoever finds an open session must not be able
 /// to take the account over.
-async fn confirm(state: &AppState, user: &AuthUser, password: &str) -> Result<(), AppError> {
+pub(super) async fn confirm(
+    state: &AppState,
+    user: &AuthUser,
+    password: &str,
+) -> Result<(), AppError> {
     let key = format!("confirm:{}", user.id);
     if !state.limiter.take(&key) {
         return Err(AppError::TooManyRequests);

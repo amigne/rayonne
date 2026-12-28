@@ -25,6 +25,7 @@
   import PreferencesDialog from './components/PreferencesDialog.svelte';
   import AdminView from './components/AdminView.svelte';
   import ConnectAssistant from './components/ConnectAssistant.svelte';
+  import ChoosePassword from './components/ChoosePassword.svelte';
   import AcceptInvitation from './components/AcceptInvitation.svelte';
 
   let user = $state<User | null>(null);
@@ -51,6 +52,13 @@
   function clearInvite(): void {
     inviteToken = '';
     forgetParameter('invite');
+  }
+
+  // Link to choose a new password: ?password=<token>, whoever is signed in here.
+  const passwordToken = new URLSearchParams(window.location.search).get('password');
+  function passwordChosen(): void {
+    setToken(null);
+    window.location.assign('/');
   }
 
   type View =
@@ -144,7 +152,7 @@
   ondrop={ignoreDrop}
 />
 
-{#if ready && user && view.name === 'browse' && !connecting}
+{#if ready && user && view.name === 'browse' && !connecting && !passwordToken}
   <!-- The main view has the whole window, with its own sidebar and top bar. -->
   <Browse
     bind:this={browseView}
@@ -205,6 +213,8 @@
     <main class="content">
       {#if !ready}
         <p class="muted">{$t('loading')}</p>
+      {:else if passwordToken}
+        <ChoosePassword token={passwordToken} onDone={passwordChosen} />
       {:else if unreachable}
         <div class="why" role="alert">
           <p class="error">{$t('server_missing')} {unreachable}</p>

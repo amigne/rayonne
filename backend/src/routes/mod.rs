@@ -21,6 +21,7 @@ mod names;
 mod oauth;
 mod opds;
 pub mod openapi;
+pub mod passwords;
 mod personal;
 mod proposals;
 mod reader;
@@ -124,6 +125,7 @@ pub fn router(
         .merge(contents::routes())
         .merge(auth::routes())
         .merge(accounts::routes())
+        .merge(passwords::routes())
         .merge(admin::routes())
         .merge(audit::routes())
         .merge(libraries::routes())

@@ -68,6 +68,8 @@ What 0.0.0, the first release, will contain.
 - Accounts by invitation or open registration, that administrators can edit,
   deactivate and delete. They have no rights on the libraries that nobody shared with
   them: those who used a version from before 0.0.0 lose this access.
+- Changing one's password, and ending the other sessions. Someone who forgot theirs gets a
+  link from an administrator, or from the command `rayonne password-link`.
 - Two-factor authentication, an OPDS catalogue and an audit log.
 - The server does not start with a wrong master key, so that no file is encrypted with it.
   Commands that change keys do not run at the same time as the server or the worker.

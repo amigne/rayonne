@@ -45,6 +45,10 @@ two keys of a widget of your Cloudflare account.
 Under **Accounts**, **Edit** changes the name, the address and the
 rights of a person. You can also:
 
+- **Create a password link**, for someone who forgot their password. First make sure that the
+  request comes from them. The link goes by email if you have set a mail server; otherwise,
+  pass it on yourself. It works once, for 24 hours, and a new one replaces it. You never know
+  the password;
 - **Deactivate**: the person can no longer sign in, and their API tokens are
   refused, but nothing is erased. **Activate again** gives them everything back. Until
   then, nobody can share or manage the libraries that they alone administer;

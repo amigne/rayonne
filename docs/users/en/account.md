@@ -2,6 +2,7 @@
 
 - [Creating an account](#creating-an-account)
 - [Preferences](#preferences)
+- [Password and sessions](#password-and-sessions)
 - [Two-factor authentication](#two-factor-authentication)
 - [Exporting what you wrote](#exporting-what-you-wrote)
 
@@ -16,8 +17,8 @@ Usually, an administrator invites you. You receive a link by email:
 If the administrator has opened registration, the sign-in page offers
 **Create account** too.
 
-Did you forget your password? Rayonne does not send a link to change it: ask your
-administrator.
+Did you forget your password? Ask your administrator for a link: it lets you
+[choose another one](#password-and-sessions), and you keep everything.
 
 ## Preferences
 
@@ -31,6 +32,22 @@ Open the account menu, the circle with your initial at the top right, then
 
 The button to the left of the menu changes the theme: light, dark, or that of your
 system.
+
+## Password and sessions
+
+Under **Password and sessions**, in the preferences:
+
+- **Change password** asks for the current one, then for the new one twice. Everywhere else
+  where you are signed in, you will have to sign in again.
+- **End my other sessions** does the same without changing the password, for instance if you
+  forgot to sign out of a shared computer.
+
+Your API tokens and your assistants keep their access: revoke them in their own list if you
+need to.
+
+The link that an administrator gives you works once, for 24 hours. Choosing a password with it
+ends all your sessions. Two-factor authentication stays on: you still need your phone or a
+recovery code.
 
 ## Two-factor authentication
 

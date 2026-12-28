@@ -18,8 +18,8 @@ and the outcome: `success`, `refused` (not allowed, or wrong credentials) or
 
 | Family | Actions |
 | --- | --- |
-| `session` | sign-in, password accepted with a second factor still to give, sign-out |
-| `account` | creation, change, deactivation, deletion, invitation, invitation accepted, second factor turned on or off, new recovery codes, new name, export of personal data |
+| `session` | sign-in, password accepted with a second factor still to give, sign-out, end of the other sessions |
+| `account` | creation, change, deactivation, deletion, invitation, invitation accepted, second factor turned on or off, new recovery codes, password changed, link to choose a password made or used, new name, export of personal data |
 | `settings` | registration, AI, access of assistants, sources of metadata, email |
 | `token` | creation, reduction and revocation of API tokens |
 | `assistant` | connection of an AI assistant by signing in, refusal, reduction and disconnection, and the end of a connection whose secret was used twice |
@@ -43,7 +43,8 @@ book or the account is gone. What a program did has the name of its API token.
   people who are not signed in. Anyone could otherwise fill the log. The failures
   that led to the block are recorded, at most 60 an hour in total for addresses without
   an account.
-- Commands run on the server, such as `rayonne rotate-master-key`.
+- Commands run on the server, such as `rayonne rotate-master-key`, except
+  `rayonne password-link`.
 
 ## Retention
 

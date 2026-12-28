@@ -1,8 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { api, ApiError, type Account, type Deletion } from '../lib/api';
-  import { countBooks, explain, t } from '../lib/i18n';
+  import { api, ApiError, type Account, type Deletion, type PasswordLink } from '../lib/api';
+  import { countBooks, explain, fill, t } from '../lib/i18n';
   import { draft } from '../lib/unsaved.svelte';
+  import CopyButton from './CopyButton.svelte';
   import Modal from './Modal.svelte';
 
   let {
@@ -23,6 +24,7 @@
   let admin = $state(untrack(() => account.is_global_admin));
   const edited = draft(() => [email, name, admin]);
   let deletion = $state<Deletion | null>(null);
+  let link = $state<PasswordLink | null>(null);
   let busy = $state(false);
   let error = $state('');
 
@@ -121,6 +123,27 @@
       </div>
     </form>
     {#if !own}
+      {#if account.active}
+        <hr />
+        <p class="muted">{$t('password_link_hint')}</p>
+        {#if link}
+          <p role="status">
+            {$fill($t(link.email_sent ? 'password_link_sent' : 'password_link_made'), {
+              hours: link.hours,
+            })}
+            <code>{link.link}</code>
+          </p>
+        {/if}
+        <div class="actions">
+          {#if link}<CopyButton text={link.link} />{/if}
+          <button
+            disabled={busy}
+            onclick={() => run(async () => (link = await api.givePasswordLink(account.id)))}
+          >
+            {$t('password_link')}
+          </button>
+        </div>
+      {/if}
       <hr />
       <p class="muted">{$t('account_deactivate_hint')}</p>
       <div class="actions">
@@ -161,6 +184,9 @@
     margin: var(--space-4) 0;
     border: 0;
     border-top: 1px solid var(--line);
+  }
+  code {
+    word-break: break-all;
   }
   li {
     margin-bottom: var(--space-2);

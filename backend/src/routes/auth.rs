@@ -355,6 +355,13 @@ async fn login(
     }
 
     state.limiter.reset(&key);
+    // Those that are over serve no more.
+    for sql in [
+        "DELETE FROM sessions WHERE expires_at < now()",
+        "DELETE FROM password_links WHERE expires_at < now()",
+    ] {
+        sqlx::query(sql).execute(&state.pool).await?;
+    }
     let token = auth::generate_token();
     sqlx::query(
         "INSERT INTO sessions (token_hash, user_id, expires_at) \

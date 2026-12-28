@@ -47,6 +47,10 @@ deux clés d'un widget de votre compte Cloudflare.
 Sous **Comptes**, **Modifier** change le nom, l'adresse et les droits
 d'une personne. Vous pouvez aussi :
 
+- **Créer un lien de mot de passe**, pour quelqu'un qui a oublié le sien. Vérifiez d'abord que
+  la demande vient bien de cette personne. Le lien part par e-mail si vous avez réglé un
+  serveur d'e-mail ; sinon, transmettez-le vous-même. Il sert une fois, pendant 24 heures, et
+  un nouveau le remplace. Vous ne connaissez jamais le mot de passe ;
 - **Désactiver** : la personne ne peut plus se connecter, et ses jetons d'API sont
   refusés, mais rien n'est effacé. **Réactiver** lui rend tout. D'ici là, personne ne
   peut partager ou gérer les bibliothèques qu'elle est seule à administrer ;
