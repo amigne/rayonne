@@ -176,7 +176,7 @@ fn is_place(location: &Value) -> bool {
         "rects" => value
             .as_array()
             .is_some_and(|lines| lines.iter().all(is_line)),
-        _ => true,
+        _ => false,
     };
     let fields = location.as_object();
     fields.is_some_and(|fields| fields.iter().all(is_right))
@@ -405,6 +405,7 @@ mod tests {
             Value::Null,
             json!([1]),
             json!({ "page": "1" }),
+            json!({ "page": 1, "other": [[], []] }),
             json!({ "page": 1, "rects": 5 }),
             json!({ "page": 1, "rects": [[0, 0, 1]] }),
         ] {
@@ -412,6 +413,9 @@ mod tests {
             let status = app.post(&reader, &list, body).await;
             assert_eq!(status, StatusCode::BAD_REQUEST);
         }
+        let body = json!({ "format": "PDF", "location": { "page": 1 }, "note": "a\0b" });
+        let status = app.post(&reader, &list, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
         // Whatever the names of the formats.
         for n in 0..50 {
             let body = json!({ "format": format!("F{n}"), "position": {} });

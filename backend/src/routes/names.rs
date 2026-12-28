@@ -31,10 +31,9 @@ async fn duplicates(
     Path(library): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_write(&state.pool, &user, library).await?;
-    let mut db = state.pool.acquire().await?;
     let mut fields = Map::new();
     for field in Field::ALL {
-        let groups = names::duplicates(&mut db, field, library).await?;
+        let groups = names::duplicates(&state.pool, field, library).await?;
         let shown = groups.iter().take(MAX_GROUPS).map(|group| {
             let names = group.iter();
             names

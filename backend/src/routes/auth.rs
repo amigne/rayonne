@@ -241,7 +241,12 @@ async fn accept_invitation(
     if !state.limiter.take(&key) {
         return Err(AppError::TooManyRequests);
     }
-    let hash = auth::new_hash(&req.password).await?;
+    let hash = auth::new_hash(&req.password).await;
+    if let Err(AppError::TooManyRequests) = hash {
+        // Nothing was tried.
+        state.limiter.give_back(&key);
+    }
+    let hash = hash?;
 
     let mut tx = state.pool.begin().await?;
     // Another one may have replaced it in the meantime, with other rights.

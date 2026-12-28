@@ -43,6 +43,10 @@ Au départ, seules les personnes invitées peuvent créer un compte. Sous **Insc
 voient aucune bibliothèque existante, mais peuvent créer les leurs et y envoyer des
 fichiers.
 
+Les adresses ne sont pas vérifiées : quelqu'un peut s'inscrire avec l'adresse d'une autre personne.
+Avant de partager une bibliothèque avec une adresse que vous n'avez pas invitée, demandez à la
+personne si ce compte est bien le sien.
+
 Si le serveur est accessible depuis Internet, activez aussi **Demander un captcha (Cloudflare Turnstile)**, avec les
 deux clés d'un widget de votre compte Cloudflare.
 

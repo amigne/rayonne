@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use sqlx::{PgConnection, PgExecutor, Postgres, Transaction};
+use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::complete::{self, decide::Field as Written};
@@ -177,10 +177,12 @@ pub fn alike(field: Field, a: &str, b: &str) -> bool {
 
 /// Groups of names in use that seem to be the same, with their number of books.
 pub async fn duplicates(
-    db: &mut PgConnection,
+    pool: &PgPool,
     field: Field,
     library: Uuid,
 ) -> sqlx::Result<Vec<Vec<(String, i64)>>> {
+    // Given back before the comparison, which can be long.
+    let mut db = pool.acquire().await?;
     let names = in_use(&mut *db, field, library).await?;
     let distinct: Vec<Vec<String>> =
         sqlx::query_scalar("SELECT names FROM distinct_names WHERE library_id = $1 AND field = $2")
@@ -188,6 +190,7 @@ pub async fn duplicates(
             .bind(field.name())
             .fetch_all(&mut *db)
             .await?;
+    drop(db);
     // Away from the threads that serve requests: there can be many names.
     let compare = move || {
         let mut by_name: HashMap<&str, Vec<&Vec<String>>> = HashMap::new();

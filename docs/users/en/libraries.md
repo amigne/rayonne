@@ -18,6 +18,8 @@ On a small screen, the button at the top left opens this bar.
 
 1. Open the library, then **Manage** and **Share**.
 2. Give the email address of the person, who must already have an account.
+   If anyone can register on your server, first ask the person whether the account is theirs:
+   addresses are not verified.
 3. Choose a role, and whether they can download the files.
 4. Choose **Add**.
 

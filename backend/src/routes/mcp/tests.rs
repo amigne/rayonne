@@ -606,8 +606,11 @@ async fn links_to_files_end_with_the_token_or_the_right(pool: PgPool) {
 
     let answer = assistant.call("download_file", one.clone()).await;
     let link = path(&answer);
-    let (status, content) = app.get(&nobody(), &link).await;
-    assert_eq!((status, &content[..]), (StatusCode::OK, &b"content"[..]));
+    // Whatever part comes first, it has an entry in the log.
+    let last = [("range", "bytes=-7")];
+    let (status, _, content) = app.get_with(&nobody(), &link, &last).await;
+    assert!(status.is_success());
+    assert_eq!(&content[..], b"content");
     // A download goes on after a cut.
     let (status, _, content) = app
         .get_with(&nobody(), &link, &[("range", "bytes=3-")])
