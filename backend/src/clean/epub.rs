@@ -132,6 +132,9 @@ fn declares_other(text: &str) -> bool {
     })
 }
 
+/// Files whose names only differ by capitals or accents: an address can lead to all of them.
+const MAX_ALIKE: usize = 4;
+
 /// Finds files by the addresses that lead to them.
 pub(super) struct Names {
     exact: HashMap<String, usize>,
@@ -227,6 +230,9 @@ pub(super) fn plan(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result
     }
     let files = entries.iter().enumerate().filter(|(_, e)| !e.folder);
     let names = Names::new(files.map(|(i, e)| (i, e.name.as_str())));
+    if names.loose.values().any(|same| same.len() > MAX_ALIKE) {
+        return Err(Reason::TooLarge);
+    }
     let protected = protected
         .iter()
         .filter_map(|name| names.exact.get(name).copied())

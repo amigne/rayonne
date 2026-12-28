@@ -24,7 +24,7 @@ The API answers with a message and a code, which the interface translates.
 | `damaged` | the archive cannot be read, or an EPUB has no package document |
 | `no_images` | a comic without images |
 | `volumes` | one part of a RAR archive cut in several |
-| `archive_limits` | more than 20,000 files, or more than 4 GiB once unpacked |
+| `archive_limits` | more than 20,000 files, or more than 4 GiB once unpacked, 1 GiB for a solid RAR archive |
 
 Files larger than `RAYONNE_MAX_UPLOAD_BYTES` (200 MiB by default) get a `413`: see
 [Large files](#large-files).
@@ -50,7 +50,7 @@ them in the background has limits, beyond which a file is left as it is and the 
 | --- | --- |
 | Making it smaller | 512 MiB |
 | PDF with text, made from a scan | 512 MiB; the page of the book says so |
-| Reading a comic online | archives of 20,000 files and 4 GiB once unpacked, 64 MiB for a page |
+| Reading a comic online | archives of 20,000 files and 4 GiB once unpacked (1 GiB for a solid RAR archive), 64 MiB for a page |
 | Text, chapters and pages of a PDF | the time that its tools may take |
 
 Each of these steps has one file at a time, in a temporary file if it is larger than 64 MiB.

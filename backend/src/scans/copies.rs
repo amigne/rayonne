@@ -371,7 +371,7 @@ fn memory(content: &[u8]) -> Result<Memory> {
     Ok(Memory { path, _file: file })
 }
 
-const MAX_OBJECTS_BYTES: u64 = 256 << 20;
+const MAX_OBJECTS_BYTES: u64 = 48 << 20;
 
 /// Runs qpdf, with limits. Returns its status and what it writes.
 async fn qpdf(arguments: &[&str]) -> Result<(Option<i32>, Vec<u8>), PdfError> {

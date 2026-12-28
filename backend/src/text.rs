@@ -24,7 +24,7 @@ pub const MAX_CHAPTERS: usize = MAX_ENTRIES;
 /// Much more than the paragraphs of a chapter. The rest goes into the last one.
 const MAX_BLOCKS: usize = 500_000;
 /// Addresses are copied into each passage.
-const MAX_HREF_BYTES: usize = 2048;
+pub const MAX_HREF_BYTES: usize = 2048;
 
 #[derive(Debug, PartialEq)]
 pub struct Passage {

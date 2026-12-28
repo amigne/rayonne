@@ -447,6 +447,15 @@ async fn small_files_that_need_much_memory_are_left() {
         ("a.xhtml", tags.as_bytes()),
     ]);
     assert_eq!(run("EPUB", &book).await.0, Outcome::Left(Reason::TooLarge));
+
+    // One address leads to all these.
+    let mut book = vec![
+        ("META-INF/container.xml", &container[..]),
+        ("p.opf", b"<package/>"),
+    ];
+    book.extend(["page", "Page", "pAge", "paGe", "pagE"].map(|name| (name, &b"text"[..])));
+    let left = run("EPUB", &zip(&book)).await.0;
+    assert_eq!(left, Outcome::Left(Reason::TooLarge));
 }
 
 #[tokio::test]

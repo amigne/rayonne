@@ -7,13 +7,11 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::sync::Arc;
 use uuid::Uuid;
 
 use super::books::{book_library, open_format};
 use super::AppState;
 use crate::auth::{self, AuthUser};
-use crate::comic::Comic;
 use crate::error::AppError;
 
 pub fn routes() -> Router<AppState> {
@@ -26,13 +24,13 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-/// Opens a comic for reading. As with the other formats, library access is enough.
-async fn open_comic(
+/// The object of a comic to read. As with the other formats, library access is enough.
+async fn comic_key(
     state: &AppState,
     user: &AuthUser,
     book_id: Uuid,
     format: &str,
-) -> Result<Arc<Comic>, AppError> {
+) -> Result<String, AppError> {
     let file = open_format(state, user, book_id, format).await?;
     if !matches!(file.format.as_str(), "CBZ" | "CBR") {
         return Err(AppError::rejected(
@@ -40,8 +38,7 @@ async fn open_comic(
             "this format is not a comic",
         ));
     }
-    let key = file.stored_key()?;
-    state.comics.get(&state.store, &key).await
+    file.stored_key()
 }
 
 async fn comic_pages(
@@ -49,7 +46,8 @@ async fn comic_pages(
     user: AuthUser,
     Path((book_id, format)): Path<(Uuid, String)>,
 ) -> Result<Json<Value>, AppError> {
-    let comic = open_comic(&state, &user, book_id, &format).await?;
+    let key = comic_key(&state, &user, book_id, &format).await?;
+    let comic = state.comics.get(&state.store, &key).await?;
     Ok(Json(json!({ "pages": comic.page_count() })))
 }
 
@@ -58,7 +56,8 @@ async fn comic_page(
     user: AuthUser,
     Path((book_id, format, page)): Path<(Uuid, String, usize)>,
 ) -> Result<Response, AppError> {
-    let comic = open_comic(&state, &user, book_id, &format).await?;
+    let key = comic_key(&state, &user, book_id, &format).await?;
+    let comic = state.comics.get(&state.store, &key);
     let (content_type, content) = state.comics.page(user.id, comic, page).await?;
     Ok(([(header::CONTENT_TYPE, content_type)], content).into_response())
 }

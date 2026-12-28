@@ -231,6 +231,9 @@ pub fn open_package(zip: &mut Zip) -> Result<(String, String)> {
             .ok_or_else(|| anyhow!("no rootfile in container.xml"))?
             .to_string()
     };
+    // Each file that it lists is kept with this folder.
+    let is_short = opf_path.len() <= crate::text::MAX_HREF_BYTES;
+    ensure!(is_short, "the path of the package document is too long");
     let opf_dir = opf_path
         .rsplit_once('/')
         .map(|(d, _)| d.to_string())

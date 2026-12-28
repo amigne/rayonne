@@ -6,6 +6,7 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::future::Future;
 use std::io::{Cursor, Read};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -18,6 +19,7 @@ use crate::archive::{
     damaged, encrypted, open_zip, too_large, zip_error, MAX_ENTRIES, MAX_UNPACKED_BYTES,
 };
 use crate::error::AppError;
+use crate::routes::edit::MAX_COVER_BYTES;
 use crate::storage::EncryptedStore;
 
 const MAX_PAGE_BYTES: u64 = 64 << 20;
@@ -25,6 +27,7 @@ const MAX_PAGE_BYTES: u64 = 64 << 20;
 const MAX_DECODER_BYTES: u64 = 256 << 20;
 /// Files of a solid archive, all together: a page can need all those before it.
 const MAX_SOLID_BYTES: u64 = 1 << 30;
+const COVER_MIB: u32 = (MAX_COVER_BYTES >> 20) as u32;
 /// Pages, of all comics, that are taken out at the same time.
 const MAX_AT_ONCE: usize = 4;
 /// Memory for the pages on their way to one person, in MiB: a slow client keeps them there.
@@ -79,9 +82,13 @@ impl Comic {
     /// in fact ZIP archives, and the other way round.
     pub fn open(data: impl Into<Bytes>) -> Result<Self, AppError> {
         let data = data.into();
-        let bytes = data.len();
+        let mut bytes = data.len();
         let (archive, names) = if data.starts_with(b"Rar!\x1a\x07") {
-            open_rar(data)?
+            let (rar, names) = open_rar(data)?;
+            // What the decoder keeps from one page to the next.
+            let window = rar.entries().iter().map(|e| e.dictionary_size).max();
+            bytes += window.unwrap_or(0).min(MAX_DECODER_BYTES) as usize;
+            (Archive::Rar(Box::new(rar)), names)
         } else if data.starts_with(b"PK") {
             let zip = open_zip(data)?;
             let names = zip
@@ -159,7 +166,7 @@ impl Comic {
     }
 }
 
-fn open_rar(data: Bytes) -> Result<(Archive, Vec<String>), AppError> {
+fn open_rar(data: Bytes) -> Result<(rar_reader::Archive<Source>, Vec<String>), AppError> {
     let mut limits = rar_reader::Limits::default();
     limits.max_entry_size = MAX_PAGE_BYTES;
     limits.max_memory = MAX_DECODER_BYTES;
@@ -200,7 +207,7 @@ fn open_rar(data: Bytes) -> Result<(Archive, Vec<String>), AppError> {
     if rar.entries().iter().any(solid) {
         return Err(unsupported("unsupported solid RAR 4 archive"));
     }
-    Ok((Archive::Rar(Box::new(rar)), names))
+    Ok((rar, names))
 }
 
 /// Whether a file of an archive is shown as a page.
@@ -355,16 +362,18 @@ impl ComicCache {
         Ok(self.insert(&key, Arc::new(comic)))
     }
 
-    /// Content type and content of a page, for someone who reads the comic.
+    /// Content type and content of a page of `comic`, for someone who reads it.
     pub async fn page(
         &self,
         person: Uuid,
-        comic: Arc<Comic>,
+        comic: impl Future<Output = Result<Arc<Comic>, AppError>>,
         number: usize,
     ) -> Result<(&'static str, Bytes), AppError> {
         static PLACES: Semaphore = Semaphore::const_new(MAX_AT_ONCE);
         // Those who leave while they wait give their place back. What is started goes on.
-        let mut room = self.room(person, PAGE_MIB).await?;
+        // First, so that nobody waits with a whole comic in memory.
+        let room = self.room(person, PAGE_MIB).await?;
+        let comic = comic.await?;
         let turn = comic.turn.clone().lock_owned().await;
         let place = PLACES.acquire().await.map_err(anyhow::Error::from)?;
         let (content_type, content) = blocking(move || {
@@ -372,13 +381,17 @@ impl ComicCache {
             comic.page(number)
         })
         .await?;
-        let used = (content.len() >> 20) as u32 + 1;
-        drop(room.split(PAGE_MIB.saturating_sub(used) as usize));
-        let sent = Sent {
-            content,
-            _room: room,
-        };
-        Ok((content_type, Bytes::from_owner(sent)))
+        Ok((content_type, Sent::keep(content, room)))
+    }
+
+    /// The cover of a book, for someone who looks at it.
+    pub async fn cover(
+        &self,
+        person: Uuid,
+        load: impl FnOnce() -> Result<Vec<u8>, AppError> + Send + 'static,
+    ) -> Result<Bytes, AppError> {
+        let room = self.room(person, COVER_MIB).await?;
+        Ok(Sent::keep(blocking(load).await?, room))
     }
 
     async fn room(&self, person: Uuid, mib: u32) -> Result<OwnedSemaphorePermit, AppError> {
@@ -423,6 +436,18 @@ impl ComicCache {
 struct Sent {
     content: Vec<u8>,
     _room: OwnedSemaphorePermit,
+}
+
+impl Sent {
+    /// `room` was for the largest content: gives back what is not used.
+    fn keep(content: Vec<u8>, mut room: OwnedSemaphorePermit) -> Bytes {
+        let used = (content.len() >> 20) + 1;
+        drop(room.split(room.num_permits().saturating_sub(used)));
+        Bytes::from_owner(Self {
+            content,
+            _room: room,
+        })
+    }
 }
 
 impl AsRef<[u8]> for Sent {
@@ -560,11 +585,12 @@ mod tests {
     async fn pages_on_their_way_take_room_of_one_person() {
         let cache = ComicCache::default();
         let comic = Arc::new(Comic::open(zip(&[("1.jpg", b"page")])).unwrap());
+        let open = || std::future::ready(Ok(comic.clone()));
         let (person, other) = (Uuid::new_v4(), Uuid::new_v4());
         let mut kept = Vec::new();
         // A small one takes little, once its size is known.
         for _ in 0..=2 * PAGE_MIB {
-            let page = cache.page(person, comic.clone(), 0).await.unwrap().1;
+            let page = cache.page(person, open(), 0).await.unwrap().1;
             assert_eq!(page, b"page"[..]);
             kept.push(page);
         }
@@ -572,7 +598,16 @@ mod tests {
         assert!(tokio::time::timeout(Duration::from_millis(20), full)
             .await
             .is_err());
-        assert!(cache.page(other, comic, 0).await.is_ok());
+        // Nothing is opened for who waits.
+        let count = Arc::strong_count(&comic);
+        let never = async { unreachable!() };
+        let page = cache.page(person, never, 0);
+        assert!(tokio::time::timeout(Duration::from_millis(20), page)
+            .await
+            .is_err());
+        assert_eq!(Arc::strong_count(&comic), count);
+        assert!(cache.page(other, open(), 0).await.is_ok());
+        assert!(cache.cover(other, || Ok(vec![1])).await.is_ok());
         kept.clear();
         assert!(cache.room(person, MAX_SENT_MIB).await.is_ok());
         assert_eq!(cache.rooms.lock().unwrap().len(), 1);

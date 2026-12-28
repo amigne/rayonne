@@ -944,7 +944,8 @@ pub async fn book_cover(
 
     let key = cover.ok_or_else(|| AppError::rejected("no_cover", "the book has no cover"))?;
     let store = state.store.clone();
-    let bytes = blocking(move || Ok(store.load(&key)?)).await?;
+    let load = move || Ok(store.load(&key)?);
+    let bytes = state.comics.cover(user.id, load).await?;
     Ok(([(header::CONTENT_TYPE, "image/jpeg")], bytes).into_response())
 }
 
