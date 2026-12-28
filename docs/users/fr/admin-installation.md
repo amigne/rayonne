@@ -23,8 +23,8 @@
 2. Créez la configuration, avec cette version et une nouvelle clé maîtresse :
 
    ```bash
-   (umask 077 && echo "RAYONNE_MASTER_KEY=$(openssl rand -hex 32)" > .env)
-   echo "RAYONNE_VERSION=0.0.0" >> .env
+   (umask 077; set -C; echo "RAYONNE_MASTER_KEY=$(openssl rand -hex 32)" > .env) &&
+     echo "RAYONNE_VERSION=0.0.0" >> .env
    ```
 
 3. Ajoutez votre compte dans `.env`. Choisissez un mot de passe d'au moins 8
@@ -42,7 +42,8 @@
    ```
 
 5. Ouvrez `http://localhost:8080` et connectez-vous. Retirez ensuite ces deux lignes de
-   `.env` : elles ne servent qu'à créer le compte.
+   `.env` : elles ne servent qu'à créer le compte. Relancez `docker compose up -d`, pour que
+   le serveur les oublie.
 
 **Gardez une copie de `RAYONNE_MASTER_KEY` ailleurs que sur le serveur.** Sans elle, les
 livres sont illisibles. Créez aussi une [clé de récupération](admin-storage.md#créer-une-clé-de-récupération)

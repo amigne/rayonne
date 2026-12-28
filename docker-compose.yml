@@ -55,6 +55,7 @@ services:
   db:
     # PostgreSQL with pgvector, for the search by meaning.
     image: pgvector/pgvector:pg19
+    restart: unless-stopped
     environment:
       POSTGRES_USER: rayonne
       POSTGRES_PASSWORD: rayonne
@@ -64,7 +65,9 @@ services:
       # read it.
       - pgdata19:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U rayonne"]
+      # By its address: while the database is created, a server for that only answers
+      # through its socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U rayonne"]
       interval: 5s
       timeout: 5s
       retries: 10
