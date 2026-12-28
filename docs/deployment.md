@@ -77,7 +77,7 @@ alone, without the database or the models for the search and the scans:
 
 Files up to 64 MiB can be held whole in memory, by each of the tasks that work in the
 background, by each person who reads a comic, and for each file that someone sends, six at once for
-one person: count 1 GiB for the server, and more if many people do so at once. Making a file smaller, or adding text to a scanned PDF, can
+one person and four for their programs: count 1 GiB for the server, and more if many people do so at once. Making a file smaller, or adding text to a scanned PDF, can
 take more than twice the size of the file, up to 512 MiB.
 
 EPUB files, comics and covers are read in processes of their own, four at once for those that people
