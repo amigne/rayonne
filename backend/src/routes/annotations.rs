@@ -306,6 +306,12 @@ mod tests {
         let one = format!("/annotations/{last}");
         let note = |note: &str| json!({ "note": note });
         assert_eq!(app.patch(&reader, &one, note("x")).await, StatusCode::OK);
+        assert_eq!(app.patch(&reader, &one, note(&most)).await, StatusCode::OK);
+        sqlx::query("UPDATE annotations SET excerpt = repeat('x', 99999) WHERE id <> $1")
+            .bind(last)
+            .execute(&app.pool)
+            .await
+            .unwrap();
         let status = app.patch(&reader, &one, note(&most)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         sqlx::query("DELETE FROM annotations")
