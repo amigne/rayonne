@@ -8,6 +8,8 @@ pub mod spec;
 #[cfg(test)]
 pub mod tests;
 
+use std::collections::HashSet;
+
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, MatchedPath, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
@@ -314,8 +316,12 @@ async fn change_books(
     Json(Edits { changes }): Json<Edits>,
 ) -> Result<Response, AppError> {
     check_number(changes.len())?;
+    let mut seen = HashSet::new();
     for change in &changes {
         edit::check_plain(&change.record)?;
+        if !seen.insert(change.id) {
+            return Err(AppError::rejected("bad_request", "a book is there twice"));
+        }
     }
     let mut errors = Vec::with_capacity(changes.len());
     for change in &changes {
@@ -326,11 +332,21 @@ async fn change_books(
         errors.push(done.err().map(AppError::describe));
     }
     let changed = changes.iter().zip(&errors);
-    let changed: Vec<Uuid> = changed
+    let mut changed: Vec<Uuid> = changed
         .filter(|(_, error)| error.is_none())
         .map(|(change, _)| change.id)
         .collect();
-    let bytes = records::weights(&state.pool, &changed).await?.iter().sum();
+    // The first records, as long as they are not too large together.
+    let mut bytes = 0;
+    let weights = records::weights(&state.pool, &changed).await?;
+    let is_too_large = |weight: &i64| {
+        bytes += weight;
+        bytes > records::MAX_BYTES
+    };
+    if let Some(end) = weights.iter().position(is_too_large) {
+        changed.truncate(end.max(1));
+    }
+    let bytes = weights[..changed.len()].iter().sum();
     let room = state.comics.list_room(user.id, bytes).await?;
     let records = records::read(&state.pool, &user, &changed).await?;
     let mut records = records.into_iter().peekable();

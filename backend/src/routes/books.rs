@@ -35,7 +35,7 @@ use crate::roles::{self, Roles};
 use crate::scans;
 use crate::sealed::Plain;
 use crate::sources::Source;
-use crate::words::{self, Words};
+use crate::words::{self, Turn, Words};
 use crate::{import, metadata};
 
 pub fn routes(max_upload_bytes: usize) -> Router<AppState> {
@@ -658,6 +658,7 @@ pub async fn find(state: &AppState, scope: &Scope, q: &ListQuery) -> Result<Page
     // far as needed. Searches find all their books anyway.
     let (mut query, count) = match search {
         Some(text) => {
+            words::check(text)?;
             let words = Words::new(&state.pool, text).await?;
             let query = words.select(
                 &scope.libraries,
@@ -686,15 +687,22 @@ pub async fn find(state: &AppState, scope: &Scope, q: &ListQuery) -> Result<Page
     query.push(" LIMIT ").push_bind(limit);
     query.push(" OFFSET ").push_bind(offset);
 
+    let turn = match search {
+        Some(_) => Some(Turn::take(scope.user).await?),
+        None => None,
+    };
     let mut tx = state.pool.begin().await?;
     words::set_limits(&mut tx).await?;
-    let page: Vec<(Uuid, i64)> = query
-        .build_query_as()
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(words::error)?;
+    let page = query.build_query_as().fetch_all(&mut *tx).await;
+    if let Some(turn) = turn {
+        turn.end();
+    }
+    let page: Vec<(Uuid, i64)> = page.map_err(words::error)?;
     let total: i64 = match count {
-        Some(mut count) => count.build_query_scalar().fetch_one(&mut *tx).await?,
+        Some(mut count) => {
+            let count = count.build_query_scalar().fetch_one(&mut *tx).await;
+            count.map_err(words::error)?
+        }
         None => page.first().map_or(0, |(_, total)| *total),
     };
     tx.commit().await?;
@@ -759,7 +767,11 @@ async fn list_books(
     scope.only_to_check();
     let mut count = QueryBuilder::new("SELECT count(*) FROM books b WHERE ");
     scope.push(&mut count);
-    let to_check: i64 = count.build_query_scalar().fetch_one(&state.pool).await?;
+    let mut tx = state.pool.begin().await?;
+    words::set_limits(&mut tx).await?;
+    let to_check = count.build_query_scalar().fetch_one(&mut *tx).await;
+    let to_check: i64 = to_check.map_err(words::error)?;
+    tx.commit().await?;
 
     Ok(Json(json!({
         "total": total, "limit": limit, "offset": offset, "books": books,
@@ -851,8 +863,11 @@ async fn book_detail(
     .await?;
 
     let columns: Vec<(String, String, String, bool, String)> = sqlx::query_as(
-        "SELECT label, name, datatype, is_multiple, display::text FROM custom_columns \
-         WHERE library_id = $1 ORDER BY name",
+        // Several imports can have brought many.
+        "SELECT label, name, datatype, is_multiple, CASE WHEN datatype = 'enumeration' \
+           AND sum(octet_length(display::text)) OVER (ORDER BY name, id) < 2000000 \
+           THEN display::text ELSE '{}' END \
+         FROM custom_columns WHERE library_id = $1 ORDER BY name, id LIMIT 1000",
     )
     .bind(row.library_id)
     .fetch_all(&state.pool)

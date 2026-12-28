@@ -112,10 +112,28 @@ impl CalibreFile {
 /// little enough to read many records at once.
 const MAX_NAMES_BYTES: usize = 64 << 10;
 const MAX_TEXTS_BYTES: usize = 1 << 20;
+const MAX_TITLE_CHARS: usize = 2000;
+const MAX_COLUMNS: usize = 500;
+/// Of the settings of all the custom columns: they are read each time a book is shown.
+const MAX_SETTINGS_BYTES: usize = 1 << 20;
+
+fn cut(text: &mut String, chars: usize) {
+    if let Some((end, _)) = text.char_indices().nth(chars) {
+        text.truncate(end);
+    }
+}
 
 impl CalibreBook {
     /// Leaves out what goes beyond these limits.
     fn bound(&mut self) {
+        for title in [Some(&mut self.title), self.sort.as_mut()] {
+            title
+                .into_iter()
+                .for_each(|title| cut(title, MAX_TITLE_CHARS));
+        }
+        self.author_sort
+            .iter_mut()
+            .for_each(|sort| cut(sort, MAX_TITLE_CHARS));
         let mut left = MAX_NAMES_BYTES;
         let mut fits = |name: &String| {
             let fits = name.len() <= left;
@@ -133,7 +151,7 @@ impl CalibreBook {
         }
         self.custom.retain(|value| {
             // An empty value takes some room too.
-            let size = value.value.len() + 16;
+            let size = value.value.len() + value.label.len() + 16;
             let fits = size <= left;
             left -= if fits { size } else { 0 };
             fits
@@ -232,9 +250,7 @@ fn author_name(name: String) -> String {
 
 /// The database has an index of names, which refuses the longest.
 fn short(mut name: String) -> String {
-    if let Some((end, _)) = name.char_indices().nth(500) {
-        name.truncate(end);
-    }
+    cut(&mut name, 500);
     name
 }
 
@@ -273,7 +289,7 @@ impl Database {
         conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_VALUE_BYTES)?;
         conn.pragma_update(None, "trusted_schema", false)?;
         // What SQLite sorts would otherwise go to the disk, without a limit. This one is for
-        // all the libraries that are read at the same time.
+        // the whole process: an import or an export that meets it fails.
         conn.pragma_update(None, "temp_store", "memory")?;
         conn.pragma_update_and_check(None, "hard_heap_limit", MAX_SORTED_BYTES, |_| Ok(()))?;
         // A view can have the name of a table, and compute rows without an end.
@@ -437,8 +453,12 @@ impl CalibreLibrary {
                         "authors" => author_name(r.get(0)?),
                         _ => short(r.get(0)?),
                     },
-                    sort: r.get(1)?,
-                    link: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    sort: r.get::<_, Option<String>>(1)?.map(short),
+                    link: {
+                        let mut link = r.get::<_, Option<String>>(2)?.unwrap_or_default();
+                        cut(&mut link, MAX_TITLE_CHARS);
+                        link
+                    },
                 })
             })?;
             names.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
@@ -453,7 +473,7 @@ impl CalibreLibrary {
         };
         let mut stmt = conn.prepare(&format!(
             "SELECT id, label, name, datatype, is_multiple, display, normalized, {editable} \
-             FROM custom_columns ORDER BY id",
+             FROM custom_columns ORDER BY id LIMIT {MAX_COLUMNS}",
         ))?;
         let rows = stmt.query_map([], |r| {
             conn.count(r)?;
@@ -468,7 +488,17 @@ impl CalibreLibrary {
                 editable: r.get::<_, i64>(7)? != 0,
             })
         })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let mut columns = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut left = MAX_SETTINGS_BYTES;
+        for column in &mut columns {
+            cut(&mut column.label, 500);
+            cut(&mut column.name, 500);
+            match left.checked_sub(column.display.len()) {
+                Some(rest) => left = rest,
+                None => column.display = "{}".to_string(),
+            }
+        }
+        Ok(columns)
     }
 
     fn read_books(conn: &Database, columns: &[CalibreCustomColumn]) -> Result<Vec<CalibreBook>> {
@@ -812,10 +842,12 @@ mod tests {
         let mut book = CalibreBook {
             tags: vec!["é".repeat(20_000), "Art".to_string(), "x".repeat(40_000)],
             comments: Some("é".repeat(600_000)),
+            title: "é".repeat(3000),
             ..Default::default()
         };
         book.bound();
         assert_eq!(book.tags.len(), 2);
+        assert_eq!(book.title.chars().count(), MAX_TITLE_CHARS);
         assert_eq!(book.comments.unwrap().len(), 1 << 20);
     }
 
@@ -969,13 +1001,16 @@ mod tests {
 
     #[test]
     fn what_is_read_has_limits() {
+        // The memory of SQLite is shared with the other tests, which can reach its limit too.
+        let is_too_much =
+            |error: &str| error.contains("too much to read") || error.contains("out of memory");
         // One long text that many rows name.
         let sql = "UPDATE tags SET name = hex(zeroblob(5000000)); \
             WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n WHERE i < 300) \
             INSERT INTO books_tags_link (id, book, tag) \
             SELECT i, (SELECT min(id) FROM books), (SELECT min(id) FROM tags) FROM n";
         let error = format!("{:#}", changed(sql).err().unwrap());
-        assert!(error.contains("too much to read"), "{error}");
+        assert!(is_too_much(&error), "{error}");
 
         // The name of a column, copied for each of its values.
         let sql = "UPDATE custom_columns SET label = hex(zeroblob(5000000)) WHERE id = 1; \
@@ -985,7 +1020,14 @@ mod tests {
             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200) \
             INSERT INTO custom_column_1 SELECT i, (SELECT min(id) FROM books), 'x' FROM n";
         let error = format!("{:#}", changed(sql).err().unwrap());
-        assert!(error.contains("too much to read"), "{error}");
+        assert!(is_too_much(&error), "{error}");
+
+        // The settings of the columns, read each time a book is shown.
+        let sql = "UPDATE custom_columns SET label = hex(zeroblob(5000)), \
+            display = '{\"enum_values\":[' || replace(hex(zeroblob(400000)), '00', '[],') || '1]}'";
+        let read = changed(sql).unwrap();
+        assert_eq!(read.custom_columns[0].label.len(), 500);
+        assert_eq!(read.custom_columns[0].display, "{}");
 
         // The index of names refuses the longest.
         let read = changed("UPDATE tags SET name = hex(zeroblob(5000))").unwrap();

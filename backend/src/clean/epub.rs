@@ -232,7 +232,9 @@ pub(super) fn plan(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result
             }
             let doc = Doc::new(&entry.name, class, &content);
             found += doc.refs.len();
-            if found > refs::MAX_REFS {
+            // Letters of another encoding take more room once they are read.
+            size += doc.text.len().saturating_sub(content.len());
+            if found > refs::MAX_REFS || size > MAX_TEXTS {
                 return Err(Reason::TooLarge);
             }
             docs.insert(i, doc);

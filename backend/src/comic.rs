@@ -448,14 +448,14 @@ impl ComicCache {
 }
 
 /// A page in memory until it is sent.
-struct Sent {
+pub struct Sent {
     content: Vec<u8>,
     _room: OwnedSemaphorePermit,
 }
 
 impl Sent {
     /// `room` was for the largest content: gives back what is not used.
-    fn keep(content: Vec<u8>, mut room: OwnedSemaphorePermit) -> Bytes {
+    pub fn keep(content: Vec<u8>, mut room: OwnedSemaphorePermit) -> Bytes {
         let used = (content.len() >> 20) + 1;
         drop(room.split(room.num_permits().saturating_sub(used)));
         Bytes::from_owner(Self {

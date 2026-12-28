@@ -451,8 +451,10 @@ async fn small_files_that_need_much_memory_are_left() {
     // References that are not in tags, and a list of protected files.
     let quotes = "'.'".repeat(3_000_000);
     let images = format!("<img srcset='{}'/>", "a,".repeat(3_000_000));
+    let styles = format!("<style>{}</style>", "'.'".repeat(900_000)).repeat(4);
     for (name, text) in [
         ("a.css", &quotes),
+        ("b.xhtml", &styles),
         ("a.xhtml", &images),
         ("META-INF/encryption.xml", &tags),
     ] {

@@ -40,6 +40,9 @@ pub fn zip_error(error: zip::result::ZipError) -> AppError {
     }
 }
 
+/// Of the names of all the files of an archive.
+const MAX_NAMES_BYTES: usize = 16 << 20;
+
 pub fn open_zip<T: AsRef<[u8]>>(data: T) -> Result<zip::ZipArchive<Cursor<T>>, AppError> {
     // Before the list of files is loaded in memory.
     if has_too_many_files(data.as_ref()) {
@@ -48,6 +51,13 @@ pub fn open_zip<T: AsRef<[u8]>>(data: T) -> Result<zip::ZipArchive<Cursor<T>>, A
     let zip = zip::ZipArchive::new(Cursor::new(data)).map_err(zip_error)?;
     if zip.len() > MAX_ENTRIES {
         return Err(too_many_files());
+    }
+    // They are copied several times.
+    let names = zip
+        .file_names()
+        .map(|name| name.map_or(0, |name| name.len()));
+    if names.sum::<usize>() > MAX_NAMES_BYTES {
+        return Err(too_large());
     }
     let mut zip = zip;
     let size = match zip.decompressed_size() {

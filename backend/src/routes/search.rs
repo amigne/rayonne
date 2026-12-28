@@ -23,7 +23,7 @@ use crate::issues::{ISSUE, PERIODICAL};
 use crate::kind::Kind;
 use crate::text::visible_chars;
 use crate::vectors;
-use crate::words::{self, Words};
+use crate::words::{self, Turn, Words};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -247,6 +247,7 @@ pub async fn find(
     if query.is_empty() {
         return Ok((Vec::new(), "off"));
     }
+    words::check(query)?;
     let topic = without_exclusions(query);
     // Quotes ask for these very words.
     let embedder = if query.contains('"') || topic.is_empty() {
@@ -300,7 +301,7 @@ pub async fn find(
         by_name.then(scores[b].total_cmp(&scores[a])).then(a.cmp(b))
     });
     books.truncate(limit as usize);
-    let results = present(state, &books, &topic, &words, &meaning).await?;
+    let results = present(state, scope.user, &books, &topic, &words, &meaning).await?;
 
     // The query itself is private and stays out of the log.
     let total = start.elapsed();
@@ -331,6 +332,7 @@ async fn by_words(
     limit: i64,
 ) -> Result<Ranking, AppError> {
     let words = Words::new(&state.pool, query).await?;
+    let turn = Turn::take(scope.user).await?;
     let mut tx = state.pool.begin().await?;
     words::set_limits(&mut tx).await?;
     let mut select = words.select(
@@ -342,11 +344,14 @@ async fn by_words(
     scope.push(&mut select);
     select.push(" ORDER BY m.score DESC, b.title, b.id LIMIT ");
     select.push_bind(limit);
-    let books: Vec<(Uuid, bool)> = select
-        .build_query_as()
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(words::error)?;
+    let books = select.build_query_as().fetch_all(&mut *tx).await;
+    let books: Vec<(Uuid, bool)> = match books {
+        Ok(books) => books,
+        Err(e) => {
+            turn.end();
+            return Err(words::error(e));
+        }
+    };
     let ids: Vec<Uuid> = books.iter().map(|(id, _)| *id).collect();
     let passages = sqlx::query_as(
         // OFFSET 0 makes PostgreSQL read the passages of each book, instead of
@@ -370,6 +375,7 @@ async fn by_words(
     .await
     .map_err(words::error)?;
     tx.commit().await?;
+    turn.end();
     let named = books.iter().filter(|(_, named)| *named);
     Ok(Ranking {
         named: named.map(|(id, _)| *id).collect(),
@@ -386,9 +392,11 @@ async fn by_meaning(
     limit: i64,
 ) -> Result<Ranking, AppError> {
     let vector = embed::to_pg(&embedder.query(query).await?);
+    let turn = Turn::take(scope.user).await?;
     let mut tx = state.pool.begin().await?;
     if !vectors::hold_space(&mut tx, embedder).await? {
         // The model was just changed: there are no vectors to compare with yet.
+        turn.end();
         return Ok(Ranking::default());
     }
     // Go on through the index until enough passages of this library are found.
@@ -439,6 +447,7 @@ async fn by_meaning(
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
+    turn.end();
 
     // A book is as close as its closest text.
     near.retain(|(_, distance)| 1.0 - distance >= MIN_SIMILARITY);
@@ -481,6 +490,7 @@ fn best_passages(book: Uuid, rankings: [&Ranking; 2]) -> Vec<&Hit> {
 
 async fn present(
     state: &AppState,
+    person: Uuid,
     books: &[Uuid],
     query: &str,
     words: &Ranking,
@@ -531,7 +541,7 @@ async fn present(
         found.insert(language, matching.into_iter().collect());
     }
 
-    let mut articles = matching_articles(state, books, query).await?;
+    let mut articles = matching_articles(state, person, books, query).await?;
     let results = details.into_iter().zip(passages);
     Ok(results
         .map(
@@ -559,17 +569,20 @@ async fn present(
 /// Articles of each issue that explain why it was found, in their order.
 async fn matching_articles(
     state: &AppState,
+    person: Uuid,
     books: &[Uuid],
     query: &str,
 ) -> Result<HashMap<Uuid, Vec<Value>>, AppError> {
+    let turn = Turn::take(person).await?;
     let mut tx = state.pool.begin().await?;
     words::set_limits(&mut tx).await?;
-    let found: Vec<(Uuid, Jsonb<Value>)> = sqlx::query_as(
-        "SELECT b.id, jsonb_build_object('title', a.title, 'authors', a.authors, \
+    let found = sqlx::query_as(
+        "SELECT id, article FROM (SELECT b.id, \
+         row_number() OVER (PARTITION BY b.id ORDER BY a.position) AS place, jsonb_build_object('title', a.title, 'authors', a.authors, \
            'section', a.section, 'page', a.page, 'format', ( \
              SELECT f.format FROM book_formats f WHERE f.book_id = b.id \
              AND f.object_key IS NOT NULL AND f.format IN ('PDF', 'CBZ', 'CBR') \
-             ORDER BY f.format = 'PDF' DESC, f.format DESC LIMIT 1)) \
+             ORDER BY f.format = 'PDF' DESC, f.format DESC LIMIT 1)) AS article \
          FROM books b JOIN book_search s ON s.book_id = b.id CROSS JOIN LATERAL ( \
            SELECT a.*, concat_ws(' ', a.title, array_to_string(a.authors, ' ')) AS text \
            FROM articles a WHERE a.book_id = b.id \
@@ -577,22 +590,21 @@ async fn matching_articles(
          WHERE b.id = ANY($1) AND b.kind IN ('newspaper', 'magazine') AND ( \
            search_fold(lower(a.text)) LIKE search_fold(lower($3)) \
            OR search_fold(lower($2)) <% search_fold(lower(a.text)) \
-           OR search_vector(s.language, a.text) @@ search_query_main(s.language, $2)) \
-         ORDER BY b.id, a.position",
+           OR search_vector(s.language, a.text) @@ search_query_main(s.language, $2))) found \
+         WHERE place <= $4 ORDER BY id, place",
     )
     .bind(books)
     .bind(query)
     .bind(words::containing(query))
+    .bind(EXCERPTS as i64)
     .fetch_all(&mut *tx)
-    .await
-    .map_err(words::error)?;
+    .await;
+    turn.end();
+    let found: Vec<(Uuid, Jsonb<Value>)> = found.map_err(words::error)?;
     tx.commit().await?;
     let mut articles: HashMap<Uuid, Vec<Value>> = HashMap::new();
     for (book, article) in found {
-        let articles = articles.entry(book).or_default();
-        if articles.len() < EXCERPTS {
-            articles.push(article.0);
-        }
+        articles.entry(book).or_default().push(article.0);
     }
     Ok(articles)
 }

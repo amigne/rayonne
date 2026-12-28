@@ -233,8 +233,13 @@ impl Copier {
         .execute(&self.pool)
         .await;
         if !matches!(&kept, Ok(kept) if kept.rows_affected() > 0) {
-            let store = self.store.clone();
-            tokio::task::spawn_blocking(move || store.delete(&key)).await??;
+            // When the database stops answering, the copy may be saved all the same.
+            let used =
+                sqlx::query_scalar("SELECT EXISTS (SELECT FROM scan_copies WHERE object_key = $1)");
+            if let Ok(false) = used.bind(&key).fetch_one(&self.pool).await {
+                let store = self.store.clone();
+                tokio::task::spawn_blocking(move || store.delete(&key)).await??;
+            }
         }
         kept?;
         Ok(())

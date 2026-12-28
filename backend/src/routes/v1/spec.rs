@@ -383,13 +383,13 @@ fn routes() -> Vec<Route> {
             parameters: filtered(json!(choose)),
             body: None,
             answer: page("books", "Book", book()),
-            errors: &["search_too_wide", "date_invalid", "too_large"],
+            errors: &["search_too_long", "search_too_wide", "date_invalid", "too_large"],
         },
         Route {
             method: "patch",
             path: "/books",
             summary: "Change several records",
-            more: "100 books at most. Each one is changed or not, whatever becomes of the others: the answer is 200 even if none is.",
+            more: "100 books at most. Each one is changed or not, whatever becomes of the others: the answer is 200 even if none is. A book can only be there once. Past 32 MiB of records, the answer has null instead of those that are left: read them apart.",
             parameters: json!([]),
             body: json_body(
                 input(&["changes"], json!({ "changes": list(

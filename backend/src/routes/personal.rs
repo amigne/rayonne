@@ -12,12 +12,15 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use serde::{Deserialize, Serialize};
+use serde_json::value::{to_raw_value, RawValue};
 use serde_json::{json, Value};
 use sqlx::types::Json;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use super::AppState;
 use crate::auth::AuthUser;
+use crate::comic::Sent;
 use crate::error::AppError;
 
 pub fn routes() -> Router<AppState> {
@@ -97,7 +100,8 @@ struct Annotation {
     book_id: Uuid,
     format: String,
     /// `cfi` in an EPUB, `page` elsewhere.
-    position: Json<Value>,
+    /// As it is: once read, it can take a hundred times more memory.
+    position: Json<Box<RawValue>>,
     excerpt: Option<String>,
     note: Option<String>,
     color: String,
@@ -106,11 +110,17 @@ struct Annotation {
     updated_at: String,
 }
 
+/// Those that are being made, for everybody.
+static EXPORTS: Semaphore = Semaphore::const_new(2);
+
 async fn export(
     State(state): State<AppState>,
     user: AuthUser,
     Query(options): Query<Options>,
 ) -> Result<Response, AppError> {
+    let bytes = weigh(&state, user.id, options.book).await?;
+    let room = state.comics.list_room(user.id, bytes).await?;
+    let turn = EXPORTS.acquire().await.map_err(anyhow::Error::from)?;
     let export = collect(&state, user.id, options.book).await?;
     let (content, kind, extension) = match options.format {
         Format::Json => {
@@ -131,7 +141,8 @@ async fn export(
         (header::CONTENT_DISPOSITION, disposition),
         (header::CACHE_CONTROL, "no-store".to_string()),
     ];
-    Ok((headers, content).into_response())
+    drop(turn);
+    Ok((headers, Sent::keep(content.into_bytes(), room)).into_response())
 }
 
 /// SQL for a date in RFC 3339, in UTC.
@@ -143,6 +154,21 @@ macro_rules! rfc3339 {
             " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
         )
     };
+}
+
+/// Bytes of the texts of the export, more or less.
+async fn weigh(state: &AppState, user: Uuid, book: Option<Uuid>) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "SELECT ((SELECT COALESCE(sum(octet_length(location::text) \
+             + COALESCE(octet_length(note), 0) + COALESCE(octet_length(excerpt), 0)), 0) \
+           FROM annotations WHERE user_id = $1 AND ($2::uuid IS NULL OR book_id = $2)) \
+         + (SELECT COALESCE(sum(octet_length(review)), 0) \
+           FROM appreciations WHERE user_id = $1 AND ($2::uuid IS NULL OR book_id = $2)))::int8",
+    )
+    .bind(user)
+    .bind(book)
+    .fetch_one(&state.pool)
+    .await
 }
 
 async fn collect(state: &AppState, user: Uuid, book: Option<Uuid>) -> Result<Export, AppError> {
@@ -228,23 +254,30 @@ async fn collect(state: &AppState, user: Uuid, book: Option<Uuid>) -> Result<Exp
 }
 
 impl Annotation {
+    fn place(&self) -> Value {
+        serde_json::from_str(self.position.get()).unwrap_or_default()
+    }
+
     /// The reader counts the pages of comics from 0, and those of PDFs from 1.
     fn count_pages_from_one(&mut self) {
         if matches!(self.format.as_str(), "CBZ" | "CBR") {
-            if let Some(page) = self.position["page"].as_u64() {
-                self.position.0["page"] = json!(page + 1);
+            let mut place = self.place();
+            if let Some(page) = place["page"].as_u64() {
+                place["page"] = json!(page + 1);
+                self.position.0 = to_raw_value(&place).expect("a JSON value");
             }
         }
     }
 
     /// Sorts the annotations of a file from its beginning to its end.
     fn order(&self) -> Vec<u64> {
-        if let Some(cfi) = self.position["cfi"].as_str() {
+        let place = self.place();
+        if let Some(cfi) = place["cfi"].as_str() {
             return cfi_steps(cfi);
         }
         // Heights are parts of the page, from its top.
-        let top = self.position["rects"][0][1].as_f64().unwrap_or(0.0);
-        let page = self.position["page"].as_u64().unwrap_or(0);
+        let top = place["rects"][0][1].as_f64().unwrap_or(0.0);
+        let page = place["page"].as_u64().unwrap_or(0);
         vec![page, (top.max(0.0) * 1e6) as u64]
     }
 }
@@ -369,7 +402,7 @@ fn markdown(export: &Export, lang: Lang) -> String {
                 .excerpt
                 .is_none()
                 .then(|| say("Bookmark", "Marque-page"));
-            let page = annotation.position["page"].as_u64();
+            let page = annotation.place()["page"].as_u64();
             let place: Vec<String> = [
                 bookmark.map(str::to_string),
                 Some(inline(&annotation.format)),

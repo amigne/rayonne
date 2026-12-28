@@ -1,7 +1,12 @@
 //! Search by words, in the database.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
 use sqlx::postgres::PgArguments;
 use sqlx::{Arguments, PgConnection, PgPool, Postgres, QueryBuilder};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use crate::error::AppError;
@@ -46,6 +51,7 @@ const NAME_SIMILARITY: &str = "0.5";
 /// Stops searches that would keep the database busy, such as a phrase made only
 /// of words found on every page.
 const SEARCH_TIMEOUT: &str = "15s";
+const LONGEST_SEARCH: Duration = Duration::from_secs(15);
 
 /// A LIKE pattern for the texts that contain this one.
 pub fn containing(text: &str) -> String {
@@ -95,6 +101,91 @@ impl Words {
     }
 }
 
+/// Searches that run at the same time, for everybody and for one person. Each keeps one of the
+/// connections to the database, which other requests need too.
+const MAX_SEARCHES: usize = 6;
+const MAX_SEARCHES_OF_PERSON: usize = 3;
+/// Far more than anybody types.
+const MAX_QUERY_CHARS: usize = 1000;
+
+type Searches = (Arc<Semaphore>, HashMap<Uuid, Arc<Semaphore>>);
+static SEARCHES: Mutex<Option<Searches>> = Mutex::new(None);
+
+/// The right to run one search.
+pub struct Turn {
+    places: Option<[OwnedSemaphorePermit; 2]>,
+    /// How long a search can take.
+    longest: Duration,
+}
+
+impl Turn {
+    /// Waits for it, but not longer than a search can take.
+    pub async fn take(person: Uuid) -> Result<Self, AppError> {
+        Self::among(&SEARCHES, person, LONGEST_SEARCH).await
+    }
+
+    async fn among(
+        searches: &Mutex<Option<Searches>>,
+        person: Uuid,
+        longest: Duration,
+    ) -> Result<Self, AppError> {
+        let (all, own) = {
+            let mut searches = searches.lock().unwrap();
+            let (all, own) = searches.get_or_insert_with(|| {
+                let all = Arc::new(Semaphore::new(MAX_SEARCHES));
+                (all, HashMap::new())
+            });
+            // Those that nobody uses.
+            own.retain(|id, turns| *id == person || Arc::strong_count(turns) > 1);
+            let new = || Arc::new(Semaphore::new(MAX_SEARCHES_OF_PERSON));
+            (all.clone(), own.entry(person).or_insert_with(new).clone())
+        };
+        let both = async {
+            // First one's own: those who wait for it do not stop the others.
+            let own = own.acquire_owned().await?;
+            Ok::<_, tokio::sync::AcquireError>([own, all.acquire_owned().await?])
+        };
+        match tokio::time::timeout(longest, both).await {
+            Ok(both) => Ok(Self {
+                places: Some(both.map_err(anyhow::Error::from)?),
+                longest,
+            }),
+            Err(_) => Err(AppError::TooManyRequests),
+        }
+    }
+
+    /// Once PostgreSQL has answered.
+    pub fn end(mut self) {
+        self.places = None;
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // The person left: PostgreSQL does not know, and still searches.
+        let longest = self.longest;
+        if let (Some(both), Ok(runtime)) =
+            (self.places.take(), tokio::runtime::Handle::try_current())
+        {
+            runtime.spawn(async move {
+                tokio::time::sleep(longest).await;
+                drop(both);
+            });
+        }
+    }
+}
+
+/// Refuses what is too long to be looked for.
+pub fn check(query: &str) -> Result<(), AppError> {
+    match query.chars().nth(MAX_QUERY_CHARS) {
+        Some(_) => Err(AppError::rejected(
+            "search_too_long",
+            "the search is too long: 1000 characters at most",
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Prepares a transaction for a search.
 pub async fn set_limits(db: &mut PgConnection) -> Result<(), sqlx::Error> {
     sqlx::query(
@@ -119,5 +210,37 @@ pub fn error(e: sqlx::Error) -> AppError {
         ),
         Some("22007" | "22008") => AppError::rejected("date_invalid", "not a date"),
         _ => e.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_person_has_a_few_searches_at_a_time() {
+        let searches = Mutex::new(None);
+        let longest = Duration::from_millis(500);
+        let person = Uuid::new_v4();
+        let mut turns = Vec::new();
+        for _ in 0..MAX_SEARCHES_OF_PERSON {
+            turns.push(Turn::among(&searches, person, longest).await.unwrap());
+        }
+        let refused = Turn::among(&searches, person, longest).await;
+        assert!(matches!(refused, Err(AppError::TooManyRequests)));
+        // Others can still search.
+        Turn::among(&searches, Uuid::new_v4(), longest)
+            .await
+            .unwrap()
+            .end();
+
+        turns.pop().unwrap().end();
+        let start = std::time::Instant::now();
+        let last = Turn::among(&searches, person, longest).await.unwrap();
+        assert!(start.elapsed() < longest);
+        // One that was left still runs for a while in the database.
+        drop(last);
+        Turn::among(&searches, person, longest).await.unwrap().end();
+        assert!(start.elapsed() >= longest);
     }
 }

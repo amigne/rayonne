@@ -240,6 +240,9 @@ pub const MAX_REFS: usize = 2_000_000;
 pub fn in_markup(text: &str) -> Found {
     let mut found = Found::default();
     for tag in tags(text) {
+        if found.refs.len() > MAX_REFS {
+            return found;
+        }
         if tag.name.starts_with('/') {
             continue;
         }

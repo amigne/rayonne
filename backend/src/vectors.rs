@@ -250,14 +250,17 @@ impl VectorIndexer {
             sqlx::query(
                 "INSERT INTO passage_embeddings (book_id, format, position, embedding) \
                  SELECT p.book_id, p.format, p.position, v.embedding::halfvec \
-                 FROM unnest($3::int[], $4::text[]) AS v (position, embedding) \
+                 FROM unnest($3::int[], $4::text[], $5::text[]) AS v (position, embedding, content) \
                  JOIN passages p ON p.book_id = $1 AND p.format = $2 AND p.position = v.position \
+                 AND p.content = v.content \
                  ON CONFLICT DO NOTHING",
             )
             .bind(file.book_id)
             .bind(&file.format)
             .bind(positions)
             .bind(vectors)
+            // They can have been read again in the meantime.
+            .bind(texts)
             .execute(&mut *tx)
             .await?;
         }

@@ -150,6 +150,7 @@ pub const CODES: &[&str] = &[
     "scan_copy_missing",
     "scans_empty",
     "scans_unavailable",
+    "search_too_long",
     "search_too_wide",
     "second_factor_not_started",
     "second_factor_off",

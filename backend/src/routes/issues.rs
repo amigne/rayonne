@@ -48,8 +48,11 @@ async fn publications(
     scope.push(&mut query);
     query.push(" GROUP BY s.id) p GROUP BY name ORDER BY name LIMIT ");
     query.push_bind(MAX_PUBLICATIONS);
-    let query = query.build_query_as();
-    let found: Vec<Publication> = query.fetch_all(&state.pool).await.map_err(words::error)?;
+    let mut tx = state.pool.begin().await?;
+    words::set_limits(&mut tx).await?;
+    let found = query.build_query_as().fetch_all(&mut *tx).await;
+    let found: Vec<Publication> = found.map_err(words::error)?;
+    tx.commit().await?;
     Ok(Json(json!({ "publications": found })))
 }
 
@@ -62,8 +65,11 @@ async fn periods(State(state): State<AppState>, scope: Scope) -> Result<Json<Val
     );
     scope.of_any_date().push(&mut query);
     query.push(" GROUP BY 1 ORDER BY 1");
-    let query = query.build_query_as();
-    let months: Vec<(String, i64)> = query.fetch_all(&state.pool).await.map_err(words::error)?;
+    let mut tx = state.pool.begin().await?;
+    words::set_limits(&mut tx).await?;
+    let months = query.build_query_as().fetch_all(&mut *tx).await;
+    let months: Vec<(String, i64)> = months.map_err(words::error)?;
+    tx.commit().await?;
     let months = months.iter();
     let months: Value = months
         .map(|(month, books)| json!({ "month": month, "books": books }))

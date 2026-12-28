@@ -54,11 +54,12 @@ const VERSION: &str = "to_hex((extract(epoch FROM c.changed_at) * 1000000)::int8
 /// Of the texts of several records together.
 pub const MAX_BYTES: i64 = 32 << 20;
 
-/// About how many bytes the record of each of these books has.
+/// About how many bytes the record of each of these books has, once in JSON.
 pub async fn weights(pool: &PgPool, books: &[Uuid]) -> sqlx::Result<Vec<i64>> {
     sqlx::query_scalar(
-        "SELECT (1000 + COALESCE(octet_length(b.comments), 0) \
-         + COALESCE((SELECT sum(octet_length(v.value)) FROM custom_column_values v \
+        "SELECT (1000 + COALESCE(octet_length(to_json(b.comments)::text), 0) \
+         + COALESCE(octet_length(b.title), 0) + COALESCE(octet_length(b.title_sort), 0) \
+         + COALESCE((SELECT sum(octet_length(to_json(v.value)::text)) FROM custom_column_values v \
            WHERE v.book_id = b.id), 0) \
          + COALESCE((SELECT sum(octet_length(a.name)) FROM book_authors l \
            JOIN authors a ON a.id = l.author_id WHERE l.book_id = b.id), 0) \
