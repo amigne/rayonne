@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection};
@@ -56,8 +56,9 @@ impl Progress {
 }
 
 /// An author, a series, a publisher or a tag.
-#[derive(Clone, serde::Deserialize)]
+#[derive(sqlx::FromRow)]
 struct Named {
+    id: Uuid,
     name: String,
     sort: Option<String>,
     link: String,
@@ -114,10 +115,10 @@ pub struct Library {
     pub name: String,
     columns: Vec<Column>,
     books: Vec<Book>,
-    authors: PerBook<Named>,
-    series: PerBook<Named>,
-    publishers: PerBook<Named>,
-    tags: PerBook<Named>,
+    authors: PerBook<Arc<Named>>,
+    series: PerBook<Arc<Named>>,
+    publishers: PerBook<Arc<Named>>,
+    tags: PerBook<Arc<Named>>,
     languages: PerBook<String>,
     identifiers: PerBook<(String, String)>,
     custom: PerBook<CustomValue>,
@@ -215,20 +216,39 @@ fn per_book<T>(rows: impl IntoIterator<Item = (Uuid, T)>) -> PerBook<T> {
 impl Library {
     /// About how many bytes its records take in memory.
     pub async fn weigh(pool: &PgPool, id: Uuid) -> sqlx::Result<i64> {
-        let books: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM books WHERE library_id = $1")
-            .bind(id)
-            .fetch_all(pool)
-            .await?;
+        let books: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM books WHERE library_id = $1 AND deleted_at IS NULL")
+                .bind(id)
+                .fetch_all(pool)
+                .await?;
         let records: i64 = records::weights(pool, &books).await?.iter().sum();
-        let articles: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(sum(200 + octet_length(a.title) + octet_length(a.authors::text) \
-               + COALESCE(octet_length(a.section), 0)), 0)::int8 \
-             FROM articles a JOIN books b ON b.id = a.book_id WHERE b.library_id = $1",
+        // What the answers of the API do not have, and the room of short values.
+        let more: i64 = sqlx::query_scalar(
+            "WITH b AS (SELECT * FROM books WHERE library_id = $1 AND deleted_at IS NULL), \
+             n AS (SELECT name, sort, link FROM authors WHERE library_id = $1 \
+               UNION ALL SELECT name, sort, link FROM series WHERE library_id = $1 \
+               UNION ALL SELECT name, sort, link FROM publishers WHERE library_id = $1 \
+               UNION ALL SELECT name, NULL, link FROM tags WHERE library_id = $1) \
+             SELECT (COALESCE((SELECT sum(200 + octet_length(name) \
+                 + COALESCE(octet_length(sort), 0) + octet_length(link)) FROM n), 0) \
+               + COALESCE((SELECT sum(COALESCE(octet_length(author_sort), 0) \
+                 + COALESCE(octet_length(calibre_uuid), 0) \
+                 + COALESCE(octet_length(issue_number), 0) \
+                 + COALESCE(octet_length(issue_edition), 0)) FROM b), 0) \
+               + 100 * (SELECT count(*) FROM book_authors l JOIN b ON b.id = l.book_id) \
+               + 100 * (SELECT count(*) FROM book_tags l JOIN b ON b.id = l.book_id) \
+               + 150 * (SELECT count(*) FROM book_identifiers l JOIN b ON b.id = l.book_id) \
+               + 150 * (SELECT count(*) FROM custom_column_values l JOIN b ON b.id = l.book_id) \
+               + COALESCE((SELECT sum(150 + octet_length(a.name)) FROM book_roles r \
+                 JOIN b ON b.id = r.book_id JOIN authors a ON a.id = r.author_id), 0) \
+               + COALESCE((SELECT sum(200 + octet_length(a.title) + octet_length(a.authors::text) \
+                 + COALESCE(octet_length(a.section), 0)) \
+                 FROM articles a JOIN b ON b.id = a.book_id), 0))::int8",
         )
         .bind(id)
         .fetch_one(pool)
         .await?;
-        Ok(records + articles)
+        Ok(records + more)
     }
 
     pub async fn read(pool: &PgPool, id: Uuid, with_text: bool) -> Result<Self> {
@@ -274,23 +294,40 @@ impl Library {
         .await?;
 
         let mut named = Vec::new();
-        for query in [
-            "SELECT l.book_id, jsonb_build_object('name', n.name, 'sort', n.sort, 'link', n.link) \
-             FROM book_authors l JOIN authors n ON n.id = l.author_id \
-             JOIN books b ON b.id = l.book_id \
-             WHERE n.library_id = $1 AND l.main AND b.kind NOT IN ('newspaper', 'magazine') \
-             ORDER BY l.book_id, l.position",
-            "SELECT b.id, jsonb_build_object('name', n.name, 'sort', n.sort, 'link', n.link) \
-             FROM books b JOIN series n ON n.id = b.series_id WHERE b.library_id = $1",
-            "SELECT b.id, jsonb_build_object('name', n.name, 'sort', n.sort, 'link', n.link) \
-             FROM books b JOIN publishers n ON n.id = b.publisher_id WHERE b.library_id = $1",
-            "SELECT l.book_id, jsonb_build_object('name', n.name, 'sort', NULL, 'link', n.link) \
-             FROM book_tags l JOIN tags n ON n.id = l.tag_id \
-             WHERE n.library_id = $1 ORDER BY l.book_id, n.name",
+        for (names, links) in [
+            (
+                "SELECT id, name, sort, link FROM authors WHERE library_id = $1",
+                "SELECT l.book_id, l.author_id FROM book_authors l JOIN books b ON b.id = l.book_id \
+                 WHERE b.library_id = $1 AND b.deleted_at IS NULL AND l.main \
+                 AND b.kind NOT IN ('newspaper', 'magazine') ORDER BY l.book_id, l.position",
+            ),
+            (
+                "SELECT id, name, sort, link FROM series WHERE library_id = $1",
+                "SELECT id, series_id FROM books \
+                 WHERE library_id = $1 AND deleted_at IS NULL AND series_id IS NOT NULL",
+            ),
+            (
+                "SELECT id, name, sort, link FROM publishers WHERE library_id = $1",
+                "SELECT id, publisher_id FROM books \
+                 WHERE library_id = $1 AND deleted_at IS NULL AND publisher_id IS NOT NULL",
+            ),
+            (
+                "SELECT id, name, NULL AS sort, link FROM tags WHERE library_id = $1",
+                "SELECT l.book_id, l.tag_id FROM book_tags l JOIN books b ON b.id = l.book_id \
+                 JOIN tags n ON n.id = l.tag_id \
+                 WHERE b.library_id = $1 AND b.deleted_at IS NULL ORDER BY l.book_id, n.name",
+            ),
         ] {
-            let rows: Vec<(Uuid, Json<Named>)> =
-                sqlx::query_as(query).bind(id).fetch_all(&mut *tx).await?;
-            named.push(per_book(rows.into_iter().map(|(book, n)| (book, n.0))));
+            // Once each: many books can have the same.
+            let names: Vec<Named> = sqlx::query_as(names).bind(id).fetch_all(&mut *tx).await?;
+            let names: HashMap<Uuid, Arc<Named>> =
+                names.into_iter().map(|n| (n.id, Arc::new(n))).collect();
+            let links: Vec<(Uuid, Uuid)> =
+                sqlx::query_as(links).bind(id).fetch_all(&mut *tx).await?;
+            let links = links.into_iter();
+            named.push(per_book(links.filter_map(|(book, name)| {
+                Some((book, names.get(&name)?.clone()))
+            })));
         }
         let mut named = named.into_iter();
         let mut next = || named.next().unwrap_or_default();
@@ -298,7 +335,8 @@ impl Library {
 
         let languages: Vec<(Uuid, String)> = sqlx::query_as(
             "SELECT l.book_id, n.code FROM book_languages l JOIN languages n \
-             ON n.id = l.language_id WHERE n.library_id = $1 ORDER BY l.book_id, l.position",
+             ON n.id = l.language_id JOIN books b ON b.id = l.book_id \
+             WHERE n.library_id = $1 AND b.deleted_at IS NULL ORDER BY l.book_id, l.position",
         )
         .bind(id)
         .fetch_all(&mut *tx)
@@ -306,9 +344,9 @@ impl Library {
         let identifiers: Vec<(Uuid, String, String)> =
             sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "SELECT i.book_id, i.type, i.val FROM book_identifiers i \
-             JOIN books b ON b.id = i.book_id WHERE b.library_id = $1 \
+             JOIN books b ON b.id = i.book_id WHERE b.library_id = $1 AND b.deleted_at IS NULL \
              UNION SELECT b.id, 'issn', s.issn FROM books b JOIN series s ON s.id = b.series_id \
-             WHERE b.library_id = $1 AND s.issn IS NOT NULL AND {PERIODICAL} \
+             WHERE b.library_id = $1 AND b.deleted_at IS NULL AND s.issn IS NOT NULL AND {PERIODICAL} \
              AND NOT EXISTS (SELECT FROM book_identifiers i \
                WHERE i.book_id = b.id AND i.type = 'issn') ORDER BY 2, 1"
             )))
@@ -317,7 +355,8 @@ impl Library {
             .await?;
         let custom: Vec<(Uuid, Uuid, String, Option<f64>)> = sqlx::query_as(
             "SELECT v.book_id, v.column_id, v.value, v.extra FROM custom_column_values v \
-             JOIN custom_columns c ON c.id = v.column_id WHERE c.library_id = $1 \
+             JOIN custom_columns c ON c.id = v.column_id JOIN books b ON b.id = v.book_id \
+             WHERE c.library_id = $1 AND b.deleted_at IS NULL \
              ORDER BY v.book_id, v.position",
         )
         .bind(id)
@@ -328,7 +367,7 @@ impl Library {
              FROM book_formats f JOIN books b ON b.id = f.book_id \
              LEFT JOIN scan_copies c ON $2 AND c.book_id = f.book_id AND c.format = f.format \
                AND c.source_key = f.object_key \
-             WHERE b.library_id = $1 ORDER BY f.format",
+             WHERE b.library_id = $1 AND b.deleted_at IS NULL ORDER BY f.format",
         )
         .bind(id)
         .bind(with_text)
@@ -356,7 +395,7 @@ impl Library {
             let values: Vec<(Uuid, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "SELECT * FROM (SELECT b.id, {value} AS value FROM books b \
                  LEFT JOIN series s ON s.id = b.series_id \
-                 WHERE b.library_id = $1 AND {PERIODICAL}) v WHERE value IS NOT NULL"
+                 WHERE b.library_id = $1 AND b.deleted_at IS NULL AND {PERIODICAL}) v WHERE value IS NOT NULL"
             )))
             .bind(id)
             .fetch_all(&mut *tx)
@@ -379,7 +418,7 @@ impl Library {
                 "SELECT b.id, jsonb_agg(jsonb_build_object('title', a.title, \
                  'authors', a.authors, 'section', a.section, 'page', a.page) ORDER BY a.position) \
                  FROM articles a JOIN books b ON b.id = a.book_id \
-                 WHERE b.library_id = $1 AND {PERIODICAL} GROUP BY b.id"
+                 WHERE b.library_id = $1 AND b.deleted_at IS NULL AND {PERIODICAL} GROUP BY b.id"
             )))
             .bind(id)
             .fetch_all(&mut *tx)
@@ -397,7 +436,8 @@ impl Library {
         }
         let people: Vec<(Uuid, Role, String)> = sqlx::query_as(
             "SELECT r.book_id, r.role, a.name FROM book_roles r \
-             JOIN authors a ON a.id = r.author_id WHERE a.library_id = $1 \
+             JOIN authors a ON a.id = r.author_id JOIN books b ON b.id = r.book_id \
+             WHERE a.library_id = $1 AND b.deleted_at IS NULL \
              ORDER BY r.book_id, r.position",
         )
         .bind(id)
@@ -691,7 +731,7 @@ impl Database {
         files: &[(String, u64, String)],
     ) -> Result<()> {
         let authors = library.authors.get(&book.id);
-        let sorted = |a: &Named| a.sort.clone().unwrap_or_else(|| author_sort(&a.name));
+        let sorted = |a: &Arc<Named>| a.sort.clone().unwrap_or_else(|| author_sort(&a.name));
         let sort = book.author_sort.clone().unwrap_or_else(|| {
             let names: Vec<String> = authors.into_iter().flatten().map(sorted).collect();
             names.join(" & ")
@@ -1353,5 +1393,34 @@ tous pour un.</p>');
         ] {
             assert_eq!(safe_name(name, 60), expected);
         }
+    }
+
+    #[sqlx::test]
+    async fn names_are_in_memory_once(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        for n in 0..20 {
+            app.book(library, "EPUB", format!("{n}").as_bytes()).await;
+        }
+        sqlx::query(
+            "WITH t AS (INSERT INTO tags (library_id, name, link) \
+               SELECT $1, n::text, repeat('a', 2000) FROM generate_series(1, 200) n RETURNING id) \
+             INSERT INTO book_tags (book_id, tag_id) \
+               SELECT b.id, t.id FROM books b, t WHERE b.library_id = $1",
+        )
+        .bind(library)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let content = Library::read(&app.pool, library, false).await.unwrap();
+        let mut tags = content.tags.values();
+        let first = tags.next().unwrap();
+        assert_eq!((first.len(), tags.len()), (200, 19));
+        for tags in tags {
+            let mut both = first.iter().zip(tags);
+            assert!(both.all(|(a, b)| Arc::ptr_eq(a, b)));
+        }
+        let weight = Library::weigh(&app.pool, library).await.unwrap();
+        assert!((800_000..1_500_000).contains(&weight), "{weight}");
     }
 }

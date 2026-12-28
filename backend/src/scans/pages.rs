@@ -223,6 +223,9 @@ fn pictures(file: &[u8]) -> Result<(Vec<Picture>, bool)> {
     let mut found = Vec::new();
     let (mut with_text, mut chapters) = (0, 0);
     for (spine, item) in named("itemref").enumerate().take(MAX_CHAPTERS) {
+        if found.len() >= MAX_PAGES {
+            break;
+        }
         let Some(href) = item.attribute("idref").and_then(|id| hrefs.get(id)) else {
             continue;
         };
@@ -258,9 +261,6 @@ fn pictures(file: &[u8]) -> Result<(Vec<Picture>, bool)> {
             };
             let location = location.clone();
             found.push(Picture { location, path });
-        }
-        if found.len() >= MAX_PAGES {
-            break;
         }
     }
     Ok((found, with_text * 2 > chapters))
@@ -418,5 +418,39 @@ mod tests {
         assert_eq!(ends.len(), 16);
         assert_eq!(ends[11..13], [11, 296]);
         assert!((0..10).all(|i| is_end(i, 10)));
+    }
+
+    #[test]
+    fn an_epub_has_a_limited_number_of_pictures() {
+        use std::io::Write;
+        let image = b"\x89PNG\r\n\x1a\n";
+        let many = |n: usize| "<img src='x'/>".repeat(n).into_bytes();
+        let chapters = [
+            many(MAX_PAGES - 1),
+            image.to_vec(),
+            image.to_vec(),
+            many(100),
+        ];
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        let mut add = |name: &str, content: &[u8]| {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(content).unwrap();
+        };
+        add(
+            "META-INF/container.xml",
+            b"<container><rootfiles><rootfile full-path='p.opf'/></rootfiles></container>",
+        );
+        let (mut items, mut spine) = (String::new(), String::new());
+        for (i, chapter) in chapters.iter().enumerate() {
+            items += &format!("<item id='c{i}' href='{i}'/>");
+            spine += &format!("<itemref idref='c{i}'/>");
+            add(&i.to_string(), chapter);
+        }
+        let package =
+            format!("<package><manifest>{items}</manifest><spine>{spine}</spine></package>");
+        add("p.opf", package.as_bytes());
+        let file = zip.finish().unwrap().into_inner();
+        assert_eq!(pictures(&file).unwrap().0.len(), MAX_PAGES);
     }
 }

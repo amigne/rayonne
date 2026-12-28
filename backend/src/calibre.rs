@@ -15,6 +15,7 @@ use anyhow::{anyhow, ensure, Result};
 use rusqlite::limits::Limit;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
+use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use crate::articles::{self, Article};
@@ -23,6 +24,7 @@ use crate::error::AppError;
 use crate::issues::IssueEdit;
 use crate::kind::Kind;
 use crate::languages;
+use crate::metadata::is_date;
 use crate::roles::{Role, Roles};
 
 #[derive(Debug, Clone)]
@@ -394,6 +396,44 @@ fn collect_strings(conn: &Database, sql: &str, book_id: i64) -> Result<Vec<Strin
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// The settings of a column as PostgreSQL can keep them. It writes all the digits of numbers,
+/// such as the hundred thousand of `1e100000`.
+fn settings(display: &str) -> String {
+    fn clean(value: &mut Value) {
+        match value {
+            Value::Number(number) => {
+                let size = number.as_f64().map_or(f64::INFINITY, f64::abs);
+                if size != 0.0 && !(1e-6..1e15).contains(&size) {
+                    *value = Value::Null;
+                }
+            }
+            Value::String(text) => text.retain(|c| c != '\0'),
+            Value::Array(values) => values.iter_mut().for_each(clean),
+            Value::Object(values) => {
+                values.retain(|key, _| !key.contains('\0'));
+                values.values_mut().for_each(clean);
+            }
+            _ => {}
+        }
+    }
+    let mut value: Value = serde_json::from_str(display).unwrap_or_default();
+    if !value.is_object() {
+        return "{}".to_string();
+    }
+    clean(&mut value);
+    value.to_string()
+}
+
+/// Whether a text is a moment as Calibre writes them, which PostgreSQL takes.
+fn is_moment(text: &str) -> bool {
+    let day = text.get(..10).is_some_and(is_date);
+    let rest = text.get(10..).unwrap_or_default();
+    day && rest.len() <= 30
+        && rest
+            .chars()
+            .all(|c| c.is_ascii_digit() || " T:.+-Z".contains(c))
+}
+
 /// Takes out the columns that Rayonne added to what it exported, and gives their
 /// values back to the books.
 fn take_marked(columns: &mut Vec<CalibreCustomColumn>, books: &mut [CalibreBook]) {
@@ -442,8 +482,12 @@ impl CalibreLibrary {
     pub async fn open_apart(root: PathBuf) -> Result<Self, AppError> {
         // Of all the people who ask at the same time.
         static READING: Semaphore = Semaphore::const_new(2);
-        let _place = READING.acquire().await;
-        let read = tokio::task::spawn_blocking(move || Self::open(root));
+        let place = READING.acquire().await;
+        let read = tokio::task::spawn_blocking(move || {
+            // It goes on for those who leave.
+            let _place = place;
+            Self::open(root)
+        });
         let read = read.await.map_err(|e| AppError::Internal(e.to_string()))?;
         read.map_err(Self::unreadable)
     }
@@ -531,7 +575,10 @@ impl CalibreLibrary {
             cut(&mut column.name, 500);
             cut(&mut column.datatype, 50);
             match left.checked_sub(column.display.len()) {
-                Some(rest) => left = rest,
+                Some(rest) => {
+                    left = rest;
+                    column.display = settings(&column.display);
+                }
                 None => column.display = "{}".to_string(),
             }
         }
@@ -699,13 +746,15 @@ impl CalibreLibrary {
                 issue: IssueEdit::default(),
                 articles: Vec::new(),
                 series,
-                series_index: series_index.unwrap_or(1.0),
-                rating,
+                series_index: series_index
+                    .filter(|index| index.is_finite())
+                    .unwrap_or(1.0),
+                rating: rating.filter(|rating| (0..=10).contains(rating)),
                 publisher,
                 // Year 101 means that the date is unknown.
-                pubdate: pubdate.filter(|date| !date.starts_with("0101-01-01")),
-                timestamp,
-                last_modified,
+                pubdate: pubdate.filter(|date| !date.starts_with("0101-01-01") && is_moment(date)),
+                timestamp: timestamp.filter(|date| is_moment(date)),
+                last_modified: last_modified.filter(|date| is_moment(date)),
                 isbn,
                 tags,
                 languages,
@@ -756,7 +805,8 @@ impl CalibreLibrary {
                     String::from_utf8_lossy(text).into_owned()
                 }
             };
-            values.push((value, row.get(1)?));
+            let extra: Option<f64> = row.get(1)?;
+            values.push((value, extra.filter(|extra| extra.is_finite())));
         }
         Ok(values)
     }
@@ -1038,6 +1088,40 @@ mod tests {
         let read = CalibreLibrary::open(&folder);
         std::fs::remove_dir_all(&folder).unwrap();
         read
+    }
+
+    #[test]
+    fn settings_and_dates_are_those_that_can_be_kept() {
+        let kept = r#"{"description":"é","enum_values":["a","b"],"n":[0,12,-0.5]}"#;
+        assert_eq!(settings(kept), kept);
+        assert_eq!(
+            settings(r#"{"a":1e100,"b":[1e-200]}"#),
+            r#"{"a":null,"b":[null]}"#
+        );
+        // Too large for a number.
+        for other in ["", "x", "[]", "null", r#"{"a":1e131071}"#] {
+            let kept = settings(other);
+            assert!(kept == "{}" || kept == r#"{"a":null}"#, "{other} {kept}");
+        }
+        assert_eq!(settings(r#"{"a":"b\u0000c"}"#), r#"{"a":"bc"}"#);
+
+        for moment in [
+            "2011-05-06 07:08:09.123456+00:00",
+            "2011-05-06T07:08:09Z",
+            "2011-05-06",
+        ] {
+            assert!(is_moment(moment), "{moment}");
+        }
+        for other in [
+            "infinity",
+            "",
+            "2011-02-30",
+            "99999-01-01",
+            "2011-05-06 BC",
+            "now",
+        ] {
+            assert!(!is_moment(other), "{other}");
+        }
     }
 
     #[test]

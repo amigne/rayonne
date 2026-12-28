@@ -514,7 +514,7 @@ pub async fn import_book(
          series_id, series_index, publisher_id, pubdate, added_at, last_modified, isbn, comments, \
          calibre_rating, has_cover, kind) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, {}, \
-         COALESCE({}, now()), COALESCE({}, now()), $13, $14, $15, false, $16) \
+         LEAST(COALESCE({}, now()), now()), COALESCE({}, now()), $13, $14, $15, false, $16) \
          RETURNING id",
         date(10),
         date(11),

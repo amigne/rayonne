@@ -381,9 +381,9 @@ impl ComicCache {
         let comic = comic.await?;
         let turn = comic.turn.clone().lock_owned().await;
         let place = PLACES.acquire().await.map_err(anyhow::Error::from)?;
-        let (content_type, content) = blocking(move || {
+        let ((content_type, content), room) = blocking(move || {
             let _held = (turn, place);
-            comic.page(number)
+            Ok((comic.page(number)?, room))
         })
         .await?;
         Ok((content_type, Sent::keep(content, room)))
@@ -396,7 +396,9 @@ impl ComicCache {
         load: impl FnOnce() -> Result<Vec<u8>, AppError> + Send + 'static,
     ) -> Result<Bytes, AppError> {
         let room = self.room(person, COVER_MIB).await?;
-        Ok(Sent::keep(blocking(load).await?, room))
+        // It goes on for those who leave: its room too.
+        let (cover, room) = blocking(move || Ok((load()?, room))).await?;
+        Ok(Sent::keep(cover, room))
     }
 
     /// Room for a list with this many bytes of texts, of which a few copies are needed.

@@ -580,9 +580,10 @@ async fn dates_without_end_are_left(pool: PgPool) {
                     folders.push(path);
                 } else if path.ends_with("metadata.db") {
                     let database = rusqlite::Connection::open(path).unwrap();
-                    let sql = "UPDATE books SET timestamp = 'infinity', pubdate = '-infinity', \
+                    // Calibre has a function of its own for it.
+                    let sql = "DROP TRIGGER IF EXISTS books_update_trg; UPDATE books SET timestamp = 'infinity', pubdate = '-infinity', \
                                last_modified = 'infinity'";
-                    assert!(database.execute(sql, []).unwrap() > 0);
+                    database.execute_batch(sql).unwrap();
                 }
             }
         }

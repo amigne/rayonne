@@ -105,8 +105,7 @@ impl Exports {
         let busy: Vec<_> = exports.values().filter(busy).collect();
         let own = busy.iter().filter(|export| export.user == user).count();
         if busy.len() >= MAX_RUNNING || own >= MAX_EACH {
-            let message = "too many exports at the same time, try again later".to_string();
-            return Err(AppError::Rejected("too_many_exports", message));
+            return Err(too_many());
         }
         let ticket = auth::generate_token();
         let export = Export {
@@ -139,6 +138,16 @@ impl Exports {
     }
 }
 
+fn too_many() -> AppError {
+    let message = "too many exports at the same time, try again later";
+    AppError::rejected("too_many_exports", message)
+}
+
+fn too_large() -> AppError {
+    let message = "the records of this library are too large together to be exported";
+    AppError::rejected("export_too_large", message)
+}
+
 fn expired() -> AppError {
     AppError::rejected("export_expired", "the export link has expired or was used")
 }
@@ -166,8 +175,7 @@ async fn prepare(
     .fetch_one(&state.pool)
     .await?;
     if Library::weigh(&state.pool, library_id).await? > MAX_RECORDS_BYTES {
-        let message = "the records of this library are too large together to be exported";
-        return Err(AppError::rejected("export_too_large", message));
+        return Err(too_large());
     }
     let ticket = state
         .exports
@@ -225,11 +233,15 @@ async fn download(
     let keep = crate::discarded::Keep::new();
     let read = async {
         let weight = Library::weigh(&state.pool, end.0.library).await?;
-        anyhow::ensure!(weight <= MAX_RECORDS_BYTES, "the library grew too large");
-        let weight = u32::try_from(weight / 1024)?;
-        let room = tokio::time::timeout(WAIT, ROOM.acquire_many(weight)).await??;
+        let weight = u32::try_from(weight / 1024).unwrap_or(u32::MAX);
+        if i64::from(weight) > MAX_RECORDS_BYTES / 1024 {
+            return Err(too_large());
+        }
+        let room = tokio::time::timeout(WAIT, ROOM.acquire_many(weight)).await;
+        let room = room.map_err(|_| too_many())?;
+        let room = room.map_err(anyhow::Error::from)?;
         let library = Library::read(&state.pool, end.0.library, end.0.with_text).await?;
-        anyhow::Ok((library, room))
+        Ok::<_, AppError>((library, room))
     };
     let (library, room) = read.await?;
     let name = format!("{} - Calibre", library.name);
@@ -390,6 +402,13 @@ mod tests {
         let (status, answer) = app.post_any(&admin, &path, json!({})).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(answer["code"], "export_too_large");
+        // Those in the trash are not exported.
+        sqlx::query("UPDATE books SET deleted_at = now() WHERE comments IS NOT NULL")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let ready = app.post_json(&admin, &path, json!({})).await;
+        assert_eq!(ready["books"], 1);
     }
 
     #[sqlx::test]

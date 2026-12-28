@@ -352,35 +352,47 @@ pub async fn merge(
 
 /// Computes again what books are sorted by, from their authors.
 async fn sort_by_authors(tx: &mut Transaction<'_, Postgres>, books: &[Uuid]) -> sqlx::Result<()> {
-    let authors: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
-        "SELECT l.book_id, a.name, NULLIF(a.sort, '') FROM book_authors l \
-         JOIN authors a ON a.id = l.author_id WHERE l.book_id = ANY($1) AND l.main \
-         ORDER BY l.book_id, l.position",
-    )
-    .bind(books)
-    .fetch_all(&mut **tx)
-    .await?;
-    let (mut ids, mut sorts): (Vec<Uuid>, Vec<String>) = Default::default();
-    for (book, name, sort) in authors {
-        let sort = sort.unwrap_or_else(|| author_sort(&name));
-        if ids.last() == Some(&book) {
-            let all = sorts.last_mut().expect("one for each book");
-            *all = format!("{all} & {sort}");
-        } else {
-            ids.push(book);
-            sorts.push(sort);
+    // Not all at once: books can have many authors.
+    for books in books.chunks(100) {
+        let authors: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
+            "SELECT l.book_id, a.name, NULLIF(a.sort, '') FROM book_authors l \
+             JOIN authors a ON a.id = l.author_id WHERE l.book_id = ANY($1) AND l.main \
+             ORDER BY l.book_id, l.position",
+        )
+        .bind(books)
+        .fetch_all(&mut **tx)
+        .await?;
+        let (mut ids, mut sorts): (Vec<Uuid>, Vec<String>) = Default::default();
+        for (book, name, sort) in authors {
+            let sort = sort.unwrap_or_else(|| author_sort(&name));
+            if ids.last() == Some(&book) {
+                let all = sorts.last_mut().expect("one for each book");
+                if all.len() < MAX_SORT_BYTES {
+                    all.push_str(" & ");
+                    all.push_str(&sort);
+                }
+            } else {
+                ids.push(book);
+                sorts.push(sort);
+            }
         }
+        for sort in &mut sorts {
+            sort.truncate(sort.floor_char_boundary(MAX_SORT_BYTES));
+        }
+        sqlx::query(
+            "UPDATE books b SET author_sort = s.sort \
+             FROM unnest($1::uuid[], $2::text[]) AS s (id, sort) WHERE b.id = s.id",
+        )
+        .bind(ids)
+        .bind(sorts)
+        .execute(&mut **tx)
+        .await?;
     }
-    sqlx::query(
-        "UPDATE books b SET author_sort = s.sort \
-         FROM unnest($1::uuid[], $2::text[]) AS s (id, sort) WHERE b.id = s.id",
-    )
-    .bind(ids)
-    .bind(sorts)
-    .execute(&mut **tx)
-    .await?;
     Ok(())
 }
+
+/// Far more than what tells books apart.
+const MAX_SORT_BYTES: usize = 4000;
 
 /// Saved views that look for an old name also look for the new one. The old one
 /// stays, since they may show other libraries.

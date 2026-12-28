@@ -152,7 +152,7 @@ async fn limit(
 async fn end_at(db: &mut PgConnection, token: Uuid, end: &str) -> Result<(), AppError> {
     let is_later: bool = sqlx::query_scalar(
         "UPDATE api_tokens SET expires_at = $2::timestamptz WHERE id = $1 \
-         RETURNING expires_at > now()",
+         RETURNING expires_at > now() AND isfinite(expires_at)",
     )
     .bind(token)
     .bind(end)
@@ -616,6 +616,7 @@ mod tests {
         let new = |end: &str| json!({ "name": "Soon", "rights": ["catalogue", "download"], "expires_at": end });
         for (end, code) in [
             ("2020-01-01T00:00:00Z", "token_ended"),
+            ("infinity", "token_ended"),
             ("x", "date_invalid"),
         ] {
             let (_, answer) = app.post_any(&owner, "/tokens", new(end)).await;

@@ -1,5 +1,6 @@
 //! Checks uploaded files, and reads what they say about themselves.
 
+use std::collections::HashSet;
 use std::io::{Cursor, Read};
 use std::time::Duration;
 
@@ -146,16 +147,10 @@ fn clean(text: &str) -> Option<String> {
 
 /// Cleans names, and drops the repeated ones.
 fn names<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-    let mut names = Vec::new();
-    for name in texts.into_iter().filter_map(clean) {
-        if names.len() == MAX_NAMES {
-            break;
-        }
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    names
+    let mut seen = HashSet::new();
+    let names = texts.into_iter().filter_map(clean);
+    let names = names.filter(|name| seen.insert(name.clone()));
+    names.take(MAX_NAMES).collect()
 }
 
 /// A year, a month or a day, with anything after it, as `YYYY-MM-DD`.
@@ -253,8 +248,16 @@ pub fn of_epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
 
     let mut cover_id = None;
     let mut subjects = Vec::new();
+    // Of the last element whose text was read: one inside it would give the same again.
+    let mut end = 0;
     for n in package.descendants().filter(|n| n.is_element()) {
         let text = || clean(&node_text(n));
+        if matches!(n.tag_name().name(), "creator" | "subject" | "identifier") {
+            if n.range().start < end {
+                continue;
+            }
+            end = n.range().end;
+        }
         match n.tag_name().name() {
             "title" if meta.title.is_empty() => meta.title = text().unwrap_or_default(),
             "creator" => meta.authors.extend(text()),
@@ -322,7 +325,13 @@ fn is_isbn(scheme: &str, value: &str) -> bool {
 /// paper.
 fn package_isbns(package: &roxmltree::Document) -> Vec<String> {
     let nodes = package.descendants();
-    let identifiers = nodes.filter(|n| n.tag_name().name() == "identifier");
+    // One inside another would give the same text again.
+    let mut end = 0;
+    let identifiers = nodes.filter(|n| {
+        let is_new = n.tag_name().name() == "identifier" && n.range().start >= end;
+        end = if is_new { n.range().end } else { end };
+        is_new
+    });
     identifiers
         .filter_map(|n| {
             let scheme = n.attribute((OPF_NS, "scheme")).or(n.attribute("scheme"));
@@ -460,23 +469,18 @@ async fn pdf(data: &Content) -> ExtractedMeta {
         run("pdfinfo", &["-meta", "-"], 4 << 20),
         run("pdftoppm", &first_page, MAX_ENTRY_BYTES),
     );
-    let (title, authors) = pdf_info(
-        &String::from_utf8_lossy(&info),
-        &String::from_utf8_lossy(&xmp),
-    );
-    let cover = blocking(move || Ok(cover::from_image(&page))).await;
-    ExtractedMeta {
-        isbn: isbn::find(
-            "PDF",
-            &xmp_isbns(&String::from_utf8_lossy(&xmp)),
-            &isbn::Texts::default(),
-        )
-        .sure,
-        title: title.unwrap_or_default(),
-        authors,
-        cover: cover.ok().flatten(),
-        ..ExtractedMeta::default()
-    }
+    let read = blocking(move || {
+        let xmp = String::from_utf8_lossy(&xmp);
+        let (title, authors) = pdf_info(&String::from_utf8_lossy(&info), &xmp);
+        Ok(ExtractedMeta {
+            isbn: isbn::find("PDF", &xmp_isbns(&xmp), &isbn::Texts::default()).sure,
+            title: title.unwrap_or_default(),
+            authors,
+            cover: cover::from_image(&page),
+            ..ExtractedMeta::default()
+        })
+    });
+    read.await.unwrap_or_default()
 }
 
 /// The ISBNs in the properties of a PDF.

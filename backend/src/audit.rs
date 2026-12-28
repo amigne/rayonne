@@ -234,14 +234,26 @@ pub fn target(kind: &'static str, id: Option<Uuid>, name: &str) {
         e.target_kind = Some(kind);
         e.target_id = id;
         // Names come from users and files.
-        e.target = Some(name.chars().take(300).collect());
+        e.target = Some(name.chars().filter(|c| *c != '\0').take(300).collect());
     });
 }
 
 pub fn detail(key: &str, value: impl Into<Value>) {
+    let mut value = value.into();
+    clean(&mut value);
     with(|e| {
-        e.details.insert(key.to_string(), value.into());
+        e.details.insert(key.to_string(), value);
     });
+}
+
+/// Takes out the only character that PostgreSQL refuses, for the entry to be there anyway.
+fn clean(value: &mut Value) {
+    match value {
+        Value::String(text) => text.retain(|c| c != '\0'),
+        Value::Array(values) => values.iter_mut().for_each(clean),
+        Value::Object(values) => values.values_mut().for_each(clean),
+        _ => {}
+    }
 }
 
 pub fn no_detail(key: &str) {
