@@ -399,7 +399,7 @@ impl FromRequestParts<AppState> for AuthUser {
             None => api_token_user(state, &token, parts).await?,
         };
         let user = user.ok_or(AppError::Unauthorized)?;
-        share::take(parts, user.id).await?;
+        share::take(parts, &user).await?;
         Ok(user)
     }
 }
@@ -416,7 +416,7 @@ impl FromRequestParts<AppState> for SessionUser {
         let token = authorization(parts, "Bearer").ok_or(AppError::Unauthorized)?;
         let token = token.to_string();
         if let Some(user) = session_user(&state.pool, &token).await? {
-            share::take(parts, user.id).await?;
+            share::take(parts, &user).await?;
             return Ok(Self(user));
         }
         match api_token_user(state, &token, parts).await? {
@@ -445,7 +445,7 @@ impl FromRequestParts<AppState> for ReaderUser {
             };
             let user = user.map_err(IntoResponse::into_response)?;
             let user = user.ok_or_else(ask_password)?;
-            let place = share::take(parts, user.id).await;
+            let place = share::take(parts, &user).await;
             place.map_err(IntoResponse::into_response)?;
             return Ok(Self(user));
         }

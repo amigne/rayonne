@@ -8,35 +8,60 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::body::Body;
 use axum::extract::{MatchedPath, Request};
 use axum::http::request::Parts;
 use axum::http::Method;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use futures_util::{stream, StreamExt};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
-use super::rights;
+use super::{rights, AuthUser};
 use crate::error::AppError;
 
 /// Requests of one person at the same time. Others wait. A browser rarely has more.
 const MAX_AT_ONCE: usize = 6;
+/// Those of all their programs, apart: whoever has a token cannot stop its owner.
+const MAX_OF_PROGRAMS: usize = 4;
+/// To send what a request has, such as a form without a file.
+const MAX_SENDING: Duration = Duration::from_secs(60);
 const PATIENCE: Duration = Duration::from_secs(30);
 
-type Shares = HashMap<Uuid, Arc<Semaphore>>;
+/// Of a person, or of their programs.
+type Shares = HashMap<(Uuid, bool), Arc<Semaphore>>;
 static SHARES: Mutex<Option<Shares>> = Mutex::new(None);
 
 /// Where a request keeps its place until its end.
-#[derive(Clone, Default)]
-struct Place(Arc<Mutex<Option<OwnedSemaphorePermit>>>);
+#[derive(Clone)]
+struct Place {
+    kept: Arc<Mutex<Option<OwnedSemaphorePermit>>>,
+    /// Closed when the client leaves.
+    client: Arc<Semaphore>,
+}
+
+/// Is dropped when the client leaves.
+struct Client(Arc<Semaphore>);
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
 
 /// Requests that wait for a file or for another server, and only ask the database for a few
 /// rows. They have their own limits.
 fn is_apart(method: &Method, path: &str) -> bool {
     matches!(
         (method.as_str(), path),
-        ("POST", "/libraries/:id/books" | "/books/:id/formats")
-            | ("GET" | "PUT", "/books/:id/cover")
+        (
+            "POST",
+            "/libraries/:id/books" | "/books/:id/formats" | "/libraries/:id/import"
+        ) | ("GET" | "PUT", "/books/:id/cover")
+            | ("POST", "/recommendations/absent")
+            | ("GET", "/exports/:ticket")
+            | ("GET" | "POST", "/links/:ticket")
             | (
                 "GET",
                 "/books/:id/formats/:format" | "/books/:id/formats/:format/read"
@@ -55,16 +80,22 @@ fn is_apart(method: &Method, path: &str) -> bool {
 }
 
 /// Middleware of the API: a request goes on until its end, even if the client leaves, since
-/// its queries do. Only then does it give its place back.
+/// its queries do. Only then does it give its place back. It does not start if the client leaves
+/// before.
 pub async fn keep(path: MatchedPath, mut request: Request, next: Next) -> Response {
     if is_apart(request.method(), rights::below_api(path.as_str())) {
         return next.run(request).await;
     }
-    let place = Place::default();
-    request.extensions_mut().insert(place.clone());
+    let client = Client(Arc::new(Semaphore::new(0)));
+    let kept = Arc::default();
+    request.extensions_mut().insert(Place {
+        kept: Arc::clone(&kept),
+        client: client.0.clone(),
+    });
+    let request = request.map(|body| in_time(body, MAX_SENDING));
     let work = async move {
         let response = next.run(request).await;
-        drop(place.0.lock().unwrap().take());
+        drop(kept.lock().unwrap().take());
         response
     };
     match tokio::spawn(work).await {
@@ -73,38 +104,84 @@ pub async fn keep(path: MatchedPath, mut request: Request, next: Next) -> Respon
     }
 }
 
+/// Fails when the whole body has not come after this time.
+fn in_time(body: Body, time: Duration) -> Body {
+    let end = tokio::time::Instant::now() + time;
+    let parts = Box::pin(body.into_data_stream());
+    Body::from_stream(stream::unfold(parts, move |mut parts| async move {
+        let part = match tokio::time::timeout_at(end, parts.next()).await {
+            Ok(part) => part?,
+            Err(late) => Err(axum::Error::new(late)),
+        };
+        Some((part, parts))
+    }))
+}
+
 /// Waits for a place for this person, without a connection to the database.
-pub async fn take(parts: &Parts, person: Uuid) -> Result<(), AppError> {
+pub async fn take(parts: &Parts, person: &AuthUser) -> Result<(), AppError> {
+    let who = (person.id, person.limits.is_some());
     let Some(place) = parts.extensions.get::<Place>() else {
         return Ok(());
     };
     // Several parts of a request ask who sent it.
-    if place.0.lock().unwrap().is_some() {
+    if place.kept.lock().unwrap().is_some() {
         return Ok(());
     }
     let share = {
         let mut shares = SHARES.lock().unwrap();
         let shares = shares.get_or_insert_default();
         // Those that nobody uses.
-        shares.retain(|id, share| *id == person || Arc::strong_count(share) > 1);
-        let new = || Arc::new(Semaphore::new(MAX_AT_ONCE));
-        shares.entry(person).or_insert_with(new).clone()
+        shares.retain(|id, share| *id == who || Arc::strong_count(share) > 1);
+        let most = if who.1 { MAX_OF_PROGRAMS } else { MAX_AT_ONCE };
+        let new = || Arc::new(Semaphore::new(most));
+        shares.entry(who).or_insert_with(new).clone()
     };
-    let permit = tokio::time::timeout(PATIENCE, share.acquire_owned()).await;
-    let permit = permit.map_err(|_| AppError::TooManyRequests)?;
-    *place.0.lock().unwrap() = Some(permit.map_err(anyhow::Error::from)?);
+    let permit = tokio::select! {
+        biased;
+        // Nobody reads this answer.
+        _ = place.client.acquire() => return Err(AppError::TooFast(5)),
+        permit = tokio::time::timeout(PATIENCE, share.acquire_owned()) => permit,
+    };
+    let permit = permit.map_err(|_| AppError::TooFast(5))?;
+    *place.kept.lock().unwrap() = Some(permit.map_err(anyhow::Error::from)?);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use axum::body::Body;
     use axum::routing::get;
     use axum::Router;
     use tokio::sync::Notify;
     use tower::ServiceExt;
 
     use super::*;
+    use crate::auth::rights::Limits;
+
+    /// Someone, or one of their programs.
+    fn person(id: Uuid, is_program: bool) -> AuthUser {
+        let limits = is_program.then(|| Limits {
+            token: Uuid::new_v4(),
+            name: String::new(),
+            rights: None,
+            libraries: None,
+        });
+        AuthUser {
+            id,
+            email: String::new(),
+            is_global_admin: false,
+            limits,
+        }
+    }
+
+    #[tokio::test]
+    async fn what_a_request_has_comes_in_time() {
+        let read = |body, time| axum::body::to_bytes(in_time(body, time), 100);
+        let minute = Duration::from_secs(60);
+        assert_eq!(read(Body::from("form"), minute).await.unwrap(), "form");
+        let start = stream::iter([Ok::<_, std::io::Error>("fo")]);
+        let endless = Body::from_stream(start.chain(stream::pending()));
+        assert!(read(endless, Duration::from_millis(50)).await.is_err());
+    }
 
     #[tokio::test]
     async fn one_person_does_not_take_all_the_places() {
@@ -115,10 +192,11 @@ mod tests {
             let (started, end, done) = (started.clone(), end.clone(), done.clone());
             move |request: Request| async move {
                 let parts = request.into_parts().0;
-                let person = parts.headers["person"].to_str().unwrap().parse().unwrap();
+                let id = parts.headers["person"].to_str().unwrap().parse().unwrap();
+                let person = person(id, parts.headers.contains_key("program"));
                 // Twice, as some routes do.
-                take(&parts, person).await?;
-                take(&parts, person).await?;
+                take(&parts, &person).await?;
+                take(&parts, &person).await?;
                 started.add_permits(1);
                 end.acquire().await.unwrap().forget();
                 done.notify_one();
@@ -128,11 +206,15 @@ mod tests {
         let router = Router::new()
             .route("/api/slow", get(work))
             .route_layer(axum::middleware::from_fn(keep));
-        let send = |who: Uuid| {
-            let request = Request::get("/api/slow").header("person", who.to_string());
+        let ask = |who: Uuid, is_program: bool| {
+            let mut request = Request::get("/api/slow").header("person", who.to_string());
+            if is_program {
+                request = request.header("program", "1");
+            }
             let request = request.body(Body::empty()).unwrap();
             tokio::spawn(router.clone().oneshot(request))
         };
+        let send = |who| ask(who, false);
         let begun = |n: usize| {
             let started = started.clone();
             async move {
@@ -149,10 +231,21 @@ mod tests {
         assert!(!begun(1).await);
         send(other);
         assert!(begun(1).await);
-        // The end of a work does.
-        end.add_permits(MAX_AT_ONCE + 2);
+        // Programs have their own places.
+        for _ in 0..=MAX_OF_PROGRAMS {
+            ask(busy, true);
+        }
+        assert!(begun(MAX_OF_PROGRAMS).await);
+        assert!(!begun(1).await);
+        // Nothing is done for those who leave before their turn.
+        let gone = send(busy);
+        assert!(!begun(1).await);
+        gone.abort();
+        // The end of a work makes room.
+        end.add_permits(MAX_AT_ONCE + MAX_OF_PROGRAMS + 3);
         done.notified().await;
-        assert!(begun(1).await);
+        assert!(begun(2).await);
+        assert!(!begun(1).await);
         assert!(next.await.unwrap().unwrap().status().is_success());
     }
 }

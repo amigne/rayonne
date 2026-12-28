@@ -624,6 +624,14 @@ pub async fn import_book(
         }
         identifiers.insert(&**typ, &**val);
     }
+    // People see, and change, that of the identifiers.
+    let isbn = book.isbn.as_deref().filter(|isbn| !isbn.is_empty());
+    if !identifiers
+        .keys()
+        .any(|kind| kind.eq_ignore_ascii_case("isbn"))
+    {
+        identifiers.extend(isbn.map(|isbn| ("isbn", isbn)));
+    }
     set_identifiers(&mut *db, book_id, identifiers).await?;
 
     let (mut ids, mut values, mut positions, mut extras) = (vec![], vec![], vec![], vec![]);

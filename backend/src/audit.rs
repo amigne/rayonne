@@ -388,7 +388,7 @@ async fn save(pool: &PgPool, action: &str, status: StatusCode) {
         if let Some((id, _)) = actor {
             if UNDONE.spend(&id.to_string()).is_err() {
                 tracing::warn!(action, outcome, actor = %id, "too many audit entries");
-                return;
+                continue;
             }
         }
         if let Err(e) = insert(pool, action, outcome, entry).await {
@@ -613,11 +613,23 @@ mod tests {
             done(one, StatusCode::FORBIDDEN).await;
         }
         done(one, StatusCode::OK).await;
+        // Several books, of which some are not there.
+        let of_one = || Entry {
+            actor: Some((one, "someone".to_string())),
+            ..Entry::default()
+        };
+        let several = Entry {
+            each: vec![("failed", of_one()), ("success", of_one())],
+            ..of_one()
+        };
+        let several = Arc::new(Mutex::new(several));
+        let work = async { save(pool, "book.edit", StatusCode::OK).await };
+        ENTRY.scope(several, work).await;
         done(other, StatusCode::FORBIDDEN).await;
         let count =
             sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit_log WHERE actor_id = $1");
         let of = |id: Uuid| count.bind(id).fetch_one(pool);
-        assert_eq!(of(one).await.unwrap(), i64::from(MAX_UNDONE) + 1);
+        assert_eq!(of(one).await.unwrap(), i64::from(MAX_UNDONE) + 2);
         let count =
             sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit_log WHERE actor_id = $1");
         assert_eq!(count.bind(other).fetch_one(pool).await.unwrap(), 1);

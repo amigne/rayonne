@@ -890,8 +890,15 @@ impl Run<'_> {
             .await?
         {
             if let Some(key) = &known {
-                discard(&mut *self.pool().acquire().await?, key).await?;
-                self.keep(&Current::default(), None).await?;
+                // At once: a later try would give a book this file, which will be deleted.
+                let mut tx = self.pool().begin().await?;
+                discard(&mut tx, key).await?;
+                sqlx::query("UPDATE imports SET current = NULL, bytes_current = 0 WHERE id = $1")
+                    .bind(self.import.id)
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                self.import.current = None;
             }
             sqlx::query("UPDATE import_problems SET final = true, reason = $2 WHERE id = $1")
                 .bind(missing.id)

@@ -260,7 +260,7 @@ one was done. With `If-Match`, `412` can mean that your own change was made: rea
 | `410` | `changes_expired`: read all the books again |
 | `412` | `record_changed`: read the record again |
 | `413`, `415` | the file is too large, or its format is not supported. For a list, the records are too large together (`too_large`): lower `limit` |
-| `429` | too many requests: wait for the seconds of `Retry-After` |
+| `429` | too many requests: wait for the seconds of `Retry-After`. All the programs of one person have four requests at the same time, without those that send or read files: others wait for 30 seconds, then get this |
 
 **Limits.** Each token can make 600 requests a minute, unless the administrator chose otherwise. The
 size of the files that are sent [is limited too](uploads.md#large-files).

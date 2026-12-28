@@ -150,15 +150,20 @@ impl Outside {
         for id in refused {
             works.remove(&id);
         }
-        let mut works: Vec<(Work, Names)> = works
-            .into_values()
-            .filter(|work| work.cover.is_some() || !work.isbns.is_empty())
-            .filter_map(|work| Names::of(&work).map(|names| (work, names)))
-            .filter(|(work, names)| !shelf.has(work, names))
-            .collect();
-        // The order of a map changes each time.
-        works.sort_by(|a, b| a.0.id.cmp(&b.0.id));
-        let works = shelf.next_volumes(works);
+        // Away from the threads that serve requests: a shelf can be large.
+        let compare = move || {
+            let mut works: Vec<(Work, Names)> = works
+                .into_values()
+                .filter(|work| work.cover.is_some() || !work.isbns.is_empty())
+                .filter_map(|work| Names::of(&work).map(|names| (work, names)))
+                .filter(|(work, names)| !shelf.has(work, names))
+                .collect();
+            // The order of a map changes each time.
+            works.sort_by(|a, b| a.0.id.cmp(&b.0.id));
+            shelf.next_volumes(works)
+        };
+        let works = tokio::task::spawn_blocking(compare).await;
+        let works = works.map_err(|e| sqlx::Error::Io(std::io::Error::other(e)))?;
         let absent = works.into_iter().map(|work| self.absent(work)).collect();
         Ok((absent, incomplete))
     }

@@ -271,7 +271,7 @@ impl AppError {
             AppError::TooFast(seconds) => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "too_many_requests",
-                format!("too many requests with this token: wait for {seconds} s"),
+                format!("too many requests: wait for {seconds} s"),
                 Some(json!({ "seconds": seconds })),
             ),
             AppError::FileTooLarge(max) => {

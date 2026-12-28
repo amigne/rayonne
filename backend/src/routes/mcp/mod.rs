@@ -126,7 +126,7 @@ async fn check(state: &AppState, parts: &mut Parts) -> Result<Caller, AppError> 
     let is_connected = connected.is_some();
     let user = match connected {
         Some(user) => {
-            auth::share::take(parts, user.id).await?;
+            auth::share::take(parts, &user).await?;
             user
         }
         None => AuthUser::from_request_parts(parts, state).await?,

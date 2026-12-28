@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, ensure, Result};
+use rusqlite::config::DbConfig;
 use rusqlite::limits::Limit;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
@@ -341,16 +342,19 @@ impl Database {
         conn.progress_handler(10_000, Some(move || Instant::now() > end))?;
         conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_VALUE_BYTES)?;
         conn.pragma_update(None, "trusted_schema", false)?;
+        // A view can compute without an end. Nothing here reads one, even through a table.
+        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_VIEW, false)?;
         // What SQLite sorts would otherwise go to the disk, without a limit. This one is for
         // the whole process: an import or an export that meets it fails.
         conn.pragma_update(None, "temp_store", "memory")?;
         conn.pragma_update_and_check(None, "hard_heap_limit", MAX_SORTED_BYTES, |_| Ok(()))?;
-        // A view can have the name of a table, and compute rows without an end.
+        // Something else can have the name of a table. SQLite writes itself the start of what
+        // makes one, unlike the other values of a row.
         // Its table is read as it is: `pragma_table_list` prepares each view many times, which
         // nothing stops. SQLite reads the types in any case.
         let (objects, wrong): (i64, i64) = conn.query_row(
             "SELECT count(*), count(*) FILTER (WHERE (lower(type) = 'view' \
-               OR lower(type) = 'table' AND rootpage = 0) \
+               OR lower(type) = 'table' AND COALESCE(sql, '') NOT LIKE 'CREATE TABLE %') \
              AND (lower(name) IN ('books', 'authors', 'series', 'publishers', \
                'tags', 'languages', 'ratings', 'comments', 'identifiers', 'data', \
                'custom_columns') OR name LIKE 'books\\_%\\_link' ESCAPE '\\' \
@@ -363,7 +367,7 @@ impl Database {
         // SQLite does not look at the time during one computation, which can take hours.
         let computed: i64 = conn.query_row(
             "SELECT count(*) FROM sqlite_schema s, pragma_table_xinfo(s.name) c \
-             WHERE lower(s.type) = 'table' AND s.rootpage <> 0 AND c.hidden IN (2, 3)",
+             WHERE lower(s.type) = 'table' AND s.sql LIKE 'CREATE TABLE %' AND c.hidden IN (2, 3)",
             [],
             |r| r.get(0),
         )?;
@@ -1213,6 +1217,9 @@ mod tests {
              PRAGMA writable_schema = ON; UPDATE sqlite_schema SET type = 'VIEW' WHERE name = 'tags'",
             "DROP TABLE tags; CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT AS ('x')); \
              PRAGMA writable_schema = ON; UPDATE sqlite_schema SET type = 'TABLE' WHERE name = 'tags'",
+            "DROP TABLE tags; CREATE VIEW other AS SELECT 1 AS id, 'x' AS name; \
+             CREATE VIRTUAL TABLE tags USING fts5(name, content='other', content_rowid='id'); \
+             PRAGMA writable_schema = ON; UPDATE sqlite_schema SET rootpage = 2 WHERE name = 'tags'",
         ] {
             assert!(changed(sql).is_err(), "{sql}");
         }
