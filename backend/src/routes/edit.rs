@@ -16,6 +16,7 @@ use super::books::book_library;
 use super::AppState;
 use crate::audit;
 use crate::auth::{self, AuthUser};
+use crate::comic::blocking;
 use crate::complete::decide::Field;
 use crate::complete::{self, covers};
 use crate::error::AppError;
@@ -582,7 +583,8 @@ pub async fn replace_cover(
 ) -> Result<Json<Value>, AppError> {
     writable_book(&state, &user, book_id).await?;
     check_cover(&image)?;
-    let new_key = state.store.store(&image)?;
+    let store = state.store.clone();
+    let new_key = blocking(move || Ok(store.store(&image)?)).await?;
     let mut tx = state.pool.begin().await?;
     let found: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM books WHERE id = $1 AND deleted_at IS NULL FOR UPDATE")
@@ -591,7 +593,9 @@ pub async fn replace_cover(
             .await?;
     if found.is_none() {
         // Trashed or purged in the meantime: do not leave the new file behind.
-        state.store.delete(&new_key)?;
+        tx.rollback().await?;
+        let store = state.store.clone();
+        blocking(move || Ok(store.delete(&new_key)?)).await?;
         return Err(AppError::rejected("book_not_found", "no such book"));
     }
     covers::choose(&mut tx, book_id, &new_key).await?;

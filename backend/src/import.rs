@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::articles;
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
+use crate::comic::blocking;
 use crate::complete::{self, covers};
 use crate::content::Content;
 use crate::discarded;
@@ -41,10 +42,13 @@ pub async fn create_book_from_upload(
     given: &Given,
 ) -> Result<Uuid, AppError> {
     let (file, size, sha) = discarded::store(pool, store, bytes).await?;
-    let cover = meta.cover.as_ref().map(|image| store.store(image));
-    let cover = cover.transpose()?;
-    let chosen = given.cover.as_ref().map(|image| store.store(image));
-    let chosen = chosen.transpose()?;
+    let covers = (meta.cover.clone(), given.cover.clone());
+    let to = store.clone();
+    let (cover, chosen) = blocking(move || {
+        let put = |image: Option<_>| image.map(|image| to.store(&image)).transpose();
+        Ok((put(covers.0)?, put(covers.1)?))
+    })
+    .await?;
     let added = async {
         let mut tx = pool.begin().await?;
         let kind = Kind::of_formats([format]);
@@ -77,12 +81,14 @@ pub async fn create_book_from_upload(
     let added: Result<Uuid, AppError> = added.await;
     if added.is_err() {
         // Nothing refers to them.
-        for key in [Some(&file), cover.as_ref(), chosen.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            store.delete(key).ok();
-        }
+        let (store, keys) = (store.clone(), [Some(file), cover, chosen]);
+        let delete = move || {
+            for key in keys.iter().flatten() {
+                store.delete(key).ok();
+            }
+            Ok(())
+        };
+        blocking(delete).await.ok();
     }
     added
 }

@@ -26,6 +26,7 @@
   import { notices } from '../lib/notices.svelte';
   import { roles, withoutRole } from '../lib/people';
   import type { Destination } from '../lib/search';
+  import { currentValue } from '../lib/completion';
   import { paragraphs } from '../lib/text';
   import AddFormats from './AddFormats.svelte';
   import CleaningDialog from './CleaningDialog.svelte';
@@ -62,6 +63,17 @@
   let book = $state<BookRecord | null>(null);
   const issue = $derived(book && isPeriodical(book.type) ? book.issue : null);
   const title = $derived(book ? $shownTitle(book) : '');
+  /** What its panel asks about. Answers are kept when the rest of the book changes. */
+  const checked = $derived.by(() => {
+    if (!book) return '';
+    const { id, type, completion } = book;
+    const now = { ...book };
+    return JSON.stringify([
+      id,
+      type,
+      completion.doubts.map((d) => [d, currentValue(now, d.field)]),
+    ]);
+  });
   let error = $state('');
   let editing = $state(false);
   let completing = $state(false);
@@ -387,7 +399,7 @@
         {#if book.completion.state === 'waiting'}
           <p class="muted waiting">{$t('completion_book_waiting')}</p>
         {:else if book.completion.doubts.length}
-          {#key book}<CheckBook {book} onDone={onFilesChanged} {onOpen} />{/key}
+          {#key checked}<CheckBook {book} onDone={onFilesChanged} {onOpen} />{/key}
         {/if}
       {/if}
 

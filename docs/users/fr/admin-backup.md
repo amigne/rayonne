@@ -19,7 +19,7 @@ Trois choses sont nécessaires : la base de données, les fichiers et la clé ma
 2. Copiez la base et les fichiers :
 
    ```bash
-   docker compose exec -T db pg_dump -U rayonne -Fc rayonne > rayonne.dump
+   (umask 077 && docker compose exec -T db pg_dump -U rayonne -Fc rayonne > rayonne.dump)
    docker compose run --rm --no-deps -T app tar -C /data/objects -c . > objects.tar
    ```
 

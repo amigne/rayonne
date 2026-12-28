@@ -84,7 +84,8 @@ not used for 90 days.
 
 ## What it can do
 
-The assistant only sees the tools that its token allows. Each call checks the rights again: those of
+With a token, the assistant only sees the tools that this allows. One that is connected by signing
+in sees all of them, and is refused those that it was not allowed. Each call checks the rights again: those of
 the token, and those of its owner at that time.
 
 | Tool | What it does | Right of the token |

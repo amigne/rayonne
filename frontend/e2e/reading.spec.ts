@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { comic, epub, pdf, type Sample } from './books';
-import { expect, test, unique } from './fixtures';
+import { expect, openRead, test, unique } from './fixtures';
 
 const readers: { book: Sample; title: string; shown: (page: Page, n: number) => unknown }[] = [
   {
@@ -62,6 +62,51 @@ for (const { title, book, shown } of readers) {
     await shown(later.page, 3);
   });
 }
+
+for (const [what, chapters] of [
+  ['with fewer chapters', 1],
+  ['whose last chapter is shorter', 4],
+] as const) {
+  test(`reading an EPUB that was replaced by one ${what}`, async ({ page, person }) => {
+    const title = 'Middlemarch';
+    await person.createLibrary(unique('Reading'));
+    await person.addBooks(epub(title, 'George Eliot', 4, 'The end'));
+    const record = await openRead(person, title, 'The end');
+    await record.getByRole('button', { name: 'The end', exact: true }).click();
+    const inside = page.frameLocator('.reader__epub iframe');
+    await expect(inside.getByRole('heading', { name: 'The end' })).toBeInViewport();
+    const saved = page.waitForResponse(
+      (r) => r.request().method() === 'PUT' && !!r.request().postData()?.includes('/8!'),
+    );
+    await person.button('prev').click();
+    await saved;
+    await person.button('back').click();
+
+    await record.locator('input[type=file]').setInputFiles(epub(title, 'George Eliot', chapters));
+    const question = person.dialog(person.t('format_replace').replace('{format}', 'EPUB'));
+    await question.getByRole('button', { name: person.t('format_replace_yes') }).click();
+    await expect(question).toBeHidden();
+    await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+    const heading = inside.getByRole('heading', { name: /Chapter [14]/ });
+    await expect(heading).toBeInViewport({ timeout: 20_000 });
+  });
+}
+
+test('a place that cannot be read is not lost', async ({ page, person }) => {
+  await person.createLibrary(unique('Reading'));
+  await person.addBooks(epub('Romola', 'George Eliot'));
+  await page.route('**/position?*', (route) => route.fulfill({ status: 503 }));
+  const sent: string[] = [];
+  page.on('request', (r) => r.method() === 'PUT' && sent.push(r.url()));
+  const record = await person.open('Romola');
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  await expect(page.locator('.reader .error')).toBeVisible();
+  await person.button('back').click();
+  expect(sent.filter((url) => url.endsWith('/position'))).toEqual([]);
+  await page.unroute('**/position?*');
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  await readers[0].shown(page, 1);
+});
 
 test('a file keeps its name, whatever its letters', async ({ page, person }) => {
   await person.createLibrary(unique('Names'));

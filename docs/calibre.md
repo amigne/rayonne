@@ -72,11 +72,12 @@ account is deactivated.
 | What happens | What the import does |
 |---|---|
 | The source or the storage does not answer, or is full | It waits, longer after each failure and at most 15 minutes, then goes on. It never gives up |
-| The source asks to wait (`429` or `503`, with `Retry-After`) | It waits for that time, at most one day at once |
+| The source asks to wait (`429` or `503`, with `Retry-After`) | It waits for that time, at most one day at once. After three times in a row for one file, while the rest of the source answers, it goes on without this file |
 | A transfer is cut | It goes on from there if the source allows it and the file has not changed. Otherwise it gets this file again from its start |
 | A file is missing, or fails three times while the source still answers | It goes on with the others |
 | The source refuses the access, twice in a row | It stops asking, which could lock the account, and waits for the user to give a new access |
 | The source has no `metadata.db` at the beginning, or it cannot be read | It fails |
+| The names in the catalogue cannot be saved | It fails |
 
 ### The access to the source
 
