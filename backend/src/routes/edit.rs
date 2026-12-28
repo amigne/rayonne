@@ -254,6 +254,7 @@ pub async fn apply(
             .await?;
     }
 
+    let before = records::weights(&mut *db, &[book_id]).await?.iter().sum();
     if let Some(title) = &edit.title {
         let title = title.trim();
         // Without one, it is made once the rest is known.
@@ -454,7 +455,7 @@ pub async fn apply(
     for (label, values) in edit.custom.iter().flatten() {
         set_custom(db, library_id, book_id, label, values).await?;
     }
-    Ok(())
+    records::check_growth(db, book_id, before).await
 }
 
 async fn set_custom(
@@ -989,5 +990,32 @@ mod tests {
         assert_eq!(found["values"], json!(["Roman", "Un roman 100%"]));
         let literal = app.get_json(&writer, &format!("{base}%25")).await;
         assert_eq!(literal["values"], json!(["Un roman 100%"]));
+    }
+
+    #[sqlx::test]
+    async fn a_record_does_not_grow_without_end(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let who = app.member(library, "read_write", false).await;
+        let path = format!("/books/{}", app.book(library, "EPUB", b"x").await);
+        let mut answers = Vec::new();
+        for n in 0..6 {
+            let label = format!("texts{n}");
+            custom_column(&app.pool, library, &label, "text", json!({})).await;
+            sqlx::query("UPDATE custom_columns SET is_multiple = true")
+                .execute(&app.pool)
+                .await
+                .unwrap();
+            let texts: Vec<String> = (0..19)
+                .map(|i| format!("{i}{}", "a".repeat(50_000)))
+                .collect();
+            let edit = json!({ "custom": { label: texts } });
+            answers.push(app.patch(&who, &path, edit).await);
+        }
+        assert_eq!(answers[..4], [StatusCode::OK; 4]);
+        assert_eq!(answers[4..], [StatusCode::PAYLOAD_TOO_LARGE; 2]);
+        // It can still become smaller.
+        let less = json!({ "custom": { "texts0": [] } });
+        assert_eq!(app.patch(&who, &path, less).await, StatusCode::OK);
     }
 }

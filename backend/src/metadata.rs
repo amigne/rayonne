@@ -499,7 +499,9 @@ fn xmp_isbns(xmp: &str) -> Vec<String> {
     let named = |name: &str| name.to_lowercase().contains("isbn");
     let mut found = Vec::new();
     for node in xmp.descendants().filter(Node::is_element) {
-        if named(node.tag_name().name()) {
+        // One inside another has a text that is there already.
+        let mut around = node.ancestors().skip(1);
+        if named(node.tag_name().name()) && !around.any(|n| named(n.tag_name().name())) {
             found.push(format!("ISBN {}", node_text(node)));
         }
         let attributes = node.attributes().filter(|a| named(a.name()));
@@ -514,12 +516,15 @@ fn pdf_info(info: &str, xmp: &str) -> (Option<String>, Vec<String>) {
     let line = |name| info.lines().find_map(|line| line.strip_prefix(name));
     let xmp = xml::parse(xmp.trim()).ok();
     let list = |name: &'static str| -> Vec<String> {
+        let is_item = |n: &Node| n.tag_name().name() == "li";
+        let is_list = |n: &Node| n.has_tag_name((DC_NS, name));
         let nodes = xmp.iter().flat_map(|xmp| xmp.descendants());
-        let items = nodes
-            .filter(|n| n.has_tag_name((DC_NS, name)))
-            .flat_map(|n| n.descendants())
-            .filter(|n| n.tag_name().name() == "li");
-        items.map(node_text).collect()
+        // One inside another would give the same text again.
+        let items = nodes.filter(is_item).filter(|n| {
+            let around: Vec<Node> = n.ancestors().skip(1).collect();
+            around.iter().any(is_list) && !around.iter().any(is_item)
+        });
+        items.take(MAX_NAMES).map(node_text).collect()
     };
     let title = list("title")
         .into_iter()
@@ -761,6 +766,21 @@ mod tests {
                 vec!["Lovelace, Ada".into(), "Bob".into()]
             )
         );
+        // Each level would give the whole text again.
+        let deep = |name: &str| {
+            let (starts, ends) = (
+                format!("<{name}>").repeat(30),
+                format!("</{name}>").repeat(30),
+            );
+            let text = "a".repeat(1 << 20);
+            format!("<x xmlns:dc='{DC_NS}'>{starts}{text}{ends}</x>")
+        };
+        let found = xmp_isbns(&deep("isbn"));
+        assert_eq!(found.len(), 1);
+        let title = deep("li")
+            .replace("<x xmlns", "<dc:title xmlns")
+            .replace("</x>", "</dc:title>");
+        assert!(pdf_info("", &title).0.is_some());
     }
 
     /// Needs Poppler; without it, checks that the PDF is accepted all the same.

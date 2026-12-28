@@ -540,6 +540,33 @@ async fn a_file_that_is_cut_goes_on(pool: PgPool) {
     s.has_files(&["azw3 1", "pdf"]).await;
 }
 
+/// Covers are loaded in memory, unlike the other files.
+#[sqlx::test]
+async fn a_cover_that_is_too_large_is_left(pool: PgPool) {
+    let s = Setting::new(pool).await;
+    s.change(|f| {
+        let mut folders = vec![f.root.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.ends_with("cover.jpg") {
+                    std::fs::write(path, vec![0; (10 << 20) + 1]).unwrap();
+                }
+            }
+        }
+    });
+    s.start().await;
+    let view = s.work().await;
+    assert_eq!(view["state"], "done");
+    assert_eq!(view["files"].as_array().unwrap().len(), 1);
+    assert_eq!(view["files"][0]["format"], Value::Null);
+    assert_eq!(view["files"][0]["reason"], "too_large");
+    assert_eq!(view["outcome"]["covers_stored"], 0);
+    s.has_files(&["azw3 1", "epub 1", "pdf"]).await;
+}
+
 #[sqlx::test]
 async fn files_that_cannot_be_had_do_not_stop_the_others(pool: PgPool) {
     let s = Setting::new(pool).await;

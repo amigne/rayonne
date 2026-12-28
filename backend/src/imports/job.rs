@@ -22,10 +22,11 @@ use uuid::Uuid;
 
 use super::place::{Got, Place, Trouble};
 use super::Access;
-use crate::calibre::{CalibreBook, CalibreLibrary};
+use crate::calibre::{CalibreBook, CalibreFile, CalibreLibrary};
 use crate::calibre_dir::CalibreDir;
 use crate::error::AppError;
 use crate::import::{self, ImportOutcome, Stored};
+use crate::routes::edit::MAX_COVER_BYTES;
 use crate::storage::{self, EncryptedStore};
 use crate::webdav::{self, WebDavSource, MAX_DATABASE_BYTES};
 use crate::{audit, complete, nextcloud};
@@ -143,6 +144,14 @@ enum Halt {
     /// The source refuses the access.
     Refused,
     End(&'static str, Option<&'static str>),
+}
+
+/// Bytes that a file can have. Covers are loaded in memory, unlike the others.
+fn most(file: &CalibreFile) -> u64 {
+    match file.format {
+        Some(_) => u64::MAX,
+        None => MAX_COVER_BYTES as u64,
+    }
 }
 
 impl From<sqlx::Error> for Halt {
@@ -695,7 +704,7 @@ impl Run<'_> {
             let path = format!("{}/{}", book.path, file.file_name());
             let to = self.folder.join("file");
             if let Err(reason) = self
-                .get(&path, file.size.max(0) as u64, u64::MAX, &to)
+                .get(&path, file.size.max(0) as u64, most(&file), &to)
                 .await?
             {
                 current.problems.push(Problem {
@@ -859,7 +868,7 @@ impl Run<'_> {
         let known = self.import.current.as_ref();
         let known = known.and_then(|c| Some(c.files.first()?.file.key.clone()));
         if let Err(reason) = self
-            .get(&path, file.size.max(0) as u64, u64::MAX, &to)
+            .get(&path, file.size.max(0) as u64, most(&file), &to)
             .await?
         {
             if let Some(key) = &known {

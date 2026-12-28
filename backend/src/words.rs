@@ -1,6 +1,7 @@
 //! Search by words, in the database.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -104,7 +105,7 @@ impl Words {
 /// Searches that run at the same time, for everybody and for one person. Each keeps one of the
 /// connections to the database, which other requests need too.
 const MAX_SEARCHES: usize = 6;
-const MAX_SEARCHES_OF_PERSON: usize = 3;
+const MAX_SEARCHES_OF_PERSON: usize = 2;
 /// Far more than anybody types.
 const MAX_QUERY_CHARS: usize = 1000;
 
@@ -113,9 +114,7 @@ static SEARCHES: Mutex<Option<Searches>> = Mutex::new(None);
 
 /// The right to run one search.
 pub struct Turn {
-    places: Option<[OwnedSemaphorePermit; 2]>,
-    /// How long a search can take.
-    longest: Duration,
+    _places: [OwnedSemaphorePermit; 2],
 }
 
 impl Turn {
@@ -147,31 +146,25 @@ impl Turn {
         };
         match tokio::time::timeout(longest, both).await {
             Ok(both) => Ok(Self {
-                places: Some(both.map_err(anyhow::Error::from)?),
-                longest,
+                _places: both.map_err(anyhow::Error::from)?,
             }),
-            Err(_) => Err(AppError::TooManyRequests),
+            Err(_) => Err(AppError::SearchBusy),
         }
     }
 
-    /// Once PostgreSQL has answered.
-    pub fn end(mut self) {
-        self.places = None;
-    }
-}
-
-impl Drop for Turn {
-    fn drop(&mut self) {
-        // The person left: PostgreSQL does not know, and still searches.
-        let longest = self.longest;
-        if let (Some(both), Ok(runtime)) =
-            (self.places.take(), tokio::runtime::Handle::try_current())
-        {
-            runtime.spawn(async move {
-                tokio::time::sleep(longest).await;
-                drop(both);
-            });
-        }
+    /// Searches apart: when the person leaves, PostgreSQL does not know and goes on, so that
+    /// the turn only ends with the search.
+    pub async fn run<T: Send + 'static>(
+        self,
+        search: impl Future<Output = Result<T, AppError>> + Send + 'static,
+    ) -> Result<T, AppError> {
+        let search = tokio::spawn(async move {
+            let found = search.await;
+            drop(self);
+            found
+        });
+        let found = search.await;
+        found.map_err(|e| AppError::Internal(e.to_string()))?
     }
 }
 
@@ -221,26 +214,26 @@ mod tests {
     async fn a_person_has_a_few_searches_at_a_time() {
         let searches = Mutex::new(None);
         let longest = Duration::from_millis(500);
+        let take = |person| Turn::among(&searches, person, longest);
         let person = Uuid::new_v4();
         let mut turns = Vec::new();
         for _ in 0..MAX_SEARCHES_OF_PERSON {
-            turns.push(Turn::among(&searches, person, longest).await.unwrap());
+            turns.push(take(person).await.unwrap());
         }
-        let refused = Turn::among(&searches, person, longest).await;
-        assert!(matches!(refused, Err(AppError::TooManyRequests)));
+        assert!(matches!(take(person).await, Err(AppError::SearchBusy)));
         // Others can still search.
-        Turn::among(&searches, Uuid::new_v4(), longest)
-            .await
-            .unwrap()
-            .end();
+        drop(take(Uuid::new_v4()).await.unwrap());
 
-        turns.pop().unwrap().end();
-        let start = std::time::Instant::now();
-        let last = Turn::among(&searches, person, longest).await.unwrap();
-        assert!(start.elapsed() < longest);
-        // One that was left still runs for a while in the database.
-        drop(last);
-        Turn::among(&searches, person, longest).await.unwrap().end();
-        assert!(start.elapsed() >= longest);
+        // The person leaves, but the search goes on.
+        let (end, ended) = tokio::sync::oneshot::channel::<()>();
+        let search = turns.pop().unwrap().run(async {
+            ended.await.ok();
+            Ok(())
+        });
+        let left = tokio::time::timeout(Duration::from_millis(10), search).await;
+        assert!(left.is_err());
+        assert!(matches!(take(person).await, Err(AppError::SearchBusy)));
+        end.send(()).unwrap();
+        take(person).await.unwrap();
     }
 }

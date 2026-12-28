@@ -259,12 +259,24 @@ pub async fn find(
     let start = Instant::now();
     let (words, meaning) = tokio::join!(
         async {
-            let words = by_words(state, scope, query, limit).await;
+            let (own, all, text) = (state.clone(), scope.clone(), query.to_string());
+            let search = async move { by_words(&own, &all, &text, limit).await };
+            let words = match Turn::take(scope.person).await {
+                Ok(turn) => turn.run(search).await,
+                Err(busy) => Err(busy),
+            };
             (words, start.elapsed())
         },
         async {
-            let embedder = embedder.as_ref()?;
-            let search = by_meaning(state, scope, embedder, &topic, limit);
+            let embedder = embedder?;
+            let search = async {
+                let vector = embed::to_pg(&embedder.query(&topic).await?);
+                let (state, all) = (state.clone(), scope.clone());
+                let turn = Turn::take(scope.person).await?;
+                let search =
+                    async move { by_meaning(&state, &all, &embedder, vector, limit).await };
+                turn.run(search).await
+            };
             let ranking = match tokio::time::timeout(MEANING_TIMEOUT, search).await {
                 Ok(Ok(ranking)) => Some(ranking),
                 Ok(Err(e)) => {
@@ -301,7 +313,7 @@ pub async fn find(
         by_name.then(scores[b].total_cmp(&scores[a])).then(a.cmp(b))
     });
     books.truncate(limit as usize);
-    let results = present(state, scope.user, &books, &topic, &words, &meaning).await?;
+    let results = present(state, scope.person, &books, &topic, &words, &meaning).await?;
 
     // The query itself is private and stays out of the log.
     let total = start.elapsed();
@@ -332,7 +344,6 @@ async fn by_words(
     limit: i64,
 ) -> Result<Ranking, AppError> {
     let words = Words::new(&state.pool, query).await?;
-    let turn = Turn::take(scope.user).await?;
     let mut tx = state.pool.begin().await?;
     words::set_limits(&mut tx).await?;
     let mut select = words.select(
@@ -345,13 +356,7 @@ async fn by_words(
     select.push(" ORDER BY m.score DESC, b.title, b.id LIMIT ");
     select.push_bind(limit);
     let books = select.build_query_as().fetch_all(&mut *tx).await;
-    let books: Vec<(Uuid, bool)> = match books {
-        Ok(books) => books,
-        Err(e) => {
-            turn.end();
-            return Err(words::error(e));
-        }
-    };
+    let books: Vec<(Uuid, bool)> = books.map_err(words::error)?;
     let ids: Vec<Uuid> = books.iter().map(|(id, _)| *id).collect();
     let passages = sqlx::query_as(
         // OFFSET 0 makes PostgreSQL read the passages of each book, instead of
@@ -375,7 +380,6 @@ async fn by_words(
     .await
     .map_err(words::error)?;
     tx.commit().await?;
-    turn.end();
     let named = books.iter().filter(|(_, named)| *named);
     Ok(Ranking {
         named: named.map(|(id, _)| *id).collect(),
@@ -388,15 +392,12 @@ async fn by_meaning(
     state: &AppState,
     scope: &Scope,
     embedder: &Embedder,
-    query: &str,
+    vector: String,
     limit: i64,
 ) -> Result<Ranking, AppError> {
-    let vector = embed::to_pg(&embedder.query(query).await?);
-    let turn = Turn::take(scope.user).await?;
     let mut tx = state.pool.begin().await?;
     if !vectors::hold_space(&mut tx, embedder).await? {
         // The model was just changed: there are no vectors to compare with yet.
-        turn.end();
         return Ok(Ranking::default());
     }
     // Go on through the index until enough passages of this library are found.
@@ -447,7 +448,6 @@ async fn by_meaning(
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-    turn.end();
 
     // A book is as close as its closest text.
     near.retain(|(_, distance)| 1.0 - distance >= MIN_SIMILARITY);
@@ -541,7 +541,19 @@ async fn present(
         found.insert(language, matching.into_iter().collect());
     }
 
-    let mut articles = matching_articles(state, person, books, query).await?;
+    let mut articles = {
+        let (state, books, query) = (state.clone(), books.to_vec(), query.to_string());
+        let search = async move { matching_articles(&state, &books, &query).await };
+        let found = match Turn::take(person).await {
+            Ok(turn) => turn.run(search).await,
+            Err(busy) => Err(busy),
+        };
+        // The results are known: they are shown without what explains them.
+        found.unwrap_or_else(|e| {
+            tracing::warn!(error = ?e, "articles of a search");
+            HashMap::new()
+        })
+    };
     let results = details.into_iter().zip(passages);
     Ok(results
         .map(
@@ -569,11 +581,9 @@ async fn present(
 /// Articles of each issue that explain why it was found, in their order.
 async fn matching_articles(
     state: &AppState,
-    person: Uuid,
     books: &[Uuid],
     query: &str,
 ) -> Result<HashMap<Uuid, Vec<Value>>, AppError> {
-    let turn = Turn::take(person).await?;
     let mut tx = state.pool.begin().await?;
     words::set_limits(&mut tx).await?;
     let found = sqlx::query_as(
@@ -599,7 +609,6 @@ async fn matching_articles(
     .bind(EXCERPTS as i64)
     .fetch_all(&mut *tx)
     .await;
-    turn.end();
     let found: Vec<(Uuid, Jsonb<Value>)> = found.map_err(words::error)?;
     tx.commit().await?;
     let mut articles: HashMap<Uuid, Vec<Value>> = HashMap::new();

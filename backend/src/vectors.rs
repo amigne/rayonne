@@ -218,7 +218,10 @@ impl VectorIndexer {
 
         let finished = passages.is_empty();
         let (positions, texts): (Vec<i32>, Vec<String>) = passages.into_iter().unzip();
-        let vectors = embedder.embed(&texts, Input::Document).await?;
+        let vectors = match finished {
+            true => Vec::new(),
+            false => embedder.embed(&texts, Input::Document).await?,
+        };
         let refusal = vectors.iter().find_map(|v| v.as_ref().err()).cloned();
         if let Some(error) = &refusal {
             tracing::warn!(book = %file.book_id, format = file.format, error, "passage refused");
@@ -232,10 +235,19 @@ impl VectorIndexer {
         if !hold_space(&mut tx, embedder).await? {
             return Ok(true);
         }
+        // Pages that are read again change the passages: only one at a time.
+        sqlx::query("SELECT FROM book_formats WHERE book_id = $1 AND format = $2 FOR UPDATE")
+            .bind(file.book_id)
+            .bind(&file.format)
+            .execute(&mut *tx)
+            .await?;
         // Not if the file was replaced or deleted in the meantime.
         let current = sqlx::query(
-            "UPDATE book_formats SET vectors_error = COALESCE($4, vectors_error), \
-             vectors_key = CASE WHEN $5 THEN text_key END \
+            "UPDATE book_formats f SET vectors_error = COALESCE($4, vectors_error), \
+             vectors_key = CASE WHEN $5 AND NOT EXISTS (SELECT FROM passages p \
+               WHERE p.book_id = $1 AND p.format = $2 AND NOT EXISTS ( \
+                 SELECT FROM passage_embeddings e WHERE e.book_id = p.book_id \
+                 AND e.format = p.format AND e.position = p.position)) THEN text_key END \
              WHERE book_id = $1 AND format = $2 AND text_key = $3",
         )
         .bind(file.book_id)

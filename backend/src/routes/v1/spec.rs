@@ -280,6 +280,7 @@ fn routes() -> Vec<Route> {
     const READ: &[&str] = &["book_not_found"];
     const RECORD: &[&str] = &[
         "book_not_found",
+        "too_large",
         "record_changed",
         "title_needed",
         "date_invalid",
@@ -383,7 +384,7 @@ fn routes() -> Vec<Route> {
             parameters: filtered(json!(choose)),
             body: None,
             answer: page("books", "Book", book()),
-            errors: &["search_too_long", "search_too_wide", "date_invalid", "too_large"],
+            errors: &["search_busy", "search_too_long", "search_too_wide", "date_invalid", "too_large"],
         },
         Route {
             method: "patch",
@@ -639,7 +640,7 @@ fn answers(route: &Route, right: Right) -> Value {
         let status = match *code {
             "unauthorized" => 401,
             "forbidden" | "token_right_missing" | "download_forbidden" => 403,
-            "too_many_requests" => 429,
+            "too_many_requests" | "search_busy" => 429,
             "file_too_large" | "too_large" => 413,
             "internal" => 500,
             code => status(code).as_u16(),

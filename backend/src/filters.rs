@@ -36,7 +36,7 @@ impl Status {
 }
 
 /// Books must meet every criterion given, with any of its values.
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Filters {
     #[serde(rename = "type")]
@@ -75,9 +75,12 @@ pub struct Filters {
 ///
 /// The library is the one of the path. Without one, there may be several: those
 /// of the `library` parameters, or all of the user's.
+#[derive(Clone)]
 pub struct Scope {
     pub libraries: Vec<Uuid>,
     pub user: Uuid,
+    /// The same, for the limits, even without this right.
+    pub person: Uuid,
     /// Whether what this person reads and thinks can be told.
     pub is_personal: bool,
     filters: Filters,
@@ -151,6 +154,7 @@ impl Scope {
             libraries,
             // Nobody has this identifier: nothing personal is found.
             user: if is_personal { user.id } else { Uuid::nil() },
+            person: user.id,
             is_personal,
             filters,
         })

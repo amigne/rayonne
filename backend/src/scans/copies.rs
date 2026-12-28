@@ -291,7 +291,8 @@ async fn add_text(
         qpdf_within(MAX_OBJECTS_BYTES, &[&keys[..], &[&input.path]].concat()).await?;
     ensure_done(status)?;
     let objects = serde_json::from_slice(&objects).context("objects of the file")?;
-    let change = memory(layer::change(&objects, &words)?.to_string().as_bytes())?;
+    let change = layer::change(&objects, &words)?.ok_or(Problem::TooLarge)?;
+    let change = memory(change.to_string().as_bytes())?;
     let update = format!("--update-from-json={}", change.path);
     // Far more than any layer of text adds.
     let most = 2 * original.len() as u64 + (64 << 20);

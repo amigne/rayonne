@@ -19,6 +19,8 @@ pub enum AppError {
     /// Of an API token, by its name.
     MissingRight(&'static str),
     TooManyRequests,
+    /// Too many searches run already.
+    SearchBusy,
     /// An API token made too many requests, and has to wait for these seconds.
     TooFast(u64),
     /// Reading the book is allowed, but not taking its files away.
@@ -150,6 +152,8 @@ pub const CODES: &[&str] = &[
     "scan_copy_missing",
     "scans_empty",
     "scans_unavailable",
+    "notes_too_large",
+    "search_busy",
     "search_too_long",
     "search_too_wide",
     "second_factor_not_started",
@@ -258,6 +262,11 @@ impl AppError {
                 "too_many_requests",
                 "too many attempts, try again later",
             ),
+            AppError::SearchBusy => told(
+                StatusCode::TOO_MANY_REQUESTS,
+                "search_busy",
+                "too many searches at the same time, try again later",
+            ),
             AppError::TooFast(seconds) => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "too_many_requests",
@@ -317,6 +326,7 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let wait = match self {
             AppError::TooFast(seconds) => Some(seconds),
+            AppError::SearchBusy => Some(5),
             _ => None,
         };
         let (status, code, message, params) = self.told();

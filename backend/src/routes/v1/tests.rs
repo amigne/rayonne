@@ -563,13 +563,6 @@ async fn a_program_does_all_that_the_description_says(pool: PgPool) {
     assert_eq!(results[0], json!({ "id": second, "error": null }));
     assert_eq!(results[1]["error"]["code"], "book_not_found");
     assert_eq!(results[2]["error"], Value::Null);
-    let twice = json!({ "id": second, "record": { "title": "Second" } });
-    let twice = json!({ "changes": [twice, twice] });
-    let refused = program.refused("patch", "/books", twice).await;
-    assert_eq!(refused, refusal(400, "bad_request"));
-    let long = format!("/books?q={}", "a".repeat(1001));
-    let refused = program.refused("get", &long, Value::Null).await;
-    assert_eq!(refused, refusal(400, "search_too_long"));
     let many = json!({ "books": vec![nowhere; 101] });
     let refused = program.refused("post", "/books/trash", many).await;
     assert_eq!(refused, refusal(400, "too_many_chosen"));
@@ -600,6 +593,14 @@ async fn a_program_does_all_that_the_description_says(pool: PgPool) {
             entry("book.edit", "success", second),
         ]
     );
+
+    let twice = json!({ "id": second, "record": { "title": "Second" } });
+    let twice = json!({ "changes": [twice, twice] });
+    let refused = program.refused("patch", "/books", twice).await;
+    assert_eq!(refused, refusal(400, "bad_request"));
+    let long = format!("/books?q={}", "a".repeat(1001));
+    let refused = program.refused("get", &long, Value::Null).await;
+    assert_eq!(refused, refusal(400, "search_too_long"));
 
     let seen = program.seen.lock().unwrap();
     for (path, operations) in program.spec["paths"].as_object().unwrap() {

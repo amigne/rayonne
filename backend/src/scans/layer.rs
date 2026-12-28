@@ -167,8 +167,8 @@ fn content(page: &Page, reading: &Reading) -> String {
 }
 
 /// The change to a file, from what `qpdf --json=2 --json-key=pages --json-key=qpdf` says of
-/// it, that gives these words to its pages, counted from 1.
-pub fn change(file: &Value, words: &[(usize, Page, Reading)]) -> Result<Value> {
+/// it, that gives these words to its pages, counted from 1. None if it would be too large.
+pub fn change(file: &Value, words: &[(usize, Page, Reading)]) -> Result<Option<Value>> {
     let (header, objects) = (&file["qpdf"][0], &file["qpdf"][1]);
     let objects = objects.as_object().context("objects of the file")?;
     let last = header["maxobjectid"].as_i64().context("last object")?;
@@ -177,6 +177,7 @@ pub fn change(file: &Value, words: &[(usize, Page, Reading)]) -> Result<Value> {
         objects: Map::new(),
     };
     let font = new.font();
+    let mut copied = 0;
     // A page can be there several times.
     let mut done: HashMap<&str, usize> = HashMap::new();
     for (number, page, reading) in words {
@@ -202,8 +203,17 @@ pub fn change(file: &Value, words: &[(usize, Page, Reading)]) -> Result<Value> {
             _ => ensure!(false, "contents of a page"),
         }
         let mut resources = inherited(objects, &value, "/Resources");
+        // Many pages can share what is copied for each of them.
+        copied +=
+            size_of_all(&resources) + size_of(&value) + contents.iter().map(size_of).sum::<usize>();
+        if copied > MAX_COPIED_BYTES {
+            return Ok(None);
+        }
         let mut fonts = match resolve(objects, resources.get("/Font").unwrap_or(&Value::Null)) {
-            Value::Object(fonts) => fonts.clone(),
+            Value::Object(fonts) => {
+                copied += size_of_all(fonts);
+                fonts.clone()
+            }
             _ => Map::new(),
         };
         fonts.insert(NAME.into(), json!(font));
@@ -222,7 +232,26 @@ pub fn change(file: &Value, words: &[(usize, Page, Reading)]) -> Result<Value> {
     }
     let mut header = header.clone();
     header["maxobjectid"] = json!(new.last);
-    Ok(json!({ "qpdf": [header, new.objects] }))
+    Ok(Some(json!({ "qpdf": [header, new.objects] })))
+}
+
+const MAX_COPIED_BYTES: usize = 128 << 20;
+
+/// About how much memory a value takes.
+fn size_of(value: &Value) -> usize {
+    32 + match value {
+        Value::String(text) => text.len(),
+        Value::Array(values) => values.iter().map(size_of).sum(),
+        Value::Object(values) => size_of_all(values),
+        _ => 0,
+    }
+}
+
+fn size_of_all(values: &Map<String, Value>) -> usize {
+    let sizes = values
+        .iter()
+        .map(|(key, value)| 64 + key.len() + size_of(value));
+    sizes.sum()
 }
 
 /// What a value is, or the object that it names. Null for a stream.
@@ -388,7 +417,7 @@ mod tests {
         });
         let page = Page::all(INFO)[0];
         let words = [(1, page, reading(0.0)), (3, page, reading(0.0))];
-        let change = change(&file, &words).unwrap();
+        let change = change(&file, &words).unwrap().unwrap();
         let objects = &change["qpdf"][1];
         assert!(objects["obj:4 0 R"].is_null() && objects["obj:6 0 R"].is_null());
         let first = &objects["obj:3 0 R"]["value"];
@@ -410,5 +439,21 @@ mod tests {
         let last = change["qpdf"][0]["maxobjectid"].as_i64().unwrap();
         assert_eq!(objects["trailer"]["value"]["/Size"], last + 1);
         assert!(super::change(&file, &[(4, page, reading(0.0))]).is_err());
+
+        // What the pages share would be copied for each one.
+        let mut shared = file.clone();
+        let many: Map<String, Value> = (0..100_000).map(|i| (format!("/{i}"), json!(i))).collect();
+        shared["pages"] = json!(vec![Value::Null; 20]);
+        let mut words = Vec::new();
+        for i in 1..=20 {
+            let name = format!("{} 0 R", 1000 + i);
+            shared["pages"][i - 1] = json!({ "object": name });
+            shared["qpdf"][1][format!("obj:{name}")] =
+                json!({ "value": { "/Resources": "2000 0 R" } });
+            words.push((i, page, reading(0.0)));
+        }
+        shared["qpdf"][1]["obj:2000 0 R"] = json!({ "value": many });
+        assert!(super::change(&shared, &words[..1]).unwrap().is_some());
+        assert!(super::change(&shared, &words).unwrap().is_none());
     }
 }

@@ -108,7 +108,9 @@ async fn receive(
         match field.name() {
             Some("file") => {
                 if let Some(fname) = field.file_name() {
-                    filename = fname.to_string();
+                    // Its end has the format.
+                    let start = fname.char_indices().nth_back(MAX_FILE_NAME_CHARS - 1);
+                    filename = fname[start.map_or(0, |(at, _)| at)..].to_string();
                     name_known(&filename);
                 }
                 data = Some(content_of(field, map_mp).await?);
@@ -147,6 +149,7 @@ async fn receive(
 }
 
 /// Longest name of a format.
+const MAX_FILE_NAME_CHARS: usize = 255;
 const MAX_FORMAT_BYTES: usize = 100;
 
 /// Receives a part of a form that stays in memory.
@@ -687,25 +690,26 @@ pub async fn find(state: &AppState, scope: &Scope, q: &ListQuery) -> Result<Page
     query.push(" LIMIT ").push_bind(limit);
     query.push(" OFFSET ").push_bind(offset);
 
-    let turn = match search {
-        Some(_) => Some(Turn::take(scope.user).await?),
-        None => None,
+    let pool = state.pool.clone();
+    let find = async move {
+        let mut tx = pool.begin().await?;
+        words::set_limits(&mut tx).await?;
+        let page = query.build_query_as().fetch_all(&mut *tx).await;
+        let page: Vec<(Uuid, i64)> = page.map_err(words::error)?;
+        let total: i64 = match count {
+            Some(mut count) => {
+                let count = count.build_query_scalar().fetch_one(&mut *tx).await;
+                count.map_err(words::error)?
+            }
+            None => page.first().map_or(0, |(_, total)| *total),
+        };
+        tx.commit().await?;
+        Ok((page, total))
     };
-    let mut tx = state.pool.begin().await?;
-    words::set_limits(&mut tx).await?;
-    let page = query.build_query_as().fetch_all(&mut *tx).await;
-    if let Some(turn) = turn {
-        turn.end();
-    }
-    let page: Vec<(Uuid, i64)> = page.map_err(words::error)?;
-    let total: i64 = match count {
-        Some(mut count) => {
-            let count = count.build_query_scalar().fetch_one(&mut *tx).await;
-            count.map_err(words::error)?
-        }
-        None => page.first().map_or(0, |(_, total)| *total),
+    let (page, total) = match search {
+        Some(_) => Turn::take(scope.person).await?.run(find).await?,
+        None => find.await?,
     };
-    tx.commit().await?;
     Ok(Page {
         books: page.into_iter().map(|(id, _)| id).collect(),
         total,

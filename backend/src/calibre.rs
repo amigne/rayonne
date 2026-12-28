@@ -113,6 +113,8 @@ impl CalibreFile {
 const MAX_NAMES_BYTES: usize = 64 << 10;
 const MAX_TEXTS_BYTES: usize = 1 << 20;
 const MAX_TITLE_CHARS: usize = 2000;
+/// Far more than file systems accept.
+const MAX_FILE_NAME_BYTES: usize = 1000;
 const MAX_COLUMNS: usize = 500;
 /// Of the settings of all the custom columns: they are read each time a book is shown.
 const MAX_SETTINGS_BYTES: usize = 1 << 20;
@@ -144,6 +146,14 @@ impl CalibreBook {
         self.tags.retain(&mut fits);
         self.identifiers
             .retain(|(kind, value)| fits(kind) && fits(value));
+        cut(&mut self.uuid, 100);
+        self.isbn.iter_mut().for_each(|isbn| cut(isbn, 100));
+        self.unknown_languages.truncate(10);
+        let languages = self.languages.iter_mut().chain(&mut self.unknown_languages);
+        languages.for_each(|language| cut(language, 100));
+        self.formats.truncate(50);
+        self.formats
+            .retain(|format| format.name.len() <= MAX_FILE_NAME_BYTES && fits(&format.name));
         let mut left = MAX_TEXTS_BYTES;
         if let Some(comments) = &mut self.comments {
             comments.truncate(comments.floor_char_boundary(left));
@@ -156,6 +166,20 @@ impl CalibreBook {
             left -= if fits { size } else { 0 };
             fits
         });
+    }
+
+    /// The same for what the columns of Rayonne gave.
+    fn bound_marked(&mut self) {
+        let issue = &mut self.issue;
+        let texts = [
+            &mut issue.frequency,
+            &mut issue.number,
+            &mut issue.date,
+            &mut issue.edition,
+        ];
+        let names = self.roles.values_mut().flatten();
+        let all = texts.into_iter().flatten().chain(names);
+        all.for_each(|text| cut(text, 500));
     }
 
     /// Its formats, then its cover, whose size is not known.
@@ -386,6 +410,7 @@ fn take_marked(columns: &mut Vec<CalibreCustomColumn>, books: &mut [CalibreBook]
                 _ => book.kind = Kind::from_name(&value).or(book.kind),
             }
         }
+        book.bound_marked();
     }
 }
 
@@ -493,6 +518,7 @@ impl CalibreLibrary {
         for column in &mut columns {
             cut(&mut column.label, 500);
             cut(&mut column.name, 500);
+            cut(&mut column.datatype, 50);
             match left.checked_sub(column.display.len()) {
                 Some(rest) => left = rest,
                 None => column.display = "{}".to_string(),
@@ -627,7 +653,11 @@ impl CalibreLibrary {
                     Ok(CalibreFormat {
                         format: r.get::<_, String>(0)?.to_uppercase(),
                         name: r.get::<_, String>(1)?,
-                        size: r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                        // One that no file has would make the import wait for room.
+                        size: r
+                            .get::<_, Option<i64>>(2)?
+                            .filter(|size| (0..1 << 40).contains(size))
+                            .unwrap_or(0),
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -843,11 +873,26 @@ mod tests {
             tags: vec!["é".repeat(20_000), "Art".to_string(), "x".repeat(40_000)],
             comments: Some("é".repeat(600_000)),
             title: "é".repeat(3000),
+            uuid: "u".repeat(300),
+            isbn: Some("1".repeat(300)),
+            formats: vec![
+                CalibreFormat {
+                    format: "PDF".into(),
+                    name: "a".into(),
+                    size: 1
+                };
+                100
+            ],
             ..Default::default()
         };
         book.bound();
         assert_eq!(book.tags.len(), 2);
         assert_eq!(book.title.chars().count(), MAX_TITLE_CHARS);
+        let isbn = book.isbn.as_ref().unwrap();
+        assert_eq!(
+            (book.uuid.len(), isbn.len(), book.formats.len()),
+            (100, 100, 50)
+        );
         assert_eq!(book.comments.unwrap().len(), 1 << 20);
     }
 
@@ -1012,15 +1057,16 @@ mod tests {
         let error = format!("{:#}", changed(sql).err().unwrap());
         assert!(is_too_much(&error), "{error}");
 
-        // The name of a column, copied for each of its values.
+        // The name of a column is cut before it is copied for each of its values.
         let sql = "UPDATE custom_columns SET label = hex(zeroblob(5000000)) WHERE id = 1; \
             DROP TABLE custom_column_1; \
             CREATE TABLE custom_column_1 (id INTEGER PRIMARY KEY, book INTEGER, value TEXT); \
             UPDATE custom_columns SET normalized = 0 WHERE id = 1; \
             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200) \
             INSERT INTO custom_column_1 SELECT i, (SELECT min(id) FROM books), 'x' FROM n";
-        let error = format!("{:#}", changed(sql).err().unwrap());
-        assert!(is_too_much(&error), "{error}");
+        let read = changed(sql).unwrap();
+        let mut values = read.books.iter().flat_map(|book| &book.custom);
+        assert!(values.all(|value| value.label.len() == 500));
 
         // The settings of the columns, read each time a book is shown.
         let sql = "UPDATE custom_columns SET label = hex(zeroblob(5000)), \

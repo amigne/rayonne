@@ -110,6 +110,7 @@ struct Annotation {
     updated_at: String,
 }
 
+const MAX_EXPORT_BYTES: i64 = 64 << 20;
 /// Those that are being made, for everybody.
 static EXPORTS: Semaphore = Semaphore::const_new(2);
 
@@ -119,6 +120,12 @@ async fn export(
     Query(options): Query<Options>,
 ) -> Result<Response, AppError> {
     let bytes = weigh(&state, user.id, options.book).await?;
+    if bytes > MAX_EXPORT_BYTES {
+        return Err(AppError::rejected(
+            "notes_too_large",
+            "there are too many notes: export those of one book with `book`",
+        ));
+    }
     let room = state.comics.list_room(user.id, bytes).await?;
     let turn = EXPORTS.acquire().await.map_err(anyhow::Error::from)?;
     let export = collect(&state, user.id, options.book).await?;
@@ -156,14 +163,24 @@ macro_rules! rfc3339 {
     };
 }
 
-/// Bytes of the texts of the export, more or less.
+/// About how many bytes the export has.
 async fn weigh(state: &AppState, user: Uuid, book: Option<Uuid>) -> sqlx::Result<i64> {
     sqlx::query_scalar(
-        "SELECT ((SELECT COALESCE(sum(octet_length(location::text) \
-             + COALESCE(octet_length(note), 0) + COALESCE(octet_length(excerpt), 0)), 0) \
-           FROM annotations WHERE user_id = $1 AND ($2::uuid IS NULL OR book_id = $2)) \
-         + (SELECT COALESCE(sum(octet_length(review)), 0) \
-           FROM appreciations WHERE user_id = $1 AND ($2::uuid IS NULL OR book_id = $2)))::int8",
+        "WITH x AS ( \
+           SELECT book_id, 300 + octet_length(location::text) \
+             + COALESCE(octet_length(to_json(note)::text), 0) \
+             + COALESCE(octet_length(to_json(excerpt)::text), 0) AS bytes \
+           FROM annotations WHERE user_id = $1 AND ($2::uuid IS NULL OR book_id = $2) \
+           UNION ALL \
+           SELECT book_id, 300 + COALESCE(octet_length(to_json(review)::text), 0) \
+           FROM appreciations WHERE user_id = $1 AND ($2::uuid IS NULL OR book_id = $2)) \
+         SELECT (COALESCE((SELECT sum(bytes) FROM x), 0) + COALESCE((SELECT sum( \
+             octet_length(b.title) + COALESCE(octet_length(b.isbn), 0) \
+             + COALESCE((SELECT sum(octet_length(a.name)) FROM book_authors l \
+               JOIN authors a ON a.id = l.author_id WHERE l.book_id = b.id), 0) \
+             + COALESCE((SELECT sum(octet_length(i.val)) FROM book_identifiers i \
+               WHERE i.book_id = b.id), 0)) \
+           FROM books b WHERE b.id IN (SELECT book_id FROM x)), 0))::int8",
     )
     .bind(user)
     .bind(book)
@@ -263,7 +280,7 @@ impl Annotation {
         if matches!(self.format.as_str(), "CBZ" | "CBR") {
             let mut place = self.place();
             if let Some(page) = place["page"].as_u64() {
-                place["page"] = json!(page + 1);
+                place["page"] = json!(page.saturating_add(1));
                 self.position.0 = to_raw_value(&place).expect("a JSON value");
             }
         }

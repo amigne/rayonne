@@ -1455,6 +1455,9 @@ export const messages: Record<Locale, Dict> = {
     rejected_rating_needs_format: 'Précisez le format dont vous notez la qualité.',
     rejected_rating_without_format: 'Ce critère porte sur le document, pas sur un format.',
     rejected_role_unknown: 'Rôle inconnu.',
+    rejected_search_busy: 'Trop de recherches sont en cours. Réessayez dans quelques secondes.',
+    rejected_notes_too_large:
+      'Vos notes sont trop nombreuses pour un seul fichier. Exportez-les livre par livre.',
     rejected_search_too_long: 'Cette recherche est trop longue : 1000 caractères au plus.',
     rejected_search_too_wide: 'Cette recherche est trop vaste. Ajoutez un mot plus rare.',
     rejected_second_factor_not_started: 'Recommencez l’activation de la double authentification.',
@@ -2895,6 +2898,8 @@ export const messages: Record<Locale, Dict> = {
     rejected_rating_needs_format: 'Choose the format whose quality you rate.',
     rejected_rating_without_format: 'This criterion is about the document, not a format.',
     rejected_role_unknown: 'Unknown role.',
+    rejected_search_busy: 'Too many searches are running. Try again in a few seconds.',
+    rejected_notes_too_large: 'There are too many notes for one file. Export them book by book.',
     rejected_search_too_long: 'This search is too long: 1000 characters at most.',
     rejected_search_too_wide: 'This search is too wide. Add a rarer word.',
     rejected_second_factor_not_started: 'Start turning two-factor authentication on again.',
