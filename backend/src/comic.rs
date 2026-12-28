@@ -403,19 +403,7 @@ impl ComicCache {
     ) -> Result<Arc<Comic>, AppError> {
         let comic = match self.find(object_key) {
             Some(comic) => comic,
-            None => {
-                // Those who leave while they wait here ask for nothing more.
-                let place = place(&self.loads, person, 1, 1).await?;
-                let (cache, store, key) = (self.clone(), store.clone(), object_key.to_string());
-                // Goes on when the client leaves: what was started cannot be stopped, and
-                // the next one must wait for it.
-                let load = tokio::spawn(async move {
-                    let _place = place;
-                    cache.load(store, key).await
-                });
-                load.await
-                    .map_err(|e| AppError::Internal(e.to_string()))??
-            }
+            None => self.load_for(person, store, object_key).await?,
         };
         let cache = Arc::downgrade(self);
         let idle = self.idle;
@@ -426,6 +414,28 @@ impl ComicCache {
             }
         });
         Ok(comic)
+    }
+
+    async fn load_for(
+        self: &Arc<Self>,
+        person: Uuid,
+        store: &Arc<EncryptedStore>,
+        object_key: &str,
+    ) -> Result<Arc<Comic>, AppError> {
+        // Those who leave while they wait here ask for nothing more.
+        let place = place(&self.loads, person, 1, 1).await?;
+        // Several pages of a comic are asked for at once: the first one loaded it.
+        if let Some(comic) = self.find(object_key) {
+            return Ok(comic);
+        }
+        let (cache, store, key) = (self.clone(), store.clone(), object_key.to_string());
+        // Goes on when the client leaves: what was started cannot be stopped, and the next
+        // one must wait for it.
+        let load = tokio::spawn(async move {
+            let _place = place;
+            cache.load(store, key).await
+        });
+        load.await.map_err(|e| AppError::Internal(e.to_string()))?
     }
 
     async fn load(&self, store: Arc<EncryptedStore>, key: String) -> Result<Arc<Comic>, AppError> {

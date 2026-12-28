@@ -43,6 +43,14 @@ answer=$(printf hello | compose run --rm --no-deps -T app rayonne read-file text
 [ "$answer" = '{"code":null,"message":"not an EPUB"}' ]
 printf hello | compose run --rm --no-deps -T app rayonne read-file clean CBZ |
   grep -q '"Format"'
+python3 - "$files/comic.cbz" <<'PYTHON'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_LZMA) as comic:
+    comic.writestr('1.png', 'first page')
+PYTHON
+read_comic() { compose run --rm --no-deps -T app rayonne read-file "$@" <"$files/comic.cbz"; }
+[ "$(read_comic count "")" = 1 ]
+[ "$(read_comic entry 0)" = "first page" ]
 
 echo "Licences"
 for file in rayonne/LICENSE rayonne/notices.txt rayonne/rust/COPYRIGHT.html poppler-utils/copyright; do

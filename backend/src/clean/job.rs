@@ -271,7 +271,11 @@ impl Cleaner {
         let job = sqlx::query_as(
             "WITH turn AS ( \
                UPDATE cleanings SET worked_at = clock_timestamp() WHERE library_id = ( \
-                 SELECT library_id FROM cleanings WHERE ended_at IS NULL \
+                 SELECT library_id FROM cleanings c WHERE ended_at IS NULL AND EXISTS ( \
+                   SELECT FROM cleaning_files q JOIN book_formats f \
+                   ON f.book_id = q.book_id AND f.format = q.format \
+                   WHERE q.library_id = c.library_id AND q.result IS NULL \
+                   AND f.object_key <> ALL($1)) \
                  ORDER BY worked_at NULLS FIRST, started_at LIMIT 1) \
                RETURNING library_id) \
              SELECT f.book_id, f.format, f.object_key, f.clean_tries, true AS asked \
