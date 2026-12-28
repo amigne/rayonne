@@ -85,6 +85,11 @@
       s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
       s.async = true;
       s.onload = render;
+      s.onerror = () => {
+        // To try again when the form is shown again.
+        s.remove();
+        error = $t('captcha_unreachable');
+      };
       document.head.appendChild(s);
     } else {
       const timer = setInterval(() => {

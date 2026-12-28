@@ -102,14 +102,16 @@
   }
 
   async function whole(file: CleanedFile): Promise<void> {
+    const asked = filter;
     try {
       const after = file.number - 1;
       const found = await api.cleaningLog(libraryId, {
-        ...filter,
+        ...asked,
         book: file.book_id,
         after,
         whole: true,
       });
+      if (asked !== filter) return;
       files = merged(files ?? [], found.files);
     } catch (e) {
       error = $explain(e);
@@ -118,12 +120,13 @@
 
   async function save(): Promise<void> {
     saving = true;
+    const asked = filter;
     try {
       const parts: string[] = [];
       let before: number | undefined;
       let found;
       do {
-        found = await api.cleaningLog(libraryId, { ...filter, before, whole: true });
+        found = await api.cleaningLog(libraryId, { ...asked, before, whole: true });
         parts.push(...found.files.map($logText));
         before = found.files.at(-1)?.number;
       } while (found.more);

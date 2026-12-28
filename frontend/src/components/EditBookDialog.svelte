@@ -17,8 +17,11 @@
   import ListInput from './ListInput.svelte';
   import Modal from './Modal.svelte';
 
-  let { book, onClose, onSaved }: { book: BookRecord; onClose: () => void; onSaved: () => void } =
-    $props();
+  let {
+    book,
+    onClose,
+    onSaved,
+  }: { book: BookRecord; onClose: () => void; onSaved: (id: string) => void } = $props();
 
   // The dialog edits a copy taken when it opens.
   // svelte-ignore state_referenced_locally
@@ -150,11 +153,15 @@
     }, 200);
   }
 
+  /** The cover that was picked is not ready yet. */
+  let drawing = $state(false);
+
   /** Converts any image the browser can read to a JPEG of a reasonable size. */
   async function pickCover(e: Event): Promise<void> {
     const file = (e.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
     error = '';
+    drawing = true;
     try {
       const image = await createImageBitmap(file);
       const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
@@ -174,6 +181,7 @@
     } catch {
       error = $t('cover_unreadable');
     }
+    drawing = false;
   }
 
   /** Only the fields that changed, so that the others keep their exact value. */
@@ -208,7 +216,7 @@
 
   async function save(e: Event): Promise<void> {
     e.preventDefault();
-    if (busy) return;
+    if (busy || drawing) return;
     [...lists, ...roleLists].forEach((l) => l?.commit());
     if (!languages!.commit()) return;
     busy = true;
@@ -217,7 +225,7 @@
       const edit = changes();
       if (Object.keys(edit).length) await api.editBook(original.id, edit);
       if (cover) await api.replaceCover(original.id, cover);
-      onSaved();
+      onSaved(original.id);
     } catch (err) {
       error = $explain(err);
     }
@@ -237,7 +245,7 @@
   }
 </script>
 
-<Modal title={$t('edit_metadata')} {onClose} wide changed={edited.changed}>
+<Modal title={$t('edit_metadata')} onClose={() => busy || onClose()} wide changed={edited.changed}>
   <form onsubmit={save}>
     <label>
       {$t('type')}
@@ -422,7 +430,9 @@
                 <option value="1">{$t('yes')}</option>
                 <option value="0">{$t('no')}</option>
               {:else}
-                {#each c.choices as choice (choice)}<option value={choice}>{choice}</option>{/each}
+                {#each new Set(c.choices) as choice (choice)}<option value={choice}>
+                    {choice}
+                  </option>{/each}
               {/if}
             </select>
           {:else if c.datatype === 'rating'}
@@ -463,8 +473,10 @@
 
     {#if error}<p class="error full" role="alert">{error}</p>{/if}
     <div class="actions full">
-      <button type="button" class="ghost" onclick={onClose}>{$t('cancel')}</button>
-      <button type="submit" disabled={busy}>{busy ? $t('saving_book') : $t('save')}</button>
+      <button type="button" class="ghost" disabled={busy} onclick={onClose}>{$t('cancel')}</button>
+      <button type="submit" disabled={busy || drawing}>
+        {busy ? $t('saving_book') : $t('save')}
+      </button>
     </div>
   </form>
 </Modal>

@@ -42,14 +42,15 @@
   }
 
   async function copy(): Promise<void> {
+    const { id, title } = book;
     busy = true;
     error = '';
     try {
       if (now.copy?.state === 'ready') {
-        const file = await authBlob(`/books/${book.id}/formats/PDF/text`);
-        saveBlob(file, `${book.title} (${$t('scan_copy_name')}).pdf`);
+        const file = await authBlob(`/books/${id}/formats/PDF/text`);
+        saveBlob(file, `${title} (${$t('scan_copy_name')}).pdf`);
       } else {
-        now = { ...now, copy: await api.askScanCopy(book.id) };
+        now = { ...now, copy: await api.askScanCopy(id) };
       }
     } catch (e) {
       error = $explain(e);

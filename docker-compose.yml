@@ -71,12 +71,14 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+      # The first start creates the database, and one after a crash can take as long.
+      start_period: 5m
 
   app:
     <<: *rayonne
     environment:
       <<: *environment
-      # Makes the first account, if it does not exist.
+      # Makes a global administrator, if there is none that is active.
       RAYONNE_ADMIN_EMAIL: ${RAYONNE_ADMIN_EMAIL:-}
       RAYONNE_ADMIN_PASSWORD: ${RAYONNE_ADMIN_PASSWORD:-}
       RAYONNE_PUBLIC_URL: ${RAYONNE_PUBLIC_URL:-}

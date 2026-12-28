@@ -113,7 +113,7 @@ pub fn hash_password(password: &str) -> Result<String, AppError> {
     let salt = SaltString::generate(&mut OsRng);
     let hash = Argon2::default()
         .hash_password(password.as_bytes(), &salt)
-        .map_err(|e| AppError::Internal(format!("hachage Argon2 : {e}")))?;
+        .map_err(|e| AppError::Internal(format!("Argon2 hash : {e}")))?;
     Ok(hash.to_string())
 }
 

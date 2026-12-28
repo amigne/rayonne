@@ -362,7 +362,7 @@ fn routes() -> Vec<Route> {
                 json!({ "status": "added", "book": book() }),
             ),
             errors: &[
-                "file_needed", "file_too_large", "unsupported_format", "wrong_content", "damaged", "encrypted",
+                "file_needed", "file_too_large", "unsupported_format", "wrong_content", "damaged", "no_images", "volumes",
                 "unsupported_archive", "archive_limits", "cover_not_jpeg", "title_needed", "date_invalid",
                 "book_language_unknown", "issue_date_invalid", "issue_date_unsuitable", "issn_invalid",
                 "publication_needed", "frequency_unknown", "column_not_found", "column_single", "column_value",
@@ -393,7 +393,7 @@ fn routes() -> Vec<Route> {
             method: "patch",
             path: "/books",
             summary: "Change several records",
-            more: "100 books at most. Each one is changed or not, whatever becomes of the others: the answer is 200 even if none is. A book can only be there once. Past 32 MiB of records, the answer has null instead of those that are left: read them apart.",
+            more: "100 books and 2 MB at most. Each one is changed or not, whatever becomes of the others: the answer is 200 even if none is. A book can only be there once. Past 32 MiB of records, the answer has null instead of those that are left: read them apart.",
             parameters: json!([]),
             body: json_body(
                 input(&["changes"], json!({ "changes": list(
@@ -407,7 +407,7 @@ fn routes() -> Vec<Route> {
                 json!({ "changes": [{ "id": BOOK, "version": "64a7f2b81c3d0", "record": { "tags": ["Aventure", "Classique"] } }] }),
             ),
             answer: Reply::Json(result(true), json!({ "results": [{ "id": BOOK, "book": book(), "error": null }] })),
-            errors: &["too_many_chosen"],
+            errors: &["too_large", "too_many_chosen"],
         },
         Route {
             method: "post",
@@ -491,7 +491,7 @@ fn routes() -> Vec<Route> {
             ),
             errors: &[
                 "book_not_found", "file_needed", "file_too_large", "unsupported_format", "wrong_content", "damaged",
-                "encrypted", "unsupported_archive", "archive_limits", "format_exists", "file_elsewhere",
+                "no_images", "volumes", "unsupported_archive", "archive_limits", "format_exists", "file_elsewhere",
             ],
         },
         Route {

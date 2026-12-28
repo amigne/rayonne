@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::books::book_library;
 use super::AppState;
 use crate::auth::{self, AuthUser};
-use crate::comic::blocking;
+use crate::discarded;
 use crate::error::AppError;
 use crate::issues::{ISSUE, PERIODICAL};
 use crate::kind::Kind;
@@ -136,16 +136,23 @@ pub async fn purge_book(
     .fetch_all(&mut *tx)
     .await?;
 
-    // Files go first: on failure the rows still name them, the book stays in the
-    // trash and the purge can be retried. The other way round would leak them.
+    // Their keys are kept until they are removed, even when storage does not answer.
     let keys = files.into_iter().chain(covers.0).chain(covers.1);
-    let (store, keys) = (state.store.clone(), keys.collect::<Vec<_>>());
-    blocking(move || Ok(keys.iter().try_for_each(|key| store.delete(key))?)).await?;
+    sqlx::query(
+        "INSERT INTO discarded_files (object_key) SELECT unnest($1::text[]) \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(keys.collect::<Vec<_>>())
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("DELETE FROM books WHERE id = $1")
         .bind(book_id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    if let Err(e) = discarded::remove(&state.pool, &state.store).await {
+        tracing::warn!(error = %e, "removing the files of a book");
+    }
     Ok(Json(json!({ "id": book_id })))
 }
 

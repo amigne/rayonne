@@ -80,7 +80,7 @@
   }
 </script>
 
-<Modal title={$t('articles')} {onClose} wide changed={edited.changed}>
+<Modal title={$t('articles')} onClose={() => busy || onClose()} wide changed={edited.changed}>
   <form onsubmit={save}>
     <p class="hint">{$t('articles_hint')}</p>
     <ol bind:this={list}>
@@ -147,7 +147,7 @@
     <button type="button" class="add" onclick={add}>＋ {$t('add_article')}</button>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="actions">
-      <button type="button" onclick={onClose}>{$t('cancel')}</button>
+      <button type="button" disabled={busy} onclick={onClose}>{$t('cancel')}</button>
       <button type="submit" class="primary" disabled={busy}>{$t('save')}</button>
     </div>
   </form>

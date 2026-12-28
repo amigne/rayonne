@@ -81,12 +81,19 @@ impl S3Config {
 pub struct S3Store {
     cfg: S3Config,
     client: reqwest::Client,
+    /// For what has a content, which takes long to leave on a slow line.
+    sender: reqwest::Client,
     host: String,
     base: String,
 }
 
 impl S3Store {
     pub fn new(cfg: S3Config) -> Result<Self> {
+        Self::with_wait(cfg, Duration::from_secs(60))
+    }
+
+    /// `wait` is how long the service can stay silent.
+    fn with_wait(cfg: S3Config, wait: Duration) -> Result<Self> {
         let endpoint = cfg.endpoint.trim_end_matches('/').to_string();
         let host = endpoint
             .split("://")
@@ -101,14 +108,16 @@ impl S3Store {
             endpoint.clone()
         };
         // No limit on the whole time: a large file takes long on a slow line.
-        let client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(60))
-            .build()
-            .context("HTTP client for S3")?;
+        let client = || reqwest::Client::builder().connect_timeout(Duration::from_secs(10));
+        // This one also counts the time that a content takes to leave.
+        let sender = client().timeout(SENDING).build();
+        let client = client().read_timeout(wait).build();
+        let client = client.context("HTTP client for S3")?;
+        let sender = sender.context("HTTP client for S3")?;
         Ok(Self {
             cfg,
             client,
+            sender,
             host,
             base,
         })
@@ -257,8 +266,11 @@ impl S3Store {
         if !query.is_empty() {
             url = format!("{url}?{query}");
         }
-        let request = self
-            .client
+        let client = match payload.is_empty() {
+            true => &self.client,
+            false => &self.sender,
+        };
+        let request = client
             .request(method.clone(), url)
             .headers(headers)
             .body(payload);
@@ -288,6 +300,8 @@ impl S3Store {
 /// Size of the parts of a large object. A service takes 10,000 of them at most, so 160 GB,
 /// and 5 GB in one request.
 const PART: usize = 16 << 20;
+/// To send a part and get its answer: enough at 250 kbit/s.
+const SENDING: Duration = Duration::from_secs(10 * 60);
 /// Times that a part is sent, before the whole transfer fails.
 const TRIES: u32 = 3;
 
@@ -707,6 +721,38 @@ mod tests {
         assert_eq!((content.as_str(), total), ("abcd", 99));
         let request = server.join().unwrap().join("\n").to_lowercase();
         assert!(request.contains("range: bytes=10-13"), "{request}");
+    }
+
+    #[test]
+    fn a_content_can_take_long_to_leave() {
+        use std::io::{BufRead, BufReader, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                std::thread::spawn(move || {
+                    let lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                    lines.map_while(Result::ok).find(String::is_empty);
+                    std::thread::sleep(Duration::from_secs(2));
+                    let answer =
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    stream.write_all(answer).ok();
+                });
+            }
+        });
+        let config = S3Config {
+            bucket: "books".to_string(),
+            region: "us-east-1".to_string(),
+            endpoint,
+            access_key: "id".to_string(),
+            secret_key: "secret".to_string(),
+            path_style: true,
+        };
+        let store = S3Store::with_wait(config, Duration::from_secs(1)).unwrap();
+        store.put("name", &mut &b"content"[..]).unwrap();
+        assert!(store.get("name").is_err());
     }
 
     fn settings(set: &[(&str, &str)]) -> Result<Option<S3Config>> {

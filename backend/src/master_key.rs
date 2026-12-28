@@ -72,6 +72,19 @@ pub async fn verify(
     Ok(())
 }
 
+/// Refuses to change a key that is not that of the data, even if nothing told yet which one
+/// it is.
+pub async fn verify_former(pool: &PgPool, store: &Arc<EncryptedStore>, master: &Key) -> Result<()> {
+    if Check::read(pool).await?.is_none() {
+        verify(pool, store, master, true).await?;
+        ensure!(
+            Check::read(pool).await?.is_some(),
+            "storage does not answer: the master key cannot be checked. Nothing was changed"
+        );
+    }
+    Ok(())
+}
+
 /// Whether this key opens what is encrypted so far. None if nothing could be tried.
 async fn opens(pool: &PgPool, store: &Arc<EncryptedStore>, master: &Key) -> Result<Option<bool>> {
     let names: Vec<String> = sqlx::query_scalar(

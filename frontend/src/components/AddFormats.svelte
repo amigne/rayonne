@@ -28,6 +28,13 @@
   }
   let question = $state.raw<Question | null>(null);
 
+  /** Another book is open, or none: nobody can answer. */
+  let gone = false;
+  $effect(() => () => {
+    gone = true;
+    question?.answer(false);
+  });
+
   function ask(what: Omit<Question, 'answer'>): Promise<boolean> {
     return new Promise((resolve) => {
       question = {
@@ -79,36 +86,46 @@
       return;
     }
     busy = true;
+    // Someone can open another book in the meantime.
+    const to = book;
     try {
       const replaced: File[] = [];
       // All of them first: giving up changes nothing.
       for (const file of files) {
-        const current = book.formats.find((f) => f.format.toLowerCase() === formatOf(file));
+        const current = to.formats.find((f) => f.format.toLowerCase() === formatOf(file));
         if (!current) continue;
         if (!(await askReplace(current.format, current.name, file))) return;
         replaced.push(file);
       }
-      for (const file of files) await send(file, replaced.includes(file), false);
+      for (const file of files) await send(to, file, replaced.includes(file), false);
     } finally {
       busy = false;
     }
   }
 
-  async function send(file: File, replace: boolean, elsewhere: boolean): Promise<void> {
+  async function send(
+    to: typeof book,
+    file: File,
+    replace: boolean,
+    elsewhere: boolean,
+  ): Promise<void> {
     try {
-      const { status, format } = await api.addFormat(book.id, file, { replace, elsewhere });
-      const text = $fill($t(`format_${status}`), { format, title: book.title });
+      const { status, format } = await api.addFormat(to.id, file, { replace, elsewhere });
+      const text = $fill($t(`format_${status}`), { format, title: to.title });
       notices.add({ text, error: false });
       if (status !== 'unchanged') onChanged();
     } catch (err) {
       const { code, params } = err instanceof ApiError ? err : {};
       // Someone added it in the meantime, or its real format is another one.
-      if (code === 'format_exists' && !replace) {
+      if (gone) {
+        const text = `${to.title} – ${file.name}${$t('colon')} ${$explain(err)}`;
+        notices.add({ text, error: true });
+      } else if (code === 'format_exists' && !replace) {
         if (await askReplace(`${params?.format}`, `${params?.name}`, file)) {
-          await send(file, true, elsewhere);
+          await send(to, file, true, elsewhere);
         }
       } else if (code === 'file_elsewhere' && !elsewhere) {
-        if (await askElsewhere(`${params?.title}`, file)) await send(file, replace, true);
+        if (await askElsewhere(`${params?.title}`, file)) await send(to, file, replace, true);
       } else {
         notices.add({ text: `${file.name}${$t('colon')} ${$explain(err)}`, error: true });
       }

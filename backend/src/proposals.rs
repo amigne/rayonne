@@ -51,7 +51,7 @@ pub struct Proposals {
 /// What is known of a book.
 pub async fn record(pool: &PgPool, book_id: Uuid) -> Result<Record, AppError> {
     let query = format!(
-        "SELECT b.kind, {} AS roles, b.title, b.isbn, b.comments AS description, \
+        "SELECT b.kind, {} AS roles, b.title, {} AS isbn, b.comments AS description, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
            JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main), '{{}}') AS authors, \
          (SELECT name FROM series s WHERE s.id = b.series_id) AS series, \
@@ -63,7 +63,8 @@ pub async fn record(pool: &PgPool, book_id: Uuid) -> Result<Record, AppError> {
          COALESCE((SELECT array_agg(t.name ORDER BY t.name) FROM book_tags bt \
            JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = b.id), '{{}}') AS tags \
          FROM books b WHERE b.id = $1",
-        roles::OF_BOOK
+        roles::OF_BOOK,
+        crate::isbn::OF_BOOK
     );
     let mut record: Record = sqlx::query_as(sqlx::AssertSqlSafe(query))
         .bind(book_id)

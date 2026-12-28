@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { api } from '../lib/api';
   import { explain, t } from '../lib/i18n';
 
@@ -14,16 +15,22 @@
   let error = $state('');
   let done = $state(false);
 
-  $effect(() => {
-    api
-      .getInvitation(token)
-      .then((r) => {
-        valid = !!r.valid;
-        email = r.email ?? '';
-      })
-      .catch(() => (valid = false))
-      .finally(() => (loading = false));
-  });
+  /** Why nothing is known of the invitation. */
+  let unknown = $state('');
+
+  async function load(): Promise<void> {
+    loading = true;
+    unknown = '';
+    try {
+      const r = await api.getInvitation(token);
+      valid = !!r.valid;
+      email = r.email ?? '';
+    } catch (e) {
+      unknown = $explain(e);
+    }
+    loading = false;
+  }
+  onMount(load);
 
   async function submit(e: Event): Promise<void> {
     e.preventDefault();
@@ -52,6 +59,10 @@
     {:else if done}
       <p class="ok">{$t('account_ready')}</p>
       <button class="primary" onclick={onDone}>{$t('sign_in')}</button>
+    {:else if unknown}
+      <p class="error" role="alert">{unknown}</p>
+      <button class="primary" onclick={load}>{$t('part_retry')}</button>
+      <button onclick={onDone}>{$t('back')}</button>
     {:else}
       <p class="error" role="alert">{$t('invitation_invalid')}</p>
       <button onclick={onDone}>{$t('back')}</button>

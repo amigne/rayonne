@@ -2,13 +2,15 @@
   import { onDestroy } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { api, authBlob, type Annotation, type Place, type ReaderSettings } from '../lib/api';
+  import { dialogs } from '../lib/dialogs.svelte';
+  import { EpubView } from '../lib/epub';
   import { explain, t } from '../lib/i18n';
   import { notices } from '../lib/notices.svelte';
   import { reloadAt } from '../lib/parts';
   import { passageRange, type Destination } from '../lib/search';
   import { openPartially, type PartialFile } from '../lib/remote';
   import { theme } from '../lib/theme';
-  import ePub, { type Book, type Contents, type Location, type Rendition } from 'epubjs';
+  import ePub, { type Book } from 'epubjs';
   import ComicPages from './ComicPages.svelte';
   import PartMissing from './PartMissing.svelte';
   import type PdfPages from './PdfPages.svelte';
@@ -55,8 +57,7 @@
   let gone = false;
   onDestroy(() => (gone = true));
 
-  let rendition: Rendition | null = null;
-  let epubBook: Book | null = null;
+  let epub: EpubView | null = null;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let unsubTheme: (() => void) | undefined;
 
@@ -69,14 +70,15 @@
    * does not see our CSS variables. They are read from the design tokens.
    */
   function applyEpubTheme(): void {
-    if (!rendition?.themes) return;
+    const themes = epub?.rendition?.themes;
+    if (!themes) return;
     const [ink, bg, accent] = ['--ink', '--surface', '--accent'].map(color);
     try {
-      rendition.themes.register('rayonne', {
+      themes.register('rayonne', {
         body: { color: `${ink} !important`, background: `${bg} !important` },
         a: { color: `${accent} !important` },
       });
-      rendition.themes.select('rayonne');
+      themes.select('rayonne');
     } catch {
       /* not ready yet */
     }
@@ -131,14 +133,12 @@
 
   async function retryAnnotations(): Promise<void> {
     await loadAnnotations(format.toUpperCase());
-    for (const { location } of annotations) {
-      if (location?.cfi) applyHighlight(location.cfi);
-    }
+    showHighlights();
   }
 
   function applyHighlight(cfi: string): void {
     try {
-      rendition?.annotations?.add('highlight', cfi, {}, undefined, 'rayonne-hl', {
+      epub?.rendition?.annotations?.add('highlight', cfi, {}, undefined, 'rayonne-hl', {
         fill: color('--highlight'),
         'fill-opacity': '0.35',
       });
@@ -147,85 +147,60 @@
     }
   }
 
-  /** epub.js waits for ever for a place that the book does not have. */
-  const DISPLAY_MS = 10_000;
-
-  async function openEpub(buf: ArrayBuffer, saved: Place | null): Promise<void> {
-    const open = ePub(buf);
-    epubBook = open;
-    const el = await waitContainer();
-    await new Promise((resolve, reject) => {
-      open.on('openFailed', reject);
-      open.ready.then(resolve, reject);
+  async function openEpub(el: HTMLElement, buf: ArrayBuffer, saved: Place | null): Promise<void> {
+    const book = ePub(buf);
+    const view = new EpubView(book, el, settings.double_page, {
+      renewed: applyEpubTheme,
+      // Shows the highlighted passages again in each section.
+      rendered: () => {
+        applyEpubTheme();
+        showHighlights();
+      },
+      moved: (cfi, atEnd) => savePos({ cfi }, atEnd),
+      turning: () => (looking = false),
+      selected: (selected) => (canHighlight = selected),
     });
+    epub = view;
+    await view.open();
+    const found = passage ? await findPassage(book, passage).catch(() => null) : null;
+    if (epub !== view) return;
     // When the user changes the theme.
-    unsubTheme = theme.subscribe(() => applyEpubTheme());
-    const found = passage ? await findPassage(passage).catch(() => null) : null;
-    if (found) {
-      looking = true;
-      before = saved;
-    }
-    const place = found ?? saved?.cfi;
-    try {
-      await displayEpub(open, el, place);
-      if (found) markPassage(found);
-    } catch (e) {
-      if (!place || epubBook !== open || !el.isConnected) throw e;
-      // The file was replaced since. The place is kept until pages are turned.
-      looking = true;
-      before = null;
-      rendition?.destroy();
-      await displayEpub(open, el);
-    }
+    unsubTheme = theme.subscribe(applyEpubTheme);
+    // Nothing is saved before the place is known.
+    looking = true;
+    const places = [found, saved?.cfi].filter((place) => typeof place === 'string');
+    const shown = await view.start(places);
+    if (epub !== view) return;
+    // The file can have been replaced since, or be slow. The place is then kept until pages
+    // are turned, and can be asked for again.
+    looking = !shown || (places.length > 0 && shown.place !== saved?.cfi);
+    before = looking ? saved : null;
+    if (!looking && view.place) savePos({ cfi: view.place }, false);
+    if (found && shown?.place === found) markPassage(found);
+    showHighlights();
+  }
+
+  function showHighlights(): void {
     for (const a of annotations) {
       if (a.location?.cfi) applyHighlight(a.location.cfi);
     }
   }
 
-  async function displayEpub(open: Book, el: HTMLElement, place?: string): Promise<void> {
-    rendition = open.renderTo(el, {
-      width: '100%',
-      height: '100%',
-      spread: settings.double_page ? 'auto' : 'none',
-    });
-    applyEpubTheme();
-    let opened: string | undefined;
-    rendition.on('relocated', (loc: Location) => {
-      const cfi = loc?.start?.cfi;
-      if (!cfi) return;
-      opened ??= cfi;
-      savePos({ cfi }, loc.atEnd === true && cfi !== opened);
-    });
-    // Selecting text highlights it.
-    rendition.on('selected', (cfiRange: string, contents: Contents) => {
-      const text = contents?.window?.getSelection()?.toString()?.trim() ?? '';
-      void addHighlight(cfiRange, text);
-      try {
-        contents.window.getSelection()?.removeAllRanges();
-      } catch {
-        /* ignore */
-      }
-    });
-    // Shows the highlighted passages again in each section.
-    rendition.on('rendered', () => {
-      applyEpubTheme();
-      for (const a of annotations) {
-        if (a.location?.cfi) applyHighlight(a.location.cfi);
-      }
-    });
-    const shown = rendition.display(place);
-    const failed = new Promise((_, reject) => {
-      rendition?.on('displayerror', reject);
-      if (place) setTimeout(() => reject(new Error('no such place')), DISPLAY_MS);
-    });
-    await Promise.race([shown, failed]);
+  /** Goes to a place of the EPUB, or tells that it cannot. */
+  async function goToCfi(cfi: string): Promise<boolean> {
+    error = '';
+    try {
+      const end = await epub?.go(cfi);
+      if (end === 'lost') error = $t('place_lost');
+      return end === 'shown';
+    } catch (e) {
+      error = $explain(e);
+      return false;
+    }
   }
 
   /** Address of a passage, for epub.js. */
-  async function findPassage(p: Destination): Promise<string | null> {
-    const open = epubBook;
-    if (!open) return null;
-    await open.ready;
+  async function findPassage(open: Book, p: Destination): Promise<string | null> {
     const section = open.spine.get(p.location.spine ?? 0);
     if (!section) return null;
     if (p.length === undefined) {
@@ -239,7 +214,7 @@
 
   function markPassage(cfi: string): void {
     if (!cfi.startsWith('epubcfi')) return;
-    rendition?.annotations.add('underline', cfi, {}, undefined, 'rayonne-found', {
+    epub?.rendition?.annotations.add('underline', cfi, {}, undefined, 'rayonne-found', {
       stroke: 'none',
       fill: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
       'fill-opacity': '0.2',
@@ -250,11 +225,12 @@
     if (at?.page) pdf?.show({ ...at, page: at.page });
   }
 
-  function resume(): void {
+  async function resume(): Promise<void> {
+    // The place is still there if it cannot be shown.
+    if (kind === 'epub' && !(before?.cfi && (await goToCfi(before.cfi)))) return;
     looking = false;
     if (kind === 'pdf') showPdf(before);
     else if (kind === 'comic') void comic?.show(before?.page ?? 0);
-    else void rendition?.display(before?.cfi);
     before = null;
   }
 
@@ -281,7 +257,12 @@
     savePos(at, moved && atEnd);
   }
 
-  async function highlightPdf(): Promise<void> {
+  async function highlight(): Promise<void> {
+    if (kind === 'epub') {
+      const taken = epub?.takeSelection();
+      if (taken) await addHighlight(taken.cfi, taken.excerpt);
+      return;
+    }
     for (const { location, excerpt } of pdf?.takeSelection() ?? []) {
       await annotate(location, excerpt, 'yellow');
     }
@@ -308,6 +289,7 @@
       return true;
     } catch (e) {
       error = $explain(e);
+      if (gone) notices.add({ text: `${$t('note_not_saved')} ${error}`, error: true });
       return false;
     }
   }
@@ -322,7 +304,7 @@
 
   function goTo(a: Annotation): void {
     if (kind === 'epub' && a.location?.cfi) {
-      rendition?.display(a.location.cfi);
+      void goToCfi(a.location.cfi);
     } else if (kind === 'comic' && typeof a.location?.page === 'number') {
       void comic?.show(a.location.page);
     } else if (kind === 'pdf' && a.location?.page) {
@@ -336,7 +318,7 @@
       annotations = annotations.filter((x) => x.id !== a.id);
       if (a.location?.cfi) {
         try {
-          rendition?.annotations?.remove(a.location.cfi, 'highlight');
+          epub?.rendition?.annotations?.remove(a.location.cfi, 'highlight');
         } catch {
           /* ignore */
         }
@@ -386,7 +368,7 @@
     let cancelled = false;
     const leaving = new AbortController();
     const fmt = format.toUpperCase();
-    kind =
+    const opened =
       fmt === 'EPUB'
         ? 'epub'
         : fmt === 'PDF'
@@ -394,16 +376,17 @@
           : fmt === 'CBZ' || fmt === 'CBR'
             ? 'comic'
             : 'other';
+    kind = opened;
 
     (async () => {
-      if (kind === 'other') return;
+      if (opened === 'other') return;
       try {
         const [content, saved, kept] = await Promise.all([
-          kind === 'comic'
+          opened === 'comic'
             ? api.comicPages(bookId, fmt)
-            : kind === 'pdf'
+            : opened === 'pdf'
               ? openPartially(`/books/${bookId}/formats/${fmt}/read`, leaving.signal)
-              : authBlob(`/books/${bookId}/formats/${fmt}/read`),
+              : authBlob(`/books/${bookId}/formats/${fmt}/read`, leaving.signal),
           // Without it, the book would open at its start, and the place would be lost.
           api.getPosition(bookId, fmt).then((r) => r.position),
           api
@@ -412,11 +395,13 @@
             .catch(() => null),
         ]);
         if (cancelled) return;
-        settings = kept ?? { double_page: kind === 'epub', rtl: false };
+        settings = kept ?? { double_page: opened === 'epub', rtl: false };
         await loadAnnotations(fmt);
         if (cancelled) return;
         if (content instanceof Blob) {
-          await openEpub(await content.arrayBuffer(), saved);
+          const [el, buf] = [await waitContainer(), await content.arrayBuffer()];
+          if (cancelled) return;
+          await openEpub(el, buf, saved);
         } else if ('read' in content) {
           openPdf(content, saved);
         } else {
@@ -438,39 +423,34 @@
       leaving.abort();
       unsubTheme?.();
       unsubTheme = undefined;
-      try {
-        rendition?.destroy?.();
-        epubBook?.destroy?.();
-      } catch {
-        /* ignore */
-      }
+      epub?.close();
+      epub = null;
     };
   });
 
   function turnPage(forward: boolean): void {
+    if (kind === 'epub') {
+      epub?.turn(forward);
+      return;
+    }
     looking = false;
-    if (kind === 'epub') void (forward ? rendition?.next?.() : rendition?.prev?.());
-    else if (kind === 'comic') void (forward ? comic?.next() : comic?.previous());
+    if (kind === 'comic') void (forward ? comic?.next() : comic?.previous());
     else if (kind === 'pdf') (forward ? pdf?.next : pdf?.previous)?.();
   }
 
   function onKeydown(e: KeyboardEvent): void {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    if (e.target instanceof HTMLInputElement) return;
+    if (e.defaultPrevented || dialogs.any) return;
+    const { target } = e;
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
     turnPage((e.key === 'ArrowRight') !== (kind === 'comic' && settings.rtl));
   }
 
   function changeSettings(change: Partial<ReaderSettings>): void {
     settings = { ...settings, ...change };
     api.saveReaderSettings(bookId, settings).catch(() => {});
-    if (kind === 'epub' && rendition) {
-      const cfi = rendition.location?.start?.cfi;
-      rendition.spread(settings.double_page ? 'auto' : 'none');
-      // As epub.js itself does when the direction changes.
-      (rendition as Rendition & { manager?: { clear(): void } }).manager?.clear();
-      void rendition.display(cfi);
-    }
+    epub?.setDouble(settings.double_page);
   }
 </script>
 
@@ -490,6 +470,12 @@
     <span class={['icon', { both }]} aria-hidden="true">{icon}</span>
     <span class="text">{text}</span>
   {/snippet}
+  {#snippet highlightButton()}
+    <!-- Pressing the button must not drop the selection. -->
+    <button disabled={!canHighlight} onpointerdown={(e) => e.preventDefault()} onclick={highlight}>
+      {@render label('✎', $t('highlight'))}
+    </button>
+  {/snippet}
 
   <div class="reader__bar">
     <button onclick={onBack}>{@render label('←', $t('back'), true)}</button>
@@ -499,7 +485,7 @@
       {#if before?.cfi}
         <button onclick={resume}>{@render label('↩', $t('resume_reading'))}</button>
       {/if}
-      <span class="muted hint">{$t('select_to_highlight')}</span>
+      {@render highlightButton()}
     {:else if kind === 'comic' && pageCount}
       <button onclick={() => turnPage(false)} disabled={page <= 0}>
         {@render label('‹', $t('prev'))}
@@ -530,14 +516,7 @@
         +
       </button>
       <button onclick={bookmarkPage}>{@render label('★', $t('bookmark_pdf_page'), true)}</button>
-      <!-- Pressing the button must not drop the selection. -->
-      <button
-        disabled={!canHighlight}
-        onpointerdown={(e) => e.preventDefault()}
-        onclick={highlightPdf}
-      >
-        {@render label('✎', $t('highlight'))}
-      </button>
+      {@render highlightButton()}
       {#if before}
         <button onclick={resume}>{@render label('↩', $t('resume_reading'))}</button>
       {/if}

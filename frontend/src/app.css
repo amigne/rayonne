@@ -766,6 +766,9 @@ select.chip {
 }
 .reader__epub {
   flex: 1;
+  /* The panel of the annotations can take its place. */
+  min-height: 0;
+  overflow: hidden;
   width: 100%;
   border: 1px solid var(--line);
   border-radius: var(--radius);

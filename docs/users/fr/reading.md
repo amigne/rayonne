@@ -23,8 +23,7 @@ Rayonne retient votre place, et la retrouve sur un autre appareil.
 
 ## Annoter
 
-- **EPUB et PDF** : sélectionnez un passage. Dans un PDF, choisissez ensuite
-  **Surligner**.
+- **EPUB et PDF** : sélectionnez un passage, puis choisissez **Surligner**.
 - **PDF** : **Marquer cette page** garde une page entière.
 - **Bandes dessinées** : **Marquer cette planche** garde une planche.
 

@@ -8,7 +8,8 @@ many, on your own server.
 - **Reading** of EPUB, PDF and comics in the browser, with annotations, resuming where
   you stopped.
 - **Search** in the records and inside the books, by words or by meaning.
-- **Records** completed from public sources or with an AI, always checked by a person.
+- **Records** completed from public sources, with an AI if you want. What is not sure is marked, for a
+  person to check.
 - **Ratings** by criterion, reviews, and recommendations that say why.
 - **Encrypted files**, on the local disk or in an S3-compatible bucket.
 - **Reading applications**, through an OPDS catalogue and an API.
@@ -41,7 +42,8 @@ These pages explain how the features work, and their limits:
 | Audit log | [audit.md](docs/audit.md) |
 | Building the image, and releases | [deployment.md](docs/deployment.md) |
 
-The server describes its API for programs at `/api/docs`.
+The server describes its API for programs at `/api/docs`. This page needs Internet access: your browser
+gets what displays it from `cdn.redoc.ly`.
 
 ## Calibre libraries from Nextcloud and over WebDAV
 
