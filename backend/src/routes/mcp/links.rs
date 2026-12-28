@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{header, HeaderMap};
+use axum::http::{header, HeaderMap, Method};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -118,6 +118,7 @@ async fn open(state: &AppState, ticket: &str) -> Result<(Link, AuthUser), AppErr
 
 async fn receive(
     State(state): State<AppState>,
+    method: Method,
     Path(ticket): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
@@ -135,7 +136,10 @@ async fn receive(
     }
     user.ensure(Right::Download)?;
     let sent = books::send_format(&state, &user, book, &format, &headers).await?;
-    tell(&ticket);
+    // Other answers have no entry, or one that says that nothing was sent.
+    if method == Method::GET && sent.status().is_success() {
+        tell(&ticket);
+    }
     Ok(sent)
 }
 
