@@ -1222,11 +1222,16 @@ mod tests {
         }
         // Many tables, and a view that cannot be read, are looked at once.
         let start = Instant::now();
-        let mut many = "CREATE VIEW lost AS SELECT * FROM missing;".to_string();
-        for i in 0..=MAX_OBJECTS {
-            many += &format!("CREATE TABLE t{i} (a);");
-        }
-        assert!(changed(&format!("BEGIN; {many} COMMIT;")).is_err());
+        // Written as they are in the file: SQLite takes a long time to create so many.
+        let many = format!(
+            "CREATE VIEW lost AS SELECT * FROM missing; PRAGMA writable_schema = ON; \
+             WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < {MAX_OBJECTS}) \
+             INSERT INTO sqlite_schema SELECT 'table', 't' || i, 't' || i, \
+               (SELECT rootpage FROM sqlite_schema WHERE name = 'tags'), \
+               'CREATE TABLE t' || i || ' (a)' FROM n"
+        );
+        let error = changed(&many).err().unwrap().to_string();
+        assert!(error.contains("too many tables"), "{error}");
         assert!(start.elapsed().as_secs() < 60);
         // Calibre has views of its own.
         let own = format!("CREATE VIEW meta AS {endless} SELECT i FROM n");
