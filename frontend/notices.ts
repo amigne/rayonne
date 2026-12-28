@@ -99,7 +99,8 @@ function texts({ name, folder, text }: Package): string[] {
 
 /** All the notices, each text once with the packages that have it. */
 export function notices(packages: Package[]): string {
-  const wrong = packages.filter(({ license }) => !isAccepted(license));
+  // Those whose text is given here were chosen one by one.
+  const wrong = packages.filter(({ license, text }) => !text && !isAccepted(license));
   if (wrong.length > 0) {
     const list = wrong.map(({ name, license }) => `${name} (${license ?? 'none'})`);
     throw new Error(`licences that are not accepted: ${list.join(', ')}`);
@@ -168,9 +169,10 @@ export function packageOf(file: string): Package | undefined {
 }
 
 /** What the image has besides the packages. */
-function others(): Package[] {
+export function others(): Package[] {
+  const added = (file: string) => readFileSync(join(ADDED, file), 'utf-8');
   const apache = { license: 'Apache-2.0', folder: '' };
-  const text = (by: string) => `${by}\n\n${readFileSync(join(ADDED, 'Apache-2.0.txt'), 'utf-8')}`;
+  const text = (by: string) => `${by}\n\n${added('Apache-2.0.txt')}`;
   return [
     {
       name: 'PP-OCRv6_small_det_onnx, PP-OCRv6_small_rec_onnx',
@@ -185,10 +187,24 @@ function others(): Package[] {
       ...apache,
     },
     {
-      name: 'metadata_sqlite.sql, as calibre_schema.sql',
+      name: 'metadata_sqlite.sql and backend.py, as calibre_schema.sql and calibre_custom_column.sql',
       version: 'https://calibre-ebook.com',
       license: 'GPL-3.0-only',
-      text: `Schema of the libraries of Calibre\nCopyright (C) 2008 Kovid Goyal <kovid@kovidgoyal.net>\n\n${readFileSync(join(ADDED, 'GPL-3.0.txt'), 'utf-8')}`,
+      text: `Tables of the libraries of Calibre\nCopyright (C) 2008 Kovid Goyal <kovid@kovidgoyal.net>\n\n${added('GPL-3.0.txt')}`,
+      folder: '',
+    },
+    {
+      name: 'iso-codes, in languages.tsv',
+      version: 'https://salsa.debian.org/iso-codes-team/iso-codes',
+      license: 'LGPL-2.1-or-later',
+      text: `Codes and names of languages, by the authors of iso-codes\n\n${added('LGPL-2.1.txt')}`,
+      folder: '',
+    },
+    {
+      name: 'Unicode CLDR, in languages.tsv',
+      version: 'https://cldr.unicode.org',
+      license: 'Unicode-3.0',
+      text: `Usual names of languages\n\n${added('Unicode-3.0.txt')}`,
       folder: '',
     },
   ];

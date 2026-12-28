@@ -130,15 +130,17 @@ To release it:
 3. Merge `dev` into `master` with a pull request.
 4. Once CI is green on `master`, tag that commit:
    `git fetch origin && git tag v1.0.0 origin/master && git push origin v1.0.0`.
-5. Once the image is published, create the release of this tag on GitHub, with the part of
+5. The very first time, once the image is published, make the package public, under *Packages →
+   rayonne → Package settings*: GitHub creates it private, and nobody else could install it.
+6. Once the image is published, create the release of this tag on GitHub, with the part of
    `CHANGELOG.md` about it. Say if `docker-compose.yml` has to be downloaded again.
+7. In `dev`, start the next version: `VERSION` and the same files with its number and `-dev`, and a
+   new *Unreleased* section in `CHANGELOG.md`.
 
 The `Image` workflow checks that the tag is exactly the version, builds the image on a
 machine of each architecture, starts it, signs in, and publishes `1.0.0`, one tag
 for both. `latest` follows the highest version, but not previews such as
 `v1.1.0-rc.1`.
 
-After the very first publication, make the package public: GitHub creates it
-private, under *Packages → rayonne → Package settings*.
 
 Pull requests go through the same build and test, without publishing.

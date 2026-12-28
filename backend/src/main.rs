@@ -80,10 +80,12 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     match dotenvy::dotenv() {
-        Err(e) if !e.not_found() => {
+        Err(dotenvy::Error::LineParse(..)) => {
             // Not the error itself, which can have a secret.
             anyhow::bail!("`.env` has a line that cannot be read: values with spaces need quotes")
         }
+        // The variables can also come from elsewhere.
+        Err(e) if !e.not_found() => eprintln!("`.env` is not read: {e}"),
         _ => {}
     }
     let args: Vec<String> = std::env::args().skip(1).collect();

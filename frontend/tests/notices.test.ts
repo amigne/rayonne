@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { isAccepted, notices, packageOf, packagesOfServer, withNeeded } from '../notices';
+import { isAccepted, notices, others, packageOf, packagesOfServer, withNeeded } from '../notices';
 
 let dir: string;
 beforeEach(() => (dir = mkdtempSync(join(tmpdir(), 'rayonne-notices-'))));
@@ -35,6 +35,12 @@ describe('the notices of what others wrote', () => {
     [null, false],
   ])('accept a licence or not: %s', (expression, expected) => {
     expect(isAccepted(expression)).toBe(expected);
+  });
+
+  it('have what is not a package', () => {
+    const text = notices(others());
+    for (const file of ['PP-OCRv6', 'calibre_schema.sql', 'languages.tsv', 'Kovid Goyal'])
+      expect(text).toContain(file);
   });
 
   it('have each text once, with the packages that share it', () => {
