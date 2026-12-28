@@ -19,7 +19,7 @@ Three things are needed: the database, the files and the master key.
 2. Copy the database and the files:
 
    ```bash
-   docker compose exec -T db pg_dump -U rayonne -Fc rayonne > rayonne.dump
+   (umask 077 && docker compose exec -T db pg_dump -U rayonne -Fc rayonne > rayonne.dump)
    docker compose run --rm --no-deps -T app tar -C /data/objects -c . > objects.tar
    ```
 

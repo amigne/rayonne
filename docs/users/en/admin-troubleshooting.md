@@ -3,7 +3,7 @@
 Start with the state of the services and their messages:
 
 ```bash
-docker compose ps
+docker compose ps -a
 docker compose logs --tail 100 app worker
 ```
 

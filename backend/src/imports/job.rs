@@ -399,11 +399,22 @@ impl Run<'_> {
                 .await?;
             }
             Halt::Refused => {
+                // The password of an app can still work: only the folder may be refused.
+                let left = match self.import.access.take() {
+                    Some(access) if self.import.source == "nextcloud" => {
+                        match Access::open(&self.importer.store, id, &access) {
+                            Ok(access) => !self.importer.delete_password(&access).await,
+                            Err(_) => true,
+                        }
+                    }
+                    _ => false,
+                };
                 sqlx::query(
                     "UPDATE imports SET state = 'needs_access', problem = 'webdav_refused', \
-                     access = NULL WHERE id = $1",
+                     access = NULL, access_left = access_left OR $2 WHERE id = $1",
                 )
                 .bind(id)
+                .bind(left)
                 .execute(self.pool())
                 .await?;
             }
@@ -600,7 +611,7 @@ impl Run<'_> {
         self.import.catalogue_key = Some(key.clone());
         self.put(&path, key).await?;
 
-        import::prepare(self.pool(), library, &catalogue).await?;
+        self.prepare(library, &catalogue).await?;
         let existing = import::existing_uuids(self.pool(), library).await?;
         let new = catalogue.books.iter();
         let new: Vec<_> = new.filter(|b| !existing.contains_key(&b.uuid)).collect();
@@ -615,8 +626,24 @@ impl Run<'_> {
         Ok(catalogue)
     }
 
+    async fn prepare(
+        &self,
+        library: Uuid,
+        catalogue: &CalibreLibrary,
+    ) -> Result<HashMap<String, Uuid>, Halt> {
+        let prepared = import::prepare(self.pool(), library, catalogue).await;
+        prepared.map_err(|e| match e.downcast_ref() {
+            Some(e) if is_about_values(e) => {
+                // It would fail again.
+                tracing::warn!(error = %e, "an import has names that cannot be saved");
+                Halt::End("failed", Some("import_failed"))
+            }
+            _ => e.into(),
+        })
+    }
+
     async fn books(&mut self, library: Uuid, catalogue: &CalibreLibrary) -> Result<(), Halt> {
-        let columns = import::prepare(self.pool(), library, catalogue).await?;
+        let columns = self.prepare(library, catalogue).await?;
         let existing = import::existing_uuids(self.pool(), library).await?;
         for book in &catalogue.books {
             if book.id <= self.import.done_id {
@@ -917,9 +944,17 @@ impl Run<'_> {
                     self.works().await?;
                     return Ok(Err("missing"));
                 }
-                Err(trouble @ (Trouble::Limited(_) | Trouble::Local(_))) => {
-                    return Err(trouble.into())
+                Err(trouble @ Trouble::Limited(_)) => {
+                    // Some answer this for a file that they cannot read. It is only waited for
+                    // a few times, unless the catalogue cannot be had either.
+                    if self.import.failures + 1 < TRIES as i32 {
+                        return Err(trouble.into());
+                    }
+                    self.place()?.check().await?;
+                    self.works().await?;
+                    return Ok(Err("unreadable"));
                 }
+                Err(trouble @ Trouble::Local(_)) => return Err(trouble.into()),
                 Err(trouble) => trouble,
             };
             let came = came.into_inner();

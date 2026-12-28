@@ -13,7 +13,7 @@ nothing is deleted, and the new list is shown.
 
 There is always at least one active global administrator. The files of deleted
 libraries are removed at once; if storage does not answer, the server tries again
-every hour.
+every 10 minutes.
 
 ## Passwords and sessions
 

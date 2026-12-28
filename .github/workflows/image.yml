@@ -53,6 +53,8 @@ jobs:
           context: .
           load: true
           tags: ${{ env.IMAGE }}:smoke-test
+          # A release gets the last corrections of the packages of the system.
+          no-cache-filters: ${{ github.ref_type == 'tag' && 'runtime' || '' }}
           cache-from: type=gha,scope=image-${{ matrix.arch }}
           cache-to: type=gha,scope=image-${{ matrix.arch }},mode=max
       - name: Smoke test

@@ -30,6 +30,8 @@ struct Fake {
     retry_after: Option<&'static str>,
     /// Files whose name ends with this one: status.
     broken: Vec<(&'static str, StatusCode)>,
+    /// App passwords cannot be deleted.
+    broken_password: bool,
     /// Cuts each answer about this file after some bytes.
     cut: Option<(&'static str, usize)>,
     /// Has no range and no tag.
@@ -59,6 +61,9 @@ async fn answer(State(seen): State<Seen>, uri: Uri, headers: HeaderMap) -> Respo
             answer.headers_mut().insert(header::RETRY_AFTER, after);
         }
         return answer;
+    }
+    if path.ends_with("apppassword") && seen.broken_password {
+        return StatusCode::BAD_GATEWAY.into_response();
     }
     if path.ends_with("apppassword") {
         seen.deleted += 1;
@@ -576,6 +581,74 @@ async fn files_that_cannot_be_had_do_not_stop_the_others(pool: PgPool) {
     assert_eq!(view["problems"], 0);
     s.has_files(&["azw3 1", "epub 1", "pdf"]).await;
     s.leaves_nothing(4).await;
+}
+
+#[sqlx::test]
+async fn a_file_that_always_asks_to_wait_does_not_stop_the_others(pool: PgPool) {
+    let s = Setting::new(pool).await;
+    let broken = StatusCode::SERVICE_UNAVAILABLE;
+    s.change(|f| f.broken.push(("epub", broken)));
+    s.start().await;
+    for _ in 0..2 {
+        let view = s.work().await;
+        assert_eq!(
+            (&view["state"], &view["problem"]),
+            (&json!("running"), &json!("source_limit"))
+        );
+    }
+    // The whole source now: it is still waited for.
+    s.change(|f| f.down = Some(broken));
+    assert_eq!(s.work().await["problem"], "source_limit");
+    s.change(|f| f.down = None);
+    // It goes on with the others, then asks for this one again at the end, as many times.
+    s.work().await;
+    s.has_files(&["azw3 1", "pdf"]).await;
+    assert_eq!(s.work().await["problem"], "source_limit");
+    let view = s.work().await;
+    assert_eq!(view["state"], "done");
+    let file = &view["files"][0];
+    assert_eq!(
+        (&file["format"], &file["reason"]),
+        (&json!("EPUB"), &json!("unreadable"))
+    );
+    s.has_files(&["azw3 1", "pdf"]).await;
+}
+
+#[sqlx::test]
+async fn a_catalogue_with_names_that_cannot_be_saved_fails(pool: PgPool) {
+    let s = Setting::new(pool).await;
+    sqlx::query("ALTER TABLE authors ADD CONSTRAINT no CHECK (name NOT LIKE '%Dumas%')")
+        .execute(&s.app.pool)
+        .await
+        .unwrap();
+    s.start().await;
+    let view = s.work().await;
+    assert_eq!(
+        (&view["state"], &view["problem"]),
+        (&json!("failed"), &json!("import_failed"))
+    );
+    s.leaves_nothing(0).await;
+}
+
+#[sqlx::test]
+async fn an_app_password_is_deleted_when_the_folder_is_refused(pool: PgPool) {
+    let s = Setting::new(pool).await;
+    s.change(|f| f.broken.push(("metadata.db", StatusCode::FORBIDDEN)));
+    for (down, deleted, access) in [(false, 1, Value::Null), (true, 1, json!("left"))] {
+        s.start_from(Origin::web_dav(s.source(), Some(s.base.clone())))
+            .await;
+        s.work().await;
+        // Nothing is known of the password when the server does not answer.
+        s.change(|f| f.broken_password = down);
+        let view = s.work().await;
+        assert_eq!(
+            (&view["state"], &view["access"]),
+            (&json!("needs_access"), &access)
+        );
+        assert_eq!(s.seen.lock().unwrap().deleted, deleted);
+        s.post("stop", json!({})).await;
+        s.work().await;
+    }
 }
 
 #[sqlx::test]

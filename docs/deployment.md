@@ -81,7 +81,8 @@ more if many people do so at once. Making a file smaller, or adding text to a sc
 take more than twice the size of the file, up to 512 MiB.
 
 Beyond 64 MiB, files are in the temporary folder while they are used: `/tmp`, or that of
-`TMPDIR`. **Give it room for several times your largest file**: an import, each task in the
+`TMPDIR`. With Docker, it is in the container, on the disk of Docker: mount a folder on `/tmp`
+of `app` and `worker` to use another one. **Give it room for several times your largest file**: an import, each task in the
 background, each upload and each comic that is open can have one. It should be on a disk: when it
 is in memory (`tmpfs`), files are too. They are not encrypted there, see
 [encryption.md](encryption.md#limits).
@@ -127,7 +128,7 @@ To release it:
    first one.
 3. Merge `dev` into `master` with a pull request.
 4. Once CI is green on `master`, tag that commit:
-   `git tag v1.0.0 && git push origin v1.0.0`.
+   `git fetch origin && git tag v1.0.0 origin/master && git push origin v1.0.0`.
 5. Once the image is published, create the release of this tag on GitHub, with the part of
    `CHANGELOG.md` about it. Say if `docker-compose.yml` has to be downloaded again.
 

@@ -147,15 +147,17 @@
     }
   }
 
+  /** epub.js waits for ever for a place that the book does not have. */
+  const DISPLAY_MS = 10_000;
+
   async function openEpub(buf: ArrayBuffer, saved: Place | null): Promise<void> {
-    epubBook = ePub(buf);
+    const open = ePub(buf);
+    epubBook = open;
     const el = await waitContainer();
-    rendition = epubBook.renderTo(el, {
-      width: '100%',
-      height: '100%',
-      spread: settings.double_page ? 'auto' : 'none',
+    await new Promise((resolve, reject) => {
+      open.on('openFailed', reject);
+      open.ready.then(resolve, reject);
     });
-    applyEpubTheme();
     // When the user changes the theme.
     unsubTheme = theme.subscribe(() => applyEpubTheme());
     const found = passage ? await findPassage(passage).catch(() => null) : null;
@@ -163,8 +165,30 @@
       looking = true;
       before = saved;
     }
-    await rendition.display(found ?? saved?.cfi ?? undefined);
-    if (found) markPassage(found);
+    const place = found ?? saved?.cfi;
+    try {
+      await displayEpub(open, el, place);
+      if (found) markPassage(found);
+    } catch (e) {
+      if (!place || epubBook !== open || !el.isConnected) throw e;
+      // The file was replaced since. The place is kept until pages are turned.
+      looking = true;
+      before = null;
+      rendition?.destroy();
+      await displayEpub(open, el);
+    }
+    for (const a of annotations) {
+      if (a.location?.cfi) applyHighlight(a.location.cfi);
+    }
+  }
+
+  async function displayEpub(open: Book, el: HTMLElement, place?: string): Promise<void> {
+    rendition = open.renderTo(el, {
+      width: '100%',
+      height: '100%',
+      spread: settings.double_page ? 'auto' : 'none',
+    });
+    applyEpubTheme();
     let opened: string | undefined;
     rendition.on('relocated', (loc: Location) => {
       const cfi = loc?.start?.cfi;
@@ -189,9 +213,12 @@
         if (a.location?.cfi) applyHighlight(a.location.cfi);
       }
     });
-    for (const a of annotations) {
-      if (a.location?.cfi) applyHighlight(a.location.cfi);
-    }
+    const shown = rendition.display(place);
+    const failed = new Promise((_, reject) => {
+      rendition?.on('displayerror', reject);
+      if (place) setTimeout(() => reject(new Error('no such place')), DISPLAY_MS);
+    });
+    await Promise.race([shown, failed]);
   }
 
   /** Address of a passage, for epub.js. */
@@ -377,10 +404,8 @@
             : kind === 'pdf'
               ? openPartially(`/books/${bookId}/formats/${fmt}/read`, leaving.signal)
               : authBlob(`/books/${bookId}/formats/${fmt}/read`),
-          api
-            .getPosition(bookId, fmt)
-            .then((r) => r.position)
-            .catch(() => null),
+          // Without it, the book would open at its start, and the place would be lost.
+          api.getPosition(bookId, fmt).then((r) => r.position),
           api
             .readerSettings(bookId)
             .then((r) => r.settings)

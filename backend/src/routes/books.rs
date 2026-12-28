@@ -403,7 +403,8 @@ pub async fn put_format(
                 .fetch_one(&state.pool)
                 .await;
         if let Ok(false) = used {
-            state.store.delete(&key).ok();
+            let (store, key) = (state.store.clone(), key.clone());
+            blocking(move || Ok(store.delete(&key)?)).await.ok();
         }
     }
     if !put? {
@@ -942,7 +943,8 @@ pub async fn book_cover(
     auth::library_access(&state.pool, &user, library_id).await?;
 
     let key = cover.ok_or_else(|| AppError::rejected("no_cover", "the book has no cover"))?;
-    let bytes = state.store.load(&key)?;
+    let store = state.store.clone();
+    let bytes = blocking(move || Ok(store.load(&key)?)).await?;
     Ok(([(header::CONTENT_TYPE, "image/jpeg")], bytes).into_response())
 }
 
