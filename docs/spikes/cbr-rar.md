@@ -20,7 +20,8 @@ distributions, as for the other dependencies.
 
 ## What cannot be read
 
-These archives are refused with a message that says why:
+These archives cannot be read online, and a message says why. Only those split into several parts
+are refused when they are added:
 
 - password-protected archives;
 - archives split into several parts;

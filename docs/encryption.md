@@ -85,7 +85,7 @@ The recovery private key is needed for the time of the command. Prefer a trusted
    It protects each file with the new master key, after comparing it with the SHA-256 recorded in the database when there is one.
 4. Set the new `RAYONNE_MASTER_KEY` on the server, then start it and the worker.
 5. Enter the secret settings again (API keys, mail password). They are encrypted with the lost master key only; the command lists them.
-6. Help those who use an authenticator app, whose accounts the command lists: their secrets were also encrypted with the lost master key only. They sign in with a [recovery code](account-security.md#two-factor-authentication), then turn the second factor off and on again. Those who have no recovery code left need the SQL command given there.
+6. Help those who use an authenticator app, whose accounts the command lists: their secrets were also encrypted with the lost master key only. They sign in with a [recovery code](account-security.md#two-factor-authentication), then turn the second factor off and on again. Those who have no recovery code left need [this SQL command](users/en/admin-troubleshooting.md#turning-off-someones-two-factor-authentication).
 7. Create a new recovery key, since the private key has been used, and set it up as described above. `upgrade-files` replaces the envelope of every file.
 
 ### Change the master key

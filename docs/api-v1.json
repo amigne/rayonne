@@ -2675,7 +2675,7 @@
                 }
               }
             },
-            "description": "`bad_request`, `file_needed`, `wrong_content`, `damaged`, `encrypted`, `unsupported_archive`, `archive_limits`"
+            "description": "`bad_request`, `file_needed`, `wrong_content`, `damaged`, `no_images`, `volumes`, `unsupported_archive`, `archive_limits`"
           },
           "401": {
             "content": {
@@ -4451,7 +4451,7 @@
                 }
               }
             },
-            "description": "`bad_request`, `file_needed`, `wrong_content`, `damaged`, `encrypted`, `unsupported_archive`, `archive_limits`, `cover_not_jpeg`, `title_needed`, `date_invalid`, `book_language_unknown`, `issue_date_invalid`, `issue_date_unsuitable`, `issn_invalid`, `publication_needed`, `frequency_unknown`, `column_single`, `column_value`"
+            "description": "`bad_request`, `file_needed`, `wrong_content`, `damaged`, `no_images`, `volumes`, `unsupported_archive`, `archive_limits`, `cover_not_jpeg`, `title_needed`, `date_invalid`, `book_language_unknown`, `issue_date_invalid`, `issue_date_unsuitable`, `issn_invalid`, `publication_needed`, `frequency_unknown`, `column_single`, `column_value`"
           },
           "401": {
             "content": {

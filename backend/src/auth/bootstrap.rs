@@ -1,6 +1,7 @@
 use sqlx::PgPool;
 
 use super::hash_password;
+use crate::settings;
 
 /// Creates the first global administrator from the environment, if there is none yet: an
 /// account that was removed since does not come back. Without `RAYONNE_ADMIN_EMAIL` and `RAYONNE_ADMIN_PASSWORD`, no account is
@@ -17,7 +18,13 @@ pub async fn ensure_admin(pool: &PgPool) -> anyhow::Result<()> {
         return Ok(());
     };
 
-    create(pool, &email, &password).await
+    let email = email.trim();
+    // Later, nothing would tell why this account cannot sign in.
+    settings::validate_email(email)
+        .map_err(|_| anyhow::anyhow!("RAYONNE_ADMIN_EMAIL is not an email address"))?;
+    settings::validate_password(&password)
+        .map_err(|_| anyhow::anyhow!("RAYONNE_ADMIN_PASSWORD needs at least 8 characters"))?;
+    create(pool, email, &password).await
 }
 
 async fn create(pool: &PgPool, email: &str, password: &str) -> anyhow::Result<()> {

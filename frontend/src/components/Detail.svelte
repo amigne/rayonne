@@ -195,7 +195,8 @@
     error = '';
     try {
       await api.previousCover(id);
-      await onSaved(id);
+      coverVersions.set(id, (coverVersions.get(id) ?? 0) + 1);
+      await onFilesChanged();
     } catch (e) {
       failed(id, name, e);
     }

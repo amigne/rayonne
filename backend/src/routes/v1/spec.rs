@@ -359,7 +359,7 @@ fn routes() -> Vec<Route> {
                 json!({ "status": "added", "book": book() }),
             ),
             errors: &[
-                "file_needed", "file_too_large", "unsupported_format", "wrong_content", "damaged", "encrypted",
+                "file_needed", "file_too_large", "unsupported_format", "wrong_content", "damaged", "no_images", "volumes",
                 "unsupported_archive", "archive_limits", "cover_not_jpeg", "title_needed", "date_invalid",
                 "book_language_unknown", "issue_date_invalid", "issue_date_unsuitable", "issn_invalid",
                 "publication_needed", "frequency_unknown", "column_not_found", "column_single", "column_value",
@@ -487,7 +487,7 @@ fn routes() -> Vec<Route> {
             ),
             errors: &[
                 "book_not_found", "file_needed", "file_too_large", "unsupported_format", "wrong_content", "damaged",
-                "encrypted", "unsupported_archive", "archive_limits", "format_exists", "file_elsewhere",
+                "no_images", "volumes", "unsupported_archive", "archive_limits", "format_exists", "file_elsewhere",
             ],
         },
         Route {

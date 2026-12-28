@@ -43,7 +43,8 @@ applied the former ones. To update such a database, without losing anything:
 
 The command adds the tables and columns that are missing, and changes the list of the migrations
 that were applied. It refuses a database that applied others, or only some, and can be run again
-without harm.
+without harm. A database created from the sources on 27 or 28 December 2026 may be refused: create it
+again.
 
 ### Volumes from before 0.0.0
 

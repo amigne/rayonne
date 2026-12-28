@@ -100,7 +100,7 @@
   }
 </script>
 
-<Modal title={$t('review_title')} {onClose} wide>
+<Modal title={$t('review_title')} onClose={() => saving || onClose()} wide>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if current && queue}
     {const book = $derived(current.book)}

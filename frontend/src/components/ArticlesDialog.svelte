@@ -147,7 +147,7 @@
     <button type="button" class="add" onclick={add}>＋ {$t('add_article')}</button>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="actions">
-      <button type="button" onclick={onClose}>{$t('cancel')}</button>
+      <button type="button" disabled={busy} onclick={onClose}>{$t('cancel')}</button>
       <button type="submit" class="primary" disabled={busy}>{$t('save')}</button>
     </div>
   </form>
