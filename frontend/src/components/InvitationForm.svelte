@@ -16,7 +16,7 @@
   let form = $state(empty());
   let busy = $state(false);
   let link = $state('');
-  let emailed = $state(false);
+  let told = $state('');
   let error = $state('');
   const draft = follow(() => form);
   draft.saved();
@@ -43,7 +43,11 @@
         can_download: form.download,
       });
       link = sent.accept_url ?? '';
-      emailed = sent.email_sent;
+      told = sent.email_failed
+        ? 'invite_failed'
+        : sent.email_sent
+          ? 'invite_sent'
+          : 'invite_not_sent';
       form = empty();
       draft.saved();
     } catch (err) {
@@ -92,7 +96,7 @@
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if link}
   <p class="muted" role="status">
-    {$t(emailed ? 'invite_sent' : 'invite_not_sent')} <code>{link}</code>
+    {$t(told)} <code>{link}</code>
   </p>
 {/if}
 

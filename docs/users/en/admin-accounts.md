@@ -16,7 +16,11 @@ Invitations go through your mail server. Under **Email server**, give the host, 
 the user name, the password and the sender. The password is encrypted, and never shown
 again.
 
-Without a mail server, pass on the link shown after each invitation yourself.
+The port decides how the connection is encrypted: from its start with 465, by STARTTLS with
+the others, including 587, used if you give none.
+
+Without a mail server, or if the email was not sent, pass on the link shown after each
+invitation yourself.
 
 ## Inviting
 

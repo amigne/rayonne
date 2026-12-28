@@ -685,11 +685,9 @@ async fn create_invitation(
          Open this link to create your account (valid for 7 days):\n{accept_url}\n"
     );
     let mailer = Mailer::resolve(&state.settings).await?;
+    let mut sent = false;
     if let Some(mailer) = &mailer {
-        mailer
-            .send(&req.email, subject, &body)
-            .await
-            .map_err(|e| AppError::Internal(format!("sending the invitation: {e}")))?;
+        sent = mailer.try_send(&req.email, subject, &body).await;
     }
 
     Ok(Json(json!({
@@ -697,7 +695,8 @@ async fn create_invitation(
         "email": req.email,
         "expires_at": row.expires_at,
         "accept_url": accept_url,
-        "email_sent": mailer.is_some(),
+        "email_sent": sent,
+        "email_failed": mailer.is_some() && !sent,
     })))
 }
 

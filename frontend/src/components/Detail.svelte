@@ -531,16 +531,13 @@
 
       <Origins {book} onUndone={onFilesChanged} />
 
-      <!-- Again when another file replaces the one that it comes from. -->
-      {#key book}
-        <Contents
-          {book}
-          readable={openable.map((f) => f.format)}
-          bind:editing={listing}
-          onRead={(format, at) => onRead(bookId, format, at)}
-          {onChanged}
-        />
-      {/key}
+      <Contents
+        {book}
+        readable={openable.map((f) => f.format)}
+        bind:editing={listing}
+        onRead={(format, at) => onRead(bookId, format, at)}
+        {onChanged}
+      />
 
       {#if (book.formats ?? []).length || book.can_write}
         <section>

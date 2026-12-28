@@ -69,7 +69,10 @@ books: protect it.
    docker compose up -d
    ```
 
-Try a restoration on another machine before you need one.
+Try a restoration on another machine before you need one. With S3 storage, **never do it with the
+bucket that Rayonne uses**: copy the backup of the bucket into another one, and give its name with
+`RAYONNE_S3_BUCKET` in the `.env` of that machine before you start anything. What is deleted during
+the trial would otherwise be deleted for everyone.
 
 ## Upgrading
 

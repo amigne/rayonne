@@ -172,6 +172,7 @@ async fn give_link(
         link_path(&token)
     );
     let mailer = Mailer::resolve(&state.settings).await?;
+    let mut sent = false;
     if let Some(mailer) = &mailer {
         let subject = "Rayonne — mot de passe / password";
         let body = format!(
@@ -180,15 +181,13 @@ async fn give_link(
              An administrator lets you choose a new password for Rayonne.\n\
              Open this link (valid for {LINK_HOURS} hours, once):\n{link}\n"
         );
-        mailer
-            .send(&email, subject, &body)
-            .await
-            .map_err(|e| AppError::Internal(format!("sending the link: {e}")))?;
+        sent = mailer.try_send(&email, subject, &body).await;
     }
     Ok(Json(json!({
         "link": link,
         "hours": LINK_HOURS,
-        "email_sent": mailer.is_some(),
+        "email_sent": sent,
+        "email_failed": mailer.is_some() && !sent,
     })))
 }
 
@@ -362,6 +361,24 @@ mod tests {
         let own = format!("/admin/users/{}/password-link", admin.id);
         let status = app.post(&admin.session, &own, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // The mail server does not answer.
+        let smtp = |host: &str| json!({ "smtp_host": host, "smtp_port": "1" });
+        app.put_json(&admin.session, "/admin/settings/smtp", smtp("127.0.0.1"))
+            .await;
+        let base = json!({ "base_url": "https://books.example.org", "email": "new@example.org" });
+        let path = format!("/admin/users/{}/password-link", ada.id);
+        for (path, link) in [
+            (path.as_str(), "link"),
+            ("/admin/invitations", "accept_url"),
+        ] {
+            let answer = app.post_json(&admin.session, path, base.clone()).await;
+            assert!(answer[link].as_str().unwrap().starts_with("https://"));
+            assert_eq!(answer["email_sent"], false);
+            assert_eq!(answer["email_failed"], true);
+        }
+        app.put_json(&admin.session, "/admin/settings/smtp", smtp(""))
+            .await;
 
         // Sent to a wrong address, which is then corrected.
         let token = link(&app, &admin, &ada).await;

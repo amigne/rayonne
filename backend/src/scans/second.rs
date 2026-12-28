@@ -160,8 +160,7 @@ impl Reader {
         let numbers: Vec<i32> = pages.iter().map(|p| p.page).collect();
         // Before they are read, in case the process does not survive them.
         self.count_second(&job, &numbers, 1).await?;
-        let (store, key) = (self.store.clone(), job.object_key.clone());
-        let file = match tokio::task::spawn_blocking(move || store.whole(&key)).await? {
+        let file = match self.file(&job.object_key).await? {
             Ok(file) => file,
             Err(e) => {
                 tracing::warn!(book = %job.book_id, error = %format!("{e:#}"), "file unavailable");

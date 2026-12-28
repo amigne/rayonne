@@ -205,6 +205,20 @@ async fn the_language_is_found_from_the_first_pages(pool: PgPool) {
     let path = format!("/libraries/{library}/scans");
     let progress = app.get_json(&admin, &path).await;
     assert_eq!(progress["problems"][0]["missing"], "mlt");
+    // Nor taken back for nothing, but once its language is there.
+    let state = || async {
+        let state = sqlx::query_scalar::<_, String>("SELECT state FROM scans WHERE book_id = $1");
+        state.bind(other).fetch_one(&app.pool).await.unwrap()
+    };
+    reader(&app).await;
+    assert_eq!(state().await, "language");
+    sqlx::query("UPDATE scans SET missing = 'fra' WHERE book_id = $1")
+        .bind(other)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    reader(&app).await;
+    assert_eq!(state().await, "waiting");
     // Until it changes.
     languages(&app, &admin, other, &["mlt", "fra"]).await;
     read_all(&app).await;
@@ -214,6 +228,28 @@ async fn the_language_is_found_from_the_first_pages(pool: PgPool) {
     );
     let progress = app.get_json(&admin, &path).await;
     assert_eq!(progress["problems"], json!([]));
+}
+
+#[sqlx::test]
+async fn a_file_is_fetched_once_for_all_its_pages(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let mut keys = Vec::new();
+    for text in [TEXT, "Another one"] {
+        let book = app
+            .book(library, "PDF", &mixed_pdf(&[Sheet::Text(text)]))
+            .await;
+        let key = sqlx::query_scalar("SELECT object_key FROM book_formats WHERE book_id = $1");
+        let key: String = key.bind(book).fetch_one(&app.pool).await.unwrap();
+        keys.push(key);
+    }
+    let mut reader = Reader::new(app.pool.clone(), app.store.clone());
+    assert!(reader.file(&keys[0]).await.unwrap().is_ok());
+    app.store.delete(&keys[0]).unwrap();
+    assert!(reader.file(&keys[0]).await.unwrap().is_ok());
+    // Only one is kept.
+    assert!(reader.file(&keys[1]).await.unwrap().is_ok());
+    assert!(reader.file(&keys[0]).await.unwrap().is_err());
 }
 
 #[sqlx::test]

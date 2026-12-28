@@ -102,7 +102,9 @@ The recovery private key is needed for the time of the command. Prefer a trusted
    ```bash
    rayonne rotate-master-key
    ```
-4. When it reports no error, set `RAYONNE_MASTER_KEY` to the new key, forget the other variable with `unset RAYONNE_NEW_MASTER_KEY`, and start the server and the worker.
+4. When it says to set the new key, do so in `RAYONNE_MASTER_KEY`, forget the other variable with `unset RAYONNE_NEW_MASTER_KEY`, and start the server and the worker. If it says that the change is not finished, keep both keys and run it again.
+
+It lists the files that it could not protect, such as those missing from the storage, and the secrets that were already lost with an older key. Neither stops the change.
 
 The contents are not encrypted again, only the object keys are wrapped again, except for files in version 1, which are converted to a newer version. Someone who has both the old master key and an old copy of the objects can still read that copy.
 
