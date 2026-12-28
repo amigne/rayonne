@@ -31,7 +31,7 @@ pub fn routes() -> Router<AppState> {
 
 const MAX_NAME_CHARS: usize = 100;
 
-fn valid_name(name: &str) -> Result<&str, AppError> {
+pub(super) fn valid_name(name: &str) -> Result<&str, AppError> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
         let message = "a name of up to 100 characters is needed".to_string();

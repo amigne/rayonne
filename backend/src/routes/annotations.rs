@@ -110,8 +110,10 @@ async fn list_annotations(
 
 /// Of a person in one book.
 const MAX_ANNOTATIONS: i64 = 10_000;
-/// Of a note, or of the text that it is about.
-const MAX_NOTE_CHARS: usize = 50_000;
+/// Of all of them: the list has them whole.
+const MAX_ANNOTATIONS_BYTES: i64 = 5 << 20;
+/// Of a note, or of the text that it is about. Also of a review.
+pub const MAX_NOTE_CHARS: usize = 50_000;
 
 fn too_large() -> AppError {
     AppError::rejected(
@@ -166,7 +168,9 @@ async fn create_annotation(
     let id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO annotations (user_id, book_id, format, location, excerpt, note, color, shared) \
          SELECT $1, $2, $3, $4::jsonb, $5, $6, COALESCE($7, 'yellow'), $8 \
-         WHERE (SELECT count(*) FROM annotations WHERE user_id = $1 AND book_id = $2) < $9 \
+         WHERE (SELECT count(*) < $9 AND COALESCE(sum(octet_length(concat(excerpt, note))), 0) \
+             + octet_length(concat($5::text, $6::text)) <= $10 \
+           FROM annotations WHERE user_id = $1 AND book_id = $2) \
          RETURNING id",
     )
     .bind(user.id)
@@ -178,6 +182,7 @@ async fn create_annotation(
     .bind(body.color)
     .bind(body.shared)
     .bind(MAX_ANNOTATIONS)
+    .bind(MAX_ANNOTATIONS_BYTES)
     .fetch_optional(&state.pool)
     .await?;
     let id = id.ok_or_else(too_large)?;
@@ -199,6 +204,21 @@ async fn update_annotation(
     Json(body): Json<EditAnnotation>,
 ) -> Result<Json<Value>, AppError> {
     check_size(&None, &body.note, &body.color)?;
+    let has_room: Option<bool> = sqlx::query_scalar(
+        "SELECT COALESCE(sum(octet_length(concat(o.excerpt, CASE WHEN o.id = a.id THEN $3 \
+         ELSE o.note END))), 0) <= $4 FROM annotations a \
+         JOIN annotations o ON o.user_id = a.user_id AND o.book_id = a.book_id \
+         WHERE a.id = $1 AND a.user_id = $2",
+    )
+    .bind(id)
+    .bind(user.id)
+    .bind(&body.note)
+    .bind(MAX_ANNOTATIONS_BYTES)
+    .fetch_one(&state.pool)
+    .await?;
+    if has_room == Some(false) {
+        return Err(too_large());
+    }
     let affected = sqlx::query(
         "UPDATE annotations SET note = $3, color = COALESCE($4, color), \
          shared = COALESCE($5, shared), updated_at = now() \
@@ -268,6 +288,37 @@ mod tests {
             let status = app.post(&reader, &list, body).await;
             assert_eq!(status, StatusCode::BAD_REQUEST);
         }
+        // Each one is allowed, but not all of them.
+        let most = "é".repeat(MAX_NOTE_CHARS);
+        let mut last = Uuid::nil();
+        let full = MAX_ANNOTATIONS_BYTES as usize / most.len();
+        for n in 0..=full {
+            let body = new(most.clone(), "x".into());
+            let (status, answer) = app.post_any(&reader, &list, body).await;
+            match n < full {
+                true => last = answer["id"].as_str().unwrap().parse().unwrap(),
+                false => assert_eq!(
+                    (status, &answer["code"]),
+                    (StatusCode::BAD_REQUEST, &json!("too_large"))
+                ),
+            }
+        }
+        let one = format!("/annotations/{last}");
+        let note = |note: &str| json!({ "note": note });
+        assert_eq!(app.patch(&reader, &one, note("x")).await, StatusCode::OK);
+        assert_eq!(app.patch(&reader, &one, note(&most)).await, StatusCode::OK);
+        sqlx::query("UPDATE annotations SET excerpt = repeat('x', 99999) WHERE id <> $1")
+            .bind(last)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let status = app.patch(&reader, &one, note(&most)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        sqlx::query("DELETE FROM annotations")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+
         sqlx::query(
             "INSERT INTO annotations (user_id, book_id, format, location) \
              SELECT id, $1, 'EPUB', '{}' FROM users, generate_series(1, $2) \

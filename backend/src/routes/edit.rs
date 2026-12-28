@@ -242,6 +242,8 @@ impl BookEdit {
         let people = self.roles.iter().flatten().flat_map(|(_, names)| names);
         let people = people.chain(self.authors.iter().flatten());
         let own = self.series.iter().chain(&self.publisher);
+        let issue = self.issue.iter();
+        let own = own.chain(issue.flat_map(|issue| issue.number.iter().chain(&issue.edition)));
         let (languages, tags) = (self.languages.iter().flatten(), self.tags.iter().flatten());
         let ids = self.identifiers.iter().flatten();
         let values = || self.custom.iter().flatten().flat_map(|(_, values)| values);
@@ -958,6 +960,7 @@ mod tests {
             (json!({ "identifiers": ids }), "names_invalid"),
             (json!({ "tags": [long] }), "name_too_long"),
             (json!({ "series": long }), "name_too_long"),
+            (json!({ "issue": { "number": long } }), "name_too_long"),
             (
                 json!({ "title": "x".repeat(MAX_TITLE_CHARS + 1) }),
                 "name_too_long",

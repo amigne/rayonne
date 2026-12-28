@@ -84,10 +84,11 @@ async fn create_library(
     user: AuthUser,
     Json(req): Json<CreateLibrary>,
 ) -> Result<Json<Value>, AppError> {
+    let name = super::catalogues::valid_name(&req.name)?;
     let mut tx = state.pool.begin().await?;
     let id: uuid::Uuid =
         sqlx::query_scalar("INSERT INTO libraries (name) VALUES ($1) RETURNING id")
-            .bind(&req.name)
+            .bind(name)
             .fetch_one(&mut *tx)
             .await?;
     sqlx::query(
@@ -100,8 +101,8 @@ async fn create_library(
     .await?;
     tx.commit().await?;
     audit::library(id);
-    audit::target("library", Some(id), &req.name);
-    Ok(Json(json!({ "id": id, "name": req.name, "role": "admin" })))
+    audit::target("library", Some(id), name);
+    Ok(Json(json!({ "id": id, "name": name, "role": "admin" })))
 }
 
 #[derive(Deserialize)]
