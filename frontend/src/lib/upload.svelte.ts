@@ -27,6 +27,9 @@ export class Upload {
   );
   failed = $derived(this.items.filter(({ state }) => state === 'error').length);
 
+  /** What was given before is sent first. */
+  private before: Promise<unknown> = Promise.resolve();
+
   /** Tells whether the library may have changed. */
   async send(library: string, { files, folders }: Dropped): Promise<boolean> {
     const first = this.items.length;
@@ -34,6 +37,12 @@ export class Upload {
       ...files.map((file): Item => ({ name: file.name, state: 'waiting' })),
       ...folders.map((name): Item => ({ name, state: 'error', error: reject('folder') })),
     );
+    const sent = this.before.then(() => this.sendAll(library, files, first));
+    this.before = sent;
+    return sent;
+  }
+
+  private async sendAll(library: string, files: File[], first: number): Promise<boolean> {
     let changed = false;
     for (const [i, file] of files.entries()) {
       const item = this.items[first + i];

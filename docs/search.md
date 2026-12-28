@@ -144,7 +144,7 @@ Vectors are computed by a server of your own, so that the text of the books does
 | `RAYONNE_EMBEDDINGS_PARALLEL` | Texts sent at the same time, 1 by default |
 | `RAYONNE_WORKER` | `external` if `rayonne worker` runs on its own; otherwise the server does its work |
 
-With Docker, they are in `.env`; an empty `RAYONNE_EMBEDDINGS_URL` lets Voyage compute the vectors, with `RAYONNE_VOYAGE_API_KEY`. Without Docker, give the same values to the server and to the worker. When the model or the size changes, all vectors are deleted at once and computed again, so they are never mixed.
+With Docker, they are in `.env`, except `RAYONNE_WORKER`, which `docker-compose.yml` sets; an empty `RAYONNE_EMBEDDINGS_URL` lets Voyage compute the vectors, with `RAYONNE_VOYAGE_API_KEY`. Without Docker, give the same values to the server and to the worker. When the model or the size changes, all vectors are deleted at once and computed again, so they are never mixed.
 
 **With an NVIDIA card**, use the image `ghcr.io/ggml-org/llama.cpp:server-cuda-b13642`, add `--n-gpu-layers 99` to its command and `gpus: all` to the service. Then raise `RAYONNE_EMBEDDINGS_PARALLEL`, for example to 8, with `--parallel 9` and `--ctx-size 36864` (4,096 per text). This has not been tested.
 

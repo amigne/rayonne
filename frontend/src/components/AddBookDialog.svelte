@@ -22,7 +22,6 @@
   let fileInput = $state<HTMLInputElement>();
 
   async function send(what: Dropped): Promise<void> {
-    if (upload?.busy) return;
     upload ??= new Upload();
     if (await upload.send(libraryId, what)) onUploaded();
   }

@@ -122,8 +122,8 @@ becomes a book, its articles are kept but no longer given.
 
 ## Sorting
 
-`sort` is `title`, `author`, `series`, `publisher`, `published`, `added`, `rating` or `status`,
-and `order` is `asc` or `desc`. Titles are sorted without their leading article,
+`sort` is `title`, `author`, `series`, `publisher`, `published`, `added`, `pages`,
+`rating` or `status`, and `order` is `asc` or `desc`. Titles are sorted without their leading article,
 as in Calibre. Books without a value (no series, no rating) come last in both
 directions.
 

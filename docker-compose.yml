@@ -78,7 +78,7 @@ services:
     <<: *rayonne
     environment:
       <<: *environment
-      # Makes the first account, if it does not exist.
+      # Makes a global administrator, if there is none that is active.
       RAYONNE_ADMIN_EMAIL: ${RAYONNE_ADMIN_EMAIL:-}
       RAYONNE_ADMIN_PASSWORD: ${RAYONNE_ADMIN_PASSWORD:-}
       RAYONNE_PUBLIC_URL: ${RAYONNE_PUBLIC_URL:-}

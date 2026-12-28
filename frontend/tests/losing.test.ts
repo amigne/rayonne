@@ -220,6 +220,22 @@ describe('the record of a document', () => {
     expect(screen.queryByRole('dialog', { name: 'Emma' })).toBeNull();
     expect(screen.queryByRole('dialog', { name: 'Persuasion' })).not.toBeNull();
   });
+
+  it('shows the day of publication, which some browsers only read alone', async () => {
+    vi.spyOn(api, 'contents').mockResolvedValue({ chapters: [], articles: [] });
+    // As the server gives it. Safari does not know this form.
+    const pubdate = '1843-10-01 00:00:00+00';
+    vi.spyOn(api, 'book').mockResolvedValue(record('a', 'Emma', { pubdate }));
+    const strict = class extends Date {
+      constructor(...at: [number | string]) {
+        super(...at);
+        if (String(at[0]).includes(' ')) this.setTime(NaN);
+      }
+    };
+    vi.stubGlobal('Date', strict);
+    render(Detail, props);
+    await screen.findByText('1 octobre 1843');
+  });
 });
 
 describe('the articles of an issue', () => {

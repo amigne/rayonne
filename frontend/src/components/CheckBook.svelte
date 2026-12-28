@@ -14,8 +14,9 @@
     type Doubt,
     type FieldValue,
   } from '../lib/completion';
-  import { explain, t } from '../lib/i18n';
+  import { explain, shownTitle, t } from '../lib/i18n';
   import { isPeriodical } from '../lib/issues';
+  import { notices } from '../lib/notices.svelte';
   import IssueDate from './IssueDate.svelte';
   import LanguagesInput from './LanguagesInput.svelte';
   import ListInput from './ListInput.svelte';
@@ -36,6 +37,10 @@
   } = $props();
 
   const id = $props.id();
+  let gone = false;
+  $effect(() => () => {
+    gone = true;
+  });
   /** Fields that can be written here. The others are edited with the whole record. */
   const WRITTEN: CheckedField[] = [
     'title',
@@ -84,15 +89,15 @@
   }
 
   /** The next book to check, among those on screen behind. */
-  async function another(): Promise<string | undefined> {
-    const libraries = browse.libraries.length ? browse.libraries : [book.library_id];
+  async function another(than: typeof book): Promise<string | undefined> {
+    const libraries = browse.libraries.length ? browse.libraries : [than.library_id];
     const { books } = await api.books(libraries, [
       ...filterParams({ ...$state.snapshot(browse.filters), to_check: true }),
       ['sort', browse.sort],
       ['order', browse.descending ? 'desc' : 'asc'],
       ['limit', '2'],
     ]);
-    return books.find((other) => other.id !== book.id)?.id;
+    return books.find((other) => other.id !== than.id)?.id;
   }
 
   async function confirm(next: boolean): Promise<void> {
@@ -106,13 +111,16 @@
     if (wrong) return;
     busy = true;
     error = '';
+    // Someone can open another book in the meantime.
+    const checked = book;
+    const name = $shownTitle(book);
     try {
       const values = given.map((a): [CheckedField, FieldValue] => [
         a.doubt.field,
         a.chosen < 0 ? written(a) : a.options[a.chosen].value,
       ]);
-      const following = next ? await another() : undefined;
-      const changes = editFor(book, new Map(values));
+      const following = next ? await another(checked) : undefined;
+      const changes = editFor(checked, new Map(values));
       // The first option is what the book has.
       const taken = takenFrom(
         given
@@ -120,11 +128,12 @@
           .map((a) => ({ field: a.doubt.field, sources: a.options[a.chosen].sources })),
       );
       if (taken.length) changes.taken = taken;
-      await api.confirmBook(book.id, changes);
+      await api.confirmBook(checked.id, changes);
       onDone();
-      if (following) onOpen(following);
+      if (following && !gone && book === checked) onOpen(following);
     } catch (e) {
       error = $explain(e);
+      if (gone) notices.add({ text: `${name}${$t('colon')} ${error}`, error: true });
     }
     busy = false;
   }

@@ -158,12 +158,7 @@
       },
       moved: (cfi, atEnd) => savePos({ cfi }, atEnd),
       turning: () => (looking = false),
-      // Selecting text highlights it.
-      selected: (range, contents) => {
-        const selection = contents?.window?.getSelection();
-        void addHighlight(range, selection?.toString()?.trim() ?? '');
-        selection?.removeAllRanges();
-      },
+      selected: (selected) => (canHighlight = selected),
     });
     epub = view;
     await view.open();
@@ -262,7 +257,12 @@
     savePos(at, moved && atEnd);
   }
 
-  async function highlightPdf(): Promise<void> {
+  async function highlight(): Promise<void> {
+    if (kind === 'epub') {
+      const taken = epub?.takeSelection();
+      if (taken) await addHighlight(taken.cfi, taken.excerpt);
+      return;
+    }
     for (const { location, excerpt } of pdf?.takeSelection() ?? []) {
       await annotate(location, excerpt, 'yellow');
     }
@@ -289,6 +289,7 @@
       return true;
     } catch (e) {
       error = $explain(e);
+      if (gone) notices.add({ text: `${$t('note_not_saved')} ${error}`, error: true });
       return false;
     }
   }
@@ -367,7 +368,7 @@
     let cancelled = false;
     const leaving = new AbortController();
     const fmt = format.toUpperCase();
-    kind =
+    const opened =
       fmt === 'EPUB'
         ? 'epub'
         : fmt === 'PDF'
@@ -375,16 +376,17 @@
           : fmt === 'CBZ' || fmt === 'CBR'
             ? 'comic'
             : 'other';
+    kind = opened;
 
     (async () => {
-      if (kind === 'other') return;
+      if (opened === 'other') return;
       try {
         const [content, saved, kept] = await Promise.all([
-          kind === 'comic'
+          opened === 'comic'
             ? api.comicPages(bookId, fmt)
-            : kind === 'pdf'
+            : opened === 'pdf'
               ? openPartially(`/books/${bookId}/formats/${fmt}/read`, leaving.signal)
-              : authBlob(`/books/${bookId}/formats/${fmt}/read`),
+              : authBlob(`/books/${bookId}/formats/${fmt}/read`, leaving.signal),
           // Without it, the book would open at its start, and the place would be lost.
           api.getPosition(bookId, fmt).then((r) => r.position),
           api
@@ -393,7 +395,7 @@
             .catch(() => null),
         ]);
         if (cancelled) return;
-        settings = kept ?? { double_page: kind === 'epub', rtl: false };
+        settings = kept ?? { double_page: opened === 'epub', rtl: false };
         await loadAnnotations(fmt);
         if (cancelled) return;
         if (content instanceof Blob) {
@@ -468,6 +470,12 @@
     <span class={['icon', { both }]} aria-hidden="true">{icon}</span>
     <span class="text">{text}</span>
   {/snippet}
+  {#snippet highlightButton()}
+    <!-- Pressing the button must not drop the selection. -->
+    <button disabled={!canHighlight} onpointerdown={(e) => e.preventDefault()} onclick={highlight}>
+      {@render label('✎', $t('highlight'))}
+    </button>
+  {/snippet}
 
   <div class="reader__bar">
     <button onclick={onBack}>{@render label('←', $t('back'), true)}</button>
@@ -477,7 +485,7 @@
       {#if before?.cfi}
         <button onclick={resume}>{@render label('↩', $t('resume_reading'))}</button>
       {/if}
-      <span class="muted hint">{$t('select_to_highlight')}</span>
+      {@render highlightButton()}
     {:else if kind === 'comic' && pageCount}
       <button onclick={() => turnPage(false)} disabled={page <= 0}>
         {@render label('‹', $t('prev'))}
@@ -508,14 +516,7 @@
         +
       </button>
       <button onclick={bookmarkPage}>{@render label('★', $t('bookmark_pdf_page'), true)}</button>
-      <!-- Pressing the button must not drop the selection. -->
-      <button
-        disabled={!canHighlight}
-        onpointerdown={(e) => e.preventDefault()}
-        onclick={highlightPdf}
-      >
-        {@render label('✎', $t('highlight'))}
-      </button>
+      {@render highlightButton()}
       {#if before}
         <button onclick={resume}>{@render label('↩', $t('resume_reading'))}</button>
       {/if}

@@ -20,7 +20,8 @@ distributions, as for the other dependencies.
 
 ## What cannot be read
 
-These archives are refused with a message that says why:
+These archives cannot be read online, and a message says why. Only those split into several parts
+are refused when they are added:
 
 - password-protected archives;
 - archives split into several parts;
@@ -30,9 +31,10 @@ These archives are refused with a message that says why:
 
 ## Handling untrusted archives
 
-- Pages are decompressed in memory, one at a time. Nothing is written to disk,
-  so the paths inside an archive cannot be used to escape a folder, and content
-  stays encrypted at rest.
+- Pages are decompressed in memory, one at a time. They are not written to
+  disk, so the paths inside an archive cannot be used to escape a folder. Only a comic
+  of more than 64 MiB is, as a whole, unencrypted and without a name, in the temporary
+  folder.
 - Each page, the RAR decoder's memory and the number of entries are limited.
 - The type of an archive comes from its content, not from its extension.
 - Open comics are cached in memory within a budget, and dropped when idle.

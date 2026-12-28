@@ -66,7 +66,7 @@ Choisissez **Lire**. Tournez les pages avec les flèches du clavier ou les bouto
 
 ## 6. L'annoter
 
-1. Dans le livre, sélectionnez quelques mots. Ils sont surlignés.
+1. Dans le livre, sélectionnez quelques mots, puis choisissez **Surligner**.
 2. Choisissez **Annotations**.
 3. Écrivez une note sous le passage.
 

@@ -412,12 +412,13 @@ impl CalibreLibrary {
     }
 
     fn read_books(conn: &Database, columns: &[CalibreCustomColumn]) -> Result<Vec<CalibreBook>> {
-        // Calibre 9 removed this column: the ISBN is only among the identifiers.
+        // Calibre 9 removed this column, and those before only write among the identifiers.
+        let isbn =
+            "(SELECT val FROM identifiers i WHERE i.book = books.id AND lower(type) = 'isbn' \
+             AND val <> '')";
         let isbn = match has_column(conn, "books", "isbn")? {
-            true => "isbn",
-            false => {
-                "(SELECT val FROM identifiers i WHERE i.book = books.id AND lower(type) = 'isbn')"
-            }
+            true => format!("COALESCE({isbn}, NULLIF(isbn, ''))"),
+            false => isbn.to_string(),
         };
         let mut stmt = conn.prepare(&format!(
             "SELECT id, uuid, title, sort, author_sort, series_index, {isbn}, path, has_cover, \
@@ -765,21 +766,17 @@ mod tests {
         let facts = |calibre_9: bool| {
             let folder = std::env::temp_dir().join(format!("rayonne-{}", uuid::Uuid::new_v4()));
             crate::export::tests::calibre_library(&folder);
-            // Calibre 8 only fills this column in old libraries.
             let db = Connection::open(folder.join("metadata.db")).unwrap();
-            let fill = "DROP TRIGGER books_update_trg; UPDATE books SET isbn = '9782070000000' WHERE id = 3";
-            db.execute_batch(fill).unwrap();
             if calibre_9 {
                 crate::export::tests::upgrade_to_calibre_9(&folder);
                 assert!(!has_column(&db, "books", "isbn").unwrap());
             }
             let library = CalibreLibrary::open(&folder).unwrap();
             std::fs::remove_dir_all(&folder).ok();
-            let isbn = |book: &CalibreBook| book.isbn.clone().filter(|isbn| !isbn.is_empty());
+            let isbn = |book: &CalibreBook| book.isbn.clone();
             let isbns: Vec<_> = library.books.iter().map(isbn).collect();
             assert_eq!(isbns, [Some("9782070000000".to_string()), None]);
-            let mut books = library.books;
-            books.iter_mut().for_each(|book| book.isbn = None);
+            let books = library.books;
             let (names, columns) = (library.names, library.custom_columns);
             format!("{books:#?} {names:#?} {columns:#?}")
         };

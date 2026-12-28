@@ -232,9 +232,11 @@
   }
 
   export function next(): void {
+    touched = true;
     viewer?.nextPage();
   }
   export function previous(): void {
+    touched = true;
     viewer?.previousPage();
   }
   export function zoom(larger: boolean): void {

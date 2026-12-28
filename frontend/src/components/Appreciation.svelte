@@ -35,15 +35,16 @@
   }
 
   async function loadAll(): Promise<void> {
-    all = await api.appreciations(bookId);
+    all = await api.appreciations(id);
   }
 
+  // The same one when only its record is read again: what is being typed stays.
+  const id = $derived(bookId);
   $effect(() => {
     mine = null;
-    Promise.all([
-      api.myAppreciations(bookId).then((r) => (mine = r.appreciations)),
-      loadAll(),
-    ]).catch((e) => (error = $explain(e)));
+    Promise.all([api.myAppreciations(id).then((r) => (mine = r.appreciations)), loadAll()]).catch(
+      (e) => (error = $explain(e)),
+    );
   });
 </script>
 
