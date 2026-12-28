@@ -102,6 +102,8 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
 #[derive(Clone, Default)]
 struct Entry {
     skipped: bool,
+    /// See [`attempt`].
+    attempt: bool,
     /// Replaces the one of the route.
     action: Option<&'static str>,
     actor: Option<(Uuid, String)>,
@@ -199,6 +201,12 @@ pub async fn act<T: Send + 'static>(
 /// Nothing happened that is worth an entry.
 pub fn skip() {
     with(|e| e.skipped = true);
+}
+
+/// Someone who is not signed in tried an account. Other requests from nobody have no entry,
+/// since anyone could otherwise fill the log. Only call it within a limit.
+pub fn attempt() {
+    with(|e| e.attempt = true);
 }
 
 /// The request turned out to be another action than its route tells.
@@ -339,9 +347,7 @@ async fn save(pool: &PgPool, action: &str, status: StatusCode) {
         }
         _ => "failed",
     };
-    // Requests from nobody are only worth an entry when they try an account.
-    // Anyone could otherwise fill the log.
-    let known = entry.actor.is_some() || action.starts_with("session.");
+    let known = entry.actor.is_some() || entry.attempt;
     if entry.skipped || !known {
         return;
     }
@@ -815,6 +821,15 @@ mod tests {
         let long = login(format!("{}@example.org", "a".repeat(300)));
         let refused = app.post(&nobody, "/auth/login", long).await;
         assert_eq!(refused, StatusCode::UNAUTHORIZED);
+        // What does not reach the account.
+        for (path, body) in [
+            ("/auth/login", json!({})),
+            ("/auth/login", login("a\0@example.org".to_string())),
+            ("/me/sessions/end", json!({ "password": "x" })),
+            ("/me/password", json!({})),
+        ] {
+            assert!(!app.post(&nobody, path, body).await.is_success(), "{path}");
+        }
         assert_eq!(entries(&app, 0).await.len(), 0);
 
         let most = crate::routes::UNKNOWN_EACH_HOUR as usize;

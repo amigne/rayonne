@@ -23,8 +23,8 @@ alone.
 
 For someone who forgot their password, a global administrator, or the command
 `rayonne password-link EMAIL` on the server, makes a link. It works once, for 24 hours, and a new
-one replaces it. It stops working if its author is no longer an active global administrator, or
-if the account is deactivated. Only its hash is stored. Its use ends all the sessions of the
+one replaces it. It stops working if its author is no longer an active global administrator, if
+the account is deactivated, or if its email address changes. Only its hash is stored. Its use ends all the sessions of the
 account; the second factor stays on, and is still asked for.
 
 API tokens and connected assistants do not depend on the password. They are revoked one by one.

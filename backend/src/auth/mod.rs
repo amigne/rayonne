@@ -3,6 +3,7 @@ pub mod rights;
 pub mod totp_secret;
 
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use argon2::password_hash::{
     rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
@@ -14,6 +15,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
+use tokio::sync::Semaphore;
 use totp_rs::{Algorithm, Secret, TOTP};
 
 use crate::audit;
@@ -22,7 +24,47 @@ use crate::routes::AppState;
 
 use rights::{Access, Limits, Right};
 
+/// How long someone waits while the server checks the passwords of others.
+const PASSWORD_WAIT: Duration = Duration::from_secs(10);
+
+/// Works on a password away from the threads that serve requests, on half of the processors at
+/// most: anyone can ask for it.
+async fn on_password<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, AppError> {
+    static PLACES: LazyLock<Semaphore> = LazyLock::new(|| {
+        let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+        Semaphore::new((processors / 2).max(1))
+    });
+    let place = tokio::time::timeout(PASSWORD_WAIT, PLACES.acquire()).await;
+    let place = place.map_err(|_| AppError::TooManyRequests)?;
+    let done = tokio::task::spawn_blocking(move || {
+        // Until the end, even if nobody waits for it any more.
+        let _place = place;
+        work()
+    });
+    done.await.map_err(|e| AppError::Internal(e.to_string()))
+}
+
 /// Hashes a password with Argon2id.
+pub async fn new_hash(password: &str) -> Result<String, AppError> {
+    let password = password.to_string();
+    on_password(move || hash_password(&password)).await?
+}
+
+/// See [`verify_password`].
+pub async fn is_password(password: &str, hash: &str) -> Result<bool, AppError> {
+    let (password, hash) = (password.to_string(), hash.to_string());
+    on_password(move || verify_password(&password, &hash)).await
+}
+
+/// See [`check_password`].
+pub async fn is_password_of(password: &str, hash: Option<&str>) -> Result<bool, AppError> {
+    let (password, hash) = (password.to_string(), hash.map(str::to_string));
+    on_password(move || check_password(&password, hash.as_deref())).await
+}
+
+/// Same as [`new_hash`], for commands and tests.
 pub fn hash_password(password: &str) -> Result<String, AppError> {
     let salt = SaltString::generate(&mut OsRng);
     let hash = Argon2::default()
@@ -32,7 +74,7 @@ pub fn hash_password(password: &str) -> Result<String, AppError> {
 }
 
 /// Checks a password against its hash.
-pub fn verify_password(password: &str, hash: &str) -> bool {
+fn verify_password(password: &str, hash: &str) -> bool {
     #[cfg(test)]
     tests::VERIFIED.with_borrow_mut(|hashes| hashes.push(hash.to_string()));
     match PasswordHash::new(hash) {
@@ -48,7 +90,7 @@ static NO_ACCOUNT: LazyLock<String> =
     LazyLock::new(|| hash_password(&generate_token()).expect("hash of a random password"));
 
 /// Checks the password of an account, or of none: the work is the same.
-pub fn check_password(password: &str, hash: Option<&str>) -> bool {
+fn check_password(password: &str, hash: Option<&str>) -> bool {
     // Made at the first call whatever the account, and only then.
     let no_account = NO_ACCOUNT.as_str();
     let matches = verify_password(password, hash.unwrap_or(no_account));

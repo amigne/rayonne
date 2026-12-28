@@ -503,7 +503,7 @@ async fn create_user(
     auth::ensure_global_admin(&user)?;
     settings::validate_email(&req.email)?;
     settings::validate_password(&req.password)?;
-    let hash = auth::hash_password(&req.password)?;
+    let hash = auth::new_hash(&req.password).await?;
     let id: Option<uuid::Uuid> = sqlx::query_scalar(
         "INSERT INTO users (email, password_hash, is_global_admin) VALUES ($1, $2, $3) \
          ON CONFLICT (email) DO NOTHING RETURNING id",

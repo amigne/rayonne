@@ -53,7 +53,7 @@ pub(super) async fn confirm(
         .bind(user.id)
         .fetch_one(&state.pool)
         .await?;
-    if !auth::verify_password(password, &hash) {
+    if !auth::is_password(password, &hash).await? {
         // Not a 401, which means that the session is over.
         let message = "wrong password".to_string();
         return Err(AppError::Rejected("wrong_password", message));

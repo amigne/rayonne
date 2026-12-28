@@ -502,6 +502,10 @@ async fn get_position(
     Ok(Json(json!({ "position": position })))
 }
 
+pub const MAX_FORMAT_BYTES: usize = 20;
+/// Of a place in a book.
+pub const MAX_POSITION_BYTES: usize = 8192;
+
 #[derive(Deserialize)]
 struct PositionBody {
     format: String,
@@ -521,6 +525,13 @@ async fn put_position(
 ) -> Result<Json<Value>, AppError> {
     let library_id = book_library(&state.pool, book_id).await?;
     auth::library_access(&state.pool, &user, library_id).await?;
+    let position = body.position.to_string();
+    if body.format.len() > MAX_FORMAT_BYTES || position.len() > MAX_POSITION_BYTES {
+        return Err(AppError::rejected(
+            "too_large",
+            "this position is too large",
+        ));
+    }
     let mut tx = state.pool.begin().await?;
     sqlx::query(
         "INSERT INTO reading_positions (user_id, book_id, format, position) \
@@ -531,7 +542,7 @@ async fn put_position(
     .bind(user.id)
     .bind(book_id)
     .bind(body.format.to_uppercase())
-    .bind(body.position.to_string())
+    .bind(position)
     .execute(&mut *tx)
     .await?;
     sqlx::query(

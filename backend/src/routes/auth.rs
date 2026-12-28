@@ -115,10 +115,10 @@ async fn register(
     }
 
     settings::validate_password(&req.password)?;
+    let name = checked_name(&req.name)?;
     verify_captcha(&state, req.captcha_token.as_deref()).await?;
 
-    let name = req.name.trim();
-    let hash = auth::hash_password(&req.password)?;
+    let hash = auth::new_hash(&req.password).await?;
     let id: Option<uuid::Uuid> = sqlx::query_scalar(
         "INSERT INTO users (email, password_hash, is_global_admin, name) \
          VALUES ($1, $2, false, $3) ON CONFLICT (email) DO NOTHING RETURNING id",
@@ -136,6 +136,15 @@ async fn register(
     audit::actor(id, &req.email);
     audit::target("user", Some(id), &req.email);
     Ok(Json(json!({ "id": id, "email": req.email })))
+}
+
+/// The name of a person, without spaces around it.
+fn checked_name(name: &str) -> Result<&str, AppError> {
+    let name = name.trim();
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Err(AppError::rejected("name_too_long", "the name is too long"));
+    }
+    Ok(name)
 }
 
 #[derive(sqlx::FromRow)]
@@ -200,11 +209,12 @@ async fn accept_invitation(
             AppError::rejected("invitation_invalid", "unknown, used or expired invitation")
         })?;
 
-    if req.name.trim().is_empty() {
+    let name = checked_name(&req.name)?;
+    if name.is_empty() {
         return Err(AppError::rejected("name_needed", "a name is needed"));
     }
     settings::validate_password(&req.password)?;
-    let hash = auth::hash_password(&req.password)?;
+    let hash = auth::new_hash(&req.password).await?;
 
     let mut tx = state.pool.begin().await?;
     let id: Option<uuid::Uuid> = sqlx::query_scalar(
@@ -214,7 +224,7 @@ async fn accept_invitation(
     .bind(&inv.email)
     .bind(&hash)
     .bind(inv.is_global_admin)
-    .bind(req.name.trim())
+    .bind(name)
     .fetch_optional(&mut *tx)
     .await?;
     let id = id.ok_or_else(|| {
@@ -275,8 +285,7 @@ async fn login(
     State(state): State<AppState>,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<Value>, AppError> {
-    if req.email.len() > settings::MAX_EMAIL_BYTES {
-        audit::skip();
+    if req.email.len() > settings::MAX_EMAIL_BYTES || req.email.contains('\0') {
         return Err(AppError::WrongCredentials);
     }
 
@@ -295,9 +304,7 @@ async fn login(
         None => format!("email:{}", req.email.to_lowercase()),
     };
     if !state.limiter.take(&key) {
-        // The failures that led here have their entries. Attackers could
-        // otherwise add as many as they like.
-        audit::skip();
+        // The failures that led here have their entries.
         return Err(AppError::TooManyRequests);
     }
 
@@ -306,17 +313,18 @@ async fn login(
         Some(user) => {
             audit::target("user", Some(user.id), &user.email);
             audit::detail("reason", "password");
+            audit::attempt();
         }
         None => {
             audit::detail("reason", "unknown_account");
             // There is no end to the addresses that can be made up.
-            if state.unknown_rate.spend("").is_err() {
-                audit::skip();
+            if state.unknown_rate.spend("").is_ok() {
+                audit::attempt();
             }
         }
     }
     let hash = user.as_ref().map(|user| user.password_hash.as_str());
-    let accepted = auth::check_password(&req.password, hash);
+    let accepted = auth::is_password_of(&req.password, hash).await?;
     let Some(user) = user.filter(|_| accepted) else {
         return Err(AppError::WrongCredentials);
     };
@@ -363,14 +371,20 @@ async fn login(
         sqlx::query(sql).execute(&state.pool).await?;
     }
     let token = auth::generate_token();
-    sqlx::query(
+    // The password can have been changed since, which ends the sessions.
+    let opened = sqlx::query(
         "INSERT INTO sessions (token_hash, user_id, expires_at) \
-         VALUES ($1, $2, now() + interval '30 days')",
+         SELECT $1, id, now() + interval '30 days' FROM users \
+         WHERE id = $2 AND password_hash = $3 AND deactivated_at IS NULL FOR SHARE",
     )
     .bind(auth::token_hash(&token))
     .bind(user.id)
+    .bind(&user.password_hash)
     .execute(&state.pool)
     .await?;
+    if opened.rows_affected() == 0 {
+        return Err(AppError::WrongCredentials);
+    }
     audit::actor(user.id, &user.email);
     audit::no_detail("reason");
 
@@ -439,10 +453,7 @@ async fn update_me(
     user: AuthUser,
     Json(req): Json<UpdateMe>,
 ) -> Result<Json<Value>, AppError> {
-    let name = req.name.trim();
-    if name.chars().count() > MAX_NAME_CHARS {
-        return Err(AppError::rejected("name_too_long", "the name is too long"));
-    }
+    let name = checked_name(&req.name)?;
     sqlx::query("UPDATE users SET name = NULLIF($1, '') WHERE id = $2")
         .bind(name)
         .bind(user.id)

@@ -93,6 +93,13 @@ async fn change_account(
     if let Some(active) = change.active {
         audit::detail("active", active);
     }
+    let moved: Option<bool> = sqlx::query_scalar(
+        "SELECT email <> COALESCE($2::citext, email) FROM users WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(email)
+    .fetch_optional(&mut *tx)
+    .await?;
     let changed = sqlx::query(
         "UPDATE users SET \
              name = CASE WHEN $2::text IS NULL THEN name ELSE NULLIF($2, '') END, \
@@ -126,6 +133,9 @@ async fn change_account(
     if change.active == Some(false) {
         // Activating the account again must not open them again.
         passwords::end_sessions(&mut tx, id, None).await?;
+    }
+    if change.active == Some(false) || moved == Some(true) {
+        // It can have been sent to a wrong address.
         passwords::forget_link(&mut tx, id).await?;
     }
     tx.commit().await?;

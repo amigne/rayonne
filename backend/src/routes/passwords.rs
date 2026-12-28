@@ -77,7 +77,7 @@ async fn change(
 ) -> Result<Json<Value>, AppError> {
     confirm(&state, &user, &req.password).await?;
     settings::validate_password(&req.new_password)?;
-    let hash = auth::hash_password(&req.new_password)?;
+    let hash = auth::new_hash(&req.new_password).await?;
     let mut tx = state.pool.begin().await?;
     write(&mut tx, user.id, &hash).await?;
     let ended = end_sessions(&mut tx, user.id, auth::authorization(&parts, "Bearer")).await?;
@@ -231,12 +231,16 @@ async fn choose(
     State(state): State<AppState>,
     Json(req): Json<Choice>,
 ) -> Result<Json<Value>, AppError> {
-    let mut tx = state.pool.begin().await?;
-    let (id, email) = find_link(&mut tx, &req.token)
-        .await?
-        .ok_or_else(|| AppError::rejected("link_over", "this link is over, or was already used"))?;
+    let over = || AppError::rejected("link_over", "this link is over, or was already used");
+    // Before the work, which must not keep a connection.
+    let mut db = state.pool.acquire().await?;
+    find_link(&mut db, &req.token).await?.ok_or_else(over)?;
+    drop(db);
     settings::validate_password(&req.password)?;
-    let hash = auth::hash_password(&req.password)?;
+    let hash = auth::new_hash(&req.password).await?;
+    let mut tx = state.pool.begin().await?;
+    let found = find_link(&mut tx, &req.token).await?;
+    let (id, email) = found.ok_or_else(over)?;
     write(&mut tx, id, &hash).await?;
     let ended = end_sessions(&mut tx, id, None).await?;
     tx.commit().await?;
@@ -358,6 +362,19 @@ mod tests {
         let own = format!("/admin/users/{}/password-link", admin.id);
         let status = app.post(&admin.session, &own, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // Sent to a wrong address, which is then corrected.
+        let token = link(&app, &admin, &ada).await;
+        let path = format!("/auth/password-links/{token}");
+        let account = format!("/admin/users/{}", ada.id);
+        for (email, valid) in [(ada.email.as_str(), true), ("right@example.org", false)] {
+            let body = json!({ "email": email });
+            app.patch(&admin.session, &account, body).await;
+            let link = app.get_json(&nobody(), &path).await;
+            assert_eq!(link["valid"], valid);
+        }
+        let back = json!({ "email": ada.email });
+        app.patch(&admin.session, &account, back).await;
 
         // Too many attempts, and a second factor.
         for _ in 0..6 {

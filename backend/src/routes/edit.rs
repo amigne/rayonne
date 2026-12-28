@@ -29,6 +29,13 @@ use crate::records;
 use crate::roles::{self, Roles};
 use crate::style::title_sort;
 
+/// Of a list: each value costs more than the last one.
+const MAX_NAMES: usize = 500;
+const MAX_NAME_CHARS: usize = 500;
+const MAX_IDENTIFIERS: usize = 100;
+const MAX_TITLE_CHARS: usize = 2000;
+const MAX_TEXT_CHARS: usize = 500_000;
+
 pub const MAX_COVER_BYTES: usize = 10 * 1024 * 1024;
 
 pub fn routes() -> Router<AppState> {
@@ -228,6 +235,45 @@ async fn change_types(
     Ok(Json(json!({ "changed": changed })))
 }
 
+impl BookEdit {
+    /// More than any record needs, and little enough for the database.
+    fn check_size(&self) -> Result<(), AppError> {
+        let is_long = |text: &str, most: usize| text.len() > most && text.chars().count() > most;
+        let people = self.roles.iter().flatten().flat_map(|(_, names)| names);
+        let people = people.chain(self.authors.iter().flatten());
+        let own = self.series.iter().chain(&self.publisher);
+        let (languages, tags) = (self.languages.iter().flatten(), self.tags.iter().flatten());
+        let ids = self.identifiers.iter().flatten();
+        let values = || self.custom.iter().flatten().flat_map(|(_, values)| values);
+        if people.clone().count().max(tags.clone().count()) > MAX_NAMES
+            || languages.clone().count().max(values().count()) > MAX_NAMES
+            || self.custom.as_ref().is_some_and(|c| c.len() > MAX_NAMES)
+            || ids.clone().count() > MAX_IDENTIFIERS
+        {
+            return Err(AppError::rejected(
+                "names_invalid",
+                "too many names or values",
+            ));
+        }
+        let ids = ids.flat_map(|id| [&id.kind, &id.val]);
+        let mut names = people.chain(own).chain(languages).chain(tags).chain(ids);
+        let mut texts = self.comments.iter().chain(values());
+        if names.any(|name| is_long(name, MAX_NAME_CHARS))
+            || self
+                .title
+                .iter()
+                .any(|title| is_long(title, MAX_TITLE_CHARS))
+            || texts.any(|text| is_long(text, MAX_TEXT_CHARS))
+        {
+            return Err(AppError::rejected(
+                "name_too_long",
+                "a name or a text is too long",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Changes a book. See [`complete::edit_by_person`] for what someone asks for.
 pub async fn apply(
     db: &mut PgConnection,
@@ -235,6 +281,7 @@ pub async fn apply(
     book_id: Uuid,
     edit: &BookEdit,
 ) -> Result<(), AppError> {
+    edit.check_size()?;
     // It may have moved to another library, whose names are not the same.
     let is_there: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM books WHERE id = $1 AND library_id = $2 FOR UPDATE")
@@ -888,6 +935,42 @@ mod tests {
         }
         let path = format!("/libraries/{library}/suggestions?field=tags&q=");
         assert_eq!(app.get(&other, &path).await.0, StatusCode::FORBIDDEN);
+    }
+
+    #[sqlx::test]
+    async fn a_record_has_limits(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        let path = format!("/books/{}", app.book(library, "EPUB", b"x").await);
+        let names = |count: usize| -> Vec<String> { (0..count).map(|n| n.to_string()).collect() };
+        let ids: Vec<Value> = (0..=MAX_IDENTIFIERS)
+            .map(|n| json!({ "type": n.to_string(), "val": "x" }))
+            .collect();
+        let long = "é".repeat(MAX_NAME_CHARS + 1);
+        for (edit, code) in [
+            (json!({ "tags": names(MAX_NAMES + 1) }), "names_invalid"),
+            (json!({ "authors": names(MAX_NAMES + 1) }), "names_invalid"),
+            (
+                json!({ "authors": names(300), "roles": { "writer": names(300) } }),
+                "names_invalid",
+            ),
+            (json!({ "identifiers": ids }), "names_invalid"),
+            (json!({ "tags": [long] }), "name_too_long"),
+            (json!({ "series": long }), "name_too_long"),
+            (
+                json!({ "title": "x".repeat(MAX_TITLE_CHARS + 1) }),
+                "name_too_long",
+            ),
+        ] {
+            let (status, refused) = app.patch_any(&writer, &path, edit).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(refused["code"], code);
+        }
+        let most = json!({ "tags": names(MAX_NAMES), "authors": ["é".repeat(MAX_NAME_CHARS)] });
+        assert_eq!(app.patch(&writer, &path, most).await, StatusCode::OK);
+        let detail = app.get_json(&writer, &path).await;
+        assert_eq!(detail["tags"].as_array().unwrap().len(), MAX_NAMES);
     }
 
     #[sqlx::test]
