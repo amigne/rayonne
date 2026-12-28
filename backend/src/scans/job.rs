@@ -40,6 +40,8 @@ pub struct Reader {
     at_once: usize,
     /// Objects that could not be read from storage.
     pub(super) unavailable: Vec<String>,
+    /// The last one that was read, since a file is read a few pages at a time.
+    last: Option<(String, Content)>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -87,6 +89,7 @@ impl Reader {
             known: None,
             at_once: usize::clamp(at_once, 1, 64),
             unavailable: Vec::new(),
+            last: None,
         }
     }
 
@@ -104,7 +107,8 @@ impl Reader {
                     Ok(false) => match self.next_second().await {
                         // New pages go first.
                         Ok(true) => continue,
-                        Ok(false) => {}
+                        // Nothing waits any more.
+                        Ok(false) => self.last = None,
                         Err(e) => {
                             tracing::error!(error = %format!("{e:#}"), "reading scans again");
                         }
@@ -149,11 +153,48 @@ impl Reader {
         .bind(languages)
         .execute(&self.pool)
         .await?;
-        // They are left again at once if nothing changed.
-        sqlx::query("UPDATE scans SET state = 'waiting' WHERE state = 'language'")
-            .execute(&self.pool)
-            .await?;
+        // Reading them again only to leave them again would take the place of others.
+        let left: Vec<(Uuid, String, String, Vec<String>)> = sqlx::query_as(
+            "SELECT s.book_id, s.format, COALESCE(s.missing, ''), \
+             ARRAY(SELECT l.code FROM book_languages bl JOIN languages l ON l.id = bl.language_id \
+               WHERE bl.book_id = s.book_id ORDER BY bl.position) \
+             FROM scans s WHERE s.state = 'language'",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        for (book, format, missing, codes) in left {
+            let is_known = match choose(engine, &codes, None) {
+                Choice::Known(_) => true,
+                Choice::Unknown => engine.has(tesseract::names(&missing)),
+                Choice::Missing(code) => code != missing,
+            };
+            if is_known {
+                sqlx::query(
+                    "UPDATE scans SET state = 'waiting' \
+                     WHERE book_id = $1 AND format = $2 AND state = 'language'",
+                )
+                .bind(book)
+                .bind(format)
+                .execute(&self.pool)
+                .await?;
+            }
+        }
         Ok(())
+    }
+
+    /// The file of this object.
+    pub(super) async fn file(&mut self, key: &str) -> Result<Result<Content>> {
+        if let Some((_, file)) = self.last.as_ref().filter(|(last, _)| last == key) {
+            return Ok(Ok(file.clone()));
+        }
+        // Before the next one is there too.
+        self.last = None;
+        let (store, object) = (self.store.clone(), key.to_string());
+        let file = tokio::task::spawn_blocking(move || store.whole(&object)).await?;
+        if let Ok(file) = &file {
+            self.last = Some((key.to_string(), file.clone()));
+        }
+        Ok(file)
     }
 
     /// Reads a few pages of one file. Returns false if there is none.
@@ -179,7 +220,7 @@ impl Reader {
         let Some(job) = job else {
             return Ok(false);
         };
-        let language = match choose(&engine, &job) {
+        let language = match choose(&engine, &job.codes, job.language.as_deref()) {
             Choice::Missing(code) => {
                 self.miss(&job, &code).await?;
                 return Ok(true);
@@ -202,8 +243,7 @@ impl Reader {
         let numbers: Vec<i32> = pages.iter().map(|p| p.page).collect();
         // Before they are read, in case the process does not survive them.
         self.count_try(&job, &numbers, 1).await?;
-        let (store, key) = (self.store.clone(), job.object_key.clone());
-        let file = match tokio::task::spawn_blocking(move || store.whole(&key)).await? {
+        let file = match self.file(&job.object_key).await? {
             Ok(file) => file,
             Err(e) => {
                 tracing::warn!(book = %job.book_id, error = %format!("{e:#}"), "file unavailable");
@@ -465,13 +505,13 @@ struct Done {
 }
 
 /// The languages of the record win over what the pages told.
-fn choose(engine: &Engine, job: &Job) -> Choice {
-    let Some(first) = job.codes.first() else {
-        let known = job.language.clone();
-        return known.map_or(Choice::Unknown, Choice::Known);
+fn choose(engine: &Engine, codes: &[String], told: Option<&str>) -> Choice {
+    let Some(first) = codes.first() else {
+        let told = told.map(str::to_string);
+        return told.map_or(Choice::Unknown, Choice::Known);
     };
     let mut names: Vec<&str> = Vec::new();
-    for name in job.codes.iter().map(|code| tesseract::names(code)) {
+    for name in codes.iter().map(|code| tesseract::names(code)) {
         if engine.has(name) && !names.contains(&name) {
             names.push(name);
         }

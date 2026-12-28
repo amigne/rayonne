@@ -16,7 +16,11 @@ Les invitations partent par votre serveur d'e-mail. Sous **Serveur d’e-mail**,
 l'hôte, le port, l'identifiant, le mot de passe et l'expéditeur. Le mot de passe est
 chiffré, et n'est plus jamais affiché.
 
-Sans serveur d'e-mail, transmettez vous-même le lien affiché après chaque invitation.
+Le port décide du chiffrement : dès le début de la connexion avec 465, par STARTTLS avec les
+autres, dont 587, utilisé si vous n'en donnez pas.
+
+Sans serveur d'e-mail, ou si l'e-mail n'est pas parti, transmettez vous-même le lien affiché
+après chaque invitation.
 
 ## Inviter
 
