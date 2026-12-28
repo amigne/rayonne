@@ -5,6 +5,7 @@
 //! links: they must never reach the log.
 
 use anyhow::{Context, Result};
+use lettre::message::header::ContentType;
 use lettre::message::Mailbox;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
@@ -37,20 +38,27 @@ impl Mailer {
         }))
     }
 
-    /// Sends an email in plain text.
-    pub async fn send(&self, to: &str, subject: &str, body: &str) -> Result<()> {
-        let from: Mailbox = self.from.parse().context("invalid sender address")?;
-        let to: Mailbox = to.parse().context("invalid recipient address")?;
-        let message = Message::builder()
-            .from(from)
-            .to(to)
-            .subject(subject)
-            .body(body.to_string())
-            .context("writing the message")?;
+    /// Sends an email with a private link, and tells whether it left. The link still works
+    /// otherwise, and can be passed on.
+    pub async fn try_send(&self, to: &str, subject: &str, body: &str) -> bool {
+        match self.send(to, subject, body).await {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::error!(error = %format!("{e:#}"), "an email could not be sent");
+                false
+            }
+        }
+    }
 
-        let mut builder = AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&self.host)
-            .context("SMTP client")?
-            .port(self.port);
+    /// Sends an email in plain text.
+    async fn send(&self, to: &str, subject: &str, body: &str) -> Result<()> {
+        let message = self.message(to, subject, body)?;
+        // On this port, the connection is encrypted from the start.
+        let client = match self.port {
+            465 => AsyncSmtpTransport::<Tokio1Executor>::relay(&self.host),
+            _ => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&self.host),
+        };
+        let mut builder = client.context("SMTP client")?.port(self.port);
         if let (Some(u), Some(p)) = (&self.username, &self.password) {
             builder = builder.credentials(Credentials::new(u.clone(), p.clone()));
         }
@@ -60,5 +68,40 @@ impl Mailer {
             .await
             .context("sending over SMTP")?;
         Ok(())
+    }
+
+    fn message(&self, to: &str, subject: &str, body: &str) -> Result<Message> {
+        let from: Mailbox = self.from.parse().context("invalid sender address")?;
+        let to: Mailbox = to.parse().context("invalid recipient address")?;
+        Message::builder()
+            .from(from)
+            .to(to)
+            .subject(subject)
+            .header(ContentType::TEXT_PLAIN)
+            .body(body.to_string())
+            .context("writing the message")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_email_tells_its_characters_and_a_failure_is_not_an_error() {
+        let mailer = Mailer {
+            host: "localhost".to_string(),
+            port: 465,
+            username: None,
+            password: None,
+            from: "rayonne@example.org".to_string(),
+        };
+        let message = mailer.message("ada@example.org", "É", "Invité·e").unwrap();
+        let sent = String::from_utf8(message.formatted()).unwrap();
+        assert!(
+            sent.contains("Content-Type: text/plain; charset=utf-8"),
+            "{sent}"
+        );
+        assert!(!mailer.try_send("not an address", "É", "x").await);
     }
 }

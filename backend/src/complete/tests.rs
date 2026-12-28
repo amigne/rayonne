@@ -1217,6 +1217,19 @@ async fn only_poor_covers_are_replaced(pool: PgPool) {
     assert_eq!(origin["sources"], json!(["open_library"]));
     assert_eq!(to_check(&app, &writer, &path).await, []);
 
+    // Also when the audit log cannot be written.
+    let file = covered(&format!("{}<!--1-->", with_isbn()), &blank);
+    let unlogged = add(&app, &writer, library, &file).await;
+    for (from, to) in [("audit_log", "away"), ("away", "audit_log")] {
+        let rename = format!("ALTER TABLE {from} RENAME TO {to}");
+        sqlx::query(sqlx::AssertSqlSafe(rename))
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        work(&app).await;
+    }
+    assert_eq!(cover_of(&app, &writer, &unlogged).await.unwrap(), better);
+
     // Back and forth.
     let back = format!("{path}/cover/previous");
     let refused = app.post(&reader, &back, json!({})).await;

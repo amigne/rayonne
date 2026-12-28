@@ -128,6 +128,7 @@
         <p class="muted">{$t('password_link_hint')}</p>
         {#if link}
           <p role="status">
+            {#if link.email_failed}{$t('email_failed')}{/if}
             {$fill($t(link.email_sent ? 'password_link_sent' : 'password_link_made'), {
               hours: link.hours,
             })}

@@ -45,7 +45,8 @@ impl Access {
     }
 }
 
-/// Encrypts the access of the imports with another master key.
+/// Encrypts the access of the imports with another master key. Those that neither key opens
+/// were lost before, and stay as they are.
 pub async fn change_master(
     pool: &PgPool,
     old: &crate::sealed::Key,
@@ -62,7 +63,9 @@ pub async fn change_master(
         if open_value(new, purpose.as_bytes(), &sealed).is_ok() {
             continue;
         }
-        let secret = open_value(old, purpose.as_bytes(), &sealed)?;
+        let Ok(secret) = open_value(old, purpose.as_bytes(), &sealed) else {
+            continue;
+        };
         sqlx::query("UPDATE imports SET access = $2 WHERE id = $1")
             .bind(id)
             .bind(seal_value(new, purpose.as_bytes(), &secret)?)

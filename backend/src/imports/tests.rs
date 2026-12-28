@@ -221,6 +221,22 @@ impl Setting {
         Importer::new(pool, store, self.setup.clone())
     }
 
+    /// The next server gets another temporary folder, with what is in this one.
+    fn move_temporary(&mut self, number: usize) {
+        let next = self.folder.join(format!("temporary-{number}"));
+        std::fs::create_dir(&next).unwrap();
+        for import in std::fs::read_dir(&self.setup.temporary).unwrap() {
+            let import = import.unwrap();
+            let folder = next.join(import.file_name());
+            std::fs::create_dir(&folder).unwrap();
+            for file in std::fs::read_dir(import.path()).unwrap() {
+                let file = file.unwrap();
+                std::fs::copy(file.path(), folder.join(file.file_name())).unwrap();
+            }
+        }
+        self.setup.temporary = next;
+    }
+
     async fn view(&self) -> Value {
         let path = format!("/libraries/{}/import", self.library);
         self.app.get_json(&self.admin, &path).await["import"].clone()
@@ -276,7 +292,7 @@ impl Setting {
             .await
             .unwrap();
         assert_eq!(self.app.stored_objects(), objects);
-        let left = std::fs::read_dir(self.folder.join("temporary")).unwrap();
+        let left = std::fs::read_dir(&self.setup.temporary).unwrap();
         assert_eq!(left.count(), 0);
         let accesses = "SELECT count(*) FROM imports WHERE access IS NOT NULL";
         assert_eq!(self.count(accesses).await, 0);
@@ -424,18 +440,21 @@ async fn a_source_that_does_not_answer_is_waited_for(pool: PgPool) {
 
 #[sqlx::test]
 async fn an_import_goes_on_from_where_the_server_stopped(pool: PgPool) {
-    let s = Setting::new(pool).await;
+    let mut s = Setting::new(pool).await;
     s.start().await;
     // The second file of the first book does not come, nor anything else.
+    let seen = s.seen.clone();
     let stop = async |after: usize| {
         for _ in 0..500 {
-            if s.seen.lock().unwrap().asked.len() >= after {
+            if seen.lock().unwrap().asked.len() >= after {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
     };
     for after in 1..=5 {
+        // What the former one asked of the disk can still happen: not in the same folder.
+        s.move_temporary(after);
         let importer = s.importer();
         // Stopped in the middle of what it does.
         tokio::select! {
@@ -443,6 +462,7 @@ async fn an_import_goes_on_from_where_the_server_stopped(pool: PgPool) {
             () = stop(after) => {}
         }
     }
+    s.move_temporary(6);
     let view = s.work().await;
     s.is_whole(&view).await;
 }

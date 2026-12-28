@@ -58,6 +58,8 @@ export interface PasswordLink {
   /** How long it works. */
   hours: number;
   email_sent: boolean;
+  /** The mail server refused it, or did not answer. */
+  email_failed: boolean;
 }
 
 export interface SecondFactorSetup {
@@ -826,7 +828,7 @@ export const api = {
     library_id?: string;
     role?: string;
     can_download?: boolean;
-  }): Promise<{ accept_url: string; email_sent: boolean }> {
+  }): Promise<{ accept_url: string; email_sent: boolean; email_failed: boolean }> {
     return request('/admin/invitations', {
       method: 'POST',
       body: JSON.stringify({ ...payload, base_url: window.location.origin }),

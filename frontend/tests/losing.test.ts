@@ -222,6 +222,25 @@ describe('the record of a document', () => {
   });
 });
 
+describe('the articles of an issue', () => {
+  it('stay while they are typed, when the document changes', async () => {
+    const user = userEvent.setup();
+    const book = { ...record('a', 'Le Soir'), type: 'newspaper', can_write: true } as BookRecord;
+    const load = vi.spyOn(api, 'contents').mockResolvedValue({ chapters: [], articles: [] });
+    const props = { readable: [], onRead: vi.fn(), onChanged: vi.fn() };
+    const { rerender } = render(Contents, { ...props, book });
+    await user.click(await screen.findByRole('button', { name: 'Ajouter des articles' }));
+    const field = (): HTMLInputElement => screen.getAllByRole<HTMLInputElement>('textbox')[0];
+    await user.type(field(), 'Une grève');
+    load.mockRejectedValueOnce(down);
+    // A file was added.
+    await rerender({ ...props, book: { ...book } });
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    await screen.findByText(/Le contenu n’a pas pu être chargé/);
+    expect(field().value).toBe('Une grève');
+  });
+});
+
 describe('the notes of a reader', () => {
   const noted = {
     id: 'n',
@@ -263,6 +282,23 @@ describe('the notes of a reader', () => {
     await waitFor(() => expect(screen.queryByText(/n’est pas enregistrée/)).toBeNull());
     expect(save).toHaveBeenLastCalledWith('n', { note: 'After', color: 'blue' });
     expect(field().value).toBe('After');
+  });
+
+  it('are shared with what was just typed', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'annotations').mockResolvedValue({ annotations: [noted], shared: [] } as never);
+    const typed = later<never>();
+    const save = vi.spyOn(api, 'updateAnnotation').mockReturnValueOnce(typed.promise);
+    save.mockResolvedValue(undefined as never);
+    render(Reader, props);
+    await user.click(await screen.findByRole('button', { name: /Annotations.*\(1\)/ }));
+    await user.type(screen.getByRole('textbox'), ' and after');
+    await user.click(screen.getByRole('checkbox', { name: /Partager/ }));
+    const note = 'Before and after';
+    await waitFor(() =>
+      expect(save).toHaveBeenLastCalledWith('n', { note, color: 'blue', shared: true }),
+    );
+    expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe(note);
   });
 
   it('are given back in a message when the reader is closed', async () => {
