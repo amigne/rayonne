@@ -570,6 +570,10 @@ async fn a_file_that_always_asks_to_wait_does_not_stop_the_others(pool: PgPool) 
     s.change(|f| f.down = Some(broken));
     assert_eq!(s.work().await["problem"], "source_limit");
     s.change(|f| f.down = None);
+    // It goes on with the others, then asks for this one again at the end, as many times.
+    s.work().await;
+    s.has_files(&["azw3 1", "pdf"]).await;
+    assert_eq!(s.work().await["problem"], "source_limit");
     let view = s.work().await;
     assert_eq!(view["state"], "done");
     let file = &view["files"][0];
