@@ -93,6 +93,9 @@ impl Client<'_> {
         };
         let read = |answer: &str| {
             let answer = parse(answer.as_bytes())?;
+            if !answer.is_object() {
+                return Err(Failure::Other("not the answer of this source".into()));
+            }
             let is_empty = answer["results"].as_array().is_some_and(Vec::is_empty);
             Ok((answer, is_empty))
         };

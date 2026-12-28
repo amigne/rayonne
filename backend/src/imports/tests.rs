@@ -567,6 +567,34 @@ async fn a_cover_that_is_too_large_is_left(pool: PgPool) {
     s.has_files(&["azw3 1", "epub 1", "pdf"]).await;
 }
 
+/// PostgreSQL takes them, but they cannot be shown.
+#[sqlx::test]
+async fn dates_without_end_are_left(pool: PgPool) {
+    let s = Setting::new(pool).await;
+    s.change(|f| {
+        let mut folders = vec![f.root.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.ends_with("metadata.db") {
+                    let database = rusqlite::Connection::open(path).unwrap();
+                    let sql = "UPDATE books SET timestamp = 'infinity', pubdate = '-infinity', \
+                               last_modified = 'infinity'";
+                    assert!(database.execute(sql, []).unwrap() > 0);
+                }
+            }
+        }
+    });
+    s.start().await;
+    let view = s.work().await;
+    assert_eq!(view["state"], "done");
+    let shown = "SELECT count(*) FROM books WHERE isfinite(added_at) AND pubdate IS NULL \
+                 AND isfinite(last_modified)";
+    assert_eq!(s.count(shown).await, 2);
+}
+
 #[sqlx::test]
 async fn files_that_cannot_be_had_do_not_stop_the_others(pool: PgPool) {
     let s = Setting::new(pool).await;

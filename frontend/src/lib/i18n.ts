@@ -1402,6 +1402,8 @@ export const messages: Record<Locale, Dict> = {
     rejected_display_invalid: 'Ces réglages d’affichage ne sont pas valables.',
     rejected_email_invalid: 'Cette adresse e-mail n’est pas valable.',
     rejected_email_taken: 'Cette adresse e-mail a déjà un compte.',
+    rejected_export_too_large:
+      'Les fiches de cette bibliothèque sont trop volumineuses ensemble pour être exportées.',
     rejected_export_expired: 'Ce lien a expiré, ou a déjà servi. Recommencez l’export.',
     rejected_field_unknown: 'Champ inconnu.',
     rejected_file_missing: 'Le fichier de ce document manque sur le serveur.',
@@ -2845,6 +2847,8 @@ export const messages: Record<Locale, Dict> = {
     rejected_display_invalid: 'These display settings are not valid.',
     rejected_email_invalid: 'This email address is not valid.',
     rejected_email_taken: 'This email address already has an account.',
+    rejected_export_too_large:
+      'The records of this library are too large together to be exported.',
     rejected_export_expired: 'This link has expired, or was already used. Export again.',
     rejected_field_unknown: 'Unknown field.',
     rejected_file_missing: 'The file of this document is missing on the server.',

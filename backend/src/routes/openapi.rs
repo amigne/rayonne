@@ -1130,7 +1130,7 @@ pub fn spec() -> Value {
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
                         { "name": "with_text", "in": "query", "description": "Instead of scanned PDFs, their versions with text, if they were made", "schema": { "type": "boolean", "default": false } }
                     ],
-                    "responses": { "200": obj("{ ticket, url, books, bytes }. The link works once, for five minutes"), "400": obj("Too many exports: code too_many_exports"), "403": obj("Not an admin") } }
+                    "responses": { "200": obj("{ ticket, url, books, bytes }. The link works once, for five minutes"), "400": obj("Too many exports: code too_many_exports. Records too large together: code export_too_large"), "403": obj("Not an admin") } }
             },
             "/libraries/{id}/export/{ticket}": {
                 "get": { "summary": "Progress of an export (library admin)", "security": secured(),

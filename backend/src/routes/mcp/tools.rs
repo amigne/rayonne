@@ -796,7 +796,7 @@ pub fn advise(mut error: Value) -> Value {
         "text_missing" => "The document has no text that can be read: a comic, images, or a protected file. Tell the user, and do not make its content up.",
         "text_waiting" => "The server is still working on this document. Try again in some minutes.",
         "record_changed" => "Someone changed the record. Read it with `get_document`, then decide again.",
-        "too_many_requests" => "Wait before you call again.",
+        "too_many_requests" | "search_busy" => "Wait before you call again.",
         "bad_request" => "Correct the arguments, following the description of the tool.",
         "move_access_lost" => "Some people would lose access to the document. Ask the user, then use `confirm`.",
         "internal" => "The server had a problem. Tell the user, who can ask its administrator.",

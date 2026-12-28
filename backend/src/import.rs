@@ -506,20 +506,30 @@ pub async fn import_book(
     let kind = book.kind.unwrap_or_else(|| Kind::of_formats(formats));
     let calibre_uuid = (!book.uuid.is_empty()).then_some(book.uuid.as_str());
 
-    let book_id: Uuid = sqlx::query_scalar(
+    // PostgreSQL takes `infinity`, which is no date to show.
+    let date =
+        |n| format!("CASE WHEN isfinite(${n}::text::timestamptz) THEN ${n}::text::timestamptz END");
+    let book_id: Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "INSERT INTO books (library_id, calibre_id, calibre_uuid, title, title_sort, author_sort, \
          series_id, series_index, publisher_id, pubdate, added_at, last_modified, isbn, comments, \
          calibre_rating, has_cover, kind) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, \
-         COALESCE($11::timestamptz, now()), COALESCE($12::timestamptz, now()), $13, $14, $15, false, $16) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, {}, \
+         COALESCE({}, now()), COALESCE({}, now()), $13, $14, $15, false, $16) \
          RETURNING id",
-    )
+        date(10),
+        date(11),
+        date(12),
+    )))
     .bind(library_id)
     .bind(book.id)
     .bind(calibre_uuid)
     .bind(&book.title)
     .bind(book.sort.as_deref())
-    .bind(book.author_sort.as_deref().filter(|_| !kind.is_periodical()))
+    .bind(
+        book.author_sort
+            .as_deref()
+            .filter(|_| !kind.is_periodical()),
+    )
     .bind(series_id)
     .bind(book.series_index)
     .bind(publisher_id)

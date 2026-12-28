@@ -115,7 +115,7 @@ fn covered(list: &str) -> HashMap<usize, f64> {
 }
 
 fn choose(sizes: &[(f64, f64)], covered: &HashMap<usize, f64>, text: &str) -> Vec<Found> {
-    let texts: Vec<&str> = text.split('\u{c}').collect();
+    let texts: Vec<&str> = text.split('\u{c}').take(sizes.len()).collect();
     let mut with_text = 0;
     let mut found = Vec::new();
     for (index, (width, height)) in sizes.iter().enumerate() {

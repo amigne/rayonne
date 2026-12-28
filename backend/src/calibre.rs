@@ -125,6 +125,8 @@ fn cut(text: &mut String, chars: usize) {
     }
 }
 
+const MAX_PATH_BYTES: usize = 4096;
+
 impl CalibreBook {
     /// Leaves out what goes beyond these limits.
     fn bound(&mut self) {
@@ -142,6 +144,9 @@ impl CalibreBook {
             left -= if fits { name.len() } else { 0 };
             fits
         };
+        self.authors.truncate(MAX_NAMES);
+        self.tags.truncate(MAX_NAMES);
+        self.identifiers.truncate(MAX_NAMES);
         self.authors.retain(&mut fits);
         self.tags.retain(&mut fits);
         self.identifiers
@@ -151,6 +156,12 @@ impl CalibreBook {
         self.unknown_languages.truncate(10);
         let languages = self.languages.iter_mut().chain(&mut self.unknown_languages);
         languages.for_each(|language| cut(language, 100));
+        if self.path.len() > MAX_PATH_BYTES {
+            self.path.clear();
+            self.formats.clear();
+            self.has_cover = false;
+        }
+        self.formats.retain(|format| format.format.len() <= 20);
         self.formats.truncate(50);
         self.formats
             .retain(|format| format.name.len() <= MAX_FILE_NAME_BYTES && fits(&format.name));
@@ -893,6 +904,11 @@ mod tests {
             (book.uuid.len(), isbn.len(), book.formats.len()),
             (100, 100, 50)
         );
+        book.path = "a".repeat(5000);
+        book.identifiers = vec![Default::default(); 10_000];
+        book.bound();
+        assert_eq!((book.path.len(), book.formats.len()), (0, 0));
+        assert_eq!(book.identifiers.len(), MAX_NAMES);
         assert_eq!(book.comments.unwrap().len(), 1 << 20);
     }
 

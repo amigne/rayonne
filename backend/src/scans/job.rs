@@ -368,9 +368,12 @@ impl Reader {
                 let reading = Reading { angle, ..reading };
                 // An illustration may have a few words.
                 let has_words = is_page || reading.lines.len() > 5;
-                let is_doubtful =
-                    has_words && straight::is_doubtful(&reading, &straight::letters(&image));
-                Ok::<_, PdfError>(Outcome::Read(reading, is_doubtful))
+                let outcome = tokio::task::spawn_blocking(move || {
+                    let is_doubtful =
+                        has_words && straight::is_doubtful(&reading, &straight::letters(&image));
+                    Outcome::Read(reading, is_doubtful)
+                });
+                outcome.await.map_err(|e| PdfError::File(e.into()))
             }
         });
         let work: Vec<_> = work.collect();

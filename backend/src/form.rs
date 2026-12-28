@@ -16,24 +16,37 @@ pub struct Form(pub Multipart);
 /// Of what describes each part, with the name of its file.
 const MAX_HEAD: usize = 16 << 10;
 
-/// Follows the heads of the parts of a form. `multer` keeps them in memory whatever their size,
-/// unlike the content.
+/// What comes next in a form, in the order of `multer`.
+#[derive(Clone, Copy, PartialEq)]
+enum Stage {
+    /// The first boundary, whatever is before it.
+    Start,
+    /// The end of the line of a boundary.
+    Line,
+    /// The end of what describes a part.
+    Head,
+    /// The boundary after a content.
+    Content,
+}
+
+/// Follows what is around the contents of a form. `multer` keeps it in memory whatever its
+/// size, unlike the contents.
 struct Heads {
-    /// What comes before each head but the first.
-    before: Vec<u8>,
-    /// Bytes of the head that is coming. None in a content.
-    head: Option<usize>,
+    /// What comes after each content. The first one can have no line before it.
+    boundary: Vec<u8>,
+    stage: Stage,
+    /// Bytes that came since the last content.
+    size: usize,
     /// The end of what came, where a mark can have started.
     rest: Vec<u8>,
 }
 
 impl Heads {
-    const END: &'static [u8] = b"\r\n\r\n";
-
     fn new(boundary: &str) -> Self {
         Self {
-            before: format!("\r\n--{boundary}").into_bytes(),
-            head: Some(0),
+            boundary: format!("\r\n--{boundary}").into_bytes(),
+            stage: Stage::Start,
+            size: 0,
             rest: Vec::new(),
         }
     }
@@ -44,18 +57,22 @@ impl Heads {
         data.extend_from_slice(part);
         let mut left = &data[..];
         loop {
-            let mark = match self.head {
-                Some(_) => Self::END,
-                None => &self.before,
+            let (mark, next): (&[u8], _) = match self.stage {
+                Stage::Start => (&self.boundary[2..], Stage::Line),
+                Stage::Line => (b"\r\n", Stage::Head),
+                Stage::Head => (b"\r\n\r\n", Stage::Content),
+                Stage::Content => (&self.boundary, Stage::Line),
             };
             let found = memchr::memmem::find(left, mark);
             let read = match found {
                 Some(at) => at + mark.len(),
                 None => left.len().saturating_sub(mark.len() - 1),
             };
-            if let Some(size) = &mut self.head {
-                *size += read;
-                if *size > MAX_HEAD {
+            if self.stage == Stage::Content {
+                self.size = 0;
+            } else {
+                self.size += read;
+                if self.size > MAX_HEAD {
                     return false;
                 }
             }
@@ -64,10 +81,7 @@ impl Heads {
                 self.rest = left.to_vec();
                 return true;
             }
-            self.head = match self.head {
-                Some(_) => None,
-                None => Some(0),
-            };
+            self.stage = next;
         }
     }
 }
@@ -174,6 +188,26 @@ mod tests {
                     .chunks(cut)
                     .all(|part| heads.are_short(part));
                 assert_eq!(short, expected, "{size} {cut}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_head_cannot_look_like_a_content() {
+        let long = "a".repeat(20_000);
+        let starts = [
+            "--limit\r\n\r\n",
+            "\r\n\r\n--limit\r\nX: ",
+            "\r\n\r\n",
+            "--limit   ",
+            "--limit\r\nX: y\r\n\r\nc\r\n--limit\r\n\r\n",
+        ];
+        for start in starts {
+            for cut in [1, 7, 1 << 20] {
+                let mut heads = Heads::new("limit");
+                let form = format!("{start}{long}");
+                let mut parts = form.as_bytes().chunks(cut);
+                assert!(!parts.all(|part| heads.are_short(part)), "{start:?} {cut}");
             }
         }
     }

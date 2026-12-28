@@ -498,10 +498,12 @@ fn xmp_isbns(xmp: &str) -> Vec<String> {
     };
     let named = |name: &str| name.to_lowercase().contains("isbn");
     let mut found = Vec::new();
+    // Of the last element that was taken.
+    let mut end = 0;
     for node in xmp.descendants().filter(Node::is_element) {
         // One inside another has a text that is there already.
-        let mut around = node.ancestors().skip(1);
-        if named(node.tag_name().name()) && !around.any(|n| named(n.tag_name().name())) {
+        if named(node.tag_name().name()) && node.range().start >= end {
+            end = node.range().end;
             found.push(format!("ISBN {}", node_text(node)));
         }
         let attributes = node.attributes().filter(|a| named(a.name()));

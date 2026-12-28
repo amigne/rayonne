@@ -20,7 +20,7 @@ use futures_util::stream;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::runtime::Handle;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Semaphore};
 use uuid::Uuid;
 
 use super::AppState;
@@ -39,6 +39,11 @@ const MAX_RUNNING: usize = 6;
 const MAX_EACH: usize = 2;
 /// A download that takes nothing for this long is over.
 const STALLED: Duration = Duration::from_secs(1800);
+/// Of the records that all the exports have in memory.
+const MAX_RECORDS_BYTES: i64 = 512 << 20;
+static ROOM: Semaphore = Semaphore::const_new((MAX_RECORDS_BYTES / 1024) as usize);
+/// For the exports before this one to leave some.
+const WAIT: Duration = Duration::from_secs(60);
 const BLOCK: usize = 256 * 1024;
 
 pub fn routes() -> Router<AppState> {
@@ -160,6 +165,10 @@ async fn prepare(
     .bind(library_id)
     .fetch_one(&state.pool)
     .await?;
+    if Library::weigh(&state.pool, library_id).await? > MAX_RECORDS_BYTES {
+        let message = "the records of this library are too large together to be exported";
+        return Err(AppError::rejected("export_too_large", message));
+    }
     let ticket = state
         .exports
         .add(user.id, library_id, options.with_text, books)?;
@@ -213,8 +222,16 @@ async fn download(
     }
     let export = state.exports.start(&ticket)?;
     let keep = crate::discarded::Keep::new();
-    let library = match Library::read(&state.pool, export.library, export.with_text).await {
-        Ok(library) => library,
+    let read = async {
+        let weight = Library::weigh(&state.pool, export.library).await?;
+        // Too much, if it grew in the meantime.
+        let weight = u32::try_from(weight.min(MAX_RECORDS_BYTES) / 1024)?;
+        let room = tokio::time::timeout(WAIT, ROOM.acquire_many(weight)).await??;
+        let library = Library::read(&state.pool, export.library, export.with_text).await?;
+        anyhow::Ok((library, room))
+    };
+    let (library, room) = match read.await {
+        Ok(read) => read,
         Err(e) => {
             export.set(Step::Failed);
             return Err(e.into());
@@ -225,7 +242,7 @@ async fn download(
     let (blocks, received) = mpsc::channel::<io::Result<Bytes>>(4);
     let (store, handle) = (state.store.clone(), Handle::current());
     tokio::task::spawn_blocking(move || {
-        let _keep = keep;
+        let (_keep, _room) = (keep, room);
         // If this panics, the export is not left running.
         let end = Ending(export);
         let out = Blocks {
@@ -358,6 +375,27 @@ mod tests {
         let end = app.get_json(&admin, &follow).await;
         assert_eq!((&end["state"], &end["books"]), (&json!("done"), &json!(1)));
         assert_eq!(app.get(&nobody, &link).await.0, StatusCode::BAD_REQUEST);
+    }
+
+    #[sqlx::test]
+    async fn records_that_do_not_fit_in_memory_are_refused(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        app.book(library, "EPUB", b"content").await;
+        let admin = app.member(library, "admin", false).await;
+        // PostgreSQL compresses them.
+        sqlx::query(
+            "INSERT INTO books (library_id, title, comments) \
+             SELECT $1, 'x', repeat('a', 30000000) FROM generate_series(1, 20)",
+        )
+        .bind(library)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let path = format!("/libraries/{library}/export");
+        let (status, answer) = app.post_any(&admin, &path, json!({})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(answer["code"], "export_too_large");
     }
 
     #[sqlx::test]

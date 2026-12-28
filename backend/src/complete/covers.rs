@@ -63,9 +63,12 @@ pub async fn poor(
         let image = store.load(&name)?;
         anyhow::Ok(cover::flaw(&image))
     });
-    let flaw = flaw
-        .await
-        .map_err(|e| AppError::Internal(e.to_string()))??;
+    let flaw = flaw.await.map_err(|e| AppError::Internal(e.to_string()))?;
+    // The rest of the record does not wait for it.
+    let flaw = flaw.unwrap_or_else(|e| {
+        tracing::warn!(%book, "a cover cannot be read: {e:#}");
+        None
+    });
     Ok(flaw.map(|_| Poor { key }))
 }
 

@@ -379,9 +379,14 @@ pub async fn pdf(bytes: Content) -> Result<Vec<Passage>, PdfError> {
     Ok(pdf_passages(&String::from_utf8_lossy(&text)))
 }
 
+/// Far more than any book has.
+const MAX_PAGES: usize = 20_000;
+
 /// `pdftotext` ends each page with a form feed.
 fn pdf_passages(text: &str) -> Vec<Passage> {
+    // The text of a page can have some too.
     text.split('\u{c}')
+        .take(MAX_PAGES)
         .enumerate()
         .flat_map(|(page, text)| lines(text, &json!({ "page": page + 1 })))
         .collect()

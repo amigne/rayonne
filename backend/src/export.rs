@@ -20,6 +20,7 @@ use crate::calibre_marks;
 use crate::issues::{Frequency, PERIODICAL};
 use crate::kind::Kind;
 use crate::languages;
+use crate::records;
 use crate::roles::Role;
 use crate::routes::edit::author_sort;
 use crate::storage::EncryptedStore;
@@ -212,6 +213,24 @@ fn per_book<T>(rows: impl IntoIterator<Item = (Uuid, T)>) -> PerBook<T> {
 }
 
 impl Library {
+    /// About how many bytes its records take in memory.
+    pub async fn weigh(pool: &PgPool, id: Uuid) -> sqlx::Result<i64> {
+        let books: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM books WHERE library_id = $1")
+            .bind(id)
+            .fetch_all(pool)
+            .await?;
+        let records: i64 = records::weights(pool, &books).await?.iter().sum();
+        let articles: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(sum(200 + octet_length(a.title) + octet_length(a.authors::text) \
+               + COALESCE(octet_length(a.section), 0)), 0)::int8 \
+             FROM articles a JOIN books b ON b.id = a.book_id WHERE b.library_id = $1",
+        )
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+        Ok(records + articles)
+    }
+
     pub async fn read(pool: &PgPool, id: Uuid, with_text: bool) -> Result<Self> {
         // All queries see the library at the same moment.
         let mut tx = pool.begin().await?;

@@ -10,6 +10,8 @@ const MAX_BYTES: usize = 16 << 20;
 const MAX_NODES: u32 = 500_000;
 /// The parser compares each attribute of an element with the others.
 const MAX_ATTRIBUTES: usize = 250;
+/// Bytes of the name of an element or an attribute, and of its namespace.
+const MAX_NAME: usize = 1000;
 /// Prefixes known at one place: each element that adds one copies those around it.
 const MAX_PREFIXES: usize = 64;
 
@@ -21,7 +23,17 @@ pub fn parse(xml: &str) -> Result<Document<'_>> {
         allow_dtd: false,
         nodes_limit: MAX_NODES,
     };
-    Ok(Document::parse_with_options(xml, options)?)
+    let document = Document::parse_with_options(xml, options)?;
+    // Those who read the document look at the names of each element.
+    let is_long = |name: &str, space: Option<&str>| {
+        name.len() > MAX_NAME || space.is_some_and(|space| space.len() > MAX_NAME)
+    };
+    let long = document.descendants().any(|node| {
+        is_long(node.tag_name().name(), node.tag_name().namespace())
+            || node.attributes().any(|a| is_long(a.name(), a.namespace()))
+    });
+    ensure!(!long, "a name is too long");
+    Ok(document)
 }
 
 /// Whether elements are nested at most [`MAX_DEPTH`] times, with few attributes and
@@ -83,6 +95,20 @@ fn is_reasonable(xml: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_names_are_refused() {
+        let long = "a".repeat(MAX_NAME + 1);
+        assert!(parse(&format!("<a b='{long}'>{long}</a>")).is_ok());
+        for xml in [
+            format!("<{long}/>"),
+            format!("<a {long}=''/>"),
+            format!("<a xmlns='{long}'/>"),
+            format!("<x:a xmlns:x='{long}'/>"),
+        ] {
+            assert!(parse(&xml).is_err());
+        }
+    }
 
     #[test]
     fn nested_elements_are_counted() {
