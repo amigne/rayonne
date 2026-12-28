@@ -42,12 +42,13 @@ pub fn zip_error(error: zip::result::ZipError) -> AppError {
 
 /// Of the names of all the files of an archive.
 const MAX_NAMES_BYTES: usize = 16 << 20;
+/// Of the comments and other details of all the files. Each detail of 4 bytes takes ten times
+/// more in memory.
+const MAX_DETAILS_BYTES: usize = 4 << 20;
 
 pub fn open_zip<T: AsRef<[u8]>>(data: T) -> Result<zip::ZipArchive<Cursor<T>>, AppError> {
     // Before the list of files is loaded in memory.
-    if has_too_many_files(data.as_ref()) {
-        return Err(too_many_files());
-    }
+    check_list(data.as_ref())?;
     let zip = zip::ZipArchive::new(Cursor::new(data)).map_err(zip_error)?;
     if zip.len() > MAX_ENTRIES {
         return Err(too_many_files());
@@ -75,30 +76,42 @@ pub fn open_zip<T: AsRef<[u8]>>(data: T) -> Result<zip::ZipArchive<Cursor<T>>, A
     Ok(zip)
 }
 
-/// Whether the archive has, or says that it has, too many files. Its last record cannot be
-/// trusted: when it is wrong, an earlier one is used, which says something else.
-fn has_too_many_files(data: &[u8]) -> bool {
-    let mut headers = 0;
+/// Refuses an archive that has, or says that it has, too many files, or whose list of files
+/// is too large. Its last record cannot be trusted: when it is wrong, an earlier one is used,
+/// which says something else.
+fn check_list(data: &[u8]) -> Result<(), AppError> {
+    let (mut headers, mut names, mut details) = (0, 0, 0);
     for at in memchr::memmem::find_iter(data, b"PK") {
         let record = &data[at..];
         match record.get(2..4) {
-            Some(b"\x01\x02") => headers += 1,
+            Some(b"\x01\x02") => {
+                headers += 1;
+                let (lengths, _) = record.get(28..34).unwrap_or_default().as_chunks();
+                if let [name, extra, comment] = lengths {
+                    names += usize::from(u16::from_le_bytes(*name));
+                    details += usize::from(u16::from_le_bytes(*extra));
+                    details += usize::from(u16::from_le_bytes(*comment));
+                }
+            }
             // The one of large archives gives its number of files twice, and memory is set
             // aside for them. Beyond the size of the archive, it is not believed.
             Some(b"\x06\x06") => {
                 let (numbers, _) = record.get(24..40).unwrap_or_default().as_chunks();
                 let mut numbers = numbers.iter().map(|n| u64::from_le_bytes(*n));
                 if numbers.any(|n| n > MAX_ENTRIES as u64 && n <= data.len() as u64) {
-                    return true;
+                    return Err(too_many_files());
                 }
             }
             _ => {}
         }
         if headers > MAX_ENTRIES {
-            return true;
+            return Err(too_many_files());
+        }
+        if names > MAX_NAMES_BYTES || details > MAX_DETAILS_BYTES {
+            return Err(too_large());
         }
     }
-    false
+    Ok(())
 }
 
 #[cfg(test)]
@@ -154,6 +167,31 @@ mod tests {
         let at = at + MAX_ENTRIES * 2;
         lie[at + 32..at + 40].copy_from_slice(&(MAX_ENTRIES as u64 + 1).to_le_bytes());
         assert!(refused(&lie).unwrap().contains("too many files"));
+    }
+
+    #[test]
+    fn a_large_list_is_refused_before_it_is_loaded() {
+        // The list alone: nothing would open it.
+        let list = |name: u16, extra: u16, comment: u16, files: usize| {
+            let mut header = b"PK\x01\x02".to_vec();
+            header.resize(28, 0);
+            for length in [name, extra, comment] {
+                header.extend(length.to_le_bytes());
+            }
+            header.resize(
+                46 + usize::from(name) + usize::from(extra) + usize::from(comment),
+                0,
+            );
+            check_list(&header.repeat(files))
+                .err()
+                .map(|e| format!("{e:?}"))
+        };
+        assert_eq!(list(200, 60, 40, 10_000), None);
+        for (name, extra, comment) in [(60_000, 0, 0), (1, 60_000, 0), (1, 0, 60_000)] {
+            assert_eq!(list(name, extra, comment, 10), None);
+            let refused = list(name, extra, comment, 300).unwrap();
+            assert!(refused.contains("too large"));
+        }
     }
 
     #[test]

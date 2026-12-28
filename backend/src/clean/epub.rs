@@ -615,13 +615,13 @@ impl Book<'_> {
                     let sizes = (entry.packed, images::packed(&content));
                     log.add(Code::Compressed, &entry.name, None, Some(sizes));
                     let name = entry.name.clone();
-                    plan.changes.insert(i, Change::Write { name, content });
+                    plan.write_image(i, name, content)?;
                 }
                 images::Smaller::Png(content) => {
                     let name = png_name(&entry.name, &mut used);
                     let sizes = (entry.packed, images::packed(&content));
                     log.add(Code::Converted, &entry.name, Some(&name), Some(sizes));
-                    plan.changes.insert(i, Change::Write { name, content });
+                    plan.write_image(i, name, content)?;
                 }
                 images::Smaller::No(code) => log.add(code, &entry.name, None, None),
             }

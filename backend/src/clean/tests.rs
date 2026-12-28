@@ -428,6 +428,14 @@ async fn protected_signed_and_damaged_files_are_left_alone() {
     }
 }
 
+#[test]
+fn new_images_are_kept_within_a_limit() {
+    let mut plan = Plan::default();
+    let mut add = |index| plan.write_image(index, format!("{index}.png"), vec![0; 200 << 20]);
+    assert_eq!((add(0), add(1)), (Ok(()), Ok(())));
+    assert_eq!(add(2), Err(Reason::TooLarge));
+}
+
 #[tokio::test]
 async fn files_that_share_their_content_are_left() {
     let page = noise(ImageFormat::Bmp, 3);

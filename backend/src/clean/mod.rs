@@ -79,6 +79,23 @@ struct Entry {
 #[derive(Default)]
 struct Plan {
     changes: HashMap<usize, Change>,
+    /// Size of the new images, which are kept until the new archive is written.
+    images: usize,
+}
+
+/// Of all the new images of an archive. What an image has besides its pixels can be
+/// compressed to almost nothing in the archive.
+const MAX_IMAGES: usize = 512 << 20;
+
+impl Plan {
+    fn write_image(&mut self, index: usize, name: String, content: Vec<u8>) -> Result<(), Reason> {
+        self.images += content.len();
+        if self.images > MAX_IMAGES {
+            return Err(Reason::TooLarge);
+        }
+        self.changes.insert(index, Change::Write { name, content });
+        Ok(())
+    }
 }
 
 enum Change {
@@ -326,7 +343,7 @@ fn comic(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result<Plan, Rea
                 let sizes = (entry.packed, images::packed(&content));
                 log.add(Code::Compressed, &entry.name, None, Some(sizes));
                 let name = entry.name.clone();
-                plan.changes.insert(i, Change::Write { name, content });
+                plan.write_image(i, name, content)?;
             }
             images::Smaller::Png(content) => {
                 let name = png_name(&entry.name, &mut used);
@@ -336,7 +353,7 @@ fn comic(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result<Plan, Rea
                 if crate::comic::page_order(&names).starts_with(&order) {
                     let sizes = (entry.packed, images::packed(&content));
                     log.add(Code::Converted, &entry.name, Some(&name), Some(sizes));
-                    plan.changes.insert(i, Change::Write { name, content });
+                    plan.write_image(i, name, content)?;
                 } else {
                     names[i] = old;
                     log.add(Code::ImageOrder, &entry.name, None, None);
