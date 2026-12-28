@@ -41,8 +41,8 @@ read_page() { compose run --rm --no-deps -T app rayonne read-page /usr/share/ray
 echo "Files read in a process of their own"
 answer=$(printf hello | compose run --rm --no-deps -T app rayonne read-file text "" || true)
 [ "$answer" = '{"code":null,"message":"not an EPUB"}' ]
-printf hello | compose run --rm --no-deps -T app rayonne read-file clean CBZ |
-  grep -q '"Format"'
+answer=$(printf hello | compose run --rm --no-deps -T app rayonne read-file clean CBZ | tail -c +9)
+grep -q '"Format"' <<<"$answer"
 python3 - "$files/comic.cbz" <<'PYTHON'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_LZMA) as comic:
@@ -113,8 +113,9 @@ with zipfile.ZipFile(sys.argv[1], 'w') as epub:
     epub.writestr('META-INF/container.xml', container)
     epub.writestr('a.opf', package)
 PYTHON
-curl -fsS -H "Authorization: Bearer $token" -F "file=@$files/book.epub" \
-  "$url/api/libraries/$library/books" | grep -q '"title":"Read apart"'
+added=$(curl -fsS -H "Authorization: Bearer $token" -F "file=@$files/book.epub" \
+  "$url/api/libraries/$library/books")
+grep -q '"title":"Read apart"' <<<"$added"
 opens_book() {
   for _ in $(seq 60); do
     if curl -fsS "$url/api/health" >/dev/null 2>&1; then break; fi
