@@ -158,7 +158,7 @@ The page of the book tells which values the AI chose, and between which.
 
 ## Many books at once
 
-"Complete", above the books of a library, asks about all the books shown by the
+"Complete", in the "Manage" menu of a library, asks about all the books shown by the
 current filters, or about those picked with "Choose documents". It can be limited to
 books that lack something, such as a description.
 
@@ -268,7 +268,7 @@ most used one wins. The same goes for the authors, series, publisher and tags of
 uploaded files, but only when they differ by no more than this. Imports from Calibre
 are kept as they are.
 
-"Harmonise", above the books of a library, lists the names that seem to be the same
+"Harmonise", in the "Manage" menu of a library, lists the names that seem to be the same
 and merges them: every book concerned gets the name to keep, including those in the
 trash. Other names can be replaced by hand, which is also how to rename one.
 

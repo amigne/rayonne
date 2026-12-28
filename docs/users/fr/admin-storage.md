@@ -44,8 +44,8 @@ Ajoutez à `.env`, puis relancez `docker compose up -d` :
 
 ```bash
 RAYONNE_S3_BUCKET=rayonne
-RAYONNE_S3_REGION=us-east-1
-RAYONNE_S3_ENDPOINT=https://s3.amazonaws.com
+RAYONNE_S3_REGION=eu-west-3
+RAYONNE_S3_ENDPOINT=https://s3.eu-west-3.amazonaws.com
 RAYONNE_S3_ACCESS_KEY_ID=
 RAYONNE_S3_SECRET_ACCESS_KEY=
 ```

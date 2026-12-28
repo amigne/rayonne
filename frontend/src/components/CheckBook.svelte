@@ -68,7 +68,7 @@
     const options = [{ value: now, sources: known?.sources ?? [] }, ...others];
     return { doubt, options, chosen: 0, text: '', names: [], index: null };
   }
-  // The panel is made again for each version of the book.
+  // The panel is made again when these change.
   let answers = $state(untrack(() => book.completion.doubts.map(answer)));
   let busy = $state(false);
   let error = $state('');

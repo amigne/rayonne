@@ -23,8 +23,8 @@
 2. Create the configuration, with this version and a new master key:
 
    ```bash
-   (umask 077 && echo "RAYONNE_MASTER_KEY=$(openssl rand -hex 32)" > .env)
-   echo "RAYONNE_VERSION=0.0.0" >> .env
+   (umask 077; set -C; echo "RAYONNE_MASTER_KEY=$(openssl rand -hex 32)" > .env) &&
+     echo "RAYONNE_VERSION=0.0.0" >> .env
    ```
 
 3. Add your account to `.env`. Choose a password of at least 8 characters, and
@@ -42,7 +42,8 @@
    ```
 
 5. Open `http://localhost:8080` and sign in. Then remove these two lines from `.env`:
-   they are only used to create the account.
+   they are only used to create the account. Run `docker compose up -d` again, so that the
+   server forgets them.
 
 **Keep a copy of `RAYONNE_MASTER_KEY` somewhere other than the server.** Without it, the
 books cannot be read. Also create a [recovery key](admin-storage.md#creating-a-recovery-key)
