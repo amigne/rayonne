@@ -101,8 +101,8 @@ or those of chosen books:
   `image_not_smaller`, which the interface translates, the name of a file in the archive,
   and sizes. A file that was left alone has a `result` that says why: `format`,
   `protected`, `signed`, `damaged`, `too_large`, `refused` with what the last check found,
-  `unavailable` when storage failed, or `interrupted` when it stopped the server three
-  times.
+  `unavailable` when storage failed, or `interrupted` when its cleaning was
+  stopped three times, by a restart or for want of memory.
 
 The log is in the database, and is deleted with the book. It keeps 2,000 decisions for each
 file, and says how many are missing beyond that. The logs of the server do not have these

@@ -32,6 +32,8 @@ const MAX_PAGE_BYTES: u64 = 64 << 20;
 const MAX_DECODER_BYTES: u64 = 256 << 20;
 /// Files of a solid archive, all together: a page can need all those before it.
 const MAX_SOLID_BYTES: u64 = 1 << 30;
+/// Names of all the files of a comic, which are sorted.
+const MAX_NAMES_BYTES: usize = 4 << 20;
 const COVER_MIB: u32 = (MAX_COVER_BYTES >> 20) as u32;
 /// Pages, of all comics, that are taken out at the same time.
 const MAX_AT_ONCE: usize = 4;
@@ -42,7 +44,8 @@ const PAGE_MIB: u32 = (MAX_PAGE_BYTES >> 20) as u32;
 type Source = Cursor<Bytes>;
 
 enum Archive {
-    Zip(zip::ZipArchive<Source>),
+    /// With the whole file, for the entries that are read apart.
+    Zip(Box<zip::ZipArchive<Source>>, Content),
     Rar(Box<rar_reader::Archive<Source>>),
     /// The variants before RAR 5, with the whole file: nothing limits the memory and the
     /// time that their filters take, so that each entry is read apart.
@@ -103,18 +106,21 @@ impl Comic {
                 false => (Archive::Rar(Box::new(rar)), names),
             }
         } else if data.starts_with(b"PK") {
-            let zip = open_zip(Bytes::from(data))?;
+            let zip = open_zip(Bytes::from(data.clone()))?;
             // The smallest details of files take this many times more once read.
             bytes += 12 * bytes.saturating_sub(zip.central_directory_start() as usize);
             let names = zip
                 .file_names()
                 .map(|name| Ok(name.map_err(zip_error)?.into_owned()))
                 .collect::<Result<_, AppError>>()?;
-            (Archive::Zip(zip), names)
+            (Archive::Zip(Box::new(zip), data), names)
         } else {
             return Err(damaged());
         };
 
+        if names.iter().map(String::len).sum::<usize>() > MAX_NAMES_BYTES {
+            return Err(too_large());
+        }
         let info = names.iter().position(|name| {
             let file = name.rsplit(['/', '\\']).next();
             file.is_some_and(|file| file.eq_ignore_ascii_case("ComicInfo.xml"))
@@ -163,11 +169,18 @@ impl Comic {
     }
 
     fn entry(&self, entry: usize) -> Result<Vec<u8>, AppError> {
-        let old = match &*lock(&self.archive) {
+        use zip::CompressionMethod::{Deflated, Stored};
+        let apart = match &mut *lock(&self.archive) {
             Archive::OldRar(data) => Some(data.clone()),
+            // The other ways can need as much memory as those of RAR archives.
+            Archive::Zip(zip, data) if !apart::is_here() => {
+                let file = zip.by_index_raw(entry).map_err(zip_error)?;
+                let is_usual = matches!(file.compression(), Stored | Deflated);
+                (!is_usual).then(|| data.clone())
+            }
             _ => None,
         };
-        match old {
+        match apart {
             // This runs where threads can wait.
             Some(data) => tokio::runtime::Handle::try_current()
                 .map_err(|e| AppError::Internal(e.to_string()))?
@@ -179,7 +192,7 @@ impl Comic {
     /// Reads an entry in this process.
     pub fn entry_here(&self, entry: usize) -> Result<Vec<u8>, AppError> {
         match &mut *lock(&self.archive) {
-            Archive::Zip(zip) => {
+            Archive::Zip(zip, _) => {
                 let file = zip.by_index(entry).map_err(zip_error)?;
                 let mut content = Vec::new();
                 // The declared size may be a lie: limit what is actually read.
@@ -212,6 +225,20 @@ fn open_rar(data: Bytes) -> Result<(rar_reader::Archive<Source>, Vec<String>), A
     // It counts all the pages read since the comic was opened, again and again.
     limits.max_total_size = u64::MAX;
     let rar = rar_reader::Archive::with_limits(Cursor::new(data), limits).map_err(rar_error)?;
+    let texts = rar.entries().iter().map(|e| {
+        use rar_reader::EntryKind::{FileCopy, Hardlink, Junction, Symlink};
+        let target = match &e.kind {
+            Symlink { target, .. }
+            | Hardlink { target }
+            | Junction { target }
+            | FileCopy { target } => target.len(),
+            _ => 0,
+        };
+        e.name.len() + e.raw_name.len() + target
+    });
+    if texts.sum::<usize>() > 2 * MAX_NAMES_BYTES {
+        return Err(too_large());
+    }
     let names = rar
         .entries()
         .iter()
@@ -257,9 +284,11 @@ pub fn is_page(name: &str) -> bool {
 
 /// Positions of the pages among the files of an archive, in the order of reading.
 pub fn page_order(names: &[String]) -> Vec<usize> {
-    let mut pages: Vec<usize> = (0..names.len()).filter(|i| is_page(&names[*i])).collect();
-    pages.sort_by(|a, b| natural_order(&names[*a], &names[*b]));
-    pages
+    let pages = (0..names.len()).filter(|i| is_page(&names[*i]));
+    // Once for all: names are compared many times.
+    let mut pages: Vec<(usize, String)> = pages.map(|i| (i, names[i].to_lowercase())).collect();
+    pages.sort_by(|(i, a), (j, b)| natural_order(a, b).then_with(|| names[*i].cmp(&names[*j])));
+    pages.into_iter().map(|(i, _)| i).collect()
 }
 
 /// Content type of an image a browser can show, or `None` for anything else,
@@ -280,7 +309,7 @@ fn image_type(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Compares names folder by folder, with numbers by value: `page2` comes
+/// Compares names in small letters, folder by folder, with numbers by value: `page2` comes
 /// before `page10`.
 fn natural_order(a: &str, b: &str) -> Ordering {
     let (mut left, mut right) = (a.split(['/', '\\']), b.split(['/', '\\']));
@@ -290,14 +319,12 @@ fn natural_order(a: &str, b: &str) -> Ordering {
                 Ordering::Equal => {}
                 order => return order,
             },
-            (x, y) => return x.is_some().cmp(&y.is_some()).then_with(|| a.cmp(b)),
+            (x, y) => return x.is_some().cmp(&y.is_some()),
         }
     }
 }
 
-fn compare_names(a: &str, b: &str) -> Ordering {
-    let (a, b) = (a.to_lowercase(), b.to_lowercase());
-    let (mut a, mut b) = (a.as_str(), b.as_str());
+fn compare_names(mut a: &str, mut b: &str) -> Ordering {
     while let (Some(x), Some(y)) = (a.chars().next(), b.chars().next()) {
         let order = if x.is_ascii_digit() && y.is_ascii_digit() {
             let (m, n) = (take_number(&mut a), take_number(&mut b));
@@ -336,6 +363,8 @@ pub struct ComicCache {
     /// One file is loaded at a time: this bounds memory, and requests for
     /// several pages of the same comic load it once.
     loading: tokio::sync::Mutex<()>,
+    /// Each person only has one comic that loads, or waits for its turn.
+    loads: Mutex<HashMap<Uuid, Arc<Semaphore>>>,
     /// Room for the pages on their way to each person.
     rooms: Mutex<HashMap<Uuid, Arc<Semaphore>>>,
     budget: usize,
@@ -359,6 +388,7 @@ impl ComicCache {
         Self {
             open: Mutex::default(),
             loading: tokio::sync::Mutex::default(),
+            loads: Mutex::default(),
             rooms: Mutex::default(),
             budget,
             idle,
@@ -367,16 +397,22 @@ impl ComicCache {
 
     pub async fn get(
         self: &Arc<Self>,
+        person: Uuid,
         store: &Arc<EncryptedStore>,
         object_key: &str,
     ) -> Result<Arc<Comic>, AppError> {
         let comic = match self.find(object_key) {
             Some(comic) => comic,
             None => {
+                // Those who leave while they wait here ask for nothing more.
+                let place = place(&self.loads, person, 1, 1).await?;
                 let (cache, store, key) = (self.clone(), store.clone(), object_key.to_string());
                 // Goes on when the client leaves: what was started cannot be stopped, and
                 // the next one must wait for it.
-                let load = tokio::spawn(async move { cache.load(store, key).await });
+                let load = tokio::spawn(async move {
+                    let _place = place;
+                    cache.load(store, key).await
+                });
                 load.await
                     .map_err(|e| AppError::Internal(e.to_string()))??
             }
@@ -398,7 +434,11 @@ impl ComicCache {
             return Ok(comic);
         }
         let object = key.clone();
-        let comic = blocking(move || Comic::open(store.whole(&object)?)).await?;
+        let file = blocking(move || Ok(store.whole(&object)?)).await?;
+        // Nothing limits the memory that the list of a RAR archive takes while it is read:
+        // this one only opens those that could be opened apart.
+        apart::read(Task::Count, &file).await?;
+        let comic = blocking(move || Comic::open(file)).await?;
         Ok(self.insert(&key, Arc::new(comic)))
     }
 
@@ -447,15 +487,7 @@ impl ComicCache {
     }
 
     async fn room(&self, person: Uuid, mib: u32) -> Result<OwnedSemaphorePermit, AppError> {
-        let room = {
-            let mut rooms = lock(&self.rooms);
-            // Those that nobody uses.
-            rooms.retain(|id, room| *id == person || Arc::strong_count(room) > 1);
-            let new = || Arc::new(Semaphore::new(MAX_SENT_MIB as usize));
-            rooms.entry(person).or_insert_with(new).clone()
-        };
-        let room = room.acquire_many_owned(mib).await;
-        Ok(room.map_err(anyhow::Error::from)?)
+        place(&self.rooms, person, MAX_SENT_MIB, mib).await
     }
 
     fn find(&self, object_key: &str) -> Option<Arc<Comic>> {
@@ -482,6 +514,24 @@ impl ComicCache {
         });
         comic
     }
+}
+
+/// Takes `wanted` of the `all` places that each person has.
+async fn place(
+    places: &Mutex<HashMap<Uuid, Arc<Semaphore>>>,
+    person: Uuid,
+    all: u32,
+    wanted: u32,
+) -> Result<OwnedSemaphorePermit, AppError> {
+    let place = {
+        let mut places = lock(places);
+        // Those that nobody uses.
+        places.retain(|id, place| *id == person || Arc::strong_count(place) > 1);
+        let new = || Arc::new(Semaphore::new(all as usize));
+        places.entry(person).or_insert_with(new).clone()
+    };
+    let place = place.acquire_many_owned(wanted).await;
+    Ok(place.map_err(anyhow::Error::from)?)
 }
 
 /// A page in memory until it is sent.
@@ -576,7 +626,7 @@ mod tests {
 
     #[test]
     fn numbers_sort_by_value() {
-        let mut names = [
+        let names = [
             "p10",
             "p9b",
             "P1",
@@ -585,7 +635,10 @@ mod tests {
             "p99999999999999999999999",
             "é2",
         ];
-        names.sort_by(|a, b| natural_order(a, b));
+        // The end of a page, which comes after its name.
+        let pages = names.map(|name| format!("{name}/1.jpg"));
+        let order = page_order(&pages);
+        let names: Vec<&str> = order.into_iter().map(|i| names[i]).collect();
         assert_eq!(
             names,
             [
@@ -632,6 +685,23 @@ mod tests {
         assert!(data.len() < 1 << 20);
         let comic = Comic::open(data).unwrap();
         assert!(message(comic.page(0)).contains("too large"));
+    }
+
+    #[test]
+    fn many_long_names_are_refused() {
+        let names = |length: usize| -> Vec<String> {
+            let name = |i: usize| format!("{}{i}.jpg", "a/".repeat(length / 2));
+            (0..3000).map(name).collect()
+        };
+        let archive = |names: &[String]| {
+            let files: Vec<(&str, &[u8])> = names.iter().map(|n| (&n[..], &b"x"[..])).collect();
+            [zip(&files), rar(&files)]
+        };
+        for (length, is_open) in [(1000, true), (1800, false)] {
+            for data in archive(&names(length)) {
+                assert_eq!(Comic::open(data).is_ok(), is_open);
+            }
+        }
     }
 
     #[test]
@@ -696,18 +766,24 @@ mod tests {
         let key = store.store(&zip(&[("1.jpg", b"x")])).unwrap();
         let cache = Arc::new(ComicCache::new(1 << 20, Duration::from_secs(60)));
         let guard = cache.loading.lock().await;
-        let left = cache.get(&store, &key);
-        assert!(tokio::time::timeout(Duration::from_millis(20), left)
-            .await
-            .is_err());
+        let (person, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let keys = [(); 2].map(|()| store.store(&zip(&[("2.jpg", b"x")])).unwrap());
+        // The second one of a person waits for the first, and is forgotten.
+        for (person, key) in [(person, &key), (person, &keys[0]), (other, &keys[1])] {
+            let left = cache.get(person, &store, key);
+            assert!(tokio::time::timeout(Duration::from_millis(20), left)
+                .await
+                .is_err());
+        }
         drop(guard);
         for _ in 0..500 {
-            if cache.find(&key).is_some() {
+            if cache.find(&key).is_some() && cache.find(&keys[1]).is_some() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert!(cache.find(&key).is_some());
+        assert!(cache.find(&key).is_some() && cache.find(&keys[1]).is_some());
+        assert!(cache.find(&keys[0]).is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -718,7 +794,7 @@ mod tests {
         let store = Arc::new(EncryptedStore::new(Box::new(backend), [7; 32], None));
         let key = store.store(&zip(&[("1.jpg", b"x")])).unwrap();
         let cache = Arc::new(ComicCache::new(1 << 20, Duration::from_millis(20)));
-        cache.get(&store, &key).await.unwrap();
+        cache.get(Uuid::new_v4(), &store, &key).await.unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(lock(&cache.open).is_empty());
         std::fs::remove_dir_all(&dir).ok();

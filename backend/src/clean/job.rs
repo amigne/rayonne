@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::types::Json;
@@ -32,8 +32,10 @@ const MAX_WAITING: i64 = 5 << 30;
 pub struct Cleaner {
     pool: PgPool,
     store: Arc<EncryptedStore>,
-    /// Objects that storage could not give, or replace.
+    /// Objects that storage could not give, or replace, or that could not be cleaned for now.
     unavailable: Vec<String>,
+    /// The last ones of these, which wait even if someone asked for them.
+    postponed: Vec<String>,
     /// Whether what people asked for comes next, or the files that wait by themselves.
     asked_next: bool,
 }
@@ -54,6 +56,7 @@ impl Cleaner {
             pool,
             store,
             unavailable: Vec::new(),
+            postponed: Vec::new(),
             asked_next: false,
         }
     }
@@ -70,6 +73,7 @@ impl Cleaner {
             tokio::time::sleep(POLL).await;
             if tokio::time::Instant::now() > retry {
                 self.unavailable.clear();
+                self.postponed.clear();
                 retry = tokio::time::Instant::now() + RETRY;
             }
         }
@@ -109,9 +113,16 @@ impl Cleaner {
             Ok(data) => data,
             Err(e) => return self.later(&job, e).await,
         };
-        // The file is tried again: this counts as a try.
-        let work = apart::clean(format, &data).await;
-        let (outcome, log) = work.map_err(|e| anyhow!("book {}: {e:?}", job.book_id))?;
+        let (outcome, log) = match apart::clean(format, &data).await {
+            Ok(done) => done,
+            Err(error) => {
+                // Not the fault of the file, or not only: it waits, and this counts as a try.
+                tracing::warn!(book = %job.book_id, ?error, "the file cannot be cleaned for now");
+                self.postponed.push(job.object_key.clone());
+                self.unavailable.push(job.object_key);
+                return Ok(true);
+            }
+        };
         match outcome {
             Outcome::Cleaned(new) => self.replace(&job, &data, new, &log).await?,
             Outcome::Unchanged => self.record(&job, "unchanged", None, &log).await?,
@@ -267,9 +278,10 @@ impl Cleaner {
              FROM turn JOIN cleaning_files q ON q.library_id = turn.library_id \
              JOIN book_formats f ON f.book_id = q.book_id AND f.format = q.format \
              JOIN books b ON b.id = f.book_id \
-             WHERE q.result IS NULL AND f.object_key IS NOT NULL \
+             WHERE q.result IS NULL AND f.object_key IS NOT NULL AND f.object_key <> ALL($1) \
              ORDER BY b.added_at DESC, f.book_id, f.format LIMIT 1",
         )
+        .bind(&self.postponed)
         .fetch_optional(&self.pool)
         .await?;
         Ok(job)

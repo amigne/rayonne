@@ -10,8 +10,7 @@ use anyhow::Result;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::apart;
-use crate::comic::Comic;
+use crate::apart::{self, Task};
 use crate::content::Content;
 use crate::poppler::{self, PdfError};
 use crate::storage::EncryptedStore;
@@ -170,10 +169,14 @@ impl Looks {
                 }
             }
         } else {
-            // A damaged archive must not stop the others.
-            tokio::task::spawn_blocking(move || Some(Comic::open(file).ok()?.page_count() as i32))
-                .await
-                .unwrap_or(None)
+            match apart::read_or_tell(Task::Count, &file).await {
+                Ok(pages) => pages.ok(),
+                Err(error) => {
+                    tracing::warn!(%book, ?error, "the file cannot be read for now");
+                    self.unavailable.push(key);
+                    return Ok(true);
+                }
+            }
         };
         sqlx::query(
             "UPDATE book_formats SET pages = $4, pages_key = $3, pages_tries = 0 \

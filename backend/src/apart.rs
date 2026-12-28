@@ -35,7 +35,7 @@ const MAX_MEMORY_TO_CLEAN: usize = 4_000_000;
 const MAX_SECONDS: &str = "120";
 /// A page takes one of the few places of all who read.
 const MAX_SECONDS_OF_PAGE: &str = "20";
-/// Each of the images of a comic can take a while, on all the processors.
+/// Each of the images of a comic can take a while: only the time that passes counts.
 const MAX_SECONDS_TO_CLEAN: &str = "86400";
 /// Others can use the processor too.
 const TIMEOUT: Duration = Duration::from_secs(1800);
@@ -67,6 +67,8 @@ pub enum Task {
     Pages,
     /// The file made smaller, for a format, as [`clean::pack`] gives it.
     Clean(&'static str),
+    /// How many pages a comic has.
+    Count,
     /// The content of an entry of a comic, as it is.
     Entry(usize),
     /// The colour of a cover, if it can be read.
@@ -123,6 +125,7 @@ impl Task {
             Self::Isbns { is_epub: false } => ("isbns", "CBZ".to_string()),
             Self::Pictures(wanted) => ("pictures", json!(wanted).to_string()),
             Self::Pages => ("pages", String::new()),
+            Self::Count => ("count", String::new()),
             Self::Clean(format) => ("clean", format.to_string()),
             Self::Entry(entry) => ("entry", entry.to_string()),
             Self::Color => ("color", String::new()),
@@ -138,6 +141,7 @@ impl Task {
             "metadata" => Self::Metadata(format()?),
             "clean" => Self::Clean(format()?),
             "pages" => Self::Pages,
+            "count" => Self::Count,
             "text" => Self::Text,
             "chapters" => Self::Chapters,
             "isbns" => Self::Isbns {
@@ -174,6 +178,7 @@ impl Task {
                 let (outcome, log) = clean::clean(format, &file);
                 Ok(clean::pack(outcome, log).map_err(anyhow::Error::from)?)
             }
+            Self::Count => json(&Comic::open(file)?.page_count()),
             Self::Entry(entry) => Ok(Comic::open(file)?.entry_here(entry)?),
             Self::Color => json(&cover::color(&file)),
             Self::Flaw => json(&cover::flaw(&file)),
@@ -274,7 +279,7 @@ async fn ask(task: Task, file: Input<'_>) -> Result<Result<Vec<u8>, Refusal>, Ap
         Input::File(file) => file.metadata().map_or(0, |m| m.len() as usize),
     };
     let (memory, seconds, max, timeout) = match &task {
-        Task::Entry(_) => (MAX_MEMORY, MAX_SECONDS_OF_PAGE, MAX_ANSWER, TIMEOUT),
+        Task::Entry(_) | Task::Count => (MAX_MEMORY, MAX_SECONDS_OF_PAGE, MAX_ANSWER, TIMEOUT),
         Task::Clean(_) => (
             MAX_MEMORY_TO_CLEAN,
             MAX_SECONDS_TO_CLEAN,
@@ -387,6 +392,7 @@ mod tests {
             Task::Isbns { is_epub: false },
             Task::Pictures(vec![(1, 2000), (3, 1500)]),
             Task::Pages,
+            Task::Count,
             Task::Clean("CBZ"),
             Task::Entry(12),
             Task::Color,
