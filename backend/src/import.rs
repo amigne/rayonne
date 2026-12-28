@@ -45,7 +45,7 @@ pub async fn create_book_from_upload(
     let covers = (meta.cover.clone(), given.cover.clone());
     let to = store.clone();
     let (cover, chosen) = blocking(move || {
-        let put = |image: Option<_>| image.map(|image| to.store(&image)).transpose();
+        let put = |image: Option<Vec<u8>>| image.map(|image| to.store(&image)).transpose();
         Ok((put(covers.0)?, put(covers.1)?))
     })
     .await?;
