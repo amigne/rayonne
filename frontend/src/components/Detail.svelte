@@ -152,6 +152,11 @@
     book = null;
     allTags = false;
     allText = false;
+    // Its dialogs are about the book before.
+    editing = false;
+    completing = false;
+    listing = false;
+    cleaning = false;
     const id = bookId;
     api.book(id).then(
       (b) => {
@@ -163,9 +168,22 @@
     );
   });
 
-  async function onSaved(id = bookId): Promise<void> {
-    editing = false;
-    completing = false;
+  let gone = false;
+  $effect(() => () => {
+    gone = true;
+  });
+
+  /** Tells what failed about a book, which may no longer be on screen. */
+  function failed(id: string, name: string, e: unknown): void {
+    if (id === bookId && !gone) error = $explain(e);
+    else notices.add({ text: `${name}${$t('colon')} ${$explain(e)}`, error: true });
+  }
+
+  async function onSaved(id: string): Promise<void> {
+    if (id === bookId) {
+      editing = false;
+      completing = false;
+    }
     coverVersions.set(id, (coverVersions.get(id) ?? 0) + 1);
     onChanged();
     const now = await api.book(id);
@@ -173,13 +191,13 @@
   }
 
   async function previousCover(): Promise<void> {
-    const id = bookId;
+    const [id, name] = [bookId, title];
     error = '';
     try {
       await api.previousCover(id);
       await onSaved(id);
     } catch (e) {
-      if (id === bookId) error = $explain(e);
+      failed(id, name, e);
     }
   }
 
@@ -213,14 +231,14 @@
     error = '';
     if (!book) return;
     const changed = book;
-    const before = changed.status;
+    const [name, before] = [title, changed.status];
     changed.status = status;
     try {
       await api.setStatus(changed.id, status);
       onChanged();
     } catch (e) {
       changed.status = before;
-      if (changed.id === bookId) error = $explain(e);
+      failed(changed.id, name, e);
     }
   }
 
@@ -229,14 +247,14 @@
   }
 
   async function moveToTrash(): Promise<void> {
-    const id = bookId;
+    const [id, name] = [bookId, title];
     trashing = true;
     try {
       await api.trashBook(id);
       onChanged();
-      if (id === bookId) onClose();
+      if (id === bookId && !gone) onClose();
     } catch (e) {
-      if (id === bookId) error = $explain(e);
+      failed(id, name, e);
     }
     trashing = false;
   }
@@ -268,11 +286,12 @@
   }
 
   async function download({ format, name }: { format: string; name: string }): Promise<void> {
+    const id = bookId;
     try {
-      const blob = await authBlob(`/books/${bookId}/formats/${format}`);
+      const blob = await authBlob(`/books/${id}/formats/${format}`);
       saveBlob(blob, `${name}.${format.toLowerCase()}`);
     } catch (e) {
-      error = $explain(e);
+      failed(id, name, e);
     }
   }
 
@@ -607,7 +626,7 @@
 </div>
 
 {#if book && editing}
-  <EditBookDialog {book} onClose={() => (editing = false)} onSaved={() => onSaved()} />
+  <EditBookDialog {book} onClose={() => (editing = false)} {onSaved} />
 {/if}
 {#if book && cleaning}
   <CleaningDialog
@@ -621,7 +640,7 @@
   />
 {/if}
 {#if book && completing}
-  <ProposalsDialog {book} onClose={() => (completing = false)} onSaved={() => onSaved()} />
+  <ProposalsDialog {book} onClose={() => (completing = false)} {onSaved} />
 {/if}
 
 <style>

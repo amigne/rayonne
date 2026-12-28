@@ -14,6 +14,7 @@
   let current = $state.raw<Current | null>(null);
   let done = $state(0);
   let busy = $state(false);
+  let saving = $state(false);
   let error = $state('');
   /** Books left for another time. */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- it does not change what is shown
@@ -116,13 +117,19 @@
         sources={current.sources}
         states={current.states}
         saveLabel={$t('review_save')}
+        bind:saving
         onSaved={() => finish(true)}
       >
         {#snippet actions()}
-          <button type="button" class="ghost" disabled={busy} onclick={() => finish(false)}>
+          <button
+            type="button"
+            class="ghost"
+            disabled={busy || saving}
+            onclick={() => finish(false)}
+          >
             {$t('review_later')}
           </button>
-          <button type="button" disabled={busy} onclick={() => finish(true)}>
+          <button type="button" disabled={busy || saving} onclick={() => finish(true)}>
             {$t('review_refuse')}
           </button>
         {/snippet}

@@ -17,9 +17,9 @@
       // eslint-disable-next-line svelte/prefer-svelte-reactivity -- only used for one request
       const query = new URLSearchParams({ format, lang: $locale });
       if (book) query.set('book', book.id);
-      const blob = await authBlob(`/me/export?${query}`);
       // Characters that some systems refuse in file names.
       const title = book?.title.replace(/[\\/:*?"<>|\s]+/g, ' ').trim();
+      const blob = await authBlob(`/me/export?${query}`);
       const file = [$t('export_file'), title].filter(Boolean).join(' - ');
       saveBlob(blob, `${file}.${format === 'json' ? 'json' : 'md'}`);
     } catch (e) {

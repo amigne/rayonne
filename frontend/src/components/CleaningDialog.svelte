@@ -120,12 +120,13 @@
 
   async function save(): Promise<void> {
     saving = true;
+    const asked = filter;
     try {
       const parts: string[] = [];
       let before: number | undefined;
       let found;
       do {
-        found = await api.cleaningLog(libraryId, { ...filter, before, whole: true });
+        found = await api.cleaningLog(libraryId, { ...asked, before, whole: true });
         parts.push(...found.files.map($logText));
         before = found.files.at(-1)?.number;
       } while (found.more);

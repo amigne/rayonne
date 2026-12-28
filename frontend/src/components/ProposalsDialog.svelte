@@ -10,8 +10,11 @@
     preferredLanguage,
   } from './SourceChoice.svelte';
 
-  let { book, onClose, onSaved }: { book: BookRecord; onClose: () => void; onSaved: () => void } =
-    $props();
+  let {
+    book,
+    onClose,
+    onSaved,
+  }: { book: BookRecord; onClose: () => void; onSaved: (id: string) => void } = $props();
 
   // The dialog works on the book as it was when it opened.
   // svelte-ignore state_referenced_locally
@@ -25,6 +28,8 @@
   let states = $state<Record<string, State>>({});
   // Answers to a former question are of no use.
   let round = $state(0);
+
+  let saving = $state(false);
 
   const asking = $derived(Object.values(states).some((s) => s.asking));
   $effect(() => () => (round = -1));
@@ -48,7 +53,7 @@
   }
 </script>
 
-<Modal title={$t('src_complete')} {onClose} wide>
+<Modal title={$t('src_complete')} onClose={() => saving || onClose()} wide>
   <form class="ask" onsubmit={ask}>
     <SourceChoice
       sources={original.sources}
@@ -57,7 +62,7 @@
       bookLanguage={bookLanguage && $languageName(bookLanguage)}
       disabled={asking}
     />
-    <button type="submit" disabled={asking || !asked.length}>{$t('src_ask')}</button>
+    <button type="submit" disabled={asking || saving || !asked.length}>{$t('src_ask')}</button>
     <p class="note">
       {$t('src_sent')}
       {#if asked.includes('ai')}{$t('src_sent_ai')}{/if}
@@ -66,9 +71,17 @@
   </form>
 
   {#key round}
-    <ProposalReview book={original} sources={original.sources} {states} {onSaved}>
+    <ProposalReview
+      book={original}
+      sources={original.sources}
+      {states}
+      bind:saving
+      onSaved={() => onSaved(original.id)}
+    >
       {#snippet actions()}
-        <button type="button" class="ghost" onclick={onClose}>{$t('cancel')}</button>
+        <button type="button" class="ghost" disabled={saving} onclick={onClose}>
+          {$t('cancel')}
+        </button>
       {/snippet}
     </ProposalReview>
   {/key}

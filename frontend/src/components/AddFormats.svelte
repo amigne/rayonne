@@ -28,6 +28,13 @@
   }
   let question = $state.raw<Question | null>(null);
 
+  /** Another book is open, or none: nobody can answer. */
+  let gone = false;
+  $effect(() => () => {
+    gone = true;
+    question?.answer(false);
+  });
+
   function ask(what: Omit<Question, 'answer'>): Promise<boolean> {
     return new Promise((resolve) => {
       question = {
@@ -110,7 +117,10 @@
     } catch (err) {
       const { code, params } = err instanceof ApiError ? err : {};
       // Someone added it in the meantime, or its real format is another one.
-      if (code === 'format_exists' && !replace) {
+      if (gone) {
+        const text = `${to.title} – ${file.name}${$t('colon')} ${$explain(err)}`;
+        notices.add({ text, error: true });
+      } else if (code === 'format_exists' && !replace) {
         if (await askReplace(`${params?.format}`, `${params?.name}`, file)) {
           await send(to, file, true, elsewhere);
         }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type RatingTarget } from '../lib/api';
   import { explain, t } from '../lib/i18n';
+  import { notices } from '../lib/notices.svelte';
 
   interface Value {
     rating: number;
@@ -37,6 +38,10 @@
   // Changes are sent in order: leaving the review by clicking a star makes two.
   let queue: Promise<void> = Promise.resolve();
   let last = 0;
+  let gone = false;
+  $effect(() => () => {
+    gone = true;
+  });
 
   function save(change: Partial<Value> = {}): void {
     value = { ...value, ...change };
@@ -57,6 +62,10 @@
         }
       } catch (e) {
         error = $explain(e);
+        if (gone) {
+          const written = next.review ? ` «\u00a0${next.review}\u00a0»` : '';
+          notices.add({ text: `${$t('review_not_saved')} ${error}${written}`, error: true });
+        }
         // Never show as private what is still shared. Keep the text typed.
         if (mine === last) value = { ...saved, review: value.review || saved.review };
       }

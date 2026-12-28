@@ -289,6 +289,7 @@
       return true;
     } catch (e) {
       error = $explain(e);
+      if (gone) notices.add({ text: `${$t('note_not_saved')} ${error}`, error: true });
       return false;
     }
   }

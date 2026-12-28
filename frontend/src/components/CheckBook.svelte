@@ -14,8 +14,9 @@
     type Doubt,
     type FieldValue,
   } from '../lib/completion';
-  import { explain, t } from '../lib/i18n';
+  import { explain, shownTitle, t } from '../lib/i18n';
   import { isPeriodical } from '../lib/issues';
+  import { notices } from '../lib/notices.svelte';
   import IssueDate from './IssueDate.svelte';
   import LanguagesInput from './LanguagesInput.svelte';
   import ListInput from './ListInput.svelte';
@@ -36,6 +37,10 @@
   } = $props();
 
   const id = $props.id();
+  let gone = false;
+  $effect(() => () => {
+    gone = true;
+  });
   /** Fields that can be written here. The others are edited with the whole record. */
   const WRITTEN: CheckedField[] = [
     'title',
@@ -108,6 +113,7 @@
     error = '';
     // Someone can open another book in the meantime.
     const checked = book;
+    const name = $shownTitle(book);
     try {
       const values = given.map((a): [CheckedField, FieldValue] => [
         a.doubt.field,
@@ -124,9 +130,10 @@
       if (taken.length) changes.taken = taken;
       await api.confirmBook(checked.id, changes);
       onDone();
-      if (following && book === checked) onOpen(following);
+      if (following && !gone && book === checked) onOpen(following);
     } catch (e) {
       error = $explain(e);
+      if (gone) notices.add({ text: `${name}${$t('colon')} ${error}`, error: true });
     }
     busy = false;
   }

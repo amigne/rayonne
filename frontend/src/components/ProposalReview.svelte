@@ -40,6 +40,7 @@
     states,
     saveLabel,
     actions,
+    saving = $bindable(false),
     onSaved,
   }: {
     book: BookRecord;
@@ -48,6 +49,8 @@
     saveLabel?: string;
     /** Other buttons, next to the one that saves. */
     actions?: Snippet;
+    /** What was chosen is being saved. */
+    saving?: boolean;
     onSaved: () => void;
   } = $props();
 
@@ -81,7 +84,6 @@
     languages: [] as string[],
     isbn: '',
   });
-  let saving = $state(false);
   let error = $state('');
   let tagInput = $state<ListInput>();
   let authorInput = $state<ListInput>();

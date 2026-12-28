@@ -80,7 +80,7 @@
   }
 </script>
 
-<Modal title={$t('articles')} {onClose} wide changed={edited.changed}>
+<Modal title={$t('articles')} onClose={() => busy || onClose()} wide changed={edited.changed}>
   <form onsubmit={save}>
     <p class="hint">{$t('articles_hint')}</p>
     <ol bind:this={list}>
