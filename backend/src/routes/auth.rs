@@ -28,6 +28,7 @@ pub fn routes() -> Router<AppState> {
 
 #[derive(Deserialize)]
 struct RegisterRequest {
+    #[serde(deserialize_with = "settings::trimmed")]
     email: String,
     #[serde(default)]
     name: String,
@@ -56,9 +57,8 @@ async fn registration_status(State(state): State<AppState>) -> Result<Json<Value
     })))
 }
 
-/// Asks the provider of the captcha about an answer (the usual `siteverify` API: POST
-/// `secret` and `response` → `{ success }`), whether it is hCaptcha, Turnstile or
-/// reCAPTCHA.
+/// Asks Cloudflare Turnstile about an answer: POST `secret` and `response` → `{ success }`.
+/// The page of registration knows no other captcha.
 async fn verify_captcha(state: &AppState, token: Option<&str>) -> Result<(), AppError> {
     let s = &state.settings;
     if !s.get_bool(settings::CAPTCHA_ENABLED, false).await? {

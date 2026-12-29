@@ -96,6 +96,9 @@
     {:else}
       <p>{$t('account_delete_no_library')}</p>
     {/if}
+    {#if deletion.unmanaged.length}
+      <p>{$t('account_delete_unmanaged')} <strong>{deletion.unmanaged.join(', ')}</strong></p>
+    {/if}
     <div class="actions">
       <button class="ghost" disabled={busy} onclick={() => (deletion = null)}>
         {$t('cancel')}

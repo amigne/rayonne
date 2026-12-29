@@ -613,6 +613,8 @@ export const messages: Record<Locale, Dict> = {
     account_delete_nobody: 'Personne d’autre n’y a accès.',
     account_delete_tip:
       'Pour garder une bibliothèque, son propriétaire doit d’abord lui donner un autre administrateur.',
+    account_delete_unmanaged:
+      'Les autres administrateurs de ces bibliothèques sont désactivés. Elles restent, mais personne ne pourra les gérer avant la réactivation de l’un d’eux :',
     audit_no_active: 'compte désactivé',
     audit_no_global_admin: 'sans être admin global',
     audit_detail_ai: 'IA :',
@@ -1457,6 +1459,7 @@ export const messages: Record<Locale, Dict> = {
     rejected_not_in_trash: 'Ce document n’est pas dans la corbeille.',
     rejected_page_not_found: 'Cette page n’existe pas.',
     rejected_password_too_short: 'Le mot de passe doit avoir au moins {min} caractères.',
+    rejected_port_invalid: 'Le port est un nombre de 1 à 65535.',
     rejected_price_invalid: 'Ce prix n’est pas valable.',
     rejected_provider_unknown: 'Fournisseur inconnu.',
     rejected_rating_invalid: 'La note va de 1 à 5.',
@@ -2083,6 +2086,8 @@ export const messages: Record<Locale, Dict> = {
     account_delete_people: 'Will lose access:',
     account_delete_nobody: 'Nobody else has access to it.',
     account_delete_tip: 'To keep a library, its owner must first give it another administrator.',
+    account_delete_unmanaged:
+      'The other administrators of these libraries are deactivated. They stay, but nobody can manage them until one of these accounts is activated again:',
     audit_no_active: 'account deactivated',
     audit_no_global_admin: 'not a global admin',
     audit_detail_ai: 'AI:',
@@ -2907,6 +2912,7 @@ export const messages: Record<Locale, Dict> = {
     rejected_not_in_trash: 'This document is not in the trash.',
     rejected_page_not_found: 'This page does not exist.',
     rejected_password_too_short: 'The password must have at least {min} characters.',
+    rejected_port_invalid: 'The port is a number from 1 to 65535.',
     rejected_price_invalid: 'This price is not valid.',
     rejected_provider_unknown: 'Unknown provider.',
     rejected_rating_invalid: 'A rating goes from 1 to 5.',
