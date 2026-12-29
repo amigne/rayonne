@@ -579,14 +579,7 @@
               <li>
                 <span class="file">{f.format}</span>
                 {#if f.size}
-                  <span class="size">
-                    {$fileSize(f.size)}
-                    {#if f.original_size && f.original_size > f.size}
-                      <span class="saved">
-                        {$t('size_saved').replace('{size}', $fileSize(f.original_size - f.size))}
-                      </span>
-                    {/if}
-                  </span>
+                  <span class="size">{$fileSize(f.size)}</span>
                 {/if}
                 {#if openable.includes(f) && f !== openable[0]}
                   <button class="link" onclick={() => onRead(bookId, f.format)}>
@@ -972,9 +965,6 @@
   .size {
     color: var(--muted);
     text-align: right;
-  }
-  .saved::before {
-    content: '· ';
   }
   .files .action--icon {
     width: 2.2rem;

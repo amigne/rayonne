@@ -6,6 +6,11 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The page of a book only shows the present size of each file, no longer the space saved when
+  the server made it smaller.
+
 ## [0.0.0] - 2026-12-29
 
 The first release.
