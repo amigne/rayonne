@@ -726,7 +726,7 @@
     onYes={() => removing && void removeAnnotation(removing)}
     onClose={() => (removing = null)}
   >
-    {$t('annotation_delete_hint')} « {drafts.get(removing.id)?.note ?? removing.note} »
+    {$t('annotation_delete_hint')} «&nbsp;{drafts.get(removing.id)?.note ?? removing.note}&nbsp;»
   </Question>
 {/if}
 

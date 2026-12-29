@@ -137,6 +137,7 @@ const MAX_PATH_BYTES: usize = 4096;
 impl CalibreBook {
     /// Leaves out what goes beyond these limits.
     fn bound(&mut self) {
+        self.without_nul();
         for title in [Some(&mut self.title), self.sort.as_mut()] {
             title
                 .into_iter()
@@ -186,6 +187,34 @@ impl CalibreBook {
             left -= if fits { size } else { 0 };
             fits
         });
+    }
+
+    /// PostgreSQL has no room for this character.
+    fn without_nul(&mut self) {
+        let texts = [
+            Some(&mut self.uuid),
+            Some(&mut self.title),
+            self.sort.as_mut(),
+            self.author_sort.as_mut(),
+            self.series.as_mut(),
+            self.publisher.as_mut(),
+            self.isbn.as_mut(),
+            self.comments.as_mut(),
+        ];
+        let lists = [
+            &mut self.authors,
+            &mut self.tags,
+            &mut self.languages,
+            &mut self.unknown_languages,
+        ];
+        let identifiers = self.identifiers.iter_mut().flat_map(|(k, v)| [k, v]);
+        let texts = texts
+            .into_iter()
+            .flatten()
+            .chain(lists.into_iter().flatten());
+        for text in texts.chain(identifiers) {
+            text.retain(|c| c != '\0');
+        }
     }
 
     /// The same for what the columns of Rayonne gave.
@@ -968,8 +997,13 @@ mod tests {
         root
     }
 
+    /// The memory of SQLite is counted for the whole process: a test that fills it makes
+    /// those that run at the same time fail.
+    static MEMORY: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
     #[test]
     fn sorting_stays_within_limits() {
+        let _alone = MEMORY.write();
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT); \
@@ -984,6 +1018,21 @@ mod tests {
                    WHERE l.book = ?1 ORDER BY t.name";
         let error = collect_strings(&conn, sql, 1).unwrap_err();
         assert!(format!("{error:#}").contains("memory"), "{error:#}");
+    }
+
+    #[test]
+    fn what_the_database_cannot_hold_is_left_out() {
+        let mut book = CalibreBook {
+            title: "A\0B".to_string(),
+            authors: vec!["\0Ada".to_string()],
+            comments: Some("\0".to_string()),
+            identifiers: vec![("isbn\0".to_string(), "1".to_string())],
+            ..CalibreBook::default()
+        };
+        book.bound();
+        assert_eq!((&*book.title, &*book.authors[0]), ("AB", "Ada"));
+        assert_eq!(book.comments.as_deref(), Some(""));
+        assert_eq!(book.identifiers[0].0, "isbn");
     }
 
     #[test]
@@ -1135,6 +1184,7 @@ mod tests {
 
     /// The library of the other tests, after a change.
     fn changed(sql: &str) -> Result<CalibreLibrary> {
+        let _shared = MEMORY.read();
         let folder = build_fixture();
         let conn = Connection::open(folder.join("metadata.db")).unwrap();
         conn.execute_batch(sql).unwrap();

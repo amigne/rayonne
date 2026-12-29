@@ -140,6 +140,8 @@ pub fn epub(bytes: &[u8]) -> Result<Vec<Passage>> {
         .unwrap_or_default();
     let encrypted: HashSet<String> = attribute_values(&encrypted, &[("cipherreference", "uri")])
         .into_iter()
+        // Addresses, although some programs write names there.
+        .flat_map(|uri| [resolve("", &uri), uri])
         .collect();
 
     let mut passages = Vec::new();
@@ -522,6 +524,14 @@ mod tests {
         files.push((
             "META-INF/encryption.xml",
             b"<CipherReference URI=\"OPS/text/chapitre 1.xhtml\"/>",
+        ));
+        let error = epub(&zip(&files)).unwrap_err().to_string();
+        assert!(error.contains("DRM"), "{error}");
+        // As the format wants it: an address.
+        files.pop();
+        files.push((
+            "META-INF/encryption.xml",
+            b"<CipherReference URI=\"OPS/text/chapitre%201.xhtml\"/>",
         ));
         let error = epub(&zip(&files)).unwrap_err().to_string();
         assert!(error.contains("DRM"), "{error}");

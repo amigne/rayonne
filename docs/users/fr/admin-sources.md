@@ -37,7 +37,7 @@ aucune source, rien n'est demandé.
 ## IA
 
 Une IA peut résumer un livre, proposer des étiquettes et compléter une fiche. Elle reçoit
-la fiche, jamais le texte du livre. Pour un numéro de journal ou de magazine, elle reçoit aussi
+la fiche et les étiquettes les plus utilisées de la bibliothèque, jamais le texte du livre. Pour un numéro de journal ou de magazine, elle reçoit aussi
 le nom de ses fichiers et leurs métadonnées.
 
 1. Sous **IA**, choisissez le fournisseur : Anthropic, ou tout service compatible
@@ -60,8 +60,9 @@ premier démarrage, et le texte des livres ne quitte pas votre serveur.
 Un processeur courant suffit pour quelques centaines de livres. Comptez quelques minutes
 par livre. **Indexation**, dans le menu **Gérer** d'une bibliothèque, montre l'avancement.
 
-Sans ce serveur local, une clé sous **Recherche par le sens** confie le calcul à Voyage. Seules
-les fiches lui sont envoyées, et la recherche porte alors sur elles seules.
+Sans ce serveur local, une clé sous **Recherche par le sens** confie le calcul à Voyage. Les
+fiches et le texte des recherches lui sont envoyés, et la recherche porte alors sur les seules
+fiches.
 
 ## Suggestions de livres absents
 

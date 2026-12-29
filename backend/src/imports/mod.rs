@@ -262,7 +262,7 @@ pub async fn views(pool: &PgPool, user: Uuid, library: Option<Uuid>) -> sqlx::Re
            'source', i.source, 'address', i.address, 'folder', i.folder, \
            'state', i.state, 'stopping', i.stop, 'only_problems', i.only_problems, \
            'problem', i.problem, \
-           'resume_at', CASE WHEN i.state = 'running' AND i.problem IS NOT NULL THEN {resume} END, \
+           'resume_at', CASE WHEN i.state = 'running' AND i.problem <> 'import_turn' THEN {resume} END, \
            'title', i.title, \
            'books', jsonb_build_object('done', i.books_done, 'total', i.books_total), \
            'bytes', jsonb_build_object('done', d.bytes, 'total', i.bytes_total), \

@@ -402,16 +402,11 @@ pub async fn put_format(
     let put = import::put_file(&state.pool, book_id, &file, query.replace).await;
     drop(place);
     if put.is_err() {
-        // When the database stops answering, the file may be saved all the same.
-        let used =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM book_formats WHERE object_key = $1)")
-                .bind(&key)
-                .fetch_one(&state.pool)
-                .await;
-        if let Ok(false) = used {
-            let (store, key) = (state.store.clone(), key.clone());
-            blocking(move || Ok(store.delete(&key)?)).await.ok();
-        }
+        // It will be removed later in any case.
+        crate::discarded::unused(&state.pool, &[&*key]).await.ok();
+        crate::discarded::remove(&state.pool, &state.store)
+            .await
+            .ok();
     }
     if !put? {
         return Ok(Json(json!({ "status": "added", "format": format })));

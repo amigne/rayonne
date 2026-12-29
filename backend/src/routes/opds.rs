@@ -3,11 +3,12 @@
 //! Authentication: Bearer (session or API token), or Basic with a personal API token as
 //! password, which is what reading applications use.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
+use serde::Deserialize;
 use serde_json::Value;
 use sqlx::types::Json as Jsonb;
 use sqlx::PgPool;
@@ -28,8 +29,18 @@ pub fn routes() -> Router<AppState> {
         .route("/opds/libraries/:id", get(library_feed))
 }
 
+/// Books in a page of the feed of a library.
+const PAGE: i64 = 100;
+
+/// Text for XML, without the characters that it refuses.
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
+    let allowed = |c: &char| match c {
+        '\t' | '\n' | '\r' => true,
+        '\u{fffe}' | '\u{ffff}' => false,
+        c => *c >= ' ',
+    };
+    let text: String = s.chars().filter(allowed).collect();
+    text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
@@ -117,16 +128,24 @@ struct FeedBook {
     has_cover: bool,
     updated: Option<String>,
     authors: Vec<String>,
+    formats: Vec<String>,
     /// Only for newspapers and magazines.
     issue: Option<Jsonb<Value>>,
     /// Who else took part.
     others: Vec<String>,
 }
 
+#[derive(Deserialize)]
+struct Page {
+    /// From 1.
+    page: Option<i64>,
+}
+
 async fn library_feed(
     State(state): State<AppState>,
     ReaderUser(user): ReaderUser,
     Path(library_id): Path<Uuid>,
+    Query(query): Query<Page>,
 ) -> Result<Response, AppError> {
     let (_role, can_download) = auth::library_access(&state.pool, &user, library_id).await?;
 
@@ -136,19 +155,28 @@ async fn library_feed(
         .await?
         .ok_or_else(|| AppError::rejected("library_not_found", "no such library"))?;
 
-    let books: Vec<FeedBook> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+    let page = query.page.unwrap_or(1).clamp(1, i64::MAX / PAGE);
+    // One more tells whether there is another page.
+    let mut books: Vec<FeedBook> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT b.id, b.kind, CASE WHEN {PERIODICAL} THEN {ISSUE} END AS issue, b.title, b.comments, b.has_cover, \
          to_char(b.last_modified AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS updated, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
            JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main \
          AND b.kind NOT IN ('newspaper', 'magazine')), '{{}}') AS authors, \
          ARRAY(SELECT a.name FROM book_authors bo JOIN authors a ON a.id = bo.author_id \
-               WHERE bo.book_id = b.id AND NOT bo.main ORDER BY bo.position) AS others \
-         FROM books b WHERE b.library_id = $1 AND b.deleted_at IS NULL ORDER BY b.title"
+               WHERE bo.book_id = b.id AND NOT bo.main ORDER BY bo.position) AS others, \
+         ARRAY(SELECT f.format FROM book_formats f WHERE f.book_id = b.id ORDER BY f.format) AS formats \
+         FROM books b WHERE b.library_id = $1 AND b.deleted_at IS NULL \
+         ORDER BY b.title, b.id LIMIT $2 OFFSET $3"
     )))
     .bind(library_id)
+    .bind(PAGE + 1)
+    .bind((page - 1) * PAGE)
     .fetch_all(&state.pool)
     .await?;
+
+    let has_more = books.len() as i64 > PAGE;
+    books.truncate(PAGE as usize);
 
     let now = now_iso(&state.pool).await?;
     let mut x = String::new();
@@ -160,21 +188,28 @@ async fn library_feed(
     x.push_str(&format!("<id>urn:rayonne:library:{library_id}</id>\n"));
     x.push_str(&format!("<title>{}</title>\n", esc(&name)));
     x.push_str(&format!("<updated>{now}</updated>\n"));
-    x.push_str(&format!(
-        "<link rel=\"self\" href=\"/api/opds/libraries/{library_id}\" type=\"{ACQ}\"/>\n"
-    ));
+    let mut link = |rel: &str, page: i64| {
+        let query = match page {
+            1 => String::new(),
+            page => format!("?page={page}"),
+        };
+        x.push_str(&format!(
+            "<link rel=\"{rel}\" href=\"/api/opds/libraries/{library_id}{query}\" type=\"{ACQ}\"/>\n"
+        ));
+    };
+    link("self", page);
+    if page > 1 {
+        link("first", 1);
+        link("previous", page - 1);
+    }
+    if has_more {
+        link("next", page + 1);
+    }
     x.push_str(&format!(
         "<link rel=\"start\" href=\"/api/opds\" type=\"{NAV}\"/>\n"
     ));
 
     for b in books {
-        let formats: Vec<String> = sqlx::query_scalar(
-            "SELECT format FROM book_formats WHERE book_id = $1 ORDER BY format",
-        )
-        .bind(b.id)
-        .fetch_all(&state.pool)
-        .await?;
-
         x.push_str("<entry>\n");
         x.push_str(&format!("<title>{}</title>\n", esc(&b.title)));
         x.push_str(&format!("<id>urn:rayonne:book:{}</id>\n", b.id));
@@ -215,7 +250,7 @@ async fn library_feed(
             ));
         }
         // Acquisition links lead to downloads, which need the matching right.
-        for f in formats.iter().filter(|_| can_download) {
+        for f in b.formats.iter().filter(|_| can_download) {
             x.push_str(&format!(
                 "<link rel=\"http://opds-spec.org/acquisition\" href=\"/api/books/{}/formats/{}\" type=\"{}\"/>\n",
                 b.id,
@@ -227,4 +262,57 @@ async fn library_feed(
     }
     x.push_str("</feed>\n");
     Ok(atom(x))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use sqlx::PgPool;
+
+    use super::PAGE;
+    use crate::test_support::TestApp;
+
+    #[sqlx::test]
+    async fn a_large_library_has_pages_of_valid_xml(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let reader = app.member(library, "read", true).await;
+        sqlx::query(
+            "INSERT INTO books (library_id, title) \
+             SELECT $1, 'Same' || chr(7) || ' & title' FROM generate_series(1, $2)",
+        )
+        .bind(library)
+        .bind(2 * PAGE + 1)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+        let mut next = Some(format!("/opds/libraries/{library}"));
+        let (mut sizes, mut all) = (Vec::new(), std::collections::HashSet::new());
+        while let Some(path) = next.take() {
+            let (status, feed) = app.get(&reader, &path).await;
+            assert_eq!(status, StatusCode::OK);
+            let feed = String::from_utf8(feed).unwrap();
+            let feed = crate::xml::parse(&feed).unwrap();
+            let named = |name| {
+                feed.descendants()
+                    .filter(move |n| n.tag_name().name() == name)
+            };
+            sizes.push(named("entry").count() as i64);
+            all.extend(named("id").filter_map(|n| n.text()).map(str::to_string));
+            let titles = named("title").filter(|n| n.text() == Some("Same & title"));
+            assert_eq!(titles.count() as i64, *sizes.last().unwrap());
+            let link = |rel| named("link").find(move |n| n.attribute("rel") == Some(rel));
+            assert_eq!(link("previous").is_some(), sizes.len() > 1);
+            let href = link("next").and_then(|n| n.attribute("href"));
+            next = href.map(|href| href.trim_start_matches("/api").to_string());
+        }
+        assert_eq!(sizes, [PAGE, PAGE, 1]);
+        // Those of the feed too.
+        assert_eq!(all.len() as i64, 2 * PAGE + 2);
+        let (status, _) = app
+            .get(&reader, &format!("/opds/libraries/{library}?page=99"))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+    }
 }
