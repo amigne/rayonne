@@ -101,7 +101,9 @@ test('an invitation that waits can be cancelled', async ({ page, language, newPe
   await admin.button('send_invite').click();
   const link = await page.getByText(admin.t('invite_not_sent')).locator('code').innerText();
 
+  // The link will not be shown again.
   await page.getByRole('tab', { name: admin.t('tab_accounts'), exact: true }).click();
+  await admin.button('secret_shown_close').click();
   const waiting = page
     .getByRole('list', { name: admin.t('waiting_invitations') })
     .getByRole('listitem')
