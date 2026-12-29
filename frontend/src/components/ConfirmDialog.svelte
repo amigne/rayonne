@@ -40,7 +40,7 @@
   }
 </script>
 
-<Modal title={$t('check_all')} {onClose}>
+<Modal title={$t('check_all')} {onClose} {busy}>
   <p>
     {$t(chosen ? 'check_all_chosen' : 'check_all_shown')}
     <strong>{$countBooks(chosen?.length ?? total)}</strong>.
@@ -48,7 +48,7 @@
   <p>{$t('check_all_hint')}</p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <div class="actions">
-    <button class="ghost" onclick={onClose}>{$t('cancel')}</button>
+    <button class="ghost" disabled={busy} onclick={onClose}>{$t('cancel')}</button>
     <button class="primary" disabled={busy} onclick={confirm}>{$t('check_confirm')}</button>
   </div>
 </Modal>

@@ -17,10 +17,14 @@ beforeEach(() => {
 
 describe('theme', () => {
   it('follows the system at first, and when it changes', async () => {
-    await open();
+    const { shownTheme } = await open();
+    const told: string[] = [];
+    shownTheme.subscribe((theme) => told.push(theme));
     expect(shown()).toBe('light');
     system.setDark(true);
     expect(shown()).toBe('dark');
+    // An EPUB that is open follows it too.
+    expect(told).toEqual(['light', 'dark']);
   });
 
   it('is kept for the next visit, whatever the system says', async () => {

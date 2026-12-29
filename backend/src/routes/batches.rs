@@ -21,6 +21,7 @@ use crate::error::AppError;
 use crate::filters::Scope;
 use crate::proposals;
 use crate::sources::Source;
+use crate::words;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -148,7 +149,8 @@ async fn estimate(
     let all: i64 = count("")
         .build_query_scalar()
         .fetch_one(&state.pool)
-        .await?;
+        .await
+        .map_err(words::error)?;
     let books: i64 = count(NOT_QUEUED)
         .build_query_scalar()
         .fetch_one(&state.pool)
@@ -277,7 +279,8 @@ async fn start(
          limited = false \
          WHERE batch_books.state = 'failed'",
     );
-    let books = query.build().execute(&mut *tx).await?.rows_affected() as i64;
+    let books = query.build().execute(&mut *tx).await;
+    let books = books.map_err(words::error)?.rows_affected() as i64;
     if books == 0 || books > MAX_BOOKS {
         return Err(match books {
             0 => AppError::Rejected("batch_empty", "no book to ask about".to_string()),
@@ -889,6 +892,35 @@ mod tests {
         app.delete(writer, &format!("/batches/{id}")).await;
         let queue = app.get_json(writer, &s.path("review")).await;
         assert_eq!(queue["books"], json!([]));
+    }
+
+    #[sqlx::test]
+    async fn a_book_that_fails_does_not_lose_the_answers_of_the_others(pool: PgPool) {
+        let s = Setting::new(pool).await;
+        for title in ["One", "Two", "Three"] {
+            s.book(json!({ "title": title })).await;
+        }
+        let request = json!({ "sources": ["open_library"], "language": "fr" });
+        s.app
+            .post_json(&s.writer, &s.path("batches"), request)
+            .await;
+        // Nobody can read this one.
+        let wrong = "UPDATE batch_books SET answers = '{\"open_library\": 5}' WHERE position = \
+             (SELECT min(position) FROM batch_books)";
+        sqlx::query(wrong).execute(&s.app.pool).await.unwrap();
+        assert!(s.worker.next().await.is_err());
+        let waiting = "SELECT count(*) FROM batch_books WHERE state = 'waiting'";
+        let left: i64 = sqlx::query_scalar(waiting)
+            .fetch_one(&s.app.pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 1);
+        // It is not tried for ever.
+        for _ in 0..4 {
+            assert!(s.worker.next().await.is_err());
+        }
+        assert!(!s.worker.next().await.unwrap());
+        assert_eq!(s.batch().await["failed"], 1);
     }
 
     #[sqlx::test]

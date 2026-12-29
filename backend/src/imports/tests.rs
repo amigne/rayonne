@@ -355,7 +355,18 @@ async fn a_library_is_imported_in_the_background(pool: PgPool) {
         .unwrap();
     assert!(!String::from_utf8_lossy(&access).contains(PASSWORD));
 
+    // Others take all the room.
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM imports")
+        .fetch_one(&s.app.pool)
+        .await
+        .unwrap();
+    s.importer().wait_turn(&[id]).await.unwrap();
+    let view = s.view().await;
+    assert_eq!(view["problem"], "import_turn");
+    assert_eq!(view["resume_at"], Value::Null);
+
     let view = s.work().await;
+    assert_eq!(view["problem"], Value::Null);
     s.is_whole(&view).await;
     assert_eq!(view["outcome"]["covers_stored"], 1);
     assert_eq!(view["outcome"]["formats_stored"], 3);

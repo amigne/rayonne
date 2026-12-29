@@ -78,7 +78,7 @@
       onChanged();
       const merged = `${name.trim()}${$t('names_merged')} ${$countBooks(books)}.`;
       if (!unknown.length) return merged;
-      return `${merged} ${$fill($t('names_unknown'), { names: unknown.join(' ; ') })}`;
+      return `${merged} ${$fill($t('names_not_here'), { names: unknown.join(' ; ') })}`;
     });
   }
 
@@ -95,7 +95,7 @@
 
   async function mergeOthers(e: Event): Promise<void> {
     e.preventDefault();
-    input?.commit();
+    if (input && !input.commit()) return;
     if (!others.length || !into.trim()) return;
     if (await merge($state.snapshot(others), into)) {
       others = [];
@@ -113,7 +113,7 @@
   const useful = (g: Group) => !!g.into.trim() && g.merged.some((name) => name !== g.into.trim());
 </script>
 
-<Modal title={$t('names_title')} {onClose} wide changed={others.length > 0 || !!into.trim()}>
+<Modal title={$t('names_title')} {onClose} {busy} wide changed={others.length > 0 || !!into.trim()}>
   <p class="muted">{$t('names_hint')}</p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <p class="result" role="status">{result}</p>
@@ -174,6 +174,7 @@
           bind:values={others}
           suggest={(text) => api.suggestions([libraryId], field, text).then((r) => r.values)}
           known
+          refusal={$t('names_unknown')}
         />
         <label class="into">
           {$t('names_with')}

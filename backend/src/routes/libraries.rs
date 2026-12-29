@@ -186,16 +186,17 @@ async fn account_to_add(
 }
 
 /// Refuses to take its last administrator from a library: nobody could manage
-/// it any more. Locks the administrators until the end of the transaction, so
-/// that two of them cannot leave at the same time.
+/// it any more. A deactivated account does not count. Locks the administrators until the end
+/// of the transaction, so that two of them cannot leave at the same time.
 async fn keep_an_admin(
     tx: &mut sqlx::PgConnection,
     library_id: uuid::Uuid,
     leaving: uuid::Uuid,
 ) -> Result<(), AppError> {
     let admins: Vec<uuid::Uuid> = sqlx::query_scalar(
-        "SELECT user_id FROM library_members WHERE library_id = $1 AND role = 'admin' \
-         ORDER BY user_id FOR UPDATE",
+        "SELECT m.user_id FROM library_members m JOIN users u ON u.id = m.user_id \
+         WHERE m.library_id = $1 AND m.role = 'admin' AND u.deactivated_at IS NULL \
+         ORDER BY m.user_id FOR UPDATE OF m",
     )
     .bind(library_id)
     .fetch_all(tx)
@@ -291,6 +292,7 @@ struct MemberRow {
     email: String,
     role: String,
     can_download: bool,
+    active: bool,
 }
 
 /// Lists the members of a library.
@@ -301,7 +303,8 @@ async fn list_members(
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
     let rows: Vec<MemberRow> = sqlx::query_as(
-        "SELECT u.id, u.email::text AS email, m.role::text AS role, m.can_download \
+        "SELECT u.id, u.email::text AS email, m.role::text AS role, m.can_download, \
+         u.deactivated_at IS NULL AS active \
          FROM library_members m JOIN users u ON u.id = m.user_id \
          WHERE m.library_id = $1 ORDER BY u.email",
     )
@@ -310,7 +313,10 @@ async fn list_members(
     .await?;
     let members: Vec<Value> = rows
         .into_iter()
-        .map(|r| json!({ "id": r.id, "email": r.email, "role": r.role, "can_download": r.can_download }))
+        .map(|r| {
+            json!({ "id": r.id, "email": r.email, "role": r.role,
+                "can_download": r.can_download, "active": r.active })
+        })
         .collect();
     Ok(Json(json!({ "members": members })))
 }
@@ -834,6 +840,24 @@ mod tests {
 
         // With a second administrator, the first one may leave.
         app.member(library, "admin", true).await;
+        let active = |yes: bool| {
+            let sql = "UPDATE users SET deactivated_at = CASE WHEN NOT $2 THEN now() END \
+                       WHERE id::text <> $1";
+            sqlx::query(sql)
+                .bind(owner_id.as_str().unwrap().to_string())
+                .bind(yes)
+                .execute(&app.pool)
+        };
+        active(false).await.unwrap();
+        // One that cannot sign in would leave nobody.
+        assert_eq!(
+            app.post(&owner, &members, demote.clone()).await,
+            StatusCode::BAD_REQUEST
+        );
+        let known = app.get_json(&owner, &members).await["members"].clone();
+        let off = known.as_array().unwrap().iter();
+        assert_eq!(off.filter(|m| m["active"] == json!(false)).count(), 1);
+        active(true).await.unwrap();
         assert_eq!(app.post(&owner, &members, demote).await, StatusCode::OK);
         assert_eq!(app.delete(&owner, &itself).await, StatusCode::FORBIDDEN);
     }

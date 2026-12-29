@@ -2,6 +2,7 @@
   import { api, saveBlob, type CleanedFile, type CleaningState } from '../lib/api';
   import { decisionText, logText, merged, resultText } from '../lib/cleaning';
   import { explain, fileSize, fill, locale, shownTitle, t } from '../lib/i18n';
+  import { repeat } from '../lib/repeat';
   import Modal from './Modal.svelte';
 
   let {
@@ -30,6 +31,8 @@
   let busy = $state(false);
   let saving = $state(false);
   let error = $state('');
+  /** Why what is on screen could not be refreshed, the last time. */
+  let stale = $state('');
 
   const run = $derived(cleaning?.run);
   const running = $derived(!!run && !run.ended_at);
@@ -53,27 +56,17 @@
         if (!after) more = found.more;
         if (!after || !found.more) break;
       }
-      error = '';
+      stale = '';
     } catch (e) {
-      if (asked === filter) error = $explain(e);
+      if (asked === filter) stale = $explain(e);
     }
   }
 
   $effect(() => {
     const asked = filter;
-    let timer: ReturnType<typeof setTimeout>;
-    let left = false;
     files = null;
     more = false;
-    const again = async (): Promise<void> => {
-      await follow(asked);
-      if (!left) timer = setTimeout(again, 3000);
-    };
-    void again();
-    return () => {
-      left = true;
-      clearTimeout(timer);
-    };
+    return repeat(() => follow(asked), 3000);
   });
 
   async function change(what: () => Promise<unknown>): Promise<void> {
@@ -139,9 +132,9 @@
   }
 </script>
 
-<Modal title={$t('cleaning')} {onClose} wide>
+<Modal title={$t('cleaning')} {onClose} {busy} wide>
   <p class="muted">{$t('cleaning_about')}</p>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if error || stale}<p class="error" role="alert">{error || stale}</p>{/if}
 
   {#if cleaning}
     {#if cleaning.new}
@@ -190,7 +183,7 @@
       {:else}
         <button
           class="primary"
-          disabled={busy}
+          disabled={busy || books?.length === 0}
           onclick={() => change(() => api.startCleaning(libraryId, books))}
         >
           {$t(start_label)}
@@ -211,7 +204,7 @@
       </label>
       {#if book}
         <p>
-          {$t('cleaning_only_book')} : <strong>{book.title}</strong>
+          {$t('cleaning_only_book')}{$t('colon')} <strong>{book.title}</strong>
           <button class="link" onclick={() => (book = undefined)}>
             {$t('cleaning_every_book')}
           </button>
@@ -262,7 +255,7 @@
     {:else}
       <p class="muted">{$t(files ? 'cleaning_log_empty' : 'loading')}</p>
     {/if}
-  {:else if !error}
+  {:else if !stale}
     <p class="muted">{$t('loading')}</p>
   {/if}
 </Modal>

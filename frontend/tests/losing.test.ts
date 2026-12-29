@@ -3,17 +3,25 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App.svelte';
+import AccountDialog from '../src/components/AccountDialog.svelte';
 import AddBookDialog from '../src/components/AddBookDialog.svelte';
 import ArticlesDialog from '../src/components/ArticlesDialog.svelte';
 import Contents from '../src/components/Contents.svelte';
 import Detail from '../src/components/Detail.svelte';
+import InvitationForm from '../src/components/InvitationForm.svelte';
 import Modal from '../src/components/Modal.svelte';
 import NewLibraryDialog from '../src/components/NewLibraryDialog.svelte';
 import Notices from '../src/components/Notices.svelte';
 import PreferencesDialog from '../src/components/PreferencesDialog.svelte';
+import RatingRow from '../src/components/RatingRow.svelte';
+import ProposalsDialog from '../src/components/ProposalsDialog.svelte';
 import Reader from '../src/components/Reader.svelte';
-import { api, ApiError, getToken, setToken, type BookRecord } from '../src/lib/api';
+import UnsavedDialog from '../src/components/UnsavedDialog.svelte';
+import { api, ApiError, getToken, setToken, type Account, type BookRecord } from '../src/lib/api';
+import { messages } from '../src/lib/i18n';
 import { notices } from '../src/lib/notices.svelte';
+import { unsaved } from '../src/lib/unsaved.svelte';
+import { Upload } from '../src/lib/upload.svelte';
 import { html } from './text';
 
 const down = new ApiError(502, 'bad_gateway', 'Bad gateway');
@@ -150,16 +158,85 @@ describe('what is shown only once', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it('a second token does not hide the first one', async () => {
+    const user = userEvent.setup();
+    const create = vi.spyOn(api, 'createToken');
+    for (const name of ['abc', 'def']) {
+      create.mockResolvedValueOnce({ id: name, name, token: name.repeat(2) });
+      await user.type(screen.getByLabelText('Nouveau jeton, pour :'), name);
+      await user.click(button('Créer'));
+      await screen.findByText(name.repeat(2));
+    }
+    const shown = screen.getByText('abcabc').parentElement!;
+    // Copying one is not copying the other.
+    await user.click(within(shown).getByRole('button', { name: 'Copier' }));
+    await user.keyboard('{Escape}');
+    expect(secret()).not.toBeNull();
+  });
+
   it('recovery codes are not lost before they are kept', async () => {
     const user = userEvent.setup();
     vi.spyOn(api, 'renewRecoveryCodes').mockResolvedValue({ recovery_codes: ['one', 'two'] });
     await user.click(await screen.findByRole('button', { name: 'Nouveaux codes de secours' }));
     await user.type(screen.getByLabelText('Votre mot de passe, pour confirmer'), 'secret{Enter}');
     await screen.findByText('one');
+    // Nothing tells whether the download worked.
+    vi.stubGlobal('URL', { createObjectURL: () => 'blob:', revokeObjectURL: () => {} });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    await user.click(button('Télécharger'));
     await user.keyboard('{Escape}');
     expect(secret()).not.toBeNull();
     await user.click(button('Fermer quand même'));
     expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe('what is shown only once, elsewhere', () => {
+  const account = {
+    id: 'a',
+    email: 'a@example.org',
+    name: null,
+    is_global_admin: false,
+    active: true,
+  } as Account;
+  const link = { link: 'https://x/?password=1', hours: 24, email_failed: false };
+
+  it('a link to choose a password asks before its dialog closes, unless it was sent', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const give = vi.spyOn(api, 'givePasswordLink');
+    give.mockResolvedValue({ ...link, email_sent: false });
+    render(AccountDialog, { account, own: false, onClose, onChanged: vi.fn() });
+    await user.click(button('Créer un lien de mot de passe'));
+    await screen.findByText(link.link);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Avant de fermer' })).not.toBeNull();
+    await user.click(button('Rester ici'));
+    give.mockResolvedValue({ ...link, link: 'https://x/?password=2', email_sent: true });
+    await user.click(button('Créer un lien de mot de passe'));
+    await screen.findByText('https://x/?password=2');
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('the link of an invitation stays until it is copied', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'libraries').mockResolvedValue({ libraries: [] } as never);
+    vi.spyOn(api, 'createInvitation').mockImplementation(async ({ email }) => ({
+      accept_url: `https://x/${email}`,
+      email_sent: false,
+      email_failed: false,
+    }));
+    render(InvitationForm);
+    for (const email of ['a@example.org', 'b@example.org']) {
+      await user.type(screen.getByLabelText(messages.fr.account_email), email);
+      await user.click(button(messages.fr.send_invite));
+      await screen.findByText(`https://x/${email}`);
+    }
+    expect(screen.queryByText('https://x/a@example.org')).not.toBeNull();
+    expect(unsaved.loss).toBe('secret');
+    for (const copy of screen.getAllByRole('button', { name: 'Copier' })) await user.click(copy);
+    await waitFor(() => expect(unsaved.any).toBe(false));
   });
 });
 
@@ -221,6 +298,20 @@ describe('the record of a document', () => {
     expect(screen.queryByRole('dialog', { name: 'Persuasion' })).not.toBeNull();
   });
 
+  it('tells why it could not be read again after a change', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'contents').mockResolvedValue({ chapters: [], articles: [] });
+    const has = { has_cover: true, previous_cover: true };
+    const read = vi.spyOn(api, 'book').mockResolvedValueOnce(record('a', 'Emma', has));
+    vi.spyOn(api, 'previousCover').mockResolvedValue(undefined as never);
+    render(Detail, props);
+    const back = await screen.findByRole('button', { name: /couverture précédente/i });
+    read.mockRejectedValue(down);
+    await user.click(back);
+    expect((await screen.findByText(/ne répond pas/)).textContent).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Emma' })).not.toBeNull();
+  });
+
   it('shows the day of publication, which some browsers only read alone', async () => {
     vi.spyOn(api, 'contents').mockResolvedValue({ chapters: [], articles: [] });
     // As the server gives it. Safari does not know this form.
@@ -236,6 +327,133 @@ describe('the record of a document', () => {
     render(Detail, props);
     await screen.findByText('1 octobre 1843');
   });
+});
+
+describe('what is typed in a record', () => {
+  const doubts = [{ field: 'publisher', reason: 'alone', choices: [] }];
+  const props = {
+    bookId: 'a',
+    onRead: vi.fn(),
+    onClose: vi.fn<() => void>(),
+    onChanged: vi.fn(),
+    onOpen: vi.fn<(id: string) => void>(),
+    onPublication: vi.fn(),
+  };
+  beforeEach(() => {
+    vi.spyOn(api, 'contents').mockResolvedValue({ chapters: [], articles: [] });
+    props.onClose.mockClear();
+    props.onOpen.mockClear();
+  });
+
+  it('is asked about before another record, or none, takes its place', async () => {
+    const user = userEvent.setup();
+    const other = { value: { book: 'b', title: 'Emma, again' }, sources: [] };
+    const all = [...doubts, { field: 'record', reason: 'duplicate', choices: [other] }];
+    const completion = { state: 'done', doubts: all, origins: {}, pages: {} } as never;
+    vi.spyOn(api, 'book').mockResolvedValue(record('a', 'Emma', { completion }));
+    render(UnsavedDialog);
+    render(Detail, props);
+    await user.click(await screen.findByLabelText('Autre valeur'));
+    await user.type(screen.getByLabelText(/^Éditeur.*Autre valeur/), 'Murray');
+    expect(unsaved.onPage).toBe(true);
+    await user.keyboard('{Escape}');
+    expect(question()).not.toBeNull();
+    await user.click(button('Rester ici'));
+    expect(props.onClose).not.toHaveBeenCalled();
+    await user.click(button(/Emma, again/));
+    expect(question()).not.toBeNull();
+    expect(props.onOpen).not.toHaveBeenCalled();
+    await user.click(button('Abandonner les modifications'));
+    expect(props.onOpen).toHaveBeenCalledWith('b');
+  });
+
+  it('does not ask once the answers are saved', async () => {
+    const user = userEvent.setup();
+    const completion = { state: 'done', doubts, origins: {}, pages: {} } as never;
+    vi.spyOn(api, 'book').mockResolvedValue(record('a', 'Emma', { completion }));
+    vi.spyOn(api, 'confirmBook').mockResolvedValue(undefined);
+    vi.spyOn(api, 'books').mockResolvedValue({ books: [{ id: 'b' }] } as never);
+    render(UnsavedDialog);
+    render(Detail, props);
+    await user.click(await screen.findByLabelText('Autre valeur'));
+    await user.type(screen.getByLabelText(/^Éditeur.*Autre valeur/), 'Murray');
+    await user.click(button(messages.fr.check_confirm_next));
+    await waitFor(() => expect(props.onOpen).toHaveBeenCalledWith('b'));
+    expect(question()).toBeNull();
+  });
+
+  it('a review is saved when the record closes', async () => {
+    const user = userEvent.setup();
+    const save = vi.spyOn(api, 'setAppreciation').mockResolvedValue(undefined as never);
+    const target = { criterion: 'overall' as const };
+    const initial = { rating: 4, review: null, shared: false };
+    const row = { bookId: 'a', target, label: 'Note', initial, onSaved: vi.fn() };
+    const { unmount } = render(RatingRow, { props: row });
+    await user.type(screen.getByRole('textbox'), 'Good');
+    unmount();
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(save).toHaveBeenCalledWith('a', target, { rating: 4, review: 'Good', shared: false });
+  });
+});
+
+it('the last of two quick ratings is shown, without the error of the first', async () => {
+  const user = userEvent.setup();
+  const [first, second] = [later<never>(), later<never>()];
+  vi.spyOn(api, 'setAppreciation')
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  const target = { criterion: 'overall' as const };
+  render(RatingRow, { props: { bookId: 'a', target, label: 'Note', onSaved: vi.fn() } });
+  await user.click(button('3 / 5'));
+  await user.click(button('5 / 5'));
+  first.refuse(down);
+  second.answer(undefined as never);
+  await screen.findByText(messages.fr.saved);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(button('5 / 5').getAttribute('aria-pressed')).toBe('true');
+});
+
+describe('closing the page', () => {
+  const asks = () => {
+    const e = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+
+  it('asks during an edit and an upload', async () => {
+    const user = userEvent.setup();
+    render(App);
+    expect(asks()).toBe(false);
+    const { unmount } = render(NewLibraryDialog, { onClose: vi.fn(), onCreated: vi.fn() });
+    await user.keyboard('Essays');
+    expect(asks()).toBe(true);
+    unmount();
+    expect(asks()).toBe(false);
+
+    const sent = later<never>();
+    vi.spyOn(api, 'uploadBook').mockReturnValue(sent.promise);
+    const all = new Upload().send('l', { files: [new File(['x'], 'emma.epub')], folders: [] });
+    expect(asks()).toBe(true);
+    sent.answer({ status: 'created' } as never);
+    await all;
+    expect(asks()).toBe(false);
+  });
+});
+
+it('an invitation opened by someone who is signed in is explained', async () => {
+  const user = userEvent.setup();
+  setToken('abc');
+  history.replaceState({}, '', '/?invite=xyz');
+  vi.spyOn(api, 'me').mockResolvedValue({
+    id: 'u',
+    email: 'a@example.org',
+    tokens_ending: [],
+  } as never);
+  render(App);
+  expect((await screen.findByRole('alert')).textContent).toContain('a@example.org');
+  expect(window.location.search).toBe('?invite=xyz');
+  await user.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Retour' }));
+  expect(window.location.search).toBe('');
 });
 
 describe('the articles of an issue', () => {
@@ -366,6 +584,34 @@ describe('when the page loads', () => {
     await screen.findByLabelText('Mot de passe');
     expect(getToken()).toBeNull();
   });
+});
+
+it('someone who could not sign out is told so', async () => {
+  setToken('abc');
+  const me = { id: 'u', email: 'a@example.org', name: '', tokens_ending: [] } as never;
+  vi.spyOn(api, 'me').mockResolvedValue(me);
+  vi.spyOn(api, 'logout').mockRejectedValue(new TypeError('Failed to fetch'));
+  render(App);
+  await userEvent.click(await screen.findByRole('button', { name: /Compte/ }));
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Se déconnecter' }));
+  await screen.findByText(/Vous êtes toujours connecté/);
+  expect(getToken()).toBe('abc');
+});
+
+it('what was taken from a source is not lost without a question', async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn();
+  const sources = [{ id: 'bnf', name: 'BnF' }] as BookRecord['sources'];
+  const book = record('b', 'Emma', { sources });
+  const proposals = { publisher: 'Archipoche' };
+  const answer = { matched: null, cover: null, proposals };
+  vi.spyOn(api, 'proposals').mockResolvedValue(answer as never);
+  render(ProposalsDialog, { book, onClose, onSaved: vi.fn() } as never);
+  await user.click(button('Chercher'));
+  await user.click(await screen.findByRole('radio', { name: 'Archipoche' }));
+  await user.keyboard('{Escape}');
+  expect(question()).not.toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
 });
 
 it('the failures of an upload are shown once its dialog is closed', async () => {

@@ -33,18 +33,31 @@
       .catch((e) => (error = $explain(e)));
   });
 
-  async function save(e: Event): Promise<void> {
-    e.preventDefault();
+  async function run(request: () => Promise<void>): Promise<void> {
     busy = true;
     saved = false;
     error = '';
     try {
-      show(await api.adminSetSmtp({ ...form, ...(password && { smtp_password: password }) }));
-      saved = true;
+      await request();
     } catch (err) {
       error = $explain(err);
     }
     busy = false;
+  }
+
+  function save(e: Event): void {
+    e.preventDefault();
+    void run(async () => {
+      show(await api.adminSetSmtp({ ...form, ...(password && { smtp_password: password }) }));
+      saved = true;
+    });
+  }
+
+  /** What is typed stays. */
+  function removePassword(): void {
+    void run(async () => {
+      passwordSet = (await api.adminSetSmtp({ smtp_password: '' })).smtp_password_set;
+    });
   }
 </script>
 
@@ -69,6 +82,11 @@
     <p class="muted">{$t('smtp_hint')}</p>
     <div class="actions">
       <button type="submit" class="primary" disabled={busy}>{$t('save')}</button>
+      {#if passwordSet}
+        <button type="button" class="ghost" onclick={removePassword} disabled={busy}>
+          {$t('smtp_remove_password')}
+        </button>
+      {/if}
       <span role="status">{saved ? $t('saved') : ''}</span>
     </div>
   </form>

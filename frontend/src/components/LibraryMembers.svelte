@@ -11,7 +11,7 @@
     onChanged?: () => void;
   } = $props();
 
-  type Member = { id: string; email: string; role: Role; can_download: boolean };
+  type Member = { id: string; email: string; role: Role; can_download: boolean; active: boolean };
 
   let members = $state<Member[] | null>(null);
   let confirming = $state('');
@@ -97,7 +97,10 @@
     <ul>
       {#each members as m (m.id)}
         <li>
-          <span class="email">{m.email}</span>
+          <span class="email">
+            {m.email}
+            {#if !m.active}<span class="muted">({$t('account_off')})</span>{/if}
+          </span>
           {#if confirming === m.id}
             <span class="error">{$t('remove_access_confirm')}</span>
             <button class="ghost" disabled={busy} onclick={() => (confirming = '')}>

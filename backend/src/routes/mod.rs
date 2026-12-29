@@ -33,6 +33,8 @@ mod tokens;
 mod trash;
 pub mod v1;
 
+pub use admin::keep_removing_invitations;
+
 use axum::http::{header, HeaderValue};
 use axum::{middleware, Router};
 use sqlx::PgPool;

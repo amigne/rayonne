@@ -48,12 +48,17 @@
     key = '';
   }
 
-  /** The price is only that of the model in use. */
+  /** What the server knows of the price, which is only that of the model in use. */
+  const knownPrice = $derived(
+    settings &&
+      provider === settings.provider &&
+      model.trim() === (settings[`${provider}_model`] ?? '')
+      ? settings.price
+      : null,
+  );
+  const priced = $derived(price.input != null || price.output != null);
   function showPrice(): void {
-    if (!settings) return;
-    const same =
-      provider === settings.provider && model.trim() === (settings[`${provider}_model`] ?? '');
-    price = { input: null, output: null, ...(same && settings.price) };
+    price = { input: null, output: null, ...knownPrice };
   }
 
   $effect(() => {
@@ -75,7 +80,8 @@
         limits: { user: limits.user ?? null, server: limits.server ?? null },
       };
       if (provider === 'openai') change.openai_url = url;
-      if (price.input != null && price.output != null) change.price = { ...price };
+      if (priced) change.price = { ...price };
+      else if (knownPrice) change.price = null;
       if (key) change[`${provider}_api_key`] = key;
       show(await api.adminSetAi(change));
       saved = true;
@@ -134,11 +140,11 @@
       <legend>{$t('ai_price')}</legend>
       <label>
         <span>{$t('ai_price_input')}</span>
-        <input type="number" min="0" step="any" bind:value={price.input} />
+        <input type="number" min="0" step="any" required={priced} bind:value={price.input} />
       </label>
       <label>
         <span>{$t('ai_price_output')}</span>
-        <input type="number" min="0" step="any" bind:value={price.output} />
+        <input type="number" min="0" step="any" required={priced} bind:value={price.output} />
       </label>
     </fieldset>
     <fieldset>

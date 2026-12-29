@@ -113,6 +113,42 @@ describe('explain', () => {
     }
   });
 
+  it('has a text for all that stops an import, in both languages', () => {
+    const source = (path: string) =>
+      readFileSync(join(import.meta.dirname, '../../backend/src', path), 'utf-8');
+    const job = source('imports/job.rs');
+    const all = (text: string, pattern: RegExp) =>
+      [...text.matchAll(pattern)].map((match) => match[1]);
+    // An address is checked again each time that the import goes on.
+    const address = /pub fn https_url[^]*?\n}\n/.exec(source('webdav.rs'))![0];
+    const waits = [
+      ...all(job, /Wait\(\s*"(\w+)"/g),
+      ...all(job, /SET problem = '(\w+)'/g),
+      ...all(address, /Rejected\("(\w+)"/g),
+    ];
+    const ends = [
+      ...all(job, /Halt::End\("\w+", Some\("(\w+)"\)\)/g),
+      ...all(job, /code @ "(\w+)"/g),
+    ];
+    const files = [
+      ...all(job, /Ok\(Err\("(\w+)"\)\)/g),
+      ...all(job, /=> "(\w+)",\n/g),
+      ...all(job, /reason: "(\w+)"/g),
+    ];
+    const keys = [
+      ...waits.map((code) => `import_wait_${code}`),
+      ...ends.map((code) => `import_end_${code}`),
+      ...files.map((code) => `import_file_${code}`),
+    ];
+    for (const language of ['fr', 'en'] as const) {
+      const texts = messages[language];
+      expect(keys.filter((key) => !texts[key])).toEqual([]);
+      // Nor texts for what the server no longer says.
+      const known = Object.keys(texts).filter((key) => /^import_(wait|end|file)_/.test(key));
+      expect(known.filter((key) => !keys.includes(key))).toEqual([]);
+    }
+  });
+
   it('has a text for what is not an error', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(get(explain)('?')).toBe(messages.fr.error_generic);

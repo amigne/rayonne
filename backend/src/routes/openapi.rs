@@ -665,7 +665,7 @@ pub fn spec() -> Value {
                     "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object", "required": ["articles"],
-                        "properties": { "articles": { "type": "array", "maxItems": 1000, "items": {
+                        "properties": { "known": { "type": "array", "description": "The articles that were shown: nothing changes if others have taken their place (record_changed)" }, "articles": { "type": "array", "maxItems": 1000, "items": {
                             "type": "object", "required": ["title"], "additionalProperties": false,
                             "properties": {
                                 "title": { "type": "string" },
@@ -901,8 +901,9 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("Atom feed (OPDS)"), "401": obj("WWW-Authenticate: Basic") } }
             },
             "/opds/libraries/{id}": {
-                "get": { "summary": "OPDS feed of the books of a library", "security": secured(),
-                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                "get": { "summary": "OPDS feed of the books of a library, 100 in a page", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "page", "in": "query", "description": "From 1. The links `next` and `previous` of the feed lead to the others", "schema": { "type": "integer" } } ],
                     "responses": { "200": obj("Atom feed (OPDS)") } }
             },
             "/admin/users": {
@@ -950,10 +951,22 @@ pub fn spec() -> Value {
                 "get": {
                     "summary": "What deleting an account would delete, and who would lose access",
                     "security": secured(), "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ libraries: [{ id, name, books, people }], confirmation }") }
+                    "responses": { "200": obj("{ libraries: [{ id, name, books, people }], unmanaged, confirmation }. `unmanaged` names the libraries that stay, but whose other administrators are all deactivated") }
+                }
+            },
+            "/admin/invitations/{id}": {
+                "delete": {
+                    "summary": "Cancel an invitation: its link stops working at once (global admin)",
+                    "security": secured(), "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ status }"), "400": obj("Code invitation_not_found"), "403": obj("Only for global administrators, and not with an API token") }
                 }
             },
             "/admin/invitations": {
+                "get": {
+                    "summary": "Invitations that wait for an answer (global admin). `library` is null when the caller has no access to it. `works` is false when the author of the invitation could no longer make it",
+                    "security": secured(),
+                    "responses": { "200": obj("{ invitations: [{ id, email, is_global_admin, role, can_download, library, invited_by, expires_at, works }] }"), "403": obj("Only for global administrators") }
+                },
                 "post": {
                     "summary": "Create an invitation and, with an SMTP server, send its link by email (global admin). `email_sent` tells it",
                     "security": secured(),
@@ -1049,7 +1062,7 @@ pub fn spec() -> Value {
                             "openai_url": { "type": "string", "description": "https://api.openai.com/v1 if empty" },
                             "openai_api_key": { "type": "string", "description": "Empty to delete it, absent to leave it" },
                             "openai_model": { "type": "string" },
-                            "price": { "type": "object", "description": "Of the model in use, in US dollars for a million tokens", "properties": { "input": { "type": "number" }, "output": { "type": "number" } } },
+                            "price": { "type": ["object", "null"], "description": "Of the model in use, in US dollars for a million tokens. Null to remove it", "properties": { "input": { "type": "number" }, "output": { "type": "number" } } },
                             "limits": { "type": "object", "description": "In tokens for a calendar month (UTC). Null is no limit", "properties": { "user": { "type": ["integer", "null"] }, "server": { "type": ["integer", "null"] } } }
                         }
                     }}}},
@@ -1059,7 +1072,7 @@ pub fn spec() -> Value {
             "/libraries/{id}/members": {
                 "get": { "summary": "Members of a library (its administrators)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ members }"), "403": obj("Only for the administrators of the library") } },
+                    "responses": { "200": obj("{ members: [{ id, email, role, can_download, active }] }"), "403": obj("Only for the administrators of the library") } },
                 "post": { "summary": "Give someone access, or change it (read, read_write or admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
@@ -1242,7 +1255,7 @@ pub fn spec() -> Value {
             "/libraries/{id}/index": {
                 "get": { "summary": "Progress and failures of the search index (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ model, dimensions, passages, error, books: {done,total}, texts: {done,total}, vectors: {done,total}, failure_count, failures: [{id,title,format,error}] }") } },
+                    "responses": { "200": obj("{ model, dimensions, passages, error, books: {done,total}, texts: {done,total}, vectors: {done,total}, failure_count, failures: [{id,title,format,reason}] }. reason is text if it cannot be read, or meaning if the model refused a part of it") } },
                 "post": { "summary": "Index again the files that failed, or everything with { all: true } (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("{ ok }") } }
@@ -1427,7 +1440,8 @@ pub fn spec() -> Value {
                 "put": { "summary": "Change one's own annotation", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
-                        "properties": { "note": { "type": "string" }, "color": { "type": "string" }, "shared": { "type": "boolean" } } } } } },
+                        "properties": { "note": { "type": ["string", "null"] }, "color": { "type": "string" }, "shared": { "type": "boolean" } },
+                        "description": "What is missing does not change. Null removes the note" } } } },
                     "responses": { "200": obj("Changed") } },
                 "delete": { "summary": "Delete one's own annotation", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],

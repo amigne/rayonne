@@ -18,6 +18,8 @@ Books and covers are encrypted before they are written to disk or S3. This docum
 
 **Without a recovery key, losing the master key means losing every file.** Files are then stored in version 3 of the format, which has no second envelope. The server says so in its log each time it starts, and in the administration page.
 
+Without either key, all books and covers are lost, as are the secret settings and the secrets of authenticator apps. The database keeps the rest: records, accounts, notes and the text extracted for the search. With the recovery key, only these secrets are lost.
+
 Recovery needs three things: the recovery private key, the stored objects, and the database. Back up the last two together.
 
 ## Procedures
@@ -62,7 +64,7 @@ Test the key before you rely on it: follow the next section on a **copy** of the
 The server and the worker do not start with another master key than that of the data, and change nothing. The message says why:
 
 - **The key is not the right one.** Set the key that was used until now. A backup needs the key that was used when it was made.
-- **A change of the key was interrupted.** Some files need the former key, and others the new one. Run the same command again, `rotate-master-key` or `recover-files`, with the same keys.
+- **A change of the key was interrupted.** Some files need the former key, and others the new one. Run the same command again, `rotate-master-key` or `recover-files`, with the same keys. `rotate-master-key` refuses another new key than that of the first time.
 
 A database that comes from a version without this check gets it at its first start, if the key opens most of its files, or its secrets when it has no file yet.
 
@@ -104,7 +106,7 @@ The recovery private key is needed for the time of the command. Prefer a trusted
    ```
 4. When it says to set the new key, do so in `RAYONNE_MASTER_KEY`, forget the other variable with `unset RAYONNE_NEW_MASTER_KEY`, and start the server and the worker. If it says that the change is not finished, keep both keys and run it again.
 
-It lists the files that it could not protect, such as those missing from the storage, and the secrets that were already lost with an older key. Neither stops the change.
+It lists the files that it could not protect, such as those missing from the storage, and the secrets that were already lost with an older key. Neither stops the change. Keep the former key as long as such files matter to you: it alone, or the recovery key, opens them if they are found again.
 
 The contents are not encrypted again, only the object keys are wrapped again, except for files in version 1, which are converted to a newer version. Someone who has both the old master key and an old copy of the objects can still read that copy.
 
@@ -215,7 +217,7 @@ When it starts, the server encrypts the secrets stored before this format, all o
 
 ### Check of the master key
 
-It is in `proof` of the table `master_key_check`: a random 12-byte nonce, the ciphertext and the tag. The plaintext is `rayonne`, and the associated data `rayonne master key check v1`. It opens with the master key only, and tells nothing about it. `changing` is true while a command changes the key.
+It is in `proof` of the table `master_key_check`: a random 12-byte nonce, the ciphertext and the tag. The plaintext is `rayonne`, and the associated data `rayonne master key check v1`. It opens with the master key only, and tells nothing about it. `changing` is true while a command changes the key, and `new_proof` is then the same check for the new key of `rotate-master-key`.
 
 ### Test files
 

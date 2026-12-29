@@ -380,7 +380,8 @@ pub async fn put_in_trash(state: &AppState, user: &AuthUser, book: Uuid) -> Resu
             audit::skip();
             Ok(())
         }
-        Err(_) => trash::trash(state, user, book).await,
+        Err(AppError::Rejected("not_in_trash", _)) => trash::trash(state, user, book).await,
+        Err(e) => Err(e),
     }
 }
 
@@ -419,15 +420,27 @@ pub async fn restore_book(
     user: AuthUser,
     Path(book): Path<Uuid>,
 ) -> Result<Answer, AppError> {
-    if let Ok(library) = books::book_library(&state.pool, book).await {
-        auth::ensure_library_write(&state.pool, &user, library).await?;
-        audit::skip();
-    } else {
-        let library = trash::trashed_book_library(&state.pool, book).await;
-        // It is nowhere.
-        let library = library.map_err(|_| AppError::rejected("book_not_found", "no such book"))?;
-        auth::ensure_library_write(&state.pool, &user, library).await?;
-        trash::restore(&state.pool, book).await?;
+    match books::book_library(&state.pool, book).await {
+        Ok(library) => {
+            auth::ensure_library_write(&state.pool, &user, library).await?;
+            audit::skip();
+        }
+        Err(AppError::Rejected("book_not_found", _)) => {
+            let library = trash::trashed_book_library(&state.pool, book).await;
+            let library = library.map_err(|e| match e {
+                AppError::Rejected("not_in_trash", _) => {
+                    AppError::rejected("book_not_found", "no such book")
+                }
+                e => e,
+            })?;
+            auth::ensure_library_write(&state.pool, &user, library).await?;
+            match trash::restore(&state.pool, book).await {
+                // Someone else has just done it.
+                Err(AppError::Rejected("not_in_trash", _)) => audit::skip(),
+                done => done?,
+            }
+        }
+        Err(e) => return Err(e),
     }
     answer(&state, &user, book).await
 }

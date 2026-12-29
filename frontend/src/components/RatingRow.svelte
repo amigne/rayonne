@@ -2,6 +2,8 @@
   import { api, type RatingTarget } from '../lib/api';
   import { explain, t } from '../lib/i18n';
   import { notices } from '../lib/notices.svelte';
+  import { holdPage } from '../lib/unsaved.svelte';
+  import Question from './Question.svelte';
 
   interface Value {
     rating: number;
@@ -33,15 +35,25 @@
   };
   let value = $state<Value>({ ...saved });
   let status = $state('');
+  let clearing = $state(false);
   let error = $state('');
 
   // Changes are sent in order: leaving the review by clicking a star makes two.
   let queue: Promise<void> = Promise.resolve();
   let last = 0;
+  // Someone can open another book in the meantime.
+  // svelte-ignore state_referenced_locally
+  const [book, what] = [bookId, target];
+  /** The review of the last request. */
+  let sent = $state(saved.review);
   let gone = false;
   $effect(() => () => {
     gone = true;
+    // Closing the record while it is typed tells nothing to the field.
+    if (isTyped()) save();
   });
+  const isTyped = (): boolean => !!value.rating && (value.review ?? '') !== (sent ?? '');
+  holdPage(() => isTyped() && 'changes');
 
   function save(change: Partial<Value> = {}): void {
     value = { ...value, ...change };
@@ -49,8 +61,7 @@
     status = '';
     error = '';
     const mine = ++last;
-    // Someone can open another book in the meantime.
-    const [book, what] = [bookId, target];
+    sent = next.review;
     queue = queue.then(async () => {
       try {
         if (next.rating) await api.setAppreciation(book, what, next);
@@ -58,16 +69,20 @@
         saved = next;
         if (mine === last) {
           status = $t('saved');
+          error = '';
           onSaved();
         }
       } catch (e) {
+        // The next request has all of this one.
+        if (mine !== last) return;
         error = $explain(e);
+        sent = saved.review;
         if (gone) {
           const written = next.review ? ` «\u00a0${next.review}\u00a0»` : '';
           notices.add({ text: `${$t('review_not_saved')} ${error}${written}`, error: true });
         }
         // Never show as private what is still shared. Keep the text typed.
-        if (mine === last) value = { ...saved, review: value.review || saved.review };
+        value = { ...saved, review: value.review || saved.review };
       }
     });
   }
@@ -90,7 +105,11 @@
       {/each}
     </div>
     {#if value.rating}
-      <button type="button" class="ghost clear" onclick={() => save(none)}>
+      <button
+        type="button"
+        class="ghost clear"
+        onclick={() => (value.review?.trim() ? (clearing = true) : save(none))}
+      >
         {$t('clear_rating')}
       </button>
     {/if}
@@ -114,6 +133,17 @@
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 </div>
+
+{#if clearing}
+  <Question
+    title={$t('review_delete')}
+    action={$t('delete')}
+    onYes={() => save(none)}
+    onClose={() => (clearing = false)}
+  >
+    {$t('review_delete_hint')}
+  </Question>
+{/if}
 
 <style>
   .rating {

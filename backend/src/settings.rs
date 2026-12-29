@@ -18,7 +18,6 @@ use crate::error::AppError;
 use crate::storage;
 
 // Names of the settings.
-pub const ALLOW_SELF_REGISTRATION: &str = "allow_self_registration";
 /// Address of a local embeddings server. Has no screen: set in the environment.
 pub const EMBEDDINGS_URL: &str = "embeddings_url";
 pub const VOYAGE_API_KEY: &str = "voyage_api_key";
@@ -73,7 +72,7 @@ pub const SMTP_USERNAME: &str = "smtp_username";
 pub const SMTP_PASSWORD: &str = "smtp_password";
 pub const SMTP_FROM: &str = "smtp_from";
 // Open registration (#33). Mode: "locked" (default) or "open". The captcha is optional
-// and works with any provider (verification URL and keys).
+// and is that of Cloudflare Turnstile.
 pub const REGISTRATION_MODE: &str = "registration_mode";
 pub const CAPTCHA_ENABLED: &str = "captcha_enabled";
 pub const CAPTCHA_SECRET: &str = "captcha_secret";
@@ -220,6 +219,12 @@ pub fn validate_password(password: &str) -> Result<(), AppError> {
 
 /// The longest address that mail servers accept.
 pub const MAX_EMAIL_BYTES: usize = 254;
+
+/// Reads an address without the spaces that come with it when it is copied.
+pub fn trimmed<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+    let text: String = serde::Deserialize::deserialize(from)?;
+    Ok(text.trim().to_string())
+}
 
 /// Checks roughly that an email address is one: text on both sides of an `@`.
 pub fn validate_email(email: &str) -> Result<(), AppError> {

@@ -21,6 +21,7 @@ use crate::error::AppError;
 use crate::filters::Scope;
 use crate::sources::periodicals::Catalogue;
 use crate::sources::Source;
+use crate::words;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -213,7 +214,8 @@ async fn start(
     }
     let mut query = chosen.select(&scope)?;
     let mut tx = state.pool.begin().await?;
-    let books: Vec<Uuid> = query.build_query_scalar().fetch_all(&mut *tx).await?;
+    let books = query.build_query_scalar().fetch_all(&mut *tx).await;
+    let books: Vec<Uuid> = books.map_err(words::error)?;
     let run = complete::new_run(&mut *tx, library, "books", Some(user.id)).await?;
     // Those that wait already keep their place.
     let started = sqlx::query(
@@ -354,7 +356,8 @@ async fn confirm_several(
         .push(complete::TO_CHECK)
         .push(" ORDER BY b.id FOR UPDATE");
     let mut tx = state.pool.begin().await?;
-    let books: Vec<Uuid> = query.build_query_scalar().fetch_all(&mut *tx).await?;
+    let books = query.build_query_scalar().fetch_all(&mut *tx).await;
+    let books: Vec<Uuid> = books.map_err(words::error)?;
     let confirmed = complete::confirm(&mut tx, &books, None).await?;
     tx.commit().await?;
     if confirmed == 0 {

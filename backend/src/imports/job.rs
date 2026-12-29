@@ -8,16 +8,19 @@
 //! then tries again.
 
 use std::collections::{HashMap, HashSet};
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use futures_util::FutureExt;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool};
+use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use super::place::{Got, Place, Trouble};
@@ -226,18 +229,26 @@ impl Importer {
 
     async fn start_all(self: &Arc<Self>, working: Arc<Mutex<HashSet<Uuid>>>) {
         let importer = self;
+        // They stop with this: another process may go on with the imports.
+        let mut works = JoinSet::new();
         loop {
+            while works.try_join_next().is_some() {}
             let busy: Vec<Uuid> = working.lock().unwrap().iter().copied().collect();
             match importer.due(&busy).await {
-                Ok(due) => {
-                    for id in due.into_iter().take(AT_ONCE.saturating_sub(busy.len())) {
+                Ok(mut due) => {
+                    let room = AT_ONCE.saturating_sub(busy.len()).min(due.len());
+                    let others = due.split_off(room);
+                    if let Err(e) = importer.wait_turn(&others).await {
+                        tracing::warn!(error = %e, "telling that imports wait");
+                    }
+                    for id in due {
                         working.lock().unwrap().insert(id);
                         let (importer, working) = (importer.clone(), working.clone());
-                        tokio::spawn(async move {
-                            // In a task of its own: a panic does not stop the others.
-                            let work = tokio::spawn(async move { importer.work(id).await });
-                            if let Err(e) = work.await {
-                                tracing::error!(error = %e, "an import was interrupted");
+                        works.spawn(async move {
+                            // A panic does not stop the others.
+                            let work = AssertUnwindSafe(importer.work(id)).catch_unwind();
+                            if work.await.is_err() {
+                                tracing::error!(import = %id, "an import was interrupted");
                                 tokio::time::sleep(Duration::from_secs(60)).await;
                             }
                             working.lock().unwrap().remove(&id);
@@ -260,11 +271,23 @@ impl Importer {
         .await?;
         sqlx::query_scalar(
             "SELECT id FROM imports WHERE state = 'running' AND resume_at <= now() \
-             AND id <> ALL($1) ORDER BY resume_at",
+             AND id <> ALL($1) ORDER BY stop DESC, resume_at",
         )
         .bind(busy)
         .fetch_all(&self.pool)
         .await
+    }
+
+    /// Says why these do not move: others take all the room.
+    pub(super) async fn wait_turn(&self, imports: &[Uuid]) -> sqlx::Result<()> {
+        sqlx::query(
+            "UPDATE imports SET problem = 'import_turn' \
+             WHERE id = ANY($1) AND problem IS NULL AND state = 'running'",
+        )
+        .bind(imports)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     /// Does all that can be done now of the imports that are due.
@@ -300,9 +323,10 @@ impl Importer {
 
     async fn work(&self, id: Uuid) {
         let import: Option<Import> = match sqlx::query_as(
-            "SELECT id, library_id, user_id, source, address, folder, access, only_problems, \
-             failures, refusals, catalogue_key, done_id, current, books_total, outcome, run_id \
-             FROM imports WHERE id = $1 AND state = 'running'",
+            "UPDATE imports SET problem = NULLIF(problem, 'import_turn') \
+             WHERE id = $1 AND state = 'running' \
+             RETURNING id, library_id, user_id, source, address, folder, access, only_problems, \
+             failures, refusals, catalogue_key, done_id, current, books_total, outcome, run_id",
         )
         .bind(id)
         .fetch_optional(&self.pool)

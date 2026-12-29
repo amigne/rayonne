@@ -26,13 +26,19 @@
       .catch((e) => (error = $explain(e)));
   });
 
-  async function change(to: { voyage_api_key?: string; voyage_model?: string }): Promise<void> {
+  /** Then shows what the server has, or only `keeps` what is typed. */
+  async function change(
+    to: { voyage_api_key?: string; voyage_model?: string },
+    keeps = false,
+  ): Promise<void> {
     busy = true;
     saved = false;
     error = '';
     try {
-      show(await api.adminSetAi(to));
-      saved = true;
+      const now = await api.adminSetAi(to);
+      if (keeps) settings = now;
+      else show(now);
+      saved = !keeps;
     } catch (e) {
       error = $explain(e);
     }
@@ -61,7 +67,7 @@
         <button
           type="button"
           class="ghost"
-          onclick={() => change({ voyage_api_key: '' })}
+          onclick={() => change({ voyage_api_key: '' }, true)}
           disabled={busy}
         >
           {$t('ai_remove_key')}

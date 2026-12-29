@@ -23,12 +23,17 @@ function resolve(t: Theme): 'light' | 'dark' {
   return t;
 }
 
+let current: Theme = stored();
+
+/** The theme on screen, which can change with the system. */
+export const shownTheme = writable(resolve(current));
+
 /** Applies it, with the data-theme attribute of <html>. */
 function apply(t: Theme): void {
-  document.documentElement.dataset.theme = resolve(t);
+  const shown = resolve(t);
+  document.documentElement.dataset.theme = shown;
+  shownTheme.set(shown);
 }
-
-let current: Theme = stored();
 
 export const theme = writable<Theme>(current);
 

@@ -168,12 +168,15 @@
     browse.filters.type = allPeriodicals ? others : [...others, ...periodicals];
   }
   /** Codes by name of language, in the order of the names. */
-  const languageCodes = $derived(
-    Map.groupBy(
-      languages.toSorted((a, b) => $languageName(a).localeCompare($languageName(b), $locale)),
-      $languageName,
-    ) as Map<string, string[]>,
-  );
+  const languageCodes = $derived.by(() => {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- made anew each time
+    const codes = new Map<string, string[]>();
+    for (const code of languages) {
+      const name = $languageName(code);
+      codes.set(name, [...(codes.get(name) ?? []), code]);
+    }
+    return new Map([...codes].sort(([a], [b]) => a.localeCompare(b, $locale)));
+  });
   const chosenLanguages = $derived(
     [...languageCodes.keys()].filter((name) =>
       languageCodes.get(name)!.some((code) => browse.filters.language.includes(code)),

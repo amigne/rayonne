@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::types::Json as Jsonb;
 use sqlx::QueryBuilder;
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use super::edit::{self, BookEdit};
@@ -110,24 +111,37 @@ async fn receive(
                 if let Some(fname) = field.file_name() {
                     // Its end has the format.
                     let start = fname.char_indices().nth_back(MAX_FILE_NAME_CHARS - 1);
-                    filename = fname[start.map_or(0, |(at, _)| at)..].to_string();
+                    // Some systems write accents apart from their letters.
+                    filename = fname[start.map_or(0, |(at, _)| at)..].nfc().collect();
                     name_known(&filename);
                 }
                 data = Some(content_of(field, map_mp).await?);
             }
             Some("format") => {
-                let text = small(field, MAX_FORMAT_BYTES, map_mp).await?;
+                let text = small(field, MAX_FORMAT_BYTES, "`format` is too long", map_mp).await?;
                 fmt_hint = Some(String::from_utf8(text).map_err(AppError::malformed)?);
             }
             Some("record") => {
-                let text = small(field, MAX_RECORD_BYTES, map_mp).await?;
+                let text = small(
+                    field,
+                    MAX_RECORD_BYTES,
+                    "`record` has 1 MiB at most",
+                    map_mp,
+                )
+                .await?;
                 let record: BookEdit = serde_json::from_slice(&text)
                     .map_err(|e| AppError::malformed(format!("record: {e}")))?;
                 edit::check_plain(&record)?;
                 given.record = Some(record);
             }
             Some("cover") => {
-                let image = small(field, edit::MAX_COVER_BYTES, map_mp).await?;
+                let image = small(
+                    field,
+                    edit::MAX_COVER_BYTES,
+                    "`cover` has 10 MiB at most",
+                    map_mp,
+                )
+                .await?;
                 edit::check_cover(&image)?;
                 given.cover = Some(image);
             }
@@ -156,12 +170,13 @@ const MAX_FORMAT_BYTES: usize = 100;
 async fn small(
     mut field: Field<'_>,
     max: usize,
+    too_large: &'static str,
     refused: impl Fn(MultipartError) -> AppError,
 ) -> Result<Vec<u8>, AppError> {
     let mut content = Vec::new();
     while let Some(chunk) = field.chunk().await.map_err(&refused)? {
         if content.len() + chunk.len() > max {
-            return Err(AppError::FileTooLarge(max));
+            return Err(AppError::TooLarge(too_large));
         }
         content.extend_from_slice(&chunk);
     }
@@ -402,16 +417,11 @@ pub async fn put_format(
     let put = import::put_file(&state.pool, book_id, &file, query.replace).await;
     drop(place);
     if put.is_err() {
-        // When the database stops answering, the file may be saved all the same.
-        let used =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM book_formats WHERE object_key = $1)")
-                .bind(&key)
-                .fetch_one(&state.pool)
-                .await;
-        if let Ok(false) = used {
-            let (store, key) = (state.store.clone(), key.clone());
-            blocking(move || Ok(store.delete(&key)?)).await.ok();
-        }
+        // It will be removed later in any case.
+        crate::discarded::unused(&state.pool, &[&*key]).await.ok();
+        crate::discarded::remove(&state.pool, &state.store)
+            .await
+            .ok();
     }
     if !put? {
         return Ok(Json(json!({ "status": "added", "format": format })));
@@ -681,6 +691,7 @@ pub async fn find(state: &AppState, scope: &Scope, q: &ListQuery) -> Result<Page
 
     // Books are counted apart, so that the index of a sort can be read just as
     // far as needed. Searches find all their books anyway.
+    let mut found = None;
     let (mut query, count) = match search {
         Some(text) => {
             words::check(text)?;
@@ -690,6 +701,15 @@ pub async fn find(state: &AppState, scope: &Scope, q: &ListQuery) -> Result<Page
                 "SELECT b.id, count(*) OVER () FROM matches m \
                  JOIN books b ON b.id = m.book_id WHERE ",
             )?;
+            // A page after the last one has no book to tell how many there are.
+            if offset > 0 {
+                let mut count = words.select(
+                    &scope.libraries,
+                    "SELECT count(*) FROM matches m JOIN books b ON b.id = m.book_id WHERE ",
+                )?;
+                scope.push(&mut count);
+                found = Some(count);
+            }
             (query, None)
         }
         None => {
@@ -723,7 +743,14 @@ pub async fn find(state: &AppState, scope: &Scope, q: &ListQuery) -> Result<Page
                 let count = count.build_query_scalar().fetch_one(&mut *tx).await;
                 count.map_err(words::error)?
             }
-            None => page.first().map_or(0, |(_, total)| *total),
+            None => match (page.first(), found) {
+                (Some((_, total)), _) => *total,
+                (None, Some(mut count)) => {
+                    let count = count.build_query_scalar().fetch_one(&mut *tx).await;
+                    count.map_err(words::error)?
+                }
+                (None, None) => 0,
+            },
         };
         tx.commit().await?;
         Ok((page, total))

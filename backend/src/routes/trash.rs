@@ -105,11 +105,16 @@ pub async fn restore_book(
 
 /// Takes a book out of the trash. The caller checks the rights.
 pub async fn restore(pool: &sqlx::PgPool, book_id: Uuid) -> Result<(), AppError> {
-    sqlx::query("UPDATE books SET deleted_at = NULL WHERE id = $1")
-        .bind(book_id)
-        .execute(pool)
-        .await?;
-    Ok(())
+    let done =
+        sqlx::query("UPDATE books SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL")
+            .bind(book_id)
+            .execute(pool)
+            .await?;
+    // It was restored or deleted for good in the meantime.
+    match done.rows_affected() {
+        0 => Err(not_in_trash()),
+        _ => Ok(()),
+    }
 }
 
 /// Permanently deletes a trashed book, its files and everything attached to it.
@@ -131,7 +136,8 @@ pub async fn purge_book(
     .await?
     .ok_or_else(not_in_trash)?;
     let files: Vec<String> = sqlx::query_scalar(
-        "SELECT object_key FROM book_formats WHERE book_id = $1 AND object_key IS NOT NULL",
+        "SELECT object_key FROM book_formats WHERE book_id = $1 AND object_key IS NOT NULL \
+         ORDER BY format FOR UPDATE",
     )
     .bind(book_id)
     .fetch_all(&mut *tx)
@@ -167,6 +173,17 @@ mod tests {
     use crate::test_support::{TestApp, Token};
 
     const EMPTY: Value = Value::Null;
+
+    #[sqlx::test]
+    async fn restoring_tells_when_nothing_was(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", b"content").await;
+        for id in [book, Uuid::new_v4()] {
+            let refused = restore(&app.pool, id).await.unwrap_err();
+            assert_eq!(refused.describe()["code"], "not_in_trash");
+        }
+    }
 
     /// Titles or sizes seen through every endpoint that lists books.
     async fn visible(app: &TestApp, who: &Token, library: Uuid, other: Uuid) -> [usize; 6] {

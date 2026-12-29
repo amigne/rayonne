@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use anyhow::{anyhow, ensure, Context, Result};
-use roxmltree::{Document, Node};
+use anyhow::{anyhow, Context, Result};
+use roxmltree::Node;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -31,53 +31,6 @@ pub struct Chapter {
     pub level: usize,
     /// As for the passages found by the search, or nothing if the file does not tell.
     pub location: Option<Value>,
-}
-
-/// Parses XML that has a reasonable shape. A document type is left out, and one with
-/// its own declarations refused: nothing useful has any.
-fn parse(xml: &str) -> Result<Document<'_>> {
-    let xml = match xml.find("<!DOCTYPE") {
-        Some(start) => {
-            let end = xml[start..].find('>').context("document type")?;
-            let (kind, content) = xml[start..].split_at(end + 1);
-            ensure!(!kind.contains('['), "declarations in the document type");
-            content
-        }
-        None => xml,
-    };
-    xml::parse(xml)
-}
-
-/// Writes the named entities of HTML, such as `&nbsp;`, as characters: XML does not
-/// know them. Characters that it forbids are left out.
-fn plain_xml(text: &str) -> String {
-    let allowed = |c: &char| !c.is_control() || matches!(c, '\n' | '\t' | '\r');
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find('&') {
-        out.extend(rest[..start].chars().filter(allowed));
-        rest = &rest[start..];
-        let name = rest[1..].split(|c: char| !c.is_ascii_alphanumeric()).next();
-        let name = name.unwrap_or_default();
-        let end = name.len() + 2;
-        let known =
-            ["amp", "lt", "gt", "quot", "apos"].contains(&name) || rest[1..].starts_with('#');
-        if !known && !name.is_empty() && rest[1 + name.len()..].starts_with(';') {
-            let decoded = html_escape::decode_html_entities(&rest[..end]);
-            if decoded == rest[..end] {
-                out.push_str("&amp;");
-                rest = &rest[1..];
-            } else {
-                out.push_str(&html_escape::encode_text(&decoded));
-                rest = &rest[end..];
-            }
-        } else {
-            out.push('&');
-            rest = &rest[1..];
-        }
-    }
-    out.extend(rest.chars().filter(allowed));
-    out
 }
 
 fn elements<'a, 'x>(node: Node<'a, 'x>, name: &str) -> impl Iterator<Item = Node<'a, 'x>> {
@@ -192,8 +145,8 @@ impl<F: Fn(&str) -> Option<Value>> Table<F> {
 pub fn epub(bytes: &[u8]) -> Result<Vec<Chapter>> {
     let mut zip = open_zip(bytes).map_err(|_| anyhow!("not an EPUB"))?;
     let (folder, package) = open_package(&mut zip)?;
-    let package = plain_xml(&package);
-    let package = parse(&package).context("package document")?;
+    let package = xml::plain(&package);
+    let package = xml::parse_lenient(&package).context("package document")?;
     let named = |name: &'static str| {
         let all = package.descendants().filter(|n| n.is_element());
         all.filter(move |n| n.tag_name().name() == name)
@@ -241,8 +194,8 @@ fn epub_table(
 ) -> Result<Vec<Chapter>> {
     let content = zip_entry(zip, path, MAX_TABLE_BYTES)?;
     let (content, _, _) = encoding_rs::UTF_8.decode(&content);
-    let content = plain_xml(&content);
-    let document = parse(&content)?;
+    let content = xml::plain(&content);
+    let document = xml::parse_lenient(&content)?;
     let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
     let mut table = Table::new(|target: &str| {
         // An address with only an anchor is that of the table itself.
@@ -302,8 +255,8 @@ fn pdf_outline(xml: &str) -> Result<Vec<Chapter>> {
     let (Some(start), Some(end)) = (xml.find("<outline>"), xml.rfind("</outline>")) else {
         return Ok(Vec::new());
     };
-    let xml = plain_xml(xml.get(start..end + "</outline>".len()).unwrap_or_default());
-    let document = parse(&xml).context("outline")?;
+    let xml = xml::plain(xml.get(start..end + "</outline>".len()).unwrap_or_default());
+    let document = xml::parse_lenient(&xml).context("outline")?;
     let mut table = Table::new(|page: &str| {
         let page: u32 = page.parse().ok().filter(|page| *page > 0)?;
         Some(json!({ "page": page }))

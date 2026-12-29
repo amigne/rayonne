@@ -34,15 +34,15 @@ of its library turn off **Automatic completion**, in **Manage**. Without any sou
 
 ## AI
 
-An AI can summarise a book, propose tags and complete a record. It receives the record,
-never the text of the book. For an issue of a newspaper or a magazine, it also receives the
+An AI can summarise a book, propose tags and complete a record. It receives the record
+and the most used tags of the library, never the text of the book. For an issue of a newspaper or a magazine, it also receives the
 names of its files and their metadata.
 
 1. Under **AI**, choose the provider: Anthropic, or any service compatible with
    OpenAI, including a server of your own.
 2. Give the key, and the model if the one proposed does not suit you.
 3. For a model whose price Rayonne does not know, give it: it is used to estimate the cost
-   before each request about many books.
+   before each request about many books. Empty both fields to remove it.
 
 Monthly limits, in tokens, cap the use of the AI for each user and for the whole server.
 Once one is reached, requests stop until the next month.
@@ -59,7 +59,8 @@ An ordinary processor is enough for a few hundred books. Count a few minutes for
 **Indexing**, in the **Manage** menu of a library, shows the progress.
 
 Without this local server, a key under **Search by meaning** has Voyage do the computation.
-It only receives the records, and the search is then limited to them.
+It receives the records and what people search for, and the search is then limited to the
+records.
 
 ## Suggestions of absent books
 

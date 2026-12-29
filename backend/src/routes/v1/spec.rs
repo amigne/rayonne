@@ -297,7 +297,7 @@ fn routes() -> Vec<Route> {
         "column_value",
     ];
     let mut choose = vec![
-        json!({ "name": "q", "in": "query", "schema": { "type": "string" }, "description": "Words of the title, of the names, of the summary or of the tags" }),
+        json!({ "name": "q", "in": "query", "schema": { "type": "string" }, "description": "Words of the title, of the names, of the summary, of the tags, or of the text of the files" }),
         json!({ "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["title", "author", "series", "publisher", "published", "added", "pages", "rating", "status"] }, "description": "By relevance when `q` is given, else by title. Books without a value come last" }),
         json!({ "name": "order", "in": "query", "schema": { "type": "string", "enum": ["asc", "desc"], "default": "asc" }, "description": "Direction of `sort`" }),
         libraries(),
@@ -366,7 +366,7 @@ fn routes() -> Vec<Route> {
                 "unsupported_archive", "archive_limits", "cover_not_jpeg", "title_needed", "date_invalid",
                 "book_language_unknown", "issue_date_invalid", "issue_date_unsuitable", "issn_invalid",
                 "publication_needed", "frequency_unknown", "column_not_found", "column_single", "column_value",
-                "names_invalid", "name_too_long",
+                "names_invalid", "name_too_long", "too_large",
             ],
         },
         Route {
@@ -420,7 +420,7 @@ fn routes() -> Vec<Route> {
                 json!({ "books": [BOOK] }),
             ),
             answer: Reply::Json(result(false), json!({ "results": [{ "id": BOOK, "error": null }] })),
-            errors: &["too_many_chosen"],
+            errors: &["too_large", "too_many_chosen"],
         },
         Route {
             method: "get",
@@ -491,7 +491,7 @@ fn routes() -> Vec<Route> {
             ),
             errors: &[
                 "book_not_found", "file_needed", "file_too_large", "unsupported_format", "wrong_content", "damaged",
-                "no_images", "volumes", "unsupported_archive", "archive_limits", "format_exists", "file_elsewhere",
+                "no_images", "volumes", "unsupported_archive", "archive_limits", "format_exists", "file_elsewhere", "too_large",
             ],
         },
         Route {

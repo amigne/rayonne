@@ -33,6 +33,7 @@ use crate::names;
 use crate::records;
 use crate::roles::{self, Roles};
 use crate::style::title_sort;
+use crate::words;
 
 /// Of a list: each value costs more than the last one.
 const MAX_NAMES: usize = 500;
@@ -243,7 +244,8 @@ async fn change_types(
         query.push(" AND b.id = ANY(").push_bind(books).push(")");
     }
     query.push(" RETURNING b.id");
-    let changed: Vec<Uuid> = query.build_query_scalar().fetch_all(&mut *tx).await?;
+    let changed = query.build_query_scalar().fetch_all(&mut *tx).await;
+    let changed: Vec<Uuid> = changed.map_err(words::error)?;
     // The number or the date comes first according to the type.
     issues::rebuild_titles(&mut tx, Among::Books(&changed)).await?;
     if !changed.is_empty() {

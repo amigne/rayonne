@@ -129,6 +129,53 @@ ${numbers.map((n) => `<item id="c${n}" href="c${n}.xhtml" media-type="applicatio
   };
 }
 
+/**
+ * An EPUB of two chapters, with a note outside the reading order. The first chapter has links
+ * and an image, and the image listed before that one is missing.
+ */
+export function linked(title: string): Sample {
+  const page = (body: string): string =>
+    `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${title}</title></head><body>${body}</body></html>`;
+  return {
+    name: `${title}.epub`,
+    mimeType: 'application/epub+zip',
+    buffer: zip([
+      ['mimetype', 'application/epub+zip'],
+      [
+        'META-INF/container.xml',
+        `<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>
+<rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/>
+</rootfiles></container>`,
+      ],
+      [
+        'OEBPS/book.opf',
+        `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:identifier id="id">${title}</dc:identifier><dc:title>${title}</dc:title>
+<dc:creator>George Eliot</dc:creator><dc:language>en</dc:language></metadata>
+<manifest><item id="gone" href="gone.png" media-type="image/png"/>
+<item id="map" href="map.png" media-type="image/png"/>
+<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
+<item id="notes" href="notes.xhtml" media-type="application/xhtml+xml"/>
+<item id="c2" href="c2.xhtml" media-type="application/xhtml+xml"/></manifest>
+<spine><itemref idref="c1"/><itemref idref="notes" linear="no"/><itemref idref="c2"/></spine></package>`,
+      ],
+      ['OEBPS/map.png', png(200, 100, [60, 90, 160])],
+      [
+        'OEBPS/c1.xhtml',
+        page(`<h1>Chapter 1</h1>
+<p><a href="notes.xhtml#n1">The note</a> <a href="https://example.org/">The site</a></p>
+<p><img src="map.png" alt="Map" usemap="#places"/><map name="places" id="places">
+<area shape="rect" coords="0,0,200,100" href="c2.xhtml" alt="Chapter 2"/></map></p>`),
+      ],
+      ['OEBPS/notes.xhtml', page('<h1>Notes</h1><p id="n1">The text of the note.</p>')],
+      ['OEBPS/c2.xhtml', page('<h1>Chapter 2</h1><p>Text of the chapter.</p>')],
+    ]),
+  };
+}
+
 /** A PDF with one line per page: "Sheet 1", "Sheet 2"… */
 export function pdf(title: string, pages = 4): Sample {
   const numbers = Array.from({ length: pages }, (_, i) => i);

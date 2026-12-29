@@ -672,6 +672,21 @@ async fn a_second_reading_can_be_asked_for(pool: PgPool) {
     );
     assert_eq!(passages(&app, book).await, before);
 
+    // What was read again when it is stopped goes to the search.
+    app.post_any(&admin, &path, ask.clone()).await;
+    for sql in [
+        "UPDATE scans SET is_behind = true",
+        "UPDATE scan_pages SET words = replace(words::text, 'phare', 'fanal')::jsonb",
+    ] {
+        sqlx::query(sql).execute(&app.pool).await.unwrap();
+    }
+    assert_eq!(app.post_any(&admin, &stop, json!({})).await.1["books"], 1);
+    let is_behind: bool = sqlx::query_scalar("SELECT is_behind FROM scans")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(!is_behind);
+
     // Without the engine, nothing waits and nothing is wrong.
     sqlx::query("UPDATE scan_pages SET is_doubtful = true, is_poor = true, second_version = NULL")
         .execute(&app.pool)

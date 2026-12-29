@@ -11,9 +11,11 @@
   import googleLogo from '../assets/powered-by-google.png';
   import { api, authBlob, type BookRecord, type Proposals } from '../lib/api';
   import { LICENSES, takenFrom } from '../lib/completion';
+  import { keepNewIdentifiers } from '../lib/identifiers';
   import { explain, t, tFor } from '../lib/i18n';
   import { languageName } from '../lib/languages';
   import { roles, type Roles } from '../lib/people';
+  import { holdDialog } from '../lib/unsaved.svelte';
   import Cover from './Cover.svelte';
   import LanguagesInput from './LanguagesInput.svelte';
   import ListInput from './ListInput.svelte';
@@ -42,6 +44,7 @@
     actions,
     saving = $bindable(false),
     onSaved,
+    onEdited,
   }: {
     book: BookRecord;
     sources: AskedSource[];
@@ -52,6 +55,8 @@
     /** What was chosen is being saved. */
     saving?: boolean;
     onSaved: () => void;
+    /** The texts are saved, but the cover was refused. */
+    onEdited?: () => void;
   } = $props();
 
   // Values are compared with the book as it was at first.
@@ -98,6 +103,8 @@
       !Object.values(found).some((list) => list.length),
   );
 
+  holdDialog(() => count > 0 && 'changes');
+
   /** What makes two spellings the same. */
   function plain(text: string): string {
     const letters = text.normalize('NFD').replace(/[^\p{L}\p{N}\p{Mc}+#]/gu, '');
@@ -142,6 +149,8 @@
       add(
         'series',
         p.series && `${p.series}${p.series_index != null ? ` #${p.series_index}` : ''}`,
+        // The volume 1.5 is not the volume 15.
+        p.series && `${plain(p.series)} ${p.series_index ?? ''}`,
       );
       add('publisher', p.publisher);
       add('pubdate', p.pubdate);
@@ -261,13 +270,19 @@
     if (saving || !count || languageInput?.commit() === false) return;
     saving = true;
     error = '';
+    let isEdited = false;
     try {
       const edit = changes();
-      if (Object.keys(edit).length) await api.editBook(original.id, edit);
+      await keepNewIdentifiers(original, edit);
+      if (Object.keys(edit).length) {
+        await api.editBook(original.id, edit);
+        isEdited = true;
+      }
       if (taken.cover) await api.replaceCover(original.id, images[taken.cover].blob);
       onSaved();
     } catch (err) {
       error = $explain(err);
+      if (isEdited) onEdited?.();
     }
     saving = false;
   }

@@ -3,6 +3,7 @@
   import { api, authBlob, saveBlob, type BookRecord } from '../lib/api';
   import { explain, fileSize, fill, t } from '../lib/i18n';
   import { languageName } from '../lib/languages';
+  import { repeat } from '../lib/repeat';
   import { scanTexts, type Scan } from '../lib/scans';
 
   // Tells that pages of the book are only images, and how their reading goes.
@@ -19,14 +20,13 @@
       // The next time, maybe.
     }
   }
-  $effect(() => {
-    const isWaiting =
-      now.state === 'waiting' ||
+  const isWaiting = $derived(
+    now.state === 'waiting' ||
       (now.state === 'done' && now.again > 0) ||
-      now.copy?.state === 'waiting';
-    if (!isWaiting) return;
-    const timer = setInterval(() => void load(), 5000);
-    return () => clearInterval(timer);
+      now.copy?.state === 'waiting',
+  );
+  $effect(() => {
+    if (isWaiting) return repeat(load, 5000);
   });
 
   async function start(second = false): Promise<void> {

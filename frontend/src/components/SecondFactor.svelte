@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, ApiError, type SecondFactorSetup } from '../lib/api';
+  import { api, ApiError, saveBlob, type SecondFactorSetup } from '../lib/api';
   import { explain, t } from '../lib/i18n';
   import { holdDialog } from '../lib/unsaved.svelte';
   import CopyButton from './CopyButton.svelte';
@@ -74,12 +74,8 @@
 
   function saveCodes(): void {
     const text = `${$t('recovery_codes')} - Rayonne (${location.host})\n\n${codes.join('\n')}\n`;
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-    link.download = `rayonne-${$t('recovery_codes_file')}.txt`;
-    link.click();
-    kept = true;
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    // Nothing tells whether the browser kept the file: the person does.
+    saveBlob(new Blob([text], { type: 'text/plain' }), `rayonne-${$t('recovery_codes_file')}.txt`);
   }
 
   /** The key in groups of four letters, to type it by hand. */

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type ExportState } from '../lib/api';
-  import { explain, t } from '../lib/i18n';
+  import { explain, t, locale } from '../lib/i18n';
+  import { repeat } from '../lib/repeat';
   import Modal from './Modal.svelte';
 
   // The browser downloads by itself, so the dialog only shows how far the server is.
@@ -13,6 +14,8 @@
   let copies = $state(0);
   let busy = $state(false);
   let error = $state('');
+  /** Why what is on screen could not be refreshed, the last time. */
+  let stale = $state('');
 
   const running = $derived(
     ticket !== '' && progress?.state !== 'done' && progress?.state !== 'failed',
@@ -20,7 +23,7 @@
 
   async function start(): Promise<void> {
     busy = true;
-    error = '';
+    error = stale = '';
     progress = null;
     ticket = '';
     try {
@@ -47,19 +50,21 @@
 
   $effect(() => {
     if (!running) return;
-    const timer = setInterval(async () => {
+    const asked = ticket;
+    return repeat(async () => {
       try {
-        progress = await api.exportState(libraryId, ticket);
-        error = '';
+        const now = await api.exportState(libraryId, asked);
+        if (asked !== ticket) return;
+        progress = now;
+        stale = '';
       } catch (e) {
-        error = $explain(e);
+        if (asked === ticket) stale = $explain(e);
       }
     }, 1000);
-    return () => clearInterval(timer);
   });
 
   const size = (bytes: number): string =>
-    `${(bytes / 1e6).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${$t('megabytes')}`;
+    `${(bytes / 1e6).toLocaleString($locale, { maximumFractionDigits: 1 })} ${$t('megabytes')}`;
 </script>
 
 <Modal title={$t('export_calibre')} {onClose}>
@@ -67,7 +72,7 @@
   {#if copies}
     <label class="choice">
       <input type="checkbox" bind:checked={withText} disabled={busy || running} />
-      {$t('export_with_text')} ({copies.toLocaleString()})
+      {$t('export_with_text')} ({copies.toLocaleString($locale)})
     </label>
   {/if}
 
@@ -75,7 +80,7 @@
     <label class="bar">
       <span>{$t('export_books')}</span>
       <span class="muted">
-        {progress.books.toLocaleString()} / {progress.total.toLocaleString()} · {size(
+        {progress.books.toLocaleString($locale)} / {progress.total.toLocaleString($locale)} · {size(
           progress.bytes,
         )}
       </span>
@@ -104,7 +109,7 @@
       </ul>
     </details>
   {/if}
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if error || stale}<p class="error" role="alert">{error || stale}</p>{/if}
 
   <div class="actions">
     <button type="button" onclick={onClose}>{$t('close')}</button>

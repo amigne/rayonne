@@ -241,7 +241,11 @@ export interface IndexState {
   texts: Progress;
   vectors: Progress;
   failure_count: number;
-  failures: { id: string; title: string; format: string; error: string }[];
+  /**
+   * Its text cannot be read, or the model refused a part of it. Without a format when the
+   * vector of the whole book failed.
+   */
+  failures: { id: string; title: string; format: string | null; reason: 'text' | 'meaning' }[];
 }
 
 /** Parameters of a request about these libraries. There must be some: without
@@ -391,6 +395,7 @@ export interface Member {
   email: string;
   role: Role;
   can_download: boolean;
+  active: boolean;
 }
 
 /** An account, as administrators see it. */
@@ -402,10 +407,28 @@ export interface Account {
   active: boolean;
 }
 
+/** An invitation that nobody has accepted yet. */
+export interface Invitation {
+  id: string;
+  email: string;
+  is_global_admin: boolean;
+  /** Null when it opens no library. */
+  role: Role | null;
+  can_download: boolean;
+  /** Null when it opens none, or one that the caller has no access to. */
+  library: string | null;
+  invited_by: string | null;
+  expires_at: string;
+  /** Whether its author may still make it. Its link does not work otherwise. */
+  works: boolean;
+}
+
 /** What is deleted with an account. */
 export interface Deletion {
   /** `people` are the addresses of the others who have access. */
   libraries: { id: string; name: string; books: number; people: string[] }[];
+  /** Names of those that stay, but whose other administrators are all deactivated. */
+  unmanaged: string[];
   /** To send back, so that nothing else is deleted than what was shown. */
   confirmation: string;
 }
@@ -834,6 +857,12 @@ export const api = {
       body: JSON.stringify({ ...payload, base_url: window.location.origin }),
     });
   },
+  waitingInvitations(): Promise<{ invitations: Invitation[] }> {
+    return request('/admin/invitations');
+  },
+  cancelInvitation(id: string): Promise<unknown> {
+    return request(`/admin/invitations/${id}`, { method: 'DELETE' });
+  },
   getInvitation(token: string): Promise<{ valid: boolean; email?: string }> {
     return request(`/auth/invitations/${encodeURIComponent(token)}`);
   },
@@ -1180,13 +1209,15 @@ export const api = {
     return request(`/books/${id}/position?format=${encodeURIComponent(format)}`);
   },
   /** `finished` tells that the reader has just reached the end. */
-  putPosition(id: string, format: string, position: unknown, finished: boolean): void {
-    positionSaved = request(`/books/${id}/position`, {
+  putPosition(id: string, format: string, position: unknown, finished: boolean): Promise<unknown> {
+    const saving = request(`/books/${id}/position`, {
       method: 'PUT',
       body: JSON.stringify({ format, position, finished }),
       // Lets the request finish when the page is being closed.
       keepalive: true,
-    }).catch(() => {});
+    });
+    positionSaved = saving.catch(() => {});
+    return saving;
   },
   setStatus(id: string, status: Status): Promise<unknown> {
     return request(`/books/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) });
@@ -1210,10 +1241,11 @@ export const api = {
   contents(id: string): Promise<BookContents> {
     return request(`/books/${id}/contents`);
   },
-  saveArticles(id: string, articles: Article[]): Promise<void> {
+  /** Refused if others have taken the place of those that were `known`. */
+  saveArticles(id: string, articles: Article[], known: Article[]): Promise<void> {
     return request(`/books/${id}/articles`, {
       method: 'PUT',
-      body: JSON.stringify({ articles }),
+      body: JSON.stringify({ articles, known }),
     });
   },
   myAppreciations(id: string): Promise<{ appreciations: MyRating[] }> {
