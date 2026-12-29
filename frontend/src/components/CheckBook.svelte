@@ -128,7 +128,8 @@
           .map((a) => ({ field: a.doubt.field, sources: a.options[a.chosen].sources })),
       );
       if (taken.length) changes.taken = taken;
-      await api.confirmBook(checked.id, changes);
+      const fields = given.map((a) => a.doubt.field);
+      await api.confirmBook(checked.id, fields, changes);
       onDone();
       if (following && !gone && book === checked) onOpen(following);
     } catch (e) {

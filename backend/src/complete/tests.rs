@@ -314,6 +314,11 @@ async fn doubtful_books_are_marked_until_someone_confirms(pool: PgPool) {
 
     // Corrected and confirmed at once.
     let confirm = format!("{disputed}/confirm");
+    // What came since the page was opened is not.
+    let body = json!({ "fields": ["title"] });
+    assert_eq!(app.post(&writer, &confirm, body).await, StatusCode::OK);
+    let own = pairs(&[("publisher", "disagree")]);
+    assert_eq!(to_check(&app, &writer, &disputed).await, own);
     let body = json!({ "changes": { "publisher": "Folio" } });
     let refused = app.post(&reader, &confirm, body.clone()).await;
     assert_eq!(refused, StatusCode::FORBIDDEN);
@@ -338,6 +343,12 @@ async fn doubtful_books_are_marked_until_someone_confirms(pool: PgPool) {
         (&origin["origin"], &origin["confirmed"]),
         (&json!("source"), &json!(true))
     );
+
+    // What someone confirmed stays.
+    let undo = format!("{edition}/completion/undo");
+    assert_eq!(app.post(&writer, &undo, json!({})).await, StatusCode::OK);
+    let book = app.get_json(&writer, &edition).await;
+    assert_eq!(book["publisher"], "Gallimard");
 
     // They are not marked again for the same reasons.
     let start = format!("/libraries/{library}/completion");
@@ -1345,4 +1356,56 @@ async fn an_unsure_cover_is_to_check_and_a_poor_one_goes(pool: PgPool) {
     app.post(&admin, &format!("{path}/trash"), json!({})).await;
     app.delete(&admin, &path).await;
     assert!(app.store.load(&keys.0).is_err() && app.store.load(&keys.1).is_err());
+}
+
+#[sqlx::test]
+async fn another_series_does_not_get_the_number_of_the_former(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    let path = add(&app, &writer, library, &epub("Notes", "")).await;
+    let series = json!({ "series": "Dune", "series_index": 7 });
+    app.patch(&writer, &path, series).await;
+    let confirm = format!("{path}/confirm");
+    for (name, index, number) in [
+        ("dune", None, 7.0),
+        ("Fondation", None, 1.0),
+        ("Fondation", Some(4), 4.0),
+    ] {
+        let mut changes = json!({ "series": name });
+        if let Some(index) = index {
+            changes["series_index"] = json!(index);
+        }
+        let body = json!({ "changes": changes });
+        assert_eq!(app.post(&writer, &confirm, body).await, StatusCode::OK);
+        let book = app.get_json(&writer, &path).await;
+        assert_eq!(book["series_index"], number, "{name}");
+    }
+}
+
+#[sqlx::test]
+async fn a_cover_that_cannot_be_read_waits_a_little(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    shelves(&app, &[STRANGER]).await;
+    let blank = picture(400, 600, true);
+    let path = add(&app, &writer, library, &covered(&with_isbn(), &blank)).await;
+    index(&app).await.unwrap();
+    let key: String = sqlx::query_scalar("SELECT cover_object_key FROM books")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    app.store.delete(&key).unwrap();
+    for tries in 1..=4 {
+        work(&app).await;
+        let state = &app.get_json(&writer, &path).await["completion"]["state"];
+        let expected = if tries < 4 { "waiting" } else { "done" };
+        assert_eq!(state, expected, "{tries}");
+        sqlx::query("UPDATE completions SET resume_at = now()")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(app.get_json(&writer, &path).await["publisher"], "Gallimard");
 }

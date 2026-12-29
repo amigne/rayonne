@@ -12,6 +12,8 @@ use uuid::Uuid;
 use super::decide::{Field, Origin, Reason};
 use super::set_origin;
 use crate::apart;
+use crate::content::Content;
+use crate::discarded;
 use crate::error::AppError;
 use crate::sources::Source;
 use crate::storage::EncryptedStore;
@@ -61,20 +63,12 @@ pub async fn poor(
     let store = store.clone();
     let image = tokio::task::spawn_blocking(move || store.load(&name));
     let image = image.await.map_err(|e| AppError::Internal(e.to_string()))?;
-    let flaw = match image {
-        Ok(image) => apart::flaw(&image).await,
-        Err(e) => Err(e.into()),
-    };
-    // The rest of the record does not wait for it.
-    let flaw = flaw.unwrap_or_else(|e| {
-        tracing::warn!(%book, "a cover cannot be read: {e:?}");
-        None
-    });
-    Ok(flaw.map(|_| Poor { key }))
+    Ok(apart::flaw(&image?).await?.map(|_| Poor { key }))
 }
 
-/// The first good cover among those proposed.
+/// The first good cover among those proposed. It is removed later, unless a book gets it.
 pub async fn better(
+    pool: &PgPool,
     store: &Arc<EncryptedStore>,
     sources: &[Source],
     proposed: &[Proposed],
@@ -92,11 +86,7 @@ pub async fn better(
         if apart::flaw(&image).await?.is_some() {
             continue;
         }
-        let store = store.clone();
-        let stored = tokio::task::spawn_blocking(move || store.store(&image));
-        let key = stored
-            .await
-            .map_err(|e| AppError::Internal(e.to_string()))??;
+        let (key, ..) = discarded::store(pool, store, &Content::from(image)).await?;
         return Ok(Some(Better {
             key,
             source: one.source.clone(),
@@ -137,6 +127,7 @@ pub async fn replace(
             .await?;
         return Ok(true);
     };
+    discarded::kept(&mut *db, &better.key).await?;
     put(&mut *db, book, Some(&better.key)).await?;
     let sources = [better.source.clone()];
     set_origin(&mut *db, book, &[Field::Cover], Origin::Source, &sources).await?;

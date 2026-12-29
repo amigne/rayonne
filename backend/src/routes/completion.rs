@@ -16,7 +16,7 @@ use crate::ai::{self, Model};
 use crate::allowance;
 use crate::audit;
 use crate::auth::{self, AuthUser};
-use crate::complete;
+use crate::complete::{self, decide::Field};
 use crate::error::AppError;
 use crate::filters::Scope;
 use crate::sources::periodicals::Catalogue;
@@ -204,7 +204,8 @@ async fn start(
 ) -> Result<Json<Value>, AppError> {
     let library = scope.libraries[0];
     auth::ensure_library_admin(&state.pool, &user, library).await?;
-    if usable(&state).await?.is_empty() {
+    let catalogues = Catalogue::all(&state.settings).await?;
+    if usable(&state).await?.is_empty() && catalogues.is_empty() {
         return Err(AppError::rejected(
             "source_not_configured",
             "no source can be asked",
@@ -312,6 +313,9 @@ struct Confirmation {
     /// Corrections to make first, as for `PATCH /books/{id}`.
     #[serde(default)]
     changes: Option<BookEdit>,
+    /// The fields that this person looked at. All of them otherwise.
+    #[serde(default)]
+    fields: Option<Vec<Field>>,
 }
 
 /// Says that a book is right, once corrected if need be.
@@ -319,7 +323,7 @@ async fn confirm(
     State(state): State<AppState>,
     user: AuthUser,
     Path(book): Path<Uuid>,
-    Json(confirmation): Json<Confirmation>,
+    Json(mut confirmation): Json<Confirmation>,
 ) -> Result<Json<Value>, AppError> {
     let library = writable_book(&state, &user, book).await?;
     let mut tx = state.pool.begin().await?;
@@ -327,11 +331,12 @@ async fn confirm(
         .bind(book)
         .execute(&mut *tx)
         .await?;
-    if let Some(changes) = &confirmation.changes {
+    if let Some(changes) = &mut confirmation.changes {
+        complete::number_series(&mut tx, book, changes).await?;
         audit::detail("fields", changes.fields());
         complete::edit_by_person(&mut tx, library, book, changes).await?;
     }
-    complete::confirm(&mut tx, &[book]).await?;
+    complete::confirm(&mut tx, &[book], confirmation.fields.as_deref()).await?;
     tx.commit().await?;
     Ok(Json(json!({ "id": book })))
 }
@@ -350,7 +355,7 @@ async fn confirm_several(
         .push(" ORDER BY b.id FOR UPDATE");
     let mut tx = state.pool.begin().await?;
     let books: Vec<Uuid> = query.build_query_scalar().fetch_all(&mut *tx).await?;
-    let confirmed = complete::confirm(&mut tx, &books).await?;
+    let confirmed = complete::confirm(&mut tx, &books, None).await?;
     tx.commit().await?;
     if confirmed == 0 {
         audit::skip();
