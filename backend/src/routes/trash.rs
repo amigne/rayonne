@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::books::book_library;
 use super::AppState;
 use crate::auth::{self, AuthUser};
+use crate::batches;
 use crate::discarded;
 use crate::error::AppError;
 use crate::issues::{ISSUE, PERIODICAL};
@@ -145,6 +146,7 @@ pub async fn purge_book(
     .bind(keys.collect::<Vec<_>>())
     .execute(&mut *tx)
     .await?;
+    batches::forget(&mut tx, book_id).await?;
     sqlx::query("DELETE FROM books WHERE id = $1")
         .bind(book_id)
         .execute(&mut *tx)
