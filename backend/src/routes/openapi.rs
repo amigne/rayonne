@@ -1049,7 +1049,7 @@ pub fn spec() -> Value {
                             "openai_url": { "type": "string", "description": "https://api.openai.com/v1 if empty" },
                             "openai_api_key": { "type": "string", "description": "Empty to delete it, absent to leave it" },
                             "openai_model": { "type": "string" },
-                            "price": { "type": "object", "description": "Of the model in use, in US dollars for a million tokens", "properties": { "input": { "type": "number" }, "output": { "type": "number" } } },
+                            "price": { "type": ["object", "null"], "description": "Of the model in use, in US dollars for a million tokens. Null to remove it", "properties": { "input": { "type": "number" }, "output": { "type": "number" } } },
                             "limits": { "type": "object", "description": "In tokens for a calendar month (UTC). Null is no limit", "properties": { "user": { "type": ["integer", "null"] }, "server": { "type": ["integer", "null"] } } }
                         }
                     }}}},
@@ -1242,7 +1242,7 @@ pub fn spec() -> Value {
             "/libraries/{id}/index": {
                 "get": { "summary": "Progress and failures of the search index (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ model, dimensions, passages, error, books: {done,total}, texts: {done,total}, vectors: {done,total}, failure_count, failures: [{id,title,format,error}] }") } },
+                    "responses": { "200": obj("{ model, dimensions, passages, error, books: {done,total}, texts: {done,total}, vectors: {done,total}, failure_count, failures: [{id,title,format,reason}] }. reason is text if it cannot be read, or meaning if the model refused a part of it") } },
                 "post": { "summary": "Index again the files that failed, or everything with { all: true } (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("{ ok }") } }

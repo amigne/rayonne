@@ -14,7 +14,8 @@ Tout se trouve dans le menu du compte, sous **Administration**, dans des onglets
 
 Les invitations partent par votre serveur d'e-mail. Sous **Serveur d’e-mail**, donnez
 l'hôte, le port, l'identifiant, le mot de passe et l'expéditeur. Le mot de passe est
-chiffré, et n'est plus jamais affiché.
+chiffré, et n'est plus jamais affiché. **Supprimer le mot de passe** le retire, pour un
+serveur qui n'en demande pas.
 
 Le port décide du chiffrement : dès le début de la connexion avec 465, par STARTTLS avec les
 autres, dont 587, utilisé si vous n'en donnez pas.

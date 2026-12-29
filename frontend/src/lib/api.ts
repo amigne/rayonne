@@ -241,7 +241,8 @@ export interface IndexState {
   texts: Progress;
   vectors: Progress;
   failure_count: number;
-  failures: { id: string; title: string; format: string; error: string }[];
+  /** Its text cannot be read, or the model refused a part of it. */
+  failures: { id: string; title: string; format: string; reason: 'text' | 'meaning' }[];
 }
 
 /** Parameters of a request about these libraries. There must be some: without

@@ -1,7 +1,7 @@
 use axum::extract::State;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 
 use super::{mcp, oauth, AppState};
@@ -102,12 +102,17 @@ struct AiSettings {
     anthropic_api_key: Option<String>,
     #[serde(default)]
     anthropic_model: Option<String>,
-    /// Of the model in use once the rest is changed.
-    #[serde(default)]
-    price: Option<Price>,
+    /// Of the model in use once the rest is changed. Null forgets it.
+    #[serde(default, deserialize_with = "given")]
+    price: Option<Option<Price>>,
     /// Both of them: null is no limit.
     #[serde(default)]
     limits: Option<Limits>,
+}
+
+/// Tells null from a field that is absent.
+fn given<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<Price>>, D::Error> {
+    Option::deserialize(value).map(Some)
 }
 
 /// Sets or replaces the keys and models of the AI. An absent field does not change, an
@@ -172,11 +177,11 @@ async fn set_ai_settings(
     }
     if let Some(price) = req.price {
         let valid = |amount: f64| (0.0..=100_000.0).contains(&amount);
-        if !valid(price.input) || !valid(price.output) {
+        if price.is_some_and(|price| !valid(price.input) || !valid(price.output)) {
             return Err(AppError::rejected("price_invalid", "invalid price"));
         }
         if let Some(model) = Model::resolve(s).await? {
-            ai::set_price(s, &model.name, Some(price)).await?;
+            ai::set_price(s, &model.name, price).await?;
         }
     }
     Ok(Json(ai_settings(&state.pool, s).await?))
@@ -910,6 +915,28 @@ mod tests {
         let none = json!({ "anthropic_api_key": "", "voyage_api_key": "" });
         assert_eq!(app.put_json(&admin, path, none).await, StatusCode::OK);
         assert_eq!(app.get_json(&admin, path).await["ready"], false);
+    }
+
+    #[sqlx::test]
+    async fn a_price_can_be_removed(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let admin = global_admin(&app).await;
+        let path = "/admin/settings/ai";
+        let price = json!({ "input": 3.0, "output": 7.0 });
+        let model = json!({
+            "anthropic_api_key": "key", "anthropic_model": "mine", "price": price,
+        });
+        assert_eq!(app.put_json(&admin, path, model).await, StatusCode::OK);
+        // Absent, it does not change.
+        let same = json!({ "anthropic_model": "mine" });
+        assert_eq!(app.put_json(&admin, path, same).await, StatusCode::OK);
+        assert_eq!(app.get_json(&admin, path).await["price"], price);
+        let none = json!({ "price": null });
+        assert_eq!(app.put_json(&admin, path, none).await, StatusCode::OK);
+        assert_eq!(
+            app.get_json(&admin, path).await["price"],
+            serde_json::Value::Null
+        );
     }
 
     #[sqlx::test]

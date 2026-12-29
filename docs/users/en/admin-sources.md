@@ -42,7 +42,7 @@ names of its files and their metadata.
    OpenAI, including a server of your own.
 2. Give the key, and the model if the one proposed does not suit you.
 3. For a model whose price Rayonne does not know, give it: it is used to estimate the cost
-   before each request about many books.
+   before each request about many books. Empty both fields to remove it.
 
 Monthly limits, in tokens, cap the use of the AI for each user and for the whole server.
 Once one is reached, requests stop until the next month.

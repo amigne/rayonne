@@ -10,13 +10,15 @@
   let confirming = $state(false);
   let busy = $state(false);
   let error = $state('');
+  /** Why what is on screen could not be refreshed, the last time. */
+  let stale = $state('');
 
   async function load(): Promise<void> {
     try {
       index = await api.indexState(libraryId);
-      error = '';
+      stale = '';
     } catch (e) {
-      error = $explain(e);
+      stale = $explain(e);
     }
   }
 
@@ -26,6 +28,7 @@
 
   async function start(all: boolean): Promise<void> {
     busy = true;
+    error = '';
     try {
       await api.indexLibrary(libraryId, all);
       confirming = false;
@@ -47,8 +50,8 @@
   </label>
 {/snippet}
 
-<Modal title={$t('index')} {onClose} wide>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+<Modal title={$t('index')} {onClose} {busy} wide>
+  {#if error || stale}<p class="error" role="alert">{error || stale}</p>{/if}
   {#if index}
     {@render bar($t('index_texts'), index.texts)}
     {#if index.model}
@@ -62,7 +65,7 @@
       <p class="muted">{$t('index_not_set_up')}</p>
     {/if}
     {#if index.error}
-      <p class="error">{$t('index_stopped')} {index.error}</p>
+      <p class="error">{$t('index_stopped')}</p>
     {/if}
 
     {#if index.failure_count}
@@ -74,7 +77,7 @@
         {#each index.failures as f (f.id + f.format)}
           <li>
             <strong>{f.title}</strong> ({f.format})
-            <span class="muted">{f.error}</span>
+            <span class="muted">{$t(`index_failed_${f.reason}`)}</span>
           </li>
         {/each}
       </ul>
@@ -100,7 +103,7 @@
         </button>
       </div>
     {/if}
-  {:else if !error}
+  {:else if !stale}
     <p class="muted">{$t('loading')}</p>
   {/if}
 </Modal>
