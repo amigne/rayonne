@@ -171,6 +171,8 @@
   $effect(() => {
     void library;
     selected = null;
+    // It would show the members of another library.
+    showMembers = false;
   });
   function choose(id: string): void {
     if (!selected?.delete(id)) selected?.add(id);
@@ -284,10 +286,15 @@
   let lastRequest = 0;
   /** Search text of the results on screen. */
   let shownQuery = $state('');
+  /** What the list on screen answers to. */
+  let answered = $state.raw<unknown>(null);
+  /** The list, unless it is still that of other filters. */
+  const current = $derived(answered === request ? books : null);
 
   /** Shows the books of a library, or those that match the search text. */
   async function loadBooks(): Promise<void> {
-    const { libraries, query, filters, order } = request;
+    const asked = request;
+    const { libraries, query, filters, order } = asked;
     const number = ++lastRequest;
     if (!libraries.length) {
       loading = false;
@@ -308,6 +315,7 @@
         if (number !== lastRequest) return;
         if (next.error) throw next.error;
         books = next;
+        answered = asked;
       }
       shownQuery = query;
     } catch (e) {
@@ -471,10 +479,11 @@
   });
 
   /** The books that a change of many of them is about, if not all those of the filters. */
-  const chosen = $derived(
-    shownQuery ? results.map((r) => r.id) : selected?.size ? [...selected] : null,
-  );
   const canSelect = $derived(canWrite && !shownQuery && browse.mode !== 'carousel');
+  const chosen = $derived(
+    // A choice that is not on screen does not count.
+    shownQuery ? results.map((r) => r.id) : canSelect && selected?.size ? [...selected] : null,
+  );
   /** What the user may do with the library as a whole. */
   const manageItems = $derived<MenuItem[]>([
     // The pencil of the sidebar has no room when it is collapsed.
@@ -490,9 +499,11 @@
             label: $t('batch') + (toReview ? ` (${toReview})` : ''),
             run: () => (showBatch = true),
           },
-          ...(books?.total ? [{ label: $t('change_type'), run: () => (showType = true) }] : []),
+          ...(chosen?.length || current?.total
+            ? [{ label: $t('change_type'), run: () => (showType = true) }]
+            : []),
           { label: $t('names'), run: () => (showNames = true) },
-          ...(!shownQuery && books?.toCheck
+          ...(!shownQuery && current?.toCheck
             ? [{ label: $t('check_all'), run: () => (showConfirm = true) }]
             : []),
         ]
@@ -792,7 +803,7 @@
         />
       {/if}
 
-      {#if error}<p class="error">{error}</p>{/if}
+      {#if error}<p class="error" role="alert">{error}</p>{/if}
 
       {#if !q.trim() && !filterCount && books?.total && !selected}
         <Recommendations
@@ -955,7 +966,7 @@
     libraryId={library}
     filters={request.filters}
     {chosen}
-    total={books?.total ?? 0}
+    total={current?.total ?? 0}
     onChanged={() => {
       showType = false;
       selected = null;
@@ -985,7 +996,7 @@
     libraryId={library}
     filters={request.filters}
     {chosen}
-    total={books?.total ?? 0}
+    total={current?.total ?? 0}
     onChanged={() => void refresh()}
     onClose={() => (showCompletion = false)}
   />
@@ -996,7 +1007,7 @@
     libraryId={library}
     filters={request.filters}
     {chosen}
-    total={books?.total ?? 0}
+    total={current?.total ?? 0}
     onClose={() => (showScans = false)}
   />
 {/if}
@@ -1006,7 +1017,7 @@
     libraryId={library}
     filters={request.filters}
     {chosen}
-    total={books?.toCheck ?? 0}
+    total={current?.toCheck ?? 0}
     onChanged={() => {
       showConfirm = false;
       selected = null;
@@ -1019,7 +1030,7 @@
 {#if showCleaning && library}
   <CleaningDialog
     libraryId={library}
-    books={selected?.size ? [...selected] : undefined}
+    books={chosen ?? undefined}
     onClose={() => (showCleaning = false)}
   />
 {/if}

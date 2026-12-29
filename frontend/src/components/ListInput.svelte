@@ -35,7 +35,8 @@
   /** Adds the text being typed, if any. False if it cannot be: it stays there. */
   export function commit(): boolean {
     const typed = text.trim();
-    const value = !known || options.includes(typed) ? typed : find?.(typed);
+    const value =
+      !known || options.includes(typed) || values.includes(typed) ? typed : find?.(typed);
     if (value === undefined) {
       refused = typed !== '';
       return !refused;
@@ -87,7 +88,10 @@
     }
     timer = setTimeout(async () => {
       const found = await suggest(typed).catch(() => []);
-      if (text.trim() === typed) options = found.filter((v) => !values.includes(v));
+      if (text.trim() !== typed) return;
+      options = found.filter((v) => !values.includes(v));
+      // The field was left before its suggestions came.
+      if (refused && options.includes(typed)) add(typed);
     }, 200);
   }
 
