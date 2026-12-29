@@ -954,7 +954,19 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("{ libraries: [{ id, name, books, people }], confirmation }") }
                 }
             },
+            "/admin/invitations/{id}": {
+                "delete": {
+                    "summary": "Cancel an invitation: its link stops working at once (global admin)",
+                    "security": secured(), "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ status }"), "400": obj("Code invitation_not_found"), "403": obj("Only for global administrators, and not with an API token") }
+                }
+            },
             "/admin/invitations": {
+                "get": {
+                    "summary": "Invitations that wait for an answer (global admin). `library` is null when the caller has no access to it. `works` is false when the author of the invitation could no longer make it",
+                    "security": secured(),
+                    "responses": { "200": obj("{ invitations: [{ id, email, is_global_admin, role, can_download, library, invited_by, expires_at, works }] }"), "403": obj("Only for global administrators") }
+                },
                 "post": {
                     "summary": "Create an invitation and, with an SMTP server, send its link by email (global admin). `email_sent` tells it",
                     "security": secured(),

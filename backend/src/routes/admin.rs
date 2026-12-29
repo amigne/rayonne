@@ -1,9 +1,10 @@
-use axum::extract::State;
-use axum::routing::{get, post, put};
+use axum::extract::{Path, State};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::auth::INVITATION_COUNTS;
 use super::{mcp, oauth, AppState};
 use crate::absent;
 use crate::ai::{self, Model, Price, Provider};
@@ -20,7 +21,11 @@ use crate::sources::Source;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/users", post(create_user).get(list_users))
-        .route("/admin/invitations", post(create_invitation))
+        .route(
+            "/admin/invitations",
+            post(create_invitation).get(list_invitations),
+        )
+        .route("/admin/invitations/:id", delete(cancel_invitation))
         .route("/admin/settings", get(get_settings))
         .route("/admin/settings/registration", put(set_registration))
         .route(
@@ -709,6 +714,70 @@ async fn create_invitation(
 }
 
 #[derive(Serialize, sqlx::FromRow)]
+struct WaitingInvitation {
+    id: uuid::Uuid,
+    email: String,
+    is_global_admin: bool,
+    /// Null when it opens no library.
+    role: Option<String>,
+    can_download: bool,
+    /// Null when the caller has no access to it either.
+    library: Option<String>,
+    /// Null for the invitations of the server itself.
+    invited_by: Option<String>,
+    expires_at: String,
+    /// Whether its author may still make it: without this, its link does not work.
+    works: bool,
+}
+
+/// Lists the invitations that were neither accepted nor cancelled, and are not over.
+async fn list_invitations(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    let rows: Vec<WaitingInvitation> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT i.id, i.email::text AS email, i.is_global_admin, i.library_role::text AS role, \
+         i.can_download, l.name AS library, a.email::text AS invited_by, \
+         to_json(i.expires_at)#>>'{{}}' AS expires_at, \
+         {INVITATION_COUNTS} AS works \
+         FROM invitations i LEFT JOIN users a ON a.id = i.invited_by \
+         LEFT JOIN libraries l ON l.id = i.library_id AND EXISTS ( \
+           SELECT FROM library_members m WHERE m.library_id = l.id AND m.user_id = $1) \
+         WHERE i.accepted_at IS NULL AND i.expires_at > now() \
+         ORDER BY i.created_at DESC, i.id"
+    )))
+    .bind(user.id)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(json!({ "invitations": rows })))
+}
+
+/// Its link stops working at once.
+async fn cancel_invitation(
+    State(state): State<AppState>,
+    SessionUser(user): SessionUser,
+    Path(id): Path<uuid::Uuid>,
+) -> Result<Json<Value>, AppError> {
+    auth::ensure_global_admin(&user)?;
+    let cancelled: Option<(String, Option<uuid::Uuid>)> = sqlx::query_as(
+        "DELETE FROM invitations WHERE id = $1 AND accepted_at IS NULL \
+         RETURNING email::text, library_id",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let (email, library) = cancelled.ok_or_else(|| {
+        AppError::rejected("invitation_not_found", "no such invitation is waiting")
+    })?;
+    audit::target("user", None, &email);
+    if let Some(library) = library {
+        audit::library(library);
+    }
+    Ok(Json(json!({ "status": "cancelled" })))
+}
+
+#[derive(Serialize, sqlx::FromRow)]
 struct UserListRow {
     id: uuid::Uuid,
     email: String,
@@ -1060,6 +1129,97 @@ mod tests {
             statuses.push(app.post(&nobody, accept, acceptance(&token)).await.as_u16());
         }
         assert_eq!(statuses, [500, 500, 500, 500, 500, 429]);
+    }
+
+    #[sqlx::test]
+    async fn waiting_invitations_are_listed_and_cancelled(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let admin = global_admin(&app).await;
+        let library = app.library().await;
+        app.join(library, &admin, "admin", true).await;
+        let list = "/admin/invitations";
+
+        let mut wanted = invitation("ada@example.org");
+        wanted["library_id"] = json!(library);
+        wanted["role"] = json!("read_write");
+        wanted["can_download"] = json!(true);
+        let ada = invite(&app, &admin, wanted).await;
+        let mut wanted = invitation("eve@example.org");
+        wanted["is_global_admin"] = json!(true);
+        invite(&app, &admin, wanted).await;
+        // Neither those that are over nor those that were accepted.
+        invite(&app, &admin, invitation("old@example.org")).await;
+        sqlx::query("UPDATE invitations SET expires_at = now() WHERE email = 'old@example.org'")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let nobody = Token(String::new());
+        let used = invite(&app, &admin, invitation("bob@example.org")).await;
+        let accept = "/auth/accept-invitation";
+        let status = app.post(&nobody, accept, acceptance(&used)).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let me = app.get_json(&admin, "/me").await["email"].clone();
+        let waiting = app.get_json(&admin, list).await["invitations"].clone();
+        assert_eq!(waiting.as_array().unwrap().len(), 2, "{waiting}");
+        let (second, first) = (&waiting[0], &waiting[1]);
+        assert_eq!(second["email"], "eve@example.org");
+        assert_eq!(second["is_global_admin"], true);
+        assert_eq!(second["role"], json!(null));
+        assert_eq!(first["email"], "ada@example.org");
+        assert_eq!(first["role"], "read_write");
+        assert_eq!(first["can_download"], true);
+        assert!(first["library"].is_string());
+        assert_eq!(first["invited_by"], me);
+        assert_eq!(first["works"], true);
+        assert!(first["expires_at"].is_string());
+        // Its link is only shown once.
+        assert!(!waiting.to_string().contains(&ada));
+
+        // The name of a library is not for the other administrators of the server.
+        let other = global_admin(&app).await;
+        let seen = app.get_json(&other, list).await["invitations"][1].clone();
+        assert_eq!(seen["library"], json!(null));
+        assert_eq!(seen["role"], "read_write");
+
+        // Only a global administrator, who signed in, cancels.
+        let path = format!("{list}/{}", first["id"].as_str().unwrap());
+        let user = app.user().await;
+        assert_eq!(app.get(&user, list).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(app.delete(&user, &path).await, StatusCode::FORBIDDEN);
+        assert_eq!(app.get(&nobody, list).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(app.delete(&nobody, &path).await, StatusCode::UNAUTHORIZED);
+        let program = app.program(&admin, None, None).await;
+        assert_eq!(app.delete(&program, &path).await, StatusCode::FORBIDDEN);
+
+        let link = format!("/auth/invitations/{ada}");
+        assert_eq!(app.get_json(&nobody, &link).await["valid"], true);
+        // Another administrator than its author can do it too.
+        assert_eq!(app.delete(&other, &path).await, StatusCode::OK);
+        assert_eq!(app.get_json(&nobody, &link).await["valid"], false);
+        let (_, refused) = app.post_any(&nobody, accept, acceptance(&ada)).await;
+        assert_eq!(refused["code"], "invitation_invalid");
+        let (_, again) = app.delete_json(&admin, &path, json!({})).await;
+        assert_eq!(again["code"], "invitation_not_found");
+
+        let logged: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_log WHERE action = 'account.invite_cancel' \
+             AND outcome = 'success' AND target = 'ada@example.org'",
+        )
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(logged, 1);
+
+        // Its author can no longer make it: it is still there, and says so.
+        sqlx::query("UPDATE users SET is_global_admin = false WHERE email = $1::citext")
+            .bind(me.as_str().unwrap())
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let left = app.get_json(&other, list).await["invitations"].clone();
+        assert_eq!(left.as_array().unwrap().len(), 1);
+        assert_eq!(left[0]["works"], false);
     }
 
     #[sqlx::test]
