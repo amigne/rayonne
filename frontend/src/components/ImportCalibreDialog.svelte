@@ -208,7 +208,7 @@
 
 {#snippet unknown(languages: string[] | undefined)}
   {#if languages?.length}
-    <li>{$t('import_unknown_languages')} : <strong>{languages.join(', ')}</strong></li>
+    <li>{$t('import_unknown_languages')}{$t('colon')} <strong>{languages.join(', ')}</strong></li>
   {/if}
 {/snippet}
 
@@ -324,15 +324,15 @@
       <div class="report">
         <h3>{$t('import_report')}</h3>
         <ul>
-          <li>{$t('import_books')} : <strong>{report.books}</strong></li>
-          <li>{$t('import_new')} : <strong>{report.new_books}</strong></li>
-          <li>{$t('import_duplicates')} : <strong>{report.duplicate_books}</strong></li>
+          <li>{$t('import_books')}{$t('colon')} <strong>{report.books}</strong></li>
+          <li>{$t('import_new')}{$t('colon')} <strong>{report.new_books}</strong></li>
+          <li>{$t('import_duplicates')}{$t('colon')} <strong>{report.duplicate_books}</strong></li>
           {#if report.trashed_books}
-            <li>{$t('import_trashed')} : <strong>{report.trashed_books}</strong></li>
+            <li>{$t('import_trashed')}{$t('colon')} <strong>{report.trashed_books}</strong></li>
           {/if}
-          <li>{$t('import_authors')} : <strong>{report.distinct_authors}</strong></li>
-          <li>{$t('import_series')} : <strong>{report.distinct_series}</strong></li>
-          <li>{$t('import_formats')} : <strong>{report.formats}</strong></li>
+          <li>{$t('import_authors')}{$t('colon')} <strong>{report.distinct_authors}</strong></li>
+          <li>{$t('import_series')}{$t('colon')} <strong>{report.distinct_series}</strong></li>
+          <li>{$t('import_formats')}{$t('colon')} <strong>{report.formats}</strong></li>
           {@render unknown(report.unknown_languages)}
         </ul>
         <p>{$t('import_background')}</p>

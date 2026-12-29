@@ -65,8 +65,8 @@
     account={editing}
     own={editing.id === user.id}
     onClose={() => (editing = null)}
-    onChanged={(id) => {
-      if (editing?.id === id) editing = null;
+    onChanged={(id, now) => {
+      if (editing?.id === id) editing = now ?? null;
       void load();
     }}
   />

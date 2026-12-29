@@ -16,7 +16,8 @@
     /** The account of the person who is here: they cannot shut themselves out. */
     own: boolean;
     onClose: () => void;
-    onChanged: (id: string) => void;
+    /** With the account as it is now if its form still has changes to save. */
+    onChanged: (id: string, now?: Account) => void;
   } = $props();
 
   // An answer can come once the dialog of another account is open.
@@ -48,6 +49,13 @@
     await run(async () => {
       await api.changeAccount(id, changes);
       onChanged(id);
+    });
+  }
+
+  async function activate(active: boolean): Promise<void> {
+    await run(async () => {
+      await api.changeAccount(account.id, { active });
+      onChanged(id, edited.changed ? { ...account, active } : undefined);
     });
   }
 
@@ -162,7 +170,7 @@
       <hr />
       <p class="muted">{$t('account_deactivate_hint')}</p>
       <div class="actions">
-        <button disabled={busy} onclick={() => change({ active: !account.active })}>
+        <button disabled={busy} onclick={() => activate(!account.active)}>
           {$t(account.active ? 'account_deactivate' : 'account_activate')}
         </button>
         <button class="danger ghost" disabled={busy} onclick={() => run(show)}>

@@ -54,6 +54,8 @@ export interface EpubEvents {
   /** `atEnd` tells that pages were turned up to the end, or that all is on screen. */
   moved: (cfi: string, atEnd: boolean) => void;
   turning: () => void;
+  /** A key was pressed in the text, which has its own window. */
+  key: (e: KeyboardEvent) => void;
   /** Tells whether there is a selection that can be highlighted. */
   selected: (selected: boolean) => void;
   /** A link of the book was chosen. There is no place when the book does not show it. */
@@ -389,6 +391,7 @@ export class EpubView {
       view?.contents?.document.addEventListener('click', follow, true);
       this.#events.rendered();
     });
+    on.on('keydown', this.#events.key);
     return on;
   }
 

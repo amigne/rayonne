@@ -14,6 +14,7 @@ import NewLibraryDialog from '../src/components/NewLibraryDialog.svelte';
 import Notices from '../src/components/Notices.svelte';
 import PreferencesDialog from '../src/components/PreferencesDialog.svelte';
 import RatingRow from '../src/components/RatingRow.svelte';
+import ProposalsDialog from '../src/components/ProposalsDialog.svelte';
 import Reader from '../src/components/Reader.svelte';
 import UnsavedDialog from '../src/components/UnsavedDialog.svelte';
 import { api, ApiError, getToken, setToken, type Account, type BookRecord } from '../src/lib/api';
@@ -297,6 +298,20 @@ describe('the record of a document', () => {
     expect(screen.queryByRole('dialog', { name: 'Persuasion' })).not.toBeNull();
   });
 
+  it('tells why it could not be read again after a change', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'contents').mockResolvedValue({ chapters: [], articles: [] });
+    const has = { has_cover: true, previous_cover: true };
+    const read = vi.spyOn(api, 'book').mockResolvedValueOnce(record('a', 'Emma', has));
+    vi.spyOn(api, 'previousCover').mockResolvedValue(undefined as never);
+    render(Detail, props);
+    const back = await screen.findByRole('button', { name: /couverture précédente/i });
+    read.mockRejectedValue(down);
+    await user.click(back);
+    expect((await screen.findByText(/ne répond pas/)).textContent).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Emma' })).not.toBeNull();
+  });
+
   it('shows the day of publication, which some browsers only read alone', async () => {
     vi.spyOn(api, 'contents').mockResolvedValue({ chapters: [], articles: [] });
     // As the server gives it. Safari does not know this form.
@@ -569,6 +584,34 @@ describe('when the page loads', () => {
     await screen.findByLabelText('Mot de passe');
     expect(getToken()).toBeNull();
   });
+});
+
+it('someone who could not sign out is told so', async () => {
+  setToken('abc');
+  const me = { id: 'u', email: 'a@example.org', name: '', tokens_ending: [] } as never;
+  vi.spyOn(api, 'me').mockResolvedValue(me);
+  vi.spyOn(api, 'logout').mockRejectedValue(new TypeError('Failed to fetch'));
+  render(App);
+  await userEvent.click(await screen.findByRole('button', { name: /Compte/ }));
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Se déconnecter' }));
+  await screen.findByText(/Vous êtes toujours connecté/);
+  expect(getToken()).toBe('abc');
+});
+
+it('what was taken from a source is not lost without a question', async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn();
+  const sources = [{ id: 'bnf', name: 'BnF' }] as BookRecord['sources'];
+  const book = record('b', 'Emma', { sources });
+  const proposals = { publisher: 'Archipoche' };
+  const answer = { matched: null, cover: null, proposals };
+  vi.spyOn(api, 'proposals').mockResolvedValue(answer as never);
+  render(ProposalsDialog, { book, onClose, onSaved: vi.fn() } as never);
+  await user.click(button('Chercher'));
+  await user.click(await screen.findByRole('radio', { name: 'Archipoche' }));
+  await user.keyboard('{Escape}');
+  expect(question()).not.toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
 });
 
 it('the failures of an upload are shown once its dialog is closed', async () => {

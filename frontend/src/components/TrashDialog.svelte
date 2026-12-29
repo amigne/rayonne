@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type TrashedBook } from '../lib/api';
-  import { explain, shownTitle, t } from '../lib/i18n';
+  import { explain, shownTitle, t, locale } from '../lib/i18n';
   import Modal from './Modal.svelte';
 
   let {
@@ -65,7 +65,7 @@
             <span class="muted">
               {[
                 ...b.authors,
-                `${$t('trashed_on')} ${new Date(b.deleted_at).toLocaleDateString()}`,
+                `${$t('trashed_on')} ${new Date(b.deleted_at).toLocaleDateString($locale)}`,
               ].join(' · ')}
             </span>
           </div>

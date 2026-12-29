@@ -1520,9 +1520,16 @@
     }
     .sidebar {
       transform: translateX(-100%);
+      /* Out of reach of the keyboard, once it has slid away. */
+      visibility: hidden;
+      transition:
+        transform 0.26s var(--ease),
+        visibility 0s 0.26s;
     }
     .shell.nav-open .sidebar {
       transform: none;
+      visibility: visible;
+      transition: transform 0.26s var(--ease);
       /* Not when it is hidden: the shadow would show at the edge. */
       box-shadow: var(--shadow-lg);
     }

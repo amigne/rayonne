@@ -14,6 +14,7 @@
   import { explain, t, tFor } from '../lib/i18n';
   import { languageName } from '../lib/languages';
   import { roles, type Roles } from '../lib/people';
+  import { holdDialog } from '../lib/unsaved.svelte';
   import Cover from './Cover.svelte';
   import LanguagesInput from './LanguagesInput.svelte';
   import ListInput from './ListInput.svelte';
@@ -100,6 +101,8 @@
       Object.values(states).some((s) => s.answer) &&
       !Object.values(found).some((list) => list.length),
   );
+
+  holdDialog(() => count > 0 && 'changes');
 
   /** What makes two spellings the same. */
   function plain(text: string): string {

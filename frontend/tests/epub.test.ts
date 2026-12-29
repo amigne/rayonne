@@ -59,6 +59,7 @@ let moved: [string, boolean][];
 let selections: boolean[];
 let followed: (string | null)[];
 let book: Record<string, unknown>;
+let keys: string[];
 let view: EpubView;
 let width: number;
 const revoked = vi.fn();
@@ -91,6 +92,7 @@ beforeEach(() => {
   selections = [];
   followed = [];
   revoked.mockClear();
+  keys = [];
   const el = document.createElement('div');
   width = 800;
   Object.defineProperties(el, { clientWidth: { get: () => width }, clientHeight: { value: 600 } });
@@ -110,6 +112,7 @@ beforeEach(() => {
     rendered: () => {},
     moved: (...at) => moved.push(at),
     turning: () => {},
+    key: (e) => keys.push(e.key),
     selected: (is) => selections.push(is),
     followed: (place) => followed.push(place),
   });
@@ -137,6 +140,12 @@ test('a change of size or of pages waits until the place is known', async () => 
   expect(last().spreads).toEqual(['auto']);
   expect(last().asked.map((a) => a.place)).toEqual(['saved', 'saved']);
   expect(last().resized).toEqual([[700, 600, 'saved']]);
+});
+
+test('keys pressed in the text are told', async () => {
+  void view.start([]);
+  last().emit('keydown', { key: 'ArrowRight' });
+  expect(keys).toEqual(['ArrowRight']);
 });
 
 test('going elsewhere keeps the new place when the size changes on the way', async () => {

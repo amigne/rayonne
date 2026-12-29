@@ -58,8 +58,9 @@
   const passwordToken = new URLSearchParams(window.location.search).get('password');
   function passwordChosen(): void {
     setToken(null);
-    window.location.assign('/');
+    leavePassword();
   }
+  const leavePassword = (): void => window.location.assign('/');
 
   type View =
     | { name: 'browse' }
@@ -99,7 +100,7 @@
   $effect(() => {
     if (!moves.done) return;
     untrack(() => {
-      drawerBook = null;
+      if (drawerBook === moves.last) drawerBook = null;
       void browseView?.refresh();
     });
   });
@@ -131,8 +132,12 @@
   async function logout(): Promise<void> {
     try {
       await api.logout();
-    } catch {
-      /* already closed */
+    } catch (e) {
+      // The session would stay open on the server, unless it is already over there.
+      if (!(e instanceof ApiError) || e.status !== 401) {
+        notices.add({ text: `${$t('sign_out_failed')} ${$explain(e)}`, error: true });
+        return;
+      }
     }
     setToken(null);
     user = null;
@@ -225,7 +230,7 @@
       {#if !ready}
         <p class="muted">{$t('loading')}</p>
       {:else if passwordToken}
-        <ChoosePassword token={passwordToken} onDone={passwordChosen} />
+        <ChoosePassword token={passwordToken} onDone={passwordChosen} onBack={leavePassword} />
       {:else if unreachable}
         <div class="why" role="alert">
           <p class="error">{$t('server_missing')} {unreachable}</p>
