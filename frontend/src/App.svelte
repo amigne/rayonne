@@ -121,6 +121,13 @@
     }
   }
 
+  /** The page is loaded again for someone else: nothing of it can stay. */
+  let leaving = false;
+  function startAgain(): void {
+    leaving = true;
+    window.location.reload();
+  }
+
   async function logout(): Promise<void> {
     try {
       await api.logout();
@@ -134,18 +141,20 @@
     notices.clear();
     moves.cancel();
     // What is still in progress must not go on with the account of the next person.
-    window.location.reload();
+    startAgain();
   }
 
   /** Someone signed in or out in another tab: this one would act with their account. */
   function onStorage(e: StorageEvent): void {
-    if ((e.key === TOKEN_KEY || e.key === null) && e.oldValue !== e.newValue)
-      window.location.reload();
+    if ((e.key === TOKEN_KEY || e.key === null) && e.oldValue !== e.newValue) startAgain();
   }
 </script>
 
 <svelte:window
   onstorage={onStorage}
+  onbeforeunload={(e) => {
+    if (unsaved.onPage && !leaving) e.preventDefault();
+  }}
   ondragstart={dragStarted}
   ondragend={dragEnded}
   onpointerdowncapture={dragEnded}
@@ -154,7 +163,7 @@
   ondrop={ignoreDrop}
 />
 
-{#if ready && user && view.name === 'browse' && !connecting && !passwordToken}
+{#if ready && user && view.name === 'browse' && !connecting && !passwordToken && !inviteToken}
   <!-- The main view has the whole window, with its own sidebar and top bar. -->
   <Browse
     bind:this={browseView}
@@ -222,7 +231,13 @@
           <p class="error">{$t('server_missing')} {unreachable}</p>
           <button class="primary" onclick={start}>{$t('part_retry')}</button>
         </div>
-      {:else if inviteToken && !user}
+      {:else if inviteToken && user}
+        <div class="why" role="alert">
+          <p>{$fill($t('invitation_signed_in'), { email: user.email })}</p>
+          <button class="primary" onclick={logout}>{$t('sign_out')}</button>
+          <button onclick={clearInvite}>{$t('back')}</button>
+        </div>
+      {:else if inviteToken}
         <AcceptInvitation token={inviteToken} onDone={clearInvite} />
       {:else if !user}
         {#if connecting}<p class="why">{$t('connect_sign_in')}</p>{/if}
@@ -253,7 +268,14 @@
 
 <UnsavedDialog />
 <!-- Over a page of the administration, there is no drawer to open a book in. -->
-<Notices onOpen={view.name === 'browse' ? (id) => (drawerBook = id) : undefined} />
+<Notices
+  onOpen={view.name === 'browse' && !inviteToken
+    ? (id) => {
+        // What is typed in the book on screen would be lost.
+        if (id !== drawerBook) unsaved.leave(() => (drawerBook = id));
+      }
+    : undefined}
+/>
 {#if moves.asked}
   {#key moves.asked}<MoveBookDialog asked={moves.asked} />{/key}
 {/if}
