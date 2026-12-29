@@ -63,6 +63,8 @@ enum Step {
 
 pub struct Export {
     user: Uuid,
+    /// The API token that asked for it, if any.
+    token: Option<Uuid>,
     library: Uuid,
     with_text: bool,
     books: i64,
@@ -87,7 +89,7 @@ pub struct Exports(Mutex<HashMap<String, Arc<Export>>>);
 impl Exports {
     fn add(
         &self,
-        user: Uuid,
+        (user, token): (Uuid, Option<Uuid>),
         library: Uuid,
         with_text: bool,
         books: i64,
@@ -110,6 +112,7 @@ impl Exports {
         let ticket = auth::generate_token();
         let export = Export {
             user,
+            token,
             library,
             with_text,
             books,
@@ -177,9 +180,10 @@ async fn prepare(
     if Library::weigh(&state.pool, library_id).await? > MAX_RECORDS_BYTES {
         return Err(too_large());
     }
+    let token = user.limits.as_ref().map(|limits| limits.token);
     let ticket = state
         .exports
-        .add(user.id, library_id, options.with_text, books)?;
+        .add((user.id, token), library_id, options.with_text, books)?;
     audit::detail("books", books);
     Ok(Json(json!({
         "ticket": ticket,
@@ -218,14 +222,33 @@ async fn progress(
     })))
 }
 
+/// The link is no longer good if whoever made it has lost their rights since then.
+async fn check(state: &AppState, export: &Export) -> Result<(), AppError> {
+    let allowed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM library_members m JOIN users u ON u.id = m.user_id \
+           WHERE m.library_id = $1 AND u.id = $2 AND m.role = 'admin' \
+           AND u.deactivated_at IS NULL) \
+         AND ($3::uuid IS NULL OR EXISTS (SELECT FROM api_tokens t WHERE t.id = $3 \
+           AND NOT t.revoked AND (t.expires_at IS NULL OR t.expires_at > now()) \
+           AND t.rights IS NULL AND (t.all_libraries OR EXISTS ( \
+             SELECT FROM api_token_libraries l WHERE l.token_id = t.id AND l.library_id = $1))))",
+    )
+    .bind(export.library)
+    .bind(export.user)
+    .bind(export.token)
+    .fetch_one(&state.pool)
+    .await?;
+    allowed.then_some(()).ok_or_else(expired)
+}
+
 async fn download(
     State(state): State<AppState>,
     method: Method,
     Path(ticket): Path<String>,
 ) -> Result<Response, AppError> {
+    check(&state, &*state.exports.find(&ticket)?).await?;
     if method == Method::HEAD {
         // Some programs look before they download, and the link works once.
-        state.exports.find(&ticket)?;
         return Ok([(header::CONTENT_TYPE, "application/zip")].into_response());
     }
     // Whatever stops it, even someone who leaves at once, it is not left running.
@@ -388,6 +411,52 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn a_link_follows_the_rights_of_who_made_it(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        app.book(library, "EPUB", b"content").await;
+        let admin = app.member(library, "admin", false).await;
+        let program = app.program(&admin, None, None).await;
+        let nobody = Token(String::new());
+        let path = format!("/libraries/{library}/export");
+        for (who, take, give) in [
+            (
+                &admin,
+                "UPDATE library_members SET role = 'read_write'",
+                "UPDATE library_members SET role = 'admin'",
+            ),
+            (
+                &admin,
+                "UPDATE users SET deactivated_at = now()",
+                "UPDATE users SET deactivated_at = NULL",
+            ),
+            (
+                &program,
+                "UPDATE api_tokens SET revoked = true",
+                "UPDATE api_tokens SET revoked = false",
+            ),
+            (
+                &program,
+                "UPDATE api_tokens SET rights = '{catalogue}'",
+                "UPDATE api_tokens SET rights = NULL",
+            ),
+            (
+                &program,
+                "UPDATE api_tokens SET all_libraries = false",
+                "UPDATE api_tokens SET all_libraries = true",
+            ),
+        ] {
+            let ready = app.post_json(who, &path, json!({})).await;
+            let link = format!("/exports/{}", ready["ticket"].as_str().unwrap());
+            sqlx::query(take).execute(&app.pool).await.unwrap();
+            let status = app.get(&nobody, &link).await.0;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{take}");
+            sqlx::query(give).execute(&app.pool).await.unwrap();
+            assert_eq!(app.get(&nobody, &link).await.0, StatusCode::OK);
+        }
+    }
+
+    #[sqlx::test]
     async fn records_that_do_not_fit_in_memory_are_refused(pool: PgPool) {
         let app = TestApp::new(pool);
         let library = app.library().await;
@@ -471,7 +540,7 @@ mod tests {
     #[test]
     fn tickets_are_few_and_expire() {
         let exports = Exports::default();
-        let add = |user: u128| exports.add(Uuid::from_u128(user), Uuid::nil(), false, 0);
+        let add = |user: u128| exports.add((Uuid::from_u128(user), None), Uuid::nil(), false, 0);
         let tickets: Vec<String> = (0..MAX_EACH).map(|_| add(0).unwrap()).collect();
         assert!(add(0).is_err());
         let started = exports.start(&tickets[0]).unwrap();

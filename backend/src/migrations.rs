@@ -111,7 +111,8 @@ mod tests {
         .unwrap()
     }
 
-    /// The columns, constraints, indexes and triggers of all tables.
+    /// The columns, constraints, indexes and triggers of all tables, then the functions, the
+    /// lists of values and the sequences. Those of extensions are left out.
     async fn tables(pool: &PgPool) -> Vec<String> {
         sqlx::query_scalar(
             "SELECT concat_ws(' ', table_name, column_name, data_type, \
@@ -122,6 +123,13 @@ mod tests {
              WHERE connamespace = 'public'::regnamespace \
              UNION ALL SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' \
              UNION ALL SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal \
+             UNION ALL SELECT pg_get_functiondef(oid) FROM pg_proc p \
+             WHERE pronamespace = 'public'::regnamespace AND prokind IN ('f', 'p') \
+             AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') \
+             UNION ALL SELECT concat_ws(' ', enumtypid::regtype, enumsortorder, enumlabel) \
+             FROM pg_enum \
+             UNION ALL SELECT concat_ws(' ', sequencename, data_type, start_value, increment_by) \
+             FROM pg_sequences WHERE schemaname = 'public' \
              ORDER BY 1",
         )
         .fetch_all(pool)
