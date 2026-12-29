@@ -19,7 +19,9 @@ async function pull(person: Person, image: Locator): Promise<void> {
 
 /** The books of the library on screen. */
 const count = (person: Person, books: number) =>
-  expect(person.page.locator('.page-head .sub')).toHaveText(new RegExp(`^${books} `));
+  expect
+    .poll(async () => parseInt(await person.page.locator('.page-head .sub').innerText()))
+    .toBe(books);
 
 test.beforeEach(({ page }) => {
   test.skip(page.viewportSize()!.width < 800, 'needs a mouse, and the libraries on screen');
