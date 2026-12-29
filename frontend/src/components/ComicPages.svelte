@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
-  import { authBlob } from '../lib/api';
+  import { onDestroy, untrack } from 'svelte';
+  import { download } from '../lib/download';
   import { explain, t } from '../lib/i18n';
+  import Waiting from './Waiting.svelte';
 
   // Shows the pages of a comic, one or two at a time.
   let {
@@ -12,6 +13,7 @@
     double,
     rtl,
     onTurn,
+    onShown,
   }: {
     bookId: string;
     format: string;
@@ -20,6 +22,8 @@
     double: boolean;
     rtl: boolean;
     onTurn: (first: number, last: number) => void;
+    /** A page is on screen. */
+    onShown: () => void;
   } = $props();
 
   interface Loaded {
@@ -40,6 +44,7 @@
   let first = start;
   let turn = 0;
   let destroyed = false;
+  const leaving = new AbortController();
 
   function load(n: number): Promise<Loaded> {
     let page = loaded.get(n);
@@ -54,7 +59,7 @@
 
   async function fetchPage(n: number): Promise<Loaded> {
     const url = URL.createObjectURL(
-      await authBlob(`/books/${bookId}/formats/${format}/pages/${n}`),
+      await download(`/books/${bookId}/formats/${format}/pages/${n}`, leaving.signal),
     );
     const image = new Image();
     image.src = url;
@@ -80,6 +85,8 @@
     const mine = ++turn;
     first = Math.max(0, Math.min(n, count - 1));
     const target = first;
+    // The page stays until the next one is there. After a failure, there is none.
+    if (!shown.length) error = '';
     try {
       const page = await load(target);
       const both = target + 1 < end && (await pair(target, target + 1));
@@ -88,6 +95,7 @@
       shown = [{ n: target, url: page.url }];
       if (second) shown.push({ n: target + 1, url: second.url });
       error = '';
+      onShown();
     } catch (e) {
       if (mine !== turn || destroyed) return;
       shown = [];
@@ -127,11 +135,13 @@
   // Also runs first, to show the starting page.
   $effect(() => {
     void sideBySide;
-    void show(first);
+    // It reads what is shown, and changes it.
+    void untrack(() => show(first));
   });
 
   onDestroy(() => {
     destroyed = true;
+    leaving.abort();
     for (const page of loaded.values()) {
       page.then((p) => URL.revokeObjectURL(p.url)).catch(() => {});
     }
@@ -140,7 +150,14 @@
 
 <svelte:window bind:innerWidth bind:innerHeight />
 
-{#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if error}
+  <p class="error" role="alert">
+    {error}
+    <button onclick={() => show(first)}>{$t('part_retry')}</button>
+  </p>
+{:else if !shown.length}
+  <Waiting text={$t('loading')} />
+{/if}
 <div class={['pages', rtl && 'rtl']}>
   {#each shown as p (p.n)}
     <img src={p.url} alt={`${$t('page')} ${p.n + 1}`} />
