@@ -110,6 +110,13 @@ The versions of the tools are set in the `Dockerfile` and `frontend/package.json
 and those of the libraries in the two lock files. The build fails rather than
 taking others. Debian packages are the current ones of the release.
 
+Images are named with their digest, so that the same sources always use the same ones, for
+both architectures. Dependabot proposes their updates and those of the actions of CI every
+week, in pull requests to `dev`: see `.github/dependabot.yml`. Those of the tools and of the
+services of CI are in `.github/images/Dockerfile`. When it changes an image that is also
+named in `.github/workflows/ci.yml` or in the first line of the `Dockerfile`, change it
+there too: a check compares them.
+
 ## Releasing (maintainers)
 
 The file `VERSION` decides the version, with a suffix such as `-dev` during
@@ -123,7 +130,8 @@ development. To change it:
 
 To release it:
 
-1. Merge `dev-X.Y.Z` into `dev` with a pull request.
+1. Merge `dev-X.Y.Z` into `dev` with a pull request. Merge the updates of images that wait
+   there too: that of Debian has the last security corrections.
 2. In `dev`, remove the suffix of the version as above. In `CHANGELOG.md`, replace *Unreleased* with
    the version and the date, change the sentence below it, and make its link at the end lead to the
    release. In `docs/users/*/admin-installation.md`, write the version
