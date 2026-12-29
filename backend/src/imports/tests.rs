@@ -236,6 +236,28 @@ impl Setting {
         self.view().await
     }
 
+    /// Stops can all come while the catalogue is read, which is only tried a few times.
+    async fn forget_catalogue_tries(&self) {
+        sqlx::query("UPDATE imports SET catalogue_tries = 0")
+            .execute(&self.app.pool)
+            .await
+            .unwrap();
+    }
+
+    /// Unlike a real one, a server stopped by a test can still be writing an object: the next
+    /// one then has to try again.
+    async fn work_to_the_end(&self) -> Value {
+        for _ in 0..20 {
+            let view = self.work().await;
+            if view["state"] != "running" {
+                return view;
+            }
+            assert_eq!(view["problem"], "import_storage_down", "{view}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        self.view().await
+    }
+
     fn importer(&self) -> Importer {
         let (pool, store) = (self.app.pool.clone(), self.app.store.clone());
         Importer::new(pool, store, self.setup.clone())
@@ -481,9 +503,10 @@ async fn an_import_goes_on_from_where_the_server_stopped(pool: PgPool) {
             () = importer.once() => break,
             () = stop(after) => {}
         }
+        s.forget_catalogue_tries().await;
     }
     s.move_temporary(6);
-    let view = s.work().await;
+    let view = s.work_to_the_end().await;
     s.is_whole(&view).await;
 }
 
