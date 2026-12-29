@@ -140,3 +140,34 @@ it('writes sizes and times with their unit', () => {
   expect(percent({ ...running, bytes: { done: 0, total: 0 } })).toBe(5);
   expect(percent({ ...running, bytes: { done: 0, total: null } })).toBe(5);
 });
+
+it('does not offer to try again files of documents that are not here', async () => {
+  const file = { title: 'Emma', format: 'PDF', book_id: null, reason: 'missing' };
+  view = { ...running, state: 'done', problems: 1, files: [file] };
+  open();
+  await screen.findByText('Emma · PDF — introuvable à la source');
+  expect(screen.queryByRole('button', { name: 'Réessayer ces fichiers' })).toBeNull();
+});
+
+it('does not tell in a library what failed in another one', async () => {
+  let refuse!: (reason: unknown) => void;
+  const answer = new Promise<never>((_, no) => (refuse = no));
+  vi.spyOn(api, 'resumeImport').mockReturnValue(answer);
+  view = { ...running, problem: 'webdav_unreachable' };
+  const props = { onBooks: vi.fn(), onAccess: vi.fn() };
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  const { rerender } = render(ImportStatus, { ...props, libraryId: 'l1' });
+  await user.click(await screen.findByRole('button', { name: 'Réessayer maintenant' }));
+  await rerender({ ...props, libraryId: 'l2' });
+  await screen.findByRole('button', { name: 'Réessayer maintenant' });
+  refuse(new TypeError('Failed to fetch'));
+  await later();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('does not ask again before the last answer came', async () => {
+  const asks = vi.spyOn(api, 'imports').mockReturnValue(new Promise(() => {}));
+  render(ImportReminder, { except: '', onShow: vi.fn() });
+  await vi.advanceTimersByTimeAsync(29_000);
+  expect(asks).toHaveBeenCalledTimes(1);
+});

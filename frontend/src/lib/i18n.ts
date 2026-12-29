@@ -128,7 +128,6 @@ export const messages: Record<Locale, Dict> = {
     back: 'Retour',
     no_books: 'Aucun document.',
     loading: 'Chargement…',
-    no_cover: 'Sans couverture',
     series: 'Série',
     tags: 'Étiquettes',
     languages: 'Langues',
@@ -330,6 +329,8 @@ export const messages: Record<Locale, Dict> = {
     names_merged: ' :',
     names_by_hand: 'Remplacer d’autres noms',
     names_replace: 'Noms à remplacer',
+    names_unknown:
+      'Ce nom n’est pas dans la bibliothèque. Choisissez-en un parmi ceux qui sont proposés.',
     names_with: 'Par',
     ai_price: 'Prix du modèle, en dollars par million de jetons (pour estimer les coûts)',
     ai_price_input: 'Entrée',
@@ -472,7 +473,6 @@ export const messages: Record<Locale, Dict> = {
     formats: 'Formats',
     prev: 'Précédent',
     next: 'Suivant',
-    saving: 'Position enregistrée',
     cannot_read: 'Ce format n’est pas lisible en ligne ; téléchargez-le.',
     page: 'Page',
     double_page: 'Double page',
@@ -737,9 +737,13 @@ export const messages: Record<Locale, Dict> = {
     index_not_set_up: "La recherche par le sens n'est pas configurée sur ce serveur.",
     index_metadata_only:
       'Avec Voyage, seules les fiches sont envoyées, jamais le texte des documents.',
-    index_stopped: 'Le calcul est interrompu et reprendra tout seul :',
+    index_stopped:
+      'Le calcul est interrompu : le modèle ne répond pas comme prévu. Il reprendra tout seul. Les journaux du serveur en disent plus.',
     index_failures: 'Fichiers en échec',
     index_first_failures: 'Les 100 premiers sont affichés.',
+    index_failed_text:
+      'Son texte ne peut pas être lu : le fichier est peut-être abîmé, protégé ou trop long à lire.',
+    index_failed_meaning: 'Le modèle a refusé une partie de son texte.',
     index_retry: 'Réessayer les échecs',
     index_all: 'Tout réindexer',
     index_all_warning:
@@ -1218,6 +1222,7 @@ export const messages: Record<Locale, Dict> = {
     import_file_not_saved: 'document refusé par la base de données',
     import_wait_webdav_unreachable: 'La source ne répond pas.',
     import_wait_webdav_refused: 'La source refuse l’accès.',
+    import_wait_webdav_address: 'Le serveur n’accepte plus l’adresse de la source.',
     import_wait_webdav_no_library: 'La bibliothèque Calibre n’est plus à sa place.',
     import_wait_source_limit: 'La source demande d’attendre.',
     import_wait_folder_not_found: 'Le dossier de la bibliothèque est introuvable sur le serveur.',
@@ -1303,13 +1308,15 @@ export const messages: Record<Locale, Dict> = {
     tab_ai: 'IA',
     tab_email: 'Serveur d’e-mail',
     tab_audit: 'Journal d’audit',
+    dialog_late:
+      'Le serveur n’a pas encore répondu. Vous pouvez attendre, ou fermer : ce que vous avez demandé se fera peut-être quand même.',
     unsaved: 'Modifications non enregistrées',
     unsaved_hint: 'Vos modifications seront perdues si vous continuez.',
     unsaved_stay: 'Rester ici',
     unsaved_discard: 'Abandonner les modifications',
     secret_shown: 'Avant de fermer',
     secret_shown_hint:
-      'Un jeton ou des codes de secours sont affichés, et ne le seront plus jamais. Copiez-les d’abord.',
+      'Un jeton, un lien ou des codes de secours sont affichés, et ne le seront plus jamais. Copiez-les d’abord.',
     secret_shown_close: 'Fermer quand même',
     admin_accounts: 'Comptes',
     account_email: 'Adresse e-mail',
@@ -1364,6 +1371,7 @@ export const messages: Record<Locale, Dict> = {
     smtp_username: 'Identifiant',
     smtp_from: 'Expéditeur',
     smtp_password: 'Mot de passe',
+    smtp_remove_password: 'Supprimer le mot de passe',
     smtp_hint:
       'Sans hôte, aucun e-mail n’est envoyé : transmettez vous-même les liens d’invitation.',
     secret_saved: 'Une valeur est enregistrée. Ce que vous saisissez la remplace.',
@@ -1395,6 +1403,8 @@ export const messages: Record<Locale, Dict> = {
     audit_detail_sessions: 'sessions fermées :',
     audit_value_command: 'commande du serveur',
     account_ready: 'Compte créé. Vous pouvez vous connecter.',
+    invitation_signed_in:
+      'Vous êtes connecté avec le compte {email}. Cette invitation crée un autre compte : déconnectez-vous pour l’ouvrir.',
     invitation_invalid: 'Invitation invalide ou expirée.',
     accept_intro: 'Finalisez votre compte pour',
     no_account: 'Pas encore de compte ?',
@@ -1621,7 +1631,6 @@ export const messages: Record<Locale, Dict> = {
     back: 'Back',
     no_books: 'No documents.',
     loading: 'Loading…',
-    no_cover: 'No cover',
     series: 'Series',
     tags: 'Tags',
     languages: 'Languages',
@@ -1820,6 +1829,7 @@ export const messages: Record<Locale, Dict> = {
     names_merged: ':',
     names_by_hand: 'Replace other names',
     names_replace: 'Names to replace',
+    names_unknown: 'This name is not in the library. Choose one of those that are suggested.',
     names_with: 'With',
     ai_price: 'Price of the model, in dollars per million tokens (to estimate costs)',
     ai_price_input: 'Input',
@@ -1960,7 +1970,6 @@ export const messages: Record<Locale, Dict> = {
     formats: 'Formats',
     prev: 'Previous',
     next: 'Next',
-    saving: 'Position saved',
     cannot_read: 'This format cannot be read online; download it.',
     page: 'Page',
     double_page: 'Double page',
@@ -2222,9 +2231,13 @@ export const messages: Record<Locale, Dict> = {
     index_not_set_up: 'Search by meaning is not set up on this server.',
     index_metadata_only:
       'With Voyage, only descriptions are sent, never the text of the documents.',
-    index_stopped: 'Work is interrupted and will resume by itself:',
+    index_stopped:
+      'Work is interrupted: the model does not answer as expected. It will resume by itself. The logs of the server tell more.',
     index_failures: 'Failed files',
     index_first_failures: 'The first 100 are shown.',
+    index_failed_text:
+      'Its text cannot be read: the file may be damaged, protected or too long to read.',
+    index_failed_meaning: 'The model refused a part of its text.',
     index_retry: 'Try failed files again',
     index_all: 'Index everything again',
     index_all_warning:
@@ -2691,6 +2704,7 @@ export const messages: Record<Locale, Dict> = {
     import_file_not_saved: 'document refused by the database',
     import_wait_webdav_unreachable: 'The source does not answer.',
     import_wait_webdav_refused: 'The source refuses the access.',
+    import_wait_webdav_address: 'The server no longer accepts the address of the source.',
     import_wait_webdav_no_library: 'The Calibre library is no longer in its place.',
     import_wait_source_limit: 'The source asks to wait.',
     import_wait_folder_not_found: 'The folder of the library cannot be found on the server.',
@@ -2772,13 +2786,15 @@ export const messages: Record<Locale, Dict> = {
     tab_ai: 'AI',
     tab_email: 'Email server',
     tab_audit: 'Audit log',
+    dialog_late:
+      'The server has not answered yet. You can wait, or close: what you asked for may still happen.',
     unsaved: 'Unsaved changes',
     unsaved_hint: 'Your changes will be lost if you go on.',
     unsaved_stay: 'Stay here',
     unsaved_discard: 'Discard the changes',
     secret_shown: 'Before you close',
     secret_shown_hint:
-      'A token or recovery codes are on screen, and will never be shown again. Copy them first.',
+      'A token, a link or recovery codes are on screen, and will never be shown again. Copy them first.',
     secret_shown_close: 'Close anyway',
     admin_accounts: 'Accounts',
     account_email: 'Email address',
@@ -2832,6 +2848,7 @@ export const messages: Record<Locale, Dict> = {
     smtp_username: 'Username',
     smtp_from: 'From',
     smtp_password: 'Password',
+    smtp_remove_password: 'Delete the password',
     smtp_hint: 'Without a host, no email is sent: pass the invitation links on yourself.',
     secret_saved: 'A value is saved. What you type replaces it.',
     your_name: 'Your name',
@@ -2861,6 +2878,8 @@ export const messages: Record<Locale, Dict> = {
     audit_detail_sessions: 'sessions ended:',
     audit_value_command: 'command of the server',
     account_ready: 'Account created. You can sign in.',
+    invitation_signed_in:
+      'You are signed in as {email}. This invitation creates another account: sign out to open it.',
     invitation_invalid: 'Invalid or expired invitation.',
     accept_intro: 'Complete your account for',
     no_account: 'No account yet?',

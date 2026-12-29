@@ -16,8 +16,11 @@
     /** The account of the person who is here: they cannot shut themselves out. */
     own: boolean;
     onClose: () => void;
-    onChanged: () => void;
+    onChanged: (id: string) => void;
   } = $props();
+
+  // An answer can come once the dialog of another account is open.
+  const { id } = untrack(() => account);
 
   let email = $state(untrack(() => account.email));
   let name = $state(untrack(() => account.name ?? ''));
@@ -25,6 +28,7 @@
   const edited = draft(() => [email, name, admin]);
   let deletion = $state<Deletion | null>(null);
   let link = $state<PasswordLink | null>(null);
+  let copied = $state('');
   let busy = $state(false);
   let error = $state('');
 
@@ -42,8 +46,8 @@
 
   async function change(changes: Partial<Account>): Promise<void> {
     await run(async () => {
-      await api.changeAccount(account.id, changes);
-      onChanged();
+      await api.changeAccount(id, changes);
+      onChanged(id);
     });
   }
 
@@ -53,7 +57,7 @@
   }
 
   async function show(): Promise<void> {
-    deletion = await api.accountDeletion(account.id);
+    deletion = await api.accountDeletion(id);
   }
 
   async function remove(): Promise<void> {
@@ -61,18 +65,24 @@
     const { confirmation } = deletion;
     await run(async () => {
       try {
-        await api.deleteAccount(account.id, confirmation);
+        await api.deleteAccount(id, confirmation);
       } catch (e) {
         // To decide again, with what would be deleted now.
         if (e instanceof ApiError && e.code === 'deletion_changed') await show();
         throw e;
       }
-      onChanged();
+      onChanged(id);
     });
   }
 </script>
 
-<Modal title={$t(deletion ? 'account_delete' : 'account_edit')} {onClose} changed={edited.changed}>
+<Modal
+  title={$t(deletion ? 'account_delete' : 'account_edit')}
+  {onClose}
+  {busy}
+  changed={edited.changed}
+  secret={!!link && !link.email_sent && copied !== link.link}
+>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if deletion}
     <p>{$t('account_delete_warning')} <strong>{account.email}</strong></p>
@@ -136,10 +146,14 @@
           </p>
         {/if}
         <div class="actions">
-          {#if link}<CopyButton text={link.link} />{/if}
+          {#if link}
+            {#key link.link}
+              <CopyButton text={link.link} onCopied={() => (copied = link?.link ?? '')} />
+            {/key}
+          {/if}
           <button
             disabled={busy}
-            onclick={() => run(async () => (link = await api.givePasswordLink(account.id)))}
+            onclick={() => run(async () => (link = await api.givePasswordLink(id)))}
           >
             {$t('password_link')}
           </button>

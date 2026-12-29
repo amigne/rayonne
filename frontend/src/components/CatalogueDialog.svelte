@@ -50,6 +50,7 @@
 <Modal
   title={$t(catalogue ? 'edit_catalogue' : 'new_catalogue')}
   {onClose}
+  {busy}
   changed={edited.changed}
 >
   <form onsubmit={submit}>
@@ -78,7 +79,7 @@
           {$t('delete')}
         </button>
       {/if}
-      <button type="button" onclick={onClose}>{$t('cancel')}</button>
+      <button type="button" disabled={busy} onclick={onClose}>{$t('cancel')}</button>
       <button type="submit" class="active" disabled={busy || !chosen.length}>
         {$t(name.trim() || catalogue ? 'save' : 'show')}
       </button>

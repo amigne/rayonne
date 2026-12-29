@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { api, type BookRecord } from '../lib/api';
   import { browse, filterParams } from '../lib/browse.svelte';
   import {
@@ -17,6 +17,7 @@
   import { explain, shownTitle, t } from '../lib/i18n';
   import { isPeriodical } from '../lib/issues';
   import { notices } from '../lib/notices.svelte';
+  import { draft, holdDialog } from '../lib/unsaved.svelte';
   import IssueDate from './IssueDate.svelte';
   import LanguagesInput from './LanguagesInput.svelte';
   import ListInput from './ListInput.svelte';
@@ -75,6 +76,10 @@
   }
   // The panel is made again when these change.
   let answers = $state(untrack(() => book.completion.doubts.map(answer)));
+  const edited = draft(() =>
+    answers.map(({ chosen, text, names, index }) => [chosen, text, names, index]),
+  );
+  holdDialog(() => edited.changed && 'changes');
   let busy = $state(false);
   let error = $state('');
   const periodical = $derived(isPeriodical(book.type));
@@ -129,8 +134,12 @@
       );
       if (taken.length) changes.taken = taken;
       await api.confirmBook(checked.id, changes);
+      edited.saved();
+      const isHere = !gone && book === checked;
       onDone();
-      if (following && !gone && book === checked) onOpen(following);
+      // The record knows then that nothing would be lost.
+      await tick();
+      if (following && isHere) onOpen(following);
     } catch (e) {
       error = $explain(e);
       if (gone) notices.add({ text: `${name}${$t('colon')} ${error}`, error: true });

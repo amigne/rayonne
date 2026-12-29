@@ -14,7 +14,7 @@ Everything is in the account menu, under **Administration**, in tabs.
 
 Invitations go through your mail server. Under **Email server**, give the host, the port,
 the user name, the password and the sender. The password is encrypted, and never shown
-again.
+again. **Delete the password** removes it, for a server that needs none.
 
 The port decides how the connection is encrypted: from its start with 465, by STARTTLS with
 the others, including 587, used if you give none.

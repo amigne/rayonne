@@ -467,7 +467,10 @@ mod tests {
         assert_eq!(now["books"], json!({ "done": 3, "total": 3 }));
         assert_eq!(now["vectors"], json!({ "done": 2, "total": 2 }));
         assert_eq!(now["failure_count"], 2);
-        assert_eq!(now["failures"].as_array().unwrap().len(), 2);
+        let failures = now["failures"].as_array().unwrap().iter();
+        let mut reasons: Vec<_> = failures.map(|f| f["reason"].as_str().unwrap()).collect();
+        reasons.sort_unstable();
+        assert_eq!(reasons, ["meaning", "text"]);
 
         // Only library administrators see it and start it again.
         let path = format!("/libraries/{library}/index");

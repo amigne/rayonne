@@ -3,7 +3,7 @@
   import { dialogs } from '../lib/dialogs.svelte';
   import { focusables, keepFocus } from '../lib/focus';
   import { t } from '../lib/i18n';
-  import { losses } from '../lib/unsaved.svelte';
+  import { holdPage, holdView, losses } from '../lib/unsaved.svelte';
   import Modal from './Modal.svelte';
 
   let {
@@ -12,6 +12,8 @@
     children,
     wide = false,
     changed = false,
+    secret = false,
+    busy = false,
   }: {
     title: string;
     onClose: () => void;
@@ -19,18 +21,41 @@
     wide?: boolean;
     /** Closing would lose changes: it asks first. */
     changed?: boolean;
+    /** It shows something that will not be shown again: it asks first. */
+    secret?: boolean;
+    /** Its request is under way: it stays, to tell how that ends. */
+    busy?: boolean;
   } = $props();
+
+  /** After this time, a request may never end: the dialog can be closed again. */
+  const LATE_MS = 30_000;
 
   const id = Symbol();
   const held = losses();
   const loss = $derived(
-    [...held.values()].includes('secret') ? 'secret' : (changed || held.size > 0) && 'changes',
+    secret || [...held.values()].includes('secret')
+      ? 'secret'
+      : (changed || held.size > 0) && 'changes',
   );
+  holdView(() => loss === 'changes' && loss);
+  holdPage(() => loss);
   let asking = $state(false);
   /** The button of the mouse went down beside the dialog, not in it. */
   let beside = false;
 
+  let late = $state(false);
+  $effect(() => {
+    if (!busy) return;
+    const timer = setTimeout(() => (late = true), LATE_MS);
+    return () => {
+      clearTimeout(timer);
+      late = false;
+    };
+  });
+  const stays = $derived(busy && !late);
+
   function close(): void {
+    if (stays) return;
     if (loss) asking = true;
     else onClose();
   }
@@ -83,9 +108,12 @@
   >
     <div class="head">
       <h2>{title}</h2>
-      <button class="x" onclick={close} aria-label={$t('close')}>✕</button>
+      <button class="x" onclick={close} disabled={stays} aria-label={$t('close')}>✕</button>
     </div>
-    <div class="body">{@render children()}</div>
+    <div class="body">
+      {#if late}<p class="error" role="alert">{$t('dialog_late')}</p>{/if}
+      {@render children()}
+    </div>
   </div>
 </div>
 

@@ -80,12 +80,7 @@
   }
 </script>
 
-<svelte:window
-  onresize={measure}
-  onbeforeunload={(e) => {
-    if (unsaved.any) e.preventDefault();
-  }}
-/>
+<svelte:window onresize={measure} />
 
 <section class="admin" style:--above="{above}px">
   <div class="head">

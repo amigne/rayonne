@@ -68,8 +68,9 @@ async fn index_state(
     .bind(library_id)
     .fetch_one(&state.pool)
     .await?;
-    let failures: Vec<(Uuid, String, String, String)> = sqlx::query_as(
-        "SELECT b.id, b.title, f.format, COALESCE(f.text_error, f.vectors_error) \
+    // The logs have the details.
+    let failures: Vec<(Uuid, String, String, bool)> = sqlx::query_as(
+        "SELECT b.id, b.title, f.format, f.text_error IS NOT NULL \
          FROM book_formats f JOIN books b ON b.id = f.book_id \
          WHERE b.library_id = $1 AND b.deleted_at IS NULL \
          AND (f.text_error IS NOT NULL OR f.vectors_error IS NOT NULL) \
@@ -85,8 +86,9 @@ async fn index_state(
 
     let failures: Vec<Value> = failures
         .into_iter()
-        .map(|(id, title, format, error)| {
-            json!({ "id": id, "title": title, "format": format, "error": error })
+        .map(|(id, title, format, unread)| {
+            let reason = if unread { "text" } else { "meaning" };
+            json!({ "id": id, "title": title, "format": format, "reason": reason })
         })
         .collect();
     Ok(Json(json!({

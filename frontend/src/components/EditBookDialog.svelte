@@ -11,6 +11,7 @@
     type People,
     type Roles,
   } from '../lib/people';
+  import { notices } from '../lib/notices.svelte';
   import { draft } from '../lib/unsaved.svelte';
   import IssueDate from './IssueDate.svelte';
   import LanguagesInput from './LanguagesInput.svelte';
@@ -21,7 +22,14 @@
     book,
     onClose,
     onSaved,
-  }: { book: BookRecord; onClose: () => void; onSaved: (id: string) => void } = $props();
+    onEdited,
+  }: {
+    book: BookRecord;
+    onClose: () => void;
+    onSaved: (id: string) => void;
+    /** The book has changed, without the end that this dialog waits for. */
+    onEdited: (id: string) => void;
+  } = $props();
 
   // The dialog edits a copy taken when it opens.
   // svelte-ignore state_referenced_locally
@@ -76,14 +84,21 @@
   let languages = $state<LanguagesInput>();
   let roleLists: ListInput[] = $state([]);
 
-  $effect(() => () => URL.revokeObjectURL(coverUrl));
+  let gone = false;
+  $effect(() => () => {
+    gone = true;
+    URL.revokeObjectURL(coverUrl);
+  });
 
   const periodical = $derived(isPeriodical(form.type));
   let publications = $state.raw<Publication[]>([]);
   $effect(() => {
     if (!periodical) return;
     api.publications([original.library_id]).then(
-      (r) => (publications = r.publications),
+      (r) => {
+        publications = r.publications;
+        showKnown();
+      },
       () => {}, // Names can still be typed.
     );
   });
@@ -96,10 +111,19 @@
     const known = publications.find((p) => p.name === name.trim());
     return (known ? known.issn : name === before.series && before.issue.issn) || '';
   }
+  /** What the person wrote themselves, and not what is known of the publication. */
+  let written = $state({ frequency: false, issn: false });
+  function showKnown(): void {
+    if (!written.frequency) form.issue.frequency = knownFrequency(form.series);
+    if (!written.issn) form.issue.issn = knownIssn(form.series);
+  }
   function setPublication(name: string): void {
-    form.issue.issn = knownIssn(name);
     form.series = name;
-    form.issue.frequency = knownFrequency(name) || form.issue.frequency;
+    // It has its own already.
+    if (publications.some((p) => p.name === name.trim())) {
+      written = { frequency: false, issn: false };
+    }
+    showKnown();
   }
   /** The title that the issue has without one of its own. */
   const builtTitle = $derived(
@@ -156,11 +180,13 @@
   /** The cover that was picked is not ready yet. */
   let drawing = $state(false);
 
+  let picks = 0;
   /** Converts any image the browser can read to a JPEG of a reasonable size. */
   async function pickCover(e: Event): Promise<void> {
     const file = (e.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
     error = '';
+    const mine = ++picks;
     drawing = true;
     try {
       const image = await createImageBitmap(file);
@@ -174,14 +200,16 @@
       context.fillRect(0, 0, canvas.width, canvas.height);
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
       const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.9));
+      if (mine !== picks || gone) return;
       if (!blob) throw new Error('unreadable image');
       URL.revokeObjectURL(coverUrl);
       cover = blob;
       coverUrl = URL.createObjectURL(blob);
     } catch {
-      error = $t('cover_unreadable');
+      if (mine === picks) error = $t('cover_unreadable');
+    } finally {
+      if (mine === picks) drawing = false;
     }
-    drawing = false;
   }
 
   /** Only the fields that changed, so that the others keep their exact value. */
@@ -203,7 +231,9 @@
         issn: knownIssn(now.series),
       };
       const issue = Object.entries(nowIssue).filter(
-        ([key, value]) => value !== from[key as keyof typeof from],
+        ([key, value]) =>
+          value !== from[key as keyof typeof from] &&
+          written[key as keyof typeof written] !== false,
       );
       if (issue.length) out.issue = Object.fromEntries(issue);
       // Emptied while the document was a book.
@@ -221,13 +251,22 @@
     if (!languages!.commit()) return;
     busy = true;
     error = '';
+    let isEdited = false;
     try {
       const edit = changes();
-      if (Object.keys(edit).length) await api.editBook(original.id, edit);
+      if (Object.keys(edit).length) {
+        await api.editBook(original.id, edit);
+        isEdited = true;
+      }
       if (cover) await api.replaceCover(original.id, cover);
-      onSaved(original.id);
+      // Another dialog can be open since.
+      if (gone) onEdited(original.id);
+      else onSaved(original.id);
     } catch (err) {
       error = $explain(err);
+      if (gone) notices.add({ text: `${original.title}${$t('colon')} ${error}`, error: true });
+      // The texts are saved, but not the cover.
+      if (isEdited) onEdited(original.id);
     }
     busy = false;
   }
@@ -245,7 +284,7 @@
   }
 </script>
 
-<Modal title={$t('edit_metadata')} onClose={() => busy || onClose()} wide changed={edited.changed}>
+<Modal title={$t('edit_metadata')} {onClose} {busy} wide changed={edited.changed}>
   <form onsubmit={save}>
     <label>
       {$t('type')}
@@ -268,7 +307,11 @@
       </datalist>
       <label>
         {$t('frequency')}
-        <select bind:value={form.issue.frequency} aria-describedby="edit-frequency">
+        <select
+          bind:value={form.issue.frequency}
+          onchange={() => (written.frequency = true)}
+          aria-describedby="edit-frequency"
+        >
           <option value="">{$t('frequency_none')}</option>
           {#each frequencies as f (f)}<option value={f}>{$t(`frequency_${f}`)}</option>{/each}
         </select>
@@ -276,7 +319,12 @@
       <p class="hint full" id="edit-frequency">{$t('frequency_hint')}</p>
       <label>
         {$t('issn_optional')}
-        <input bind:value={form.issue.issn} autocomplete="off" placeholder="1234-567X" />
+        <input
+          bind:value={form.issue.issn}
+          oninput={() => (written.issn = true)}
+          autocomplete="off"
+          placeholder="1234-567X"
+        />
       </label>
       <label>
         {$t('issue_number')}
