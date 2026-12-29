@@ -6,27 +6,35 @@
 //! then the passages of the latest books.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::embed::{self, Embedder, Input};
+use crate::embed::{self, Embedder, Input, Provider, Stopped, Vector};
 use crate::settings::Settings;
 
 const POLL: Duration = Duration::from_secs(10);
 const LONGEST_WAIT: Duration = Duration::from_secs(300);
 /// Texts between two saves.
 const BATCH: i64 = 16;
-/// Part of a description that counts, in characters.
+/// Parts of a book that count, in characters.
+const MAX_TITLE: usize = 1000;
+const MAX_NAMES: usize = 1000;
 const MAX_DESCRIPTION: usize = 4000;
+/// How long a book waits after a text for which the server took too long.
+const ASIDE: Duration = Duration::from_secs(6 * 3600);
 
 pub struct VectorIndexer {
     pool: PgPool,
     settings: Arc<Settings>,
-    /// Books that the model refused, until the next start.
-    refused: Vec<Uuid>,
+    /// Where vectors came from the last time.
+    provider: Option<Provider>,
+    /// Texts to send one at a time, after a group that gave nothing.
+    alone: i64,
+    /// Books on which the server took too long, and since when.
+    aside: Vec<(Uuid, Instant)>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -52,7 +60,9 @@ impl VectorIndexer {
         Self {
             pool,
             settings,
-            refused: Vec::new(),
+            provider: None,
+            alone: 0,
+            aside: Vec::new(),
         }
     }
 
@@ -84,6 +94,7 @@ impl VectorIndexer {
             return Ok(false);
         };
         self.prepare(&embedder).await?;
+        self.forget_refusals(&embedder).await?;
         let result = self.work(&embedder).await;
         let error = result.as_ref().err().map(|e| format!("{e:#}"));
         sqlx::query("UPDATE embedding_space SET error = $1 WHERE error IS DISTINCT FROM $1")
@@ -91,6 +102,60 @@ impl VectorIndexer {
             .execute(&self.pool)
             .await?;
         result
+    }
+
+    /// Other settings, or a new start, can make the model accept what it refused.
+    async fn forget_refusals(&mut self, embedder: &Embedder) -> Result<()> {
+        if self.provider.as_ref() != Some(embedder.provider()) {
+            sqlx::query("DELETE FROM book_embeddings WHERE error IS NOT NULL")
+                .execute(&self.pool)
+                .await?;
+            self.aside.clear();
+            self.provider = Some(embedder.provider().clone());
+        }
+        Ok(())
+    }
+
+    /// Texts to send together.
+    fn batch(&self) -> i64 {
+        if self.alone > 0 {
+            1
+        } else {
+            BATCH
+        }
+    }
+
+    /// Books that wait because the server took too long.
+    fn waiting(&mut self) -> Vec<Uuid> {
+        self.aside.retain(|(_, since)| since.elapsed() < ASIDE);
+        self.aside.iter().map(|(book, _)| *book).collect()
+    }
+
+    /// Computes vectors. After a group that gives nothing, its texts are sent one at a time, so
+    /// that the cause only stops its own book. None if they are to be sent again.
+    async fn embed(
+        &mut self,
+        embedder: &Embedder,
+        book: Uuid,
+        texts: &[String],
+    ) -> Result<Option<Vec<Vector>>> {
+        let result = embedder.embed(texts, Input::Document).await;
+        self.alone = (self.alone - 1).max(0);
+        match result {
+            Err(Stopped::Group(error)) => {
+                tracing::warn!(error, "texts refused together: sending each one alone");
+                self.alone = BATCH;
+                Ok(None)
+            }
+            Err(Stopped::TooSlow(error)) => {
+                match texts.len() {
+                    1 => self.aside.push((book, Instant::now())),
+                    _ => self.alone = BATCH,
+                }
+                Err(Stopped::TooSlow(error).into())
+            }
+            result => Ok(Some(result?)),
+        }
     }
 
     async fn work(&mut self, embedder: &Embedder) -> Result<bool> {
@@ -148,8 +213,8 @@ impl VectorIndexer {
              AND NOT EXISTS (SELECT FROM book_embeddings e WHERE e.book_id = b.id) \
              ORDER BY b.added_at DESC LIMIT $2",
         )
-        .bind(&self.refused)
-        .bind(BATCH)
+        .bind(self.waiting())
+        .bind(self.batch())
         .fetch_all(&self.pool)
         .await?;
         if books.is_empty() {
@@ -157,47 +222,52 @@ impl VectorIndexer {
         }
 
         let texts: Vec<String> = books.iter().map(Book::text).collect();
-        let vectors = embedder.embed(&texts, Input::Document).await?;
+        let Some(vectors) = self.embed(embedder, books[0].id, &texts).await? else {
+            return Ok(true);
+        };
         let mut tx = self.pool.begin().await?;
         if !hold_space(&mut tx, embedder).await? {
             return Ok(true);
         }
         for (book, vector) in books.iter().zip(vectors) {
-            match vector {
-                Ok(vector) => {
-                    // Not if the book was changed in the meantime.
-                    sqlx::query(
-                        "INSERT INTO book_embeddings (book_id, embedding) \
-                         SELECT book_id, $2::halfvec FROM book_search \
-                         WHERE book_id = $1 AND xmin::text = $3 FOR SHARE \
-                         ON CONFLICT DO NOTHING",
-                    )
-                    .bind(book.id)
-                    .bind(embed::to_pg(&vector))
-                    .bind(&book.version)
-                    .execute(&mut *tx)
-                    .await?;
-                }
+            let (vector, error) = match vector {
+                Ok(vector) => (Some(embed::to_pg(&vector)), None),
                 Err(error) => {
                     tracing::warn!(book = %book.id, error, "no vector for this book");
-                    self.refused.push(book.id);
+                    // PostgreSQL refuses this character.
+                    (None, Some(error.replace('\0', "")))
                 }
-            }
+            };
+            // Not if the book was changed in the meantime.
+            sqlx::query(
+                "INSERT INTO book_embeddings (book_id, embedding, error) \
+                 SELECT book_id, $2::halfvec, $4 FROM book_search \
+                 WHERE book_id = $1 AND xmin::text = $3 FOR SHARE \
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(book.id)
+            .bind(vector)
+            .bind(&book.version)
+            .bind(error)
+            .execute(&mut *tx)
+            .await?;
         }
         tx.commit().await?;
         Ok(true)
     }
 
-    async fn passages(&self, embedder: &Embedder) -> Result<bool> {
+    async fn passages(&mut self, embedder: &Embedder) -> Result<bool> {
         // The text of a scan changes until all its pages are read.
         let file: Option<File> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT f.book_id, f.format, f.text_key \
              FROM book_formats f JOIN books b ON b.id = f.book_id \
              WHERE f.text_key = f.object_key AND f.text_error IS NULL \
              AND f.vectors_key IS DISTINCT FROM f.text_key AND b.deleted_at IS NULL \
-             AND NOT {} ORDER BY b.added_at DESC, b.id, f.format LIMIT 1",
+             AND b.id <> ALL($1) AND NOT {} \
+             ORDER BY b.added_at DESC, b.id, f.format LIMIT 1",
             crate::scans::AWAITED,
         )))
+        .bind(self.waiting())
         .fetch_optional(&self.pool)
         .await?;
         let Some(file) = file else {
@@ -212,7 +282,7 @@ impl VectorIndexer {
         )
         .bind(file.book_id)
         .bind(&file.format)
-        .bind(BATCH)
+        .bind(self.batch())
         .fetch_all(&self.pool)
         .await?;
 
@@ -220,7 +290,10 @@ impl VectorIndexer {
         let (positions, texts): (Vec<i32>, Vec<String>) = passages.into_iter().unzip();
         let vectors = match finished {
             true => Vec::new(),
-            false => embedder.embed(&texts, Input::Document).await?,
+            false => match self.embed(embedder, file.book_id, &texts).await? {
+                Some(vectors) => vectors,
+                None => return Ok(true),
+            },
         };
         let refusal = vectors.iter().find_map(|v| v.as_ref().err()).cloned();
         if let Some(error) = &refusal {
@@ -286,11 +359,12 @@ impl Book {
     fn text(&self) -> String {
         let description = self.comments.as_deref().map(crate::text::plain);
         let description = description.unwrap_or_default();
+        let start = |text: &str, most| -> String { text.chars().take(most).collect() };
         let parts = [
-            self.title.clone(),
-            self.authors.join(", "),
-            self.tags.join(", "),
-            description.chars().take(MAX_DESCRIPTION).collect(),
+            start(&self.title, MAX_TITLE),
+            start(&self.authors.join(", "), MAX_NAMES),
+            start(&self.tags.join(", "), MAX_NAMES),
+            start(&description, MAX_DESCRIPTION),
         ];
         let parts: Vec<String> = parts.into_iter().filter(|p| !p.is_empty()).collect();
         parts.join(". ")
@@ -508,6 +582,164 @@ mod tests {
             search(&app, &admin, library, "galaxies").await[0],
             json!(book)
         );
+    }
+
+    fn indexer(app: &TestApp) -> VectorIndexer {
+        let settings = Settings::new(app.pool.clone(), MASTER_KEY);
+        VectorIndexer::new(app.pool.clone(), Arc::new(settings))
+    }
+
+    #[sqlx::test]
+    async fn a_text_that_takes_too_long_does_not_hold_the_others(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let _server = embeddings_server(&app).await;
+        let library = app.library().await;
+        let admin = app.member(library, "admin", false).await;
+        for (content, title) in [("a", "whale"), ("b", "endless"), ("c", "city")] {
+            let book = app.book(library, "CBZ", content.as_bytes()).await;
+            let title = json!({ "title": title });
+            app.patch(&admin, &format!("/books/{book}"), title).await;
+        }
+        let mut vectors = indexer(&app);
+        let mut errors = 0;
+        // The group, then the one that is too long.
+        loop {
+            match vectors.next().await {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(_) => errors += 1,
+            }
+        }
+        assert_eq!(errors, 2);
+        let done: Vec<String> = sqlx::query_scalar(
+            "SELECT b.title FROM books b JOIN book_embeddings e ON e.book_id = b.id ORDER BY 1",
+        )
+        .fetch_all(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(done, ["city", "whale"]);
+    }
+
+    #[sqlx::test]
+    async fn a_refused_book_is_told_and_sent_again(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let _server = embeddings_server(&app).await;
+        let library = app.library().await;
+        let admin = app.member(library, "admin", false).await;
+        let book = app.book(library, "CBZ", b"comic").await;
+        let other = app.book(library, "CBZ", b"another").await;
+        let path = format!("/books/{book}");
+        let rename = |title: &str| app.patch(&admin, &path, json!({ "title": title }));
+        rename("this is refused").await;
+        let refusals = || async {
+            sqlx::query_scalar::<_, i64>("SELECT count(error) FROM book_embeddings")
+                .fetch_one(&app.pool)
+                .await
+                .unwrap()
+        };
+        let mut vectors = indexer(&app);
+        while vectors.next().await.unwrap() {}
+        let now = state(&app, &admin, library).await;
+        assert_eq!(now["books"], json!({ "done": 2, "total": 2 }));
+        assert_eq!(now["failure_count"], 1);
+        assert_eq!(now["failures"][0]["id"], json!(book));
+        assert_eq!(now["failures"][0]["format"], Value::Null);
+        // Neither the searches nor the similar books stumble on it.
+        search(&app, &admin, library, "refused").await;
+        for id in [book, other] {
+            let similar = app.get_json(&admin, &format!("/books/{id}/similar")).await;
+            assert_eq!(similar["results"], json!([]));
+        }
+
+        // Asked again.
+        app.post(&admin, &format!("/libraries/{library}/index"), json!({}))
+            .await;
+        assert_eq!(refusals().await, 0);
+        while vectors.next().await.unwrap() {}
+        assert_eq!(refusals().await, 1);
+        // Another server.
+        let _server = embeddings_server(&app).await;
+        let embedder = Embedder::resolve(&vectors.settings).await.unwrap().unwrap();
+        vectors.forget_refusals(&embedder).await.unwrap();
+        assert_eq!(refusals().await, 0);
+        while vectors.next().await.unwrap() {}
+        vectors.forget_refusals(&embedder).await.unwrap();
+        assert_eq!(refusals().await, 1);
+        // Another text.
+        rename("whale").await;
+        while vectors.next().await.unwrap() {}
+        assert_eq!(refusals().await, 0);
+        assert_eq!(state(&app, &admin, library).await["failure_count"], 0);
+    }
+
+    /// Answers like Voyage. It refuses a group for one of its texts.
+    async fn voyage() -> Embedder {
+        use axum::{routing::post, Json, Router};
+        async fn embed(Json(body): Json<Value>) -> (StatusCode, Json<Value>) {
+            let texts = body["input"].as_array().unwrap();
+            if texts
+                .iter()
+                .any(|t| t.as_str().unwrap().contains("refused"))
+            {
+                return (StatusCode::BAD_REQUEST, Json(json!({ "detail": "no" })));
+            }
+            let item = json!({ "embedding": vec![0.5; 1024] });
+            (
+                StatusCode::OK,
+                Json(json!({ "data": vec![item; texts.len()] })),
+            )
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let router = Router::new().route("/", post(embed));
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        Embedder::voyage(url)
+    }
+
+    #[sqlx::test]
+    async fn voyage_refuses_one_book_and_not_its_group(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let admin = app.member(library, "admin", false).await;
+        let mut books = Vec::new();
+        for n in 0..5 {
+            books.push(app.book(library, "CBZ", &[n]).await);
+        }
+        let path = format!("/books/{}", books[2]);
+        app.patch(&admin, &path, json!({ "title": "refused" }))
+            .await;
+        let embedder = voyage().await;
+        let mut vectors = indexer(&app);
+        vectors.prepare(&embedder).await.unwrap();
+        while vectors.work(&embedder).await.unwrap() {}
+        let refused: Vec<Uuid> =
+            sqlx::query_scalar("SELECT book_id FROM book_embeddings WHERE error IS NOT NULL")
+                .fetch_all(&app.pool)
+                .await
+                .unwrap();
+        assert_eq!(refused, [books[2]]);
+        let done: i64 = sqlx::query_scalar("SELECT count(embedding) FROM book_embeddings")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        assert_eq!(done, 4);
+    }
+
+    #[test]
+    fn the_whole_text_of_a_book_is_limited() {
+        let book = Book {
+            id: Uuid::nil(),
+            version: String::new(),
+            title: "t".repeat(5000),
+            authors: vec!["a".repeat(500); 100],
+            tags: vec!["g".repeat(500); 100],
+            comments: Some("d".repeat(9000)),
+        };
+        let text = book.text();
+        assert!(text.chars().count() <= MAX_TITLE + 2 * MAX_NAMES + MAX_DESCRIPTION + 6);
+        for part in ['t', 'a', 'g', 'd'] {
+            assert!(text.contains(part));
+        }
     }
 
     #[sqlx::test]
