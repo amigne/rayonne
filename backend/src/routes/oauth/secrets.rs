@@ -225,7 +225,8 @@ async fn tell_end(pool: &PgPool, found: &Secret) -> sqlx::Result<()> {
     tracing::warn!(connection = %found.connection, "a secret was used twice: connection ended");
     let details: Value = json!({ "api_token": found.name, "reason": "used_twice" });
     let owner = Some(found.owner);
-    audit::ended(pool, "assistant.stop", "success", None, owner, details).await
+    let mut db = pool.acquire().await?;
+    audit::ended(&mut db, "assistant.stop", "success", None, owner, details).await
 }
 
 /// The connection of an access token that is not over.
