@@ -6,6 +6,10 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An icon for the tabs and bookmarks of browsers, and for the home screen of phones and tablets.
+
 ### Changed
 
 - `docker-compose.yml` names the images of the database and of the vector server with their
