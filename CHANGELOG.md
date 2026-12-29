@@ -6,6 +6,11 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Files can be dropped to add books after a book with a cover was dragged. Before, the
+  page had to be loaded again.
+
 ## [0.0.0] - 2026-12-29
 
 The first release.
