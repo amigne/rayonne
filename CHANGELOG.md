@@ -6,6 +6,10 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An icon for the tabs and bookmarks of browsers, and for the home screen of phones and tablets.
+
 ## [0.0.0] - 2026-12-29
 
 The first release.

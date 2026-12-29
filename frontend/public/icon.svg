@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- The mark of the interface, `.brand__mark`. `icons.ts` makes the other icons from it. -->
+  <linearGradient id="g" x2="1" y2="1">
+    <stop stop-color="#9f502c" />
+    <stop offset="1" stop-color="#c7794a" />
+  </linearGradient>
+  <rect width="64" height="64" rx="14" fill="url(#g)" />
+  <path
+    fill="#fffaf4"
+    fill-rule="evenodd"
+    d="M12 12h24c10 0 15.5 5 15.5 13 0 6-3.3 10-8.8 11.8L50.5 46.5H54V52H42.5L32.5 38H28v8.5h5V52H12v-5.5h6v-29h-6zM28 17.5V33h6c4.6 0 7-2.9 7-7.8s-2.4-7.7-7-7.7z"
+  />
+</svg>
