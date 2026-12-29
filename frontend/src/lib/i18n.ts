@@ -2939,7 +2939,8 @@ export const messages: Record<Locale, Dict> = {
 };
 
 const LOCALE_KEY = 'language';
-const isLocale = (text: string | null): text is Locale => !!text && Object.hasOwn(messages, text);
+const isLocale = (text: string | null): text is Locale =>
+  !!text && Object.keys(messages).includes(text);
 
 /** The language chosen in this browser, or else the first of its own that exists here. */
 export function firstLocale(): Locale {
