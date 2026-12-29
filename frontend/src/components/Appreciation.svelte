@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type Average, type MyRating, type RatingTarget, type Review } from '../lib/api';
-  import { explain, t } from '../lib/i18n';
+  import { explain, t, locale } from '../lib/i18n';
   import RatingRow from './RatingRow.svelte';
 
   let { bookId, formats, onChanged }: { bookId: string; formats: string[]; onChanged: () => void } =
@@ -9,6 +9,10 @@
   let mine = $state<MyRating[] | null>(null);
   let all = $state<{ averages: Average[]; reviews: Review[] } | null>(null);
   let error = $state('');
+
+  const number = $derived(
+    new Intl.NumberFormat($locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+  );
 
   const targets = $derived<RatingTarget[]>([
     { criterion: 'overall' },
@@ -74,7 +78,9 @@
         {#each rows as { target, id, average } (id)}
           {#if average}
             <dt>{label(target)}</dt>
-            <dd>{average.average.toFixed(1)} / 5 <span class="muted">({average.count})</span></dd>
+            <dd>
+              {number.format(average.average)} / 5 <span class="muted">({average.count})</span>
+            </dd>
           {/if}
         {/each}
       </dl>

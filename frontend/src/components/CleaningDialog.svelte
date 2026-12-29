@@ -211,7 +211,7 @@
       </label>
       {#if book}
         <p>
-          {$t('cleaning_only_book')} : <strong>{book.title}</strong>
+          {$t('cleaning_only_book')}{$t('colon')} <strong>{book.title}</strong>
           <button class="link" onclick={() => (book = undefined)}>
             {$t('cleaning_every_book')}
           </button>

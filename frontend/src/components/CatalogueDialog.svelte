@@ -5,6 +5,7 @@
   import { explain, t } from '../lib/i18n';
   import { draft } from '../lib/unsaved.svelte';
   import Modal from './Modal.svelte';
+  import Question from './Question.svelte';
 
   // Combines libraries, to look at them now or to save them as a catalogue.
   let {
@@ -25,6 +26,7 @@
   let name = $state(untrack(() => catalogue?.name ?? ''));
   let chosen = $state(untrack(() => [...(catalogue?.libraries ?? browse.libraries)]));
   const edited = draft(() => [name, chosen]);
+  let deleting = $state(false);
   let busy = $state(false);
   let error = $state('');
 
@@ -69,12 +71,7 @@
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="actions">
       {#if catalogue}
-        <button
-          type="button"
-          class="delete"
-          disabled={busy}
-          onclick={() => run(() => api.deleteCatalogue(catalogue.id).then(() => ''))}
-        >
+        <button type="button" class="delete" disabled={busy} onclick={() => (deleting = true)}>
           {$t('delete')}
         </button>
       {/if}
@@ -85,6 +82,17 @@
     </div>
   </form>
 </Modal>
+
+{#if deleting && catalogue}
+  <Question
+    title={$t('catalogue_delete')}
+    action={$t('delete')}
+    onYes={() => void run(() => api.deleteCatalogue(catalogue.id).then(() => ''))}
+    onClose={() => (deleting = false)}
+  >
+    {$t('catalogue_delete_hint')} <strong>{catalogue.name}</strong>
+  </Question>
+{/if}
 
 <style>
   form {

@@ -2,6 +2,7 @@
   import { api, type RatingTarget } from '../lib/api';
   import { explain, t } from '../lib/i18n';
   import { notices } from '../lib/notices.svelte';
+  import Question from './Question.svelte';
 
   interface Value {
     rating: number;
@@ -33,6 +34,7 @@
   };
   let value = $state<Value>({ ...saved });
   let status = $state('');
+  let clearing = $state(false);
   let error = $state('');
 
   // Changes are sent in order: leaving the review by clicking a star makes two.
@@ -90,7 +92,11 @@
       {/each}
     </div>
     {#if value.rating}
-      <button type="button" class="ghost clear" onclick={() => save(none)}>
+      <button
+        type="button"
+        class="ghost clear"
+        onclick={() => (value.review?.trim() ? (clearing = true) : save(none))}
+      >
         {$t('clear_rating')}
       </button>
     {/if}
@@ -114,6 +120,17 @@
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 </div>
+
+{#if clearing}
+  <Question
+    title={$t('review_delete')}
+    action={$t('delete')}
+    onYes={() => save(none)}
+    onClose={() => (clearing = false)}
+  >
+    {$t('review_delete_hint')}
+  </Question>
+{/if}
 
 <style>
   .rating {
