@@ -292,7 +292,13 @@ pub async fn suggest(
 
     let known = known(pool, user).await?;
     let mut candidates = candidates(pool, user, libraries, &profile).await?;
-    candidates.retain(|c| !known.has(&c.about.title, &c.about.authors, c.about.volume()));
+    // Up to 50,000 titles to compare.
+    candidates = blocking(move || {
+        let known = Known::new(known);
+        candidates.retain(|c| !known.has(&c.about.title, &c.about.authors, c.about.volume()));
+        candidates
+    })
+    .await?;
     // Common subjects are not enough to send readers of books to the news.
     let kinds: HashSet<Kind> = profile
         .liked
@@ -310,7 +316,7 @@ pub async fn suggest(
     }
 
     // Some hundred thousand comparisons.
-    (found.results, found.absent) = tokio::task::spawn_blocking(move || {
+    (found.results, found.absent) = blocking(move || {
         let taste = Taste::new(&profile.rated, &profile.subjects, usual);
         let mut results = choose(taste.judge_all(candidates), &profile, limit);
         let mut works = taste.judge_all(works);
@@ -321,9 +327,14 @@ pub async fn suggest(
         results.truncate(limit - absent.len());
         (results, absent)
     })
-    .await
-    .map_err(|e| sqlx::Error::Io(std::io::Error::other(e)))?;
+    .await?;
     Ok(found)
+}
+
+/// Long computations, away from the threads that serve requests.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> sqlx::Result<T> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.map_err(|e| sqlx::Error::Io(std::io::Error::other(e)))
 }
 
 /// How many absent books can go with `present` others, of which some leave their
@@ -355,7 +366,18 @@ const MAX_KNOWN_CHARS: usize = 300;
 #[derive(Default)]
 struct Known(HashMap<String, Vec<Option<f64>>>);
 
+/// The title, the first author and the volume of a book.
+type KnownBook = (String, Vec<String>, Option<f64>);
+
 impl Known {
+    fn new(books: Vec<KnownBook>) -> Self {
+        let mut known = Self::default();
+        for (title, authors, volume) in books {
+            known.add(&title, &authors, volume);
+        }
+        known
+    }
+
     fn key(title: &str, authors: &[String]) -> Option<String> {
         let author = Field::Authors.key(authors.first()?);
         let title: String = title.chars().take(MAX_KNOWN_CHARS).collect();
@@ -379,9 +401,8 @@ impl Known {
     }
 }
 
-async fn known(pool: &PgPool, user: Uuid) -> sqlx::Result<Known> {
-    let books: Vec<(String, Vec<String>, Option<f64>)> =
-        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+async fn known(pool: &PgPool, user: Uuid) -> sqlx::Result<Vec<KnownBook>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT left(b.title, {MAX_KNOWN_CHARS}), ({AUTHORS})[1:1], CASE WHEN b.series_id IS NOT NULL THEN b.series_index END \
          FROM books b WHERE b.id IN ( \
            SELECT book_id FROM reading_status WHERE user_id = $1 \
@@ -391,12 +412,7 @@ async fn known(pool: &PgPool, user: Uuid) -> sqlx::Result<Known> {
         .bind(user)
         .bind(MAX_KNOWN)
         .fetch_all(pool)
-        .await?;
-    let mut known = Known::default();
-    for (title, authors, volume) in books {
-        known.add(&title, &authors, volume);
-    }
-    Ok(known)
+        .await
 }
 
 /// How much each subject says about a book: nearly nothing if most books have it.
@@ -494,6 +510,53 @@ impl Interests {
     }
 }
 
+/// How long to look for the books that are close to one interest.
+const NEAR_TIMEOUT: &str = "5s";
+
+/// Books close to these interests, with their series. When this takes too long, those found
+/// so far: authors, series and subjects give others.
+async fn near(
+    pool: &PgPool,
+    user: Uuid,
+    libraries: &[Uuid],
+    centres: &[Vec<f32>],
+    timeout: &str,
+) -> sqlx::Result<Vec<(Uuid, Option<Uuid>)>> {
+    let mut found = Vec::new();
+    let mut tx = pool.begin().await?;
+    // Go on through the index until enough books are found.
+    sqlx::query(
+        "SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true), \
+         set_config('statement_timeout', $1, true)",
+    )
+    .bind(timeout)
+    .execute(&mut *tx)
+    .await?;
+    for centre in centres {
+        let books: sqlx::Result<Vec<(Uuid, Option<Uuid>)>> =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT b.id, b.series_id FROM book_embeddings e JOIN books b ON b.id = e.book_id \
+                 WHERE e.embedding IS NOT NULL AND {FRESH} \
+                 ORDER BY e.embedding <=> $3::halfvec LIMIT $4"
+            )))
+            .bind(libraries)
+            .bind(user)
+            .bind(embed::to_pg(centre))
+            .bind(NEAR)
+            .fetch_all(&mut *tx)
+            .await;
+        match books {
+            Ok(books) => found.extend(books),
+            Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some("57014") => {
+                tracing::warn!("recommendations: looking for similar books takes too long");
+                break;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(found)
+}
+
 /// Books worth comparing: close to an interest, or with an author, a series or a
 /// subject in common with a book that the user liked. One by series, the next to
 /// read.
@@ -503,30 +566,8 @@ async fn candidates(
     libraries: &[Uuid],
     profile: &Profile,
 ) -> sqlx::Result<Vec<Candidate>> {
-    let mut found: Vec<(Uuid, Option<Uuid>)> = Vec::new();
-    let mut tx = pool.begin().await?;
-    // Go on through the index until enough books are found.
-    sqlx::query(
-        "SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true), \
-         set_config('statement_timeout', '5s', true)",
-    )
-    .execute(&mut *tx)
-    .await?;
-    for centre in &profile.interests.centres {
-        found.extend(
-            sqlx::query_as::<_, (Uuid, Option<Uuid>)>(sqlx::AssertSqlSafe(format!(
-                "SELECT b.id, b.series_id FROM book_embeddings e JOIN books b ON b.id = e.book_id \
-                 WHERE {FRESH} ORDER BY e.embedding <=> $3::halfvec LIMIT $4"
-            )))
-            .bind(libraries)
-            .bind(user)
-            .bind(embed::to_pg(centre))
-            .bind(NEAR)
-            .fetch_all(&mut *tx)
-            .await?,
-        );
-    }
-    tx.commit().await?;
+    let centres = &profile.interests.centres;
+    let mut found = near(pool, user, libraries, centres, NEAR_TIMEOUT).await?;
 
     let liked = || profile.liked.iter().map(|&i| &profile.rated[i]);
     for (names, join) in [
@@ -902,6 +943,19 @@ fn choose<B: AsRef<About>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[sqlx::test]
+    async fn a_slow_search_gives_what_it_found(pool: PgPool) {
+        let centre = vec![vec![1.0; 1024]];
+        let user = Uuid::new_v4();
+        let mut other = pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE book_embeddings IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        let found = near(&pool, user, &[], &centre, "100ms").await.unwrap();
+        assert!(found.is_empty());
+    }
 
     #[test]
     fn absent_books_never_exceed_their_share() {

@@ -234,10 +234,17 @@ async fn create_annotation(
 
 #[derive(Deserialize)]
 struct EditAnnotation {
-    note: Option<String>,
+    /// Unchanged when missing. Null or an empty text removes it.
+    #[serde(default, deserialize_with = "given")]
+    note: Option<Option<String>>,
     color: Option<String>,
     /// Unchanged when missing.
     shared: Option<bool>,
+}
+
+/// Tells null from what is missing.
+fn given<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Option<String>>, D::Error> {
+    Deserialize::deserialize(from).map(Some)
 }
 
 async fn update_annotation(
@@ -246,10 +253,11 @@ async fn update_annotation(
     Path(id): Path<Uuid>,
     Json(body): Json<EditAnnotation>,
 ) -> Result<Json<Value>, AppError> {
-    check_size(&None, &body.note, &body.color)?;
+    let (keeps_note, note) = (body.note.is_none(), body.note.flatten());
+    check_size(&None, &note, &body.color)?;
     let has_room: Option<bool> = sqlx::query_scalar(
         // What gets shorter is always accepted.
-        "SELECT COALESCE(sum(octet_length(concat(o.excerpt, o.location, \
+        "SELECT $5 OR COALESCE(sum(octet_length(concat(o.excerpt, o.location, \
              CASE WHEN o.id = a.id THEN $3 ELSE o.note END))), 0) <= $4 \
            OR COALESCE(octet_length($3::text), 0) \
              <= COALESCE(max(octet_length(a.note)), 0) FROM annotations a \
@@ -258,25 +266,27 @@ async fn update_annotation(
     )
     .bind(id)
     .bind(user.id)
-    .bind(&body.note)
+    .bind(&note)
     .bind(MAX_ANNOTATIONS_BYTES)
+    .bind(keeps_note)
     .fetch_one(&state.pool)
     .await?;
     if has_room == Some(false) {
         return Err(too_large());
     }
     let affected = sqlx::query(
-        "UPDATE annotations SET note = $3, color = COALESCE($4, color), \
+        "UPDATE annotations SET note = CASE WHEN $7 THEN note ELSE $3 END, color = COALESCE($4, color), \
          shared = COALESCE($5, shared), updated_at = now() \
          WHERE id = $1 AND user_id = $2 AND ($6::uuid[] IS NULL OR EXISTS ( \
            SELECT FROM books b WHERE b.id = book_id AND b.library_id = ANY($6)))",
     )
     .bind(id)
     .bind(user.id)
-    .bind(body.note)
+    .bind(note)
     .bind(body.color)
     .bind(body.shared)
     .bind(user.only_libraries())
+    .bind(keeps_note)
     .execute(&state.pool)
     .await?
     .rows_affected();
@@ -424,6 +434,27 @@ mod tests {
         for (format, expected) in [("EPUB", StatusCode::BAD_REQUEST), ("F1", StatusCode::OK)] {
             let body = json!({ "format": format, "position": {} });
             assert_eq!(app.put_json(&reader, &place, body).await, expected);
+        }
+    }
+
+    #[sqlx::test]
+    async fn a_note_stays_unless_it_is_removed(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "PDF", b"x").await;
+        let reader = app.member(library, "read", false).await;
+        let list = format!("/books/{book}/annotations");
+        let body = json!({ "format": "PDF", "location": { "page": 1 }, "note": "Mine" });
+        let (_, new) = app.post_any(&reader, &list, body).await;
+        let one = format!("/annotations/{}", new["id"].as_str().unwrap());
+        for (edit, note) in [
+            (json!({ "color": "green" }), json!("Mine")),
+            (json!({ "note": "Other" }), json!("Other")),
+            (json!({ "note": null }), Value::Null),
+        ] {
+            assert_eq!(app.put_json(&reader, &one, edit).await, StatusCode::OK);
+            let known = app.get_json(&reader, &list).await;
+            assert_eq!(known["annotations"][0]["note"], note);
         }
     }
 

@@ -14,6 +14,8 @@ use crate::storage::EncryptedStore;
 
 /// How many files to remove between two looks at the database.
 const BATCH: i64 = 100;
+/// Files that cannot be removed, one after the other, before giving up until the next time.
+const MAX_FAILURES: usize = 5;
 /// Between two looks for transfers that were never finished.
 const CLEANING: Duration = Duration::from_secs(6 * 3600);
 /// Age of a transfer that nobody makes any more. Another server can use the same storage.
@@ -39,32 +41,45 @@ impl Drop for Keep {
     }
 }
 
+/// Removes all that can be. Files that resist do not hold the others, and give an error at
+/// the end.
 pub async fn remove(pool: &PgPool, store: &Arc<EncryptedStore>) -> Result<()> {
+    let mut failed: Vec<String> = Vec::new();
+    let mut error = None;
     loop {
         // Locked until they are gone: nothing can start to use one meanwhile.
         let mut tx = pool.begin().await?;
         let keys: Vec<String> = sqlx::query_scalar(
             "SELECT object_key FROM discarded_files \
-                 WHERE removable_at <= now() AND (size = 0 OR NOT $2) ORDER BY 1 LIMIT $1 \
+                 WHERE removable_at <= now() AND (size = 0 OR NOT $2) \
+                 AND object_key <> ALL($3) ORDER BY 1 LIMIT $1 \
              FOR UPDATE SKIP LOCKED",
         )
         .bind(BATCH)
         .bind(EXPORTS.load(Ordering::SeqCst) > 0)
+        .bind(&failed)
         .fetch_all(&mut *tx)
         .await?;
         if keys.is_empty() {
-            return Ok(());
+            return error.map_or(Ok(()), Err);
         }
         let store = store.clone();
-        let (removed, outcome) = tokio::task::spawn_blocking(move || {
-            let mut removed = Vec::new();
+        let (removed, resisting, problem) = tokio::task::spawn_blocking(move || {
+            let (mut removed, mut resisting, mut problem) = (Vec::new(), Vec::new(), None);
             for key in keys {
-                if let Err(e) = store.delete(&key) {
-                    return (removed, Err(e));
+                match store.delete(&key) {
+                    Ok(()) => removed.push(key),
+                    Err(e) => {
+                        resisting.push(key);
+                        problem = Some(e);
+                    }
                 }
-                removed.push(key);
+                // The storage itself does not answer.
+                if removed.is_empty() && resisting.len() >= MAX_FAILURES {
+                    break;
+                }
             }
-            (removed, Ok(()))
+            (removed, resisting, problem)
         })
         .await?;
         sqlx::query("DELETE FROM discarded_files WHERE object_key = ANY($1)")
@@ -72,7 +87,11 @@ pub async fn remove(pool: &PgPool, store: &Arc<EncryptedStore>) -> Result<()> {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        outcome?;
+        error = error.or(problem);
+        failed.extend(resisting);
+        if removed.is_empty() && failed.len() >= MAX_FAILURES {
+            return error.map_or(Ok(()), Err);
+        }
     }
 }
 
@@ -157,6 +176,37 @@ pub async fn keep_removing(pool: PgPool, store: Arc<EncryptedStore>) {
 mod tests {
     use super::*;
     use crate::test_support::{epub, TestApp};
+
+    #[sqlx::test]
+    async fn a_file_that_resists_does_not_hold_the_others(pool: PgPool) {
+        let app = TestApp::new(pool.clone());
+        let mut keys = Vec::new();
+        for _ in 0..3 {
+            keys.push(app.store.store(b"content").unwrap());
+        }
+        keys.sort();
+        for key in &keys {
+            sqlx::query(
+                "INSERT INTO discarded_files (object_key, removable_at) VALUES ($1, now())",
+            )
+            .bind(key)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        // A folder cannot be removed as a file.
+        let file = app.dir.join(&keys[0]);
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(remove(&pool, &app.store).await.is_err());
+        let left: Vec<String> = sqlx::query_scalar("SELECT object_key FROM discarded_files")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, keys[..1]);
+        std::fs::remove_dir(&file).unwrap();
+        remove(&pool, &app.store).await.unwrap();
+    }
 
     #[sqlx::test]
     async fn a_file_that_no_book_got_is_removed_later(pool: PgPool) {

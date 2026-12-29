@@ -48,12 +48,48 @@ fn place(location: &Value) -> (i64, i64) {
     }
 }
 
-/// The file whose text is read: the one asked, or else the best one that has a text.
-async fn choose(state: &AppState, book: Uuid, format: Option<&str>) -> Result<String, AppError> {
-    let mut files: Vec<(String, bool, bool)> = sqlx::query_as(
+/// What a file must have to be the one that is read.
+#[derive(Clone, Copy)]
+enum Need<'a> {
+    Text,
+    Pages,
+    /// A table of contents: these formats have one.
+    Chapters(&'a [String]),
+}
+
+/// The file that is read for a chapter, when no format is asked. None without any text.
+pub async fn with_contents(
+    state: &AppState,
+    book: Uuid,
+    inside: &contents::Inside,
+) -> Result<Option<String>, AppError> {
+    let formats = formats(inside);
+    match choose(state, book, None, Need::Chapters(&formats)).await {
+        Ok(format) => Ok(Some(format)),
+        Err(AppError::Rejected(..)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Those that have a table of contents.
+fn formats(inside: &contents::Inside) -> Vec<String> {
+    let formats = inside.chapters.iter().map(|(format, _)| format.clone());
+    formats.collect()
+}
+
+/// The file whose text is read: the one asked, or else the best one that has what is needed.
+async fn choose(
+    state: &AppState,
+    book: Uuid,
+    format: Option<&str>,
+    need: Need<'_>,
+) -> Result<String, AppError> {
+    let mut files: Vec<(String, bool, bool, bool)> = sqlx::query_as(
         // Never the text of a file that was replaced since.
         "SELECT f.format, f.text_key IS NOT DISTINCT FROM f.object_key AND f.object_key IS NOT NULL, \
-         EXISTS (SELECT FROM passages p WHERE p.book_id = f.book_id AND p.format = f.format) \
+         EXISTS (SELECT FROM passages p WHERE p.book_id = f.book_id AND p.format = f.format), \
+         COALESCE((SELECT p.location->>'page' IS NOT NULL FROM passages p \
+           WHERE p.book_id = f.book_id AND p.format = f.format ORDER BY p.position LIMIT 1), false) \
          FROM book_formats f WHERE f.book_id = $1 AND ($2::text IS NULL OR f.format = $2) \
          ORDER BY f.format",
     )
@@ -68,15 +104,36 @@ async fn choose(state: &AppState, book: Uuid, format: Option<&str>) -> Result<St
             "the book has no such file",
         ));
     }
-    if let Some((format, ..)) = files
-        .iter()
-        .find(|(_, is_read, has_text)| *is_read && *has_text)
-    {
+    let read = || {
+        files
+            .iter()
+            .filter(|(_, is_read, has_text, _)| *is_read && *has_text)
+    };
+    let best = read().find(|(format, .., has_pages)| match need {
+        Need::Text => true,
+        Need::Pages => *has_pages,
+        Need::Chapters(formats) => formats.contains(format),
+    });
+    if let Some((format, ..)) = best {
         return Ok(format.clone());
     }
     let is_waiting = files
         .iter()
-        .any(|(format, is_read, _)| !is_read && matches!(format.as_str(), "EPUB" | "PDF"));
+        .any(|(format, is_read, ..)| !is_read && matches!(format.as_str(), "EPUB" | "PDF"));
+    if let Some((format, ..)) = read().next() {
+        return match need {
+            // The PDF comes later.
+            Need::Pages if is_waiting => Err(AppError::rejected(
+                "text_waiting",
+                "the server has not read this file yet",
+            )),
+            Need::Pages => Err(AppError::rejected(
+                "page_not_found",
+                "the text of this file has no pages",
+            )),
+            _ => Ok(format.clone()),
+        };
+    }
     Err(match is_waiting {
         true => AppError::rejected("text_waiting", "the server has not read this file yet"),
         false => AppError::rejected("text_missing", "no text is known for this document"),
@@ -92,7 +149,13 @@ pub async fn read(
 ) -> Result<Value, AppError> {
     // Checks that this person sees the book.
     let inside = contents::of(state, user, book).await?;
-    let format = choose(state, book, wanted.format.as_deref()).await?;
+    let formats = formats(&inside);
+    let need = match (wanted.chapter, wanted.first_page) {
+        (_, Some(_)) => Need::Pages,
+        (Some(_), None) => Need::Chapters(&formats),
+        (None, None) => Need::Text,
+    };
+    let format = choose(state, book, wanted.format.as_deref(), need).await?;
     let chapters = inside.chapters.into_iter().find(|(of, _)| *of == format);
     let chapters = chapters.map_or(Value::Null, |(_, Jsonb(chapters))| chapters);
     let chapters: Vec<&Value> = chapters.as_array().into_iter().flatten().collect();

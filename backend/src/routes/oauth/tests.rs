@@ -717,3 +717,28 @@ async fn the_consent_is_that_of_the_account_that_was_shown(pool: PgPool) {
         assert_eq!(status, expected);
     }
 }
+
+#[sqlx::test]
+async fn what_can_no_longer_be_renewed_is_not_shown(pool: PgPool) {
+    let app = app(pool);
+    let who = app.user().await;
+    connect(&app, &who, reading()).await;
+    let shown = |list: Value| list["tokens"].as_array().unwrap().len();
+    assert_eq!(shown(app.get_json(&who, "/tokens").await), 1);
+    sqlx::query("UPDATE oauth_secrets SET expires_at = now() - interval '1 second'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(shown(app.get_json(&who, "/tokens").await), 0);
+}
+
+#[sqlx::test]
+async fn a_failure_is_not_an_absence(pool: PgPool) {
+    let app = app(pool);
+    app.pool.close().await;
+    let path = "/.well-known/oauth-authorization-server";
+    let (status, _, _) = app
+        .exchange(&nobody(), Request::get(path), Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+}

@@ -144,6 +144,7 @@ pub const CODES: &[&str] = &[
     "notes_too_large",
     "page_not_found",
     "password_too_short",
+    "port_invalid",
     "price_invalid",
     "provider_unknown",
     "publication_needed",

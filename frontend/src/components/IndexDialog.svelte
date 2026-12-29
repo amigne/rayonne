@@ -74,9 +74,10 @@
         <p class="muted">{$t('index_first_failures')}</p>
       {/if}
       <ul>
-        {#each index.failures as f (f.id + f.format)}
+        {#each index.failures as f (`${f.id} ${f.format}`)}
           <li>
-            <strong>{f.title}</strong> ({f.format})
+            <strong>{f.title}</strong>
+            {#if f.format}({f.format}){/if}
             <span class="muted">{$t(`index_failed_${f.reason}`)}</span>
           </li>
         {/each}

@@ -8,16 +8,19 @@
 //! then tries again.
 
 use std::collections::{HashMap, HashSet};
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use futures_util::FutureExt;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool};
+use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use super::place::{Got, Place, Trouble};
@@ -221,7 +224,10 @@ impl Importer {
 
     async fn start_all(self: &Arc<Self>, working: Arc<Mutex<HashSet<Uuid>>>) {
         let importer = self;
+        // They stop with this: another process may go on with the imports.
+        let mut works = JoinSet::new();
         loop {
+            while works.try_join_next().is_some() {}
             let busy: Vec<Uuid> = working.lock().unwrap().iter().copied().collect();
             match importer.due(&busy).await {
                 Ok(mut due) => {
@@ -233,11 +239,11 @@ impl Importer {
                     for id in due {
                         working.lock().unwrap().insert(id);
                         let (importer, working) = (importer.clone(), working.clone());
-                        tokio::spawn(async move {
-                            // In a task of its own: a panic does not stop the others.
-                            let work = tokio::spawn(async move { importer.work(id).await });
-                            if let Err(e) = work.await {
-                                tracing::error!(error = %e, "an import was interrupted");
+                        works.spawn(async move {
+                            // A panic does not stop the others.
+                            let work = AssertUnwindSafe(importer.work(id)).catch_unwind();
+                            if work.await.is_err() {
+                                tracing::error!(import = %id, "an import was interrupted");
                                 tokio::time::sleep(Duration::from_secs(60)).await;
                             }
                             working.lock().unwrap().remove(&id);

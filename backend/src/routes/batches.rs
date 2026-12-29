@@ -21,6 +21,7 @@ use crate::error::AppError;
 use crate::filters::Scope;
 use crate::proposals;
 use crate::sources::Source;
+use crate::words;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -148,7 +149,8 @@ async fn estimate(
     let all: i64 = count("")
         .build_query_scalar()
         .fetch_one(&state.pool)
-        .await?;
+        .await
+        .map_err(words::error)?;
     let books: i64 = count(NOT_QUEUED)
         .build_query_scalar()
         .fetch_one(&state.pool)
@@ -264,7 +266,8 @@ async fn start(
          limited = false \
          WHERE batch_books.state = 'failed'",
     );
-    let books = query.build().execute(&mut *tx).await?.rows_affected() as i64;
+    let books = query.build().execute(&mut *tx).await;
+    let books = books.map_err(words::error)?.rows_affected() as i64;
     if books == 0 || books > MAX_BOOKS {
         return Err(match books {
             0 => AppError::Rejected("batch_empty", "no book to ask about".to_string()),

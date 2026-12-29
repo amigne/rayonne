@@ -11,6 +11,7 @@
   import googleLogo from '../assets/powered-by-google.png';
   import { api, authBlob, type BookRecord, type Proposals } from '../lib/api';
   import { LICENSES, takenFrom } from '../lib/completion';
+  import { keepNewIdentifiers } from '../lib/identifiers';
   import { explain, t, tFor } from '../lib/i18n';
   import { languageName } from '../lib/languages';
   import { roles, type Roles } from '../lib/people';
@@ -272,6 +273,7 @@
     let isEdited = false;
     try {
       const edit = changes();
+      await keepNewIdentifiers(original, edit);
       if (Object.keys(edit).length) {
         await api.editBook(original.id, edit);
         isEdited = true;

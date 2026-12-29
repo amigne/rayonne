@@ -665,7 +665,7 @@ pub fn spec() -> Value {
                     "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object", "required": ["articles"],
-                        "properties": { "articles": { "type": "array", "maxItems": 1000, "items": {
+                        "properties": { "known": { "type": "array", "description": "The articles that were shown: nothing changes if others have taken their place (record_changed)" }, "articles": { "type": "array", "maxItems": 1000, "items": {
                             "type": "object", "required": ["title"], "additionalProperties": false,
                             "properties": {
                                 "title": { "type": "string" },
@@ -951,7 +951,7 @@ pub fn spec() -> Value {
                 "get": {
                     "summary": "What deleting an account would delete, and who would lose access",
                     "security": secured(), "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ libraries: [{ id, name, books, people }], confirmation }") }
+                    "responses": { "200": obj("{ libraries: [{ id, name, books, people }], unmanaged, confirmation }. `unmanaged` names the libraries that stay, but whose other administrators are all deactivated") }
                 }
             },
             "/admin/invitations/{id}": {
@@ -1072,7 +1072,7 @@ pub fn spec() -> Value {
             "/libraries/{id}/members": {
                 "get": { "summary": "Members of a library (its administrators)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ members }"), "403": obj("Only for the administrators of the library") } },
+                    "responses": { "200": obj("{ members: [{ id, email, role, can_download, active }] }"), "403": obj("Only for the administrators of the library") } },
                 "post": { "summary": "Give someone access, or change it (read, read_write or admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
@@ -1440,7 +1440,8 @@ pub fn spec() -> Value {
                 "put": { "summary": "Change one's own annotation", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
-                        "properties": { "note": { "type": "string" }, "color": { "type": "string" }, "shared": { "type": "boolean" } } } } } },
+                        "properties": { "note": { "type": ["string", "null"] }, "color": { "type": "string" }, "shared": { "type": "boolean" } },
+                        "description": "What is missing does not change. Null removes the note" } } } },
                     "responses": { "200": obj("Changed") } },
                 "delete": { "summary": "Delete one's own annotation", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],

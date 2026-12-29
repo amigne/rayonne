@@ -14,6 +14,7 @@
     type Doubt,
     type FieldValue,
   } from '../lib/completion';
+  import { keepNewIdentifiers } from '../lib/identifiers';
   import { explain, shownTitle, t } from '../lib/i18n';
   import { isPeriodical } from '../lib/issues';
   import { notices } from '../lib/notices.svelte';
@@ -133,6 +134,7 @@
           .map((a) => ({ field: a.doubt.field, sources: a.options[a.chosen].sources })),
       );
       if (taken.length) changes.taken = taken;
+      await keepNewIdentifiers(checked, changes);
       await api.confirmBook(checked.id, changes);
       edited.saved();
       const isHere = !gone && book === checked;
