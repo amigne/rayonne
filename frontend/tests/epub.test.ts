@@ -11,6 +11,7 @@ class FakeRendition {
   destroyed = false;
   manager = { clear: vi.fn() };
   contents: unknown[] = [];
+  shownViews: unknown[] = [];
   #listeners: [string, (...args: unknown[]) => void, boolean][] = [];
 
   on(type: string, listener: (...args: unknown[]) => void): void {
@@ -44,6 +45,9 @@ class FakeRendition {
   destroy(): void {
     this.destroyed = true;
   }
+  views(): unknown[] {
+    return this.shownViews;
+  }
   getContents(): unknown[] {
     return this.contents;
   }
@@ -53,6 +57,8 @@ let renditions: FakeRendition[];
 let resize: () => void;
 let moved: [string, boolean][];
 let selections: boolean[];
+let followed: (string | null)[];
+let book: Record<string, unknown>;
 let view: EpubView;
 let width: number;
 const revoked = vi.fn();
@@ -83,10 +89,12 @@ beforeEach(() => {
   renditions = [];
   moved = [];
   selections = [];
+  followed = [];
+  revoked.mockClear();
   const el = document.createElement('div');
   width = 800;
   Object.defineProperties(el, { clientWidth: { get: () => width }, clientHeight: { value: 600 } });
-  const book = {
+  book = {
     opened: Promise.resolve(),
     on: () => {},
     destroy: () => {},
@@ -103,6 +111,7 @@ beforeEach(() => {
     moved: (...at) => moved.push(at),
     turning: () => {},
     selected: (is) => selections.push(is),
+    followed: (place) => followed.push(place),
   });
 });
 
@@ -205,9 +214,12 @@ test('a change of size waits for the page that is turned, and keeps the place', 
   last().emit('relocated', { start: { cfi: 'before second' }, atEnd: true });
   expect(view.place).toBe('second');
   expect(moved.at(-1)).toEqual(['second', false]);
-  // Following a link to the end is not reading up to there.
-  last().emit('relocated', { start: { cfi: 'end' }, atEnd: true });
-  expect(moved.at(-1)).toEqual(['end', false]);
+  // epub.js can tell it again, once the page is laid out.
+  last().emit('relocated', { start: { cfi: 'before second' }, atEnd: true });
+  expect(view.place).toBe('second');
+  view.turn(true);
+  last().emit('relocated', { start: { cfi: 'third' } });
+  expect(view.place).toBe('third');
 });
 
 test('images and fonts leave the memory with the book', () => {
@@ -247,4 +259,141 @@ test('a passage is only taken when it is asked for, once it is entirely selected
   expect(selections).toEqual([true, false, true, false]);
   expect(view.takeSelection()).toBeNull();
   text.remove();
+});
+
+test('a book that is entirely on screen is read', async () => {
+  void view.start([]);
+  await settle();
+  last().asked.at(-1)!.done();
+  await settle();
+  last().emit('relocated', { start: { cfi: 'only' }, atStart: true, atEnd: true });
+  await settle();
+  expect(moved).toEqual([['only', true]]);
+  expect(view.isWhole).toBe(true);
+});
+
+/** Sections as epub.js makes them: it knows nothing around those outside the reading order. */
+function sections(...names: [string, boolean][]) {
+  const made = names.map(([href, linear]) => ({
+    href,
+    linear,
+    url: `/OEBPS/${href}`,
+    next: (): unknown => undefined,
+    prev: (): unknown => undefined,
+  }));
+  book.spine = { each: (see: (section: unknown) => void) => made.forEach(see) };
+  return made;
+}
+
+test('the pages can be turned from a note outside the reading order', async () => {
+  const [one, note, two, last] = sections(
+    ['one.xhtml', true],
+    ['note.xhtml', false],
+    ['two.xhtml', true],
+    ['last.xhtml', false],
+  );
+  book.archive = undefined;
+  await view.open();
+  expect(note.next()).toBe(two);
+  expect(note.prev()).toBe(one);
+  expect(last.next()).toBeUndefined();
+  expect(last.prev()).toBe(two);
+});
+
+test('a missing file does not shift the next ones', async () => {
+  sections();
+  const resources = {
+    urls: ['missing.png', 'a.png', 'style.css'],
+    // As epub.js leaves them.
+    replacementUrls: ['blob:a', 'blob:css', 'blob:wrong'] as unknown[],
+    replaceCss: vi.fn(async () => {
+      expect(resources.replacementUrls).toEqual([undefined, 'blob:a', 'blob:css']);
+      resources.replacementUrls[2] = 'blob:right';
+    }),
+  };
+  Object.assign(book, {
+    resources,
+    resolve: (url: string) => `/OEBPS/${url}`,
+    archive: { urlCache: { '/OEBPS/a.png': 'blob:a', '/OEBPS/style.css': 'blob:css' } },
+  });
+  await view.open();
+  expect(resources.replacementUrls).toEqual([undefined, 'blob:a', 'blob:right']);
+  expect(revoked.mock.calls.flat()).toEqual(['blob:wrong']);
+  // Nothing to repair.
+  resources.urls = ['a.png', 'style.css'];
+  await view.open();
+  expect(resources.replaceCss).toHaveBeenCalledOnce();
+});
+
+test('links lead to a place of the book, or to a web site in another tab', async () => {
+  const [from] = sections(['a b.xhtml', true], ['notes.xhtml', false]);
+  void view.start([]);
+  await settle();
+  const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+  const page = document.implementation.createHTMLDocument();
+  page.body.innerHTML = `
+    <a href="notes.xhtml#n1"><i>note</i></a>
+    <map><area href="a%20b.xhtml" /></map>
+    <svg><a xlink:href="#%C3%A9"><text>here</text></a></svg>
+    <a href="gone.xhtml">gone</a>
+    <a href="https://example.org/x">web</a>
+    <a href="javascript:alert(1)">script</a>
+    <a href="mailto:a@example.org">mail</a>
+    <p>text</p>`;
+  const native = vi.fn();
+  page.querySelector('i')!.parentElement!.onclick = native;
+  last().emit('rendered', from, { contents: { document: page } });
+  const click = (selector: string): boolean =>
+    page
+      .querySelector(selector)!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  for (const selector of ['i', 'area', 'text', '[href^=gone]']) expect(click(selector)).toBe(false);
+  expect(followed).toEqual(['notes.xhtml#n1', 'a b.xhtml', 'a b.xhtml#é', null]);
+  // epub.js would follow it too.
+  expect(native).not.toHaveBeenCalled();
+  expect(opened).not.toHaveBeenCalled();
+  expect(click('[href^=https]')).toBe(false);
+  expect(opened).toHaveBeenCalledExactlyOnceWith(
+    'https://example.org/x',
+    '_blank',
+    'noopener,noreferrer',
+  );
+  expect(click('[href^=javascript]')).toBe(false);
+  expect(click('[href^=mailto]')).toBe(true);
+  expect(click('p')).toBe(true);
+  expect(opened).toHaveBeenCalledOnce();
+  expect(followed).toHaveLength(4);
+});
+
+test('highlights are drawn once, and leave with the annotation', async () => {
+  void view.start([]);
+  await settle();
+  const text = document.createElement('p');
+  text.textContent = 'Some words';
+  const found = document.createRange();
+  found.selectNodeContents(text);
+  const empty = document.createRange();
+  const here = 'epubcfi(/6/4!/4/2,/1:0,/1:4)';
+  const lost = 'epubcfi(/6/4!/4/90,/1:0,/1:4)';
+  const cut = 'epubcfi(/6/4!/4/4,/1:0,/1:4)';
+  const elsewhere = 'epubcfi(/6/8!/4/2,/1:0,/1:4)';
+  const drawn: string[] = [];
+  const shownView = {
+    index: 1,
+    contents: { range: (cfi: string) => (cfi === lost ? null : cfi === cut ? empty : found) },
+    highlights: {} as Record<string, unknown>,
+    highlight(cfi: string) {
+      drawn.push(cfi);
+      this.highlights[cfi] = {};
+    },
+    unhighlight(cfi: string) {
+      delete this.highlights[cfi];
+    },
+  };
+  last().shownViews = [shownView];
+  view.highlight([here, lost, cut, elsewhere, 'nonsense']);
+  view.highlight([here, lost]);
+  expect(drawn).toEqual([here]);
+  view.highlight([]);
+  expect(shownView.highlights).toEqual({});
 });

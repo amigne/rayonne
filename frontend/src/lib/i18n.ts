@@ -511,6 +511,8 @@ export const messages: Record<Locale, Dict> = {
     annotations_missing: 'Vos annotations n’ont pas pu être chargées.',
     review_not_saved: 'Cette appréciation n’est pas enregistrée.',
     note_not_saved: 'Cette note n’est pas enregistrée.',
+    highlight_not_saved: 'Ce passage n’est pas surligné.',
+    place_not_saved: 'Votre place dans le document n’est pas enregistrée.',
     contents_missing: 'Le contenu n’a pas pu être chargé.',
     server_missing: 'Le serveur ne répond pas comme prévu.',
     bookmark_page: 'Marquer cette planche',
@@ -1996,6 +1998,8 @@ export const messages: Record<Locale, Dict> = {
     annotations_missing: 'Your annotations could not be loaded.',
     review_not_saved: 'This rating is not saved.',
     note_not_saved: 'This note is not saved.',
+    highlight_not_saved: 'This passage is not highlighted.',
+    place_not_saved: 'Your place in the document is not saved.',
     contents_missing: 'The contents could not be loaded.',
     server_missing: 'The server does not answer as expected.',
     bookmark_page: 'Bookmark this page',
@@ -2964,7 +2968,8 @@ export const messages: Record<Locale, Dict> = {
 };
 
 const LOCALE_KEY = 'language';
-const isLocale = (text: string | null): text is Locale => !!text && Object.hasOwn(messages, text);
+const isLocale = (text: string | null): text is Locale =>
+  !!text && Object.keys(messages).includes(text);
 
 /** The language chosen in this browser, or else the first of its own that exists here. */
 export function firstLocale(): Locale {

@@ -1,4 +1,5 @@
-import type { Book, Contents, Location, Rendition } from 'epubjs';
+import { EpubCFI, type Book, type Contents, type Location, type Rendition } from 'epubjs';
+import type { default as Section, SpineItem } from 'epubjs/types/section';
 import { inTime } from './wait';
 
 /** epub.js waits for ever for a place that the book does not have. */
@@ -11,6 +12,34 @@ const LOCATE_MS = 2_000;
 const SELECTION_MS = 200;
 /** Looks without a selection before it is forgotten: on a phone, touching a button drops it. */
 const FORGET_AFTER = 3;
+/** Stands for the address of the book, to tell its own links from those to web sites. */
+const INSIDE = 'http://book.invalid';
+
+/** A section on screen. The types of epub.js leave most of it out. */
+interface View {
+  index: number;
+  contents?: Contents;
+  highlights: Record<string, unknown>;
+  highlight(cfi: string, data: object, done: undefined, name: string): void;
+  unhighlight(cfi: string): void;
+}
+
+const decoded = (text: string): string => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+};
+
+/** The section that holds a place, or -1. */
+function sectionOf(cfi: string): number {
+  try {
+    return new EpubCFI(cfi).spinePos;
+  } catch {
+    return -1;
+  }
+}
 
 /** Waits until epub.js knows which page it shows. It says nothing if it is still the same. */
 async function located(on: Rendition): Promise<void> {
@@ -22,11 +51,13 @@ export interface EpubEvents {
   /** There is a new rendition, that knows nothing of the former one. */
   renewed: () => void;
   rendered: () => void;
-  /** `atEnd` tells that pages were turned up to the end. */
+  /** `atEnd` tells that pages were turned up to the end, or that all is on screen. */
   moved: (cfi: string, atEnd: boolean) => void;
   turning: () => void;
   /** Tells whether there is a selection that can be highlighted. */
   selected: (selected: boolean) => void;
+  /** A link of the book was chosen. There is no place when the book does not show it. */
+  followed: (place: string | null) => void;
 }
 
 interface Selected {
@@ -44,6 +75,8 @@ export class EpubView {
   rendition: Rendition | null = null;
   /** The last place that was shown. */
   place: string | undefined;
+  /** The whole book is on screen. */
+  isWhole = false;
 
   #book: Book;
   #el: HTMLElement;
@@ -57,7 +90,7 @@ export class EpubView {
   #hasTurned = false;
   /** Pages that are being turned. */
   #turning = 0;
-  /** The page was only laid out again: the place is the same. */
+  /** The page was only laid out again: the place is the same, until it is left. */
   #isSame = false;
   #size = '';
   /** Ends the search of a place when another one is asked for. */
@@ -123,6 +156,87 @@ export class EpubView {
     await inTime(Promise.race([this.#book.opened, this.#failed]), OPEN_MS);
     // epub.js only has it with the table of contents, but always looks into it.
     (this.#book as { pageList?: unknown }).pageList ??= { pageFromCfi: () => -1, destroy() {} };
+    this.#joinNotes();
+    await this.#repairFiles();
+  }
+
+  /** epub.js knows no page around the sections that are outside the reading order. */
+  #joinNotes(): void {
+    const sections: Section[] = [];
+    this.#book.spine.each((section: Section) => sections.push(section));
+    sections.forEach((section, at) => {
+      if (section.linear) return;
+      const near = (some: Section[]) => some.find((other) => other.linear) as unknown as SpineItem;
+      section.next = () => near(sections.slice(at + 1));
+      section.prev = () => near(sections.slice(0, at).reverse());
+    });
+  }
+
+  /** epub.js gives each file the address of another one when one before it is missing. */
+  async #repairFiles(): Promise<void> {
+    const { archive, resources } = this.#book as unknown as {
+      archive?: { urlCache: Record<string, string> };
+      resources: { urls: string[]; replacementUrls: unknown[]; replaceCss(): Promise<unknown> };
+    };
+    if (!archive) return;
+    const urls = resources.urls.map((url) => archive.urlCache[this.#book.resolve(url)]);
+    if (urls.every(Boolean)) return;
+    // The style sheets were made with the wrong addresses.
+    const known = new Set<unknown>(urls);
+    for (const url of resources.replacementUrls) {
+      if (typeof url === 'string' && !known.has(url)) URL.revokeObjectURL(url);
+    }
+    resources.replacementUrls = urls;
+    await resources.replaceCss();
+  }
+
+  /** Highlights these passages, and no other. Those that the book does not have are left out. */
+  highlight(cfis: string[]): void {
+    const views = (this.rendition?.views() ?? []) as unknown as Pick<View[], 'forEach'>;
+    views.forEach((view) => {
+      if (!view.contents) return;
+      const here = cfis.filter((cfi) => sectionOf(cfi) === view.index);
+      for (const cfi of Object.keys(view.highlights)) {
+        if (!here.includes(cfi)) view.unhighlight(cfi);
+      }
+      for (const cfi of here) {
+        if (cfi in view.highlights) continue;
+        try {
+          // epub.js would fail each time that it lays the section out.
+          const range = view.contents.range(cfi) as Range | null;
+          if (range && !range.collapsed) view.highlight(cfi, {}, undefined, 'rayonne-hl');
+        } catch {
+          /* not a place of this book */
+        }
+      }
+    });
+  }
+
+  /** epub.js only follows some links, and those to web sites are blocked in the frame. */
+  #follow(click: Event, from: Section): void {
+    const link = (click.target as Element | null)?.closest('a, area');
+    const href = link?.getAttribute('href') ?? link?.getAttribute('xlink:href');
+    if (!href || /^(mailto|tel):/i.test(href)) return;
+    click.preventDefault();
+    click.stopPropagation();
+    let url: URL;
+    try {
+      url = new URL(href, INSIDE + from.url);
+    } catch {
+      this.#events.followed(null);
+      return;
+    }
+    if (url.origin === INSIDE) {
+      let place: string | null = null;
+      this.#book.spine.each((section: Section) => {
+        if (decoded(section.url ?? '') === decoded(url.pathname)) {
+          place = section.href + decoded(url.hash);
+        }
+      });
+      this.#events.followed(place);
+    } else if (url.protocol === 'https:' || url.protocol === 'http:') {
+      window.open(url.href, '_blank', 'noopener,noreferrer');
+    }
   }
 
   /**
@@ -263,15 +377,18 @@ export class EpubView {
     on.on('relocated', (at: Location) => {
       const cfi = at?.start?.cfi;
       if (!cfi || this.rendition !== on) return;
+      this.isWhole = at.atStart === true && at.atEnd === true;
       // The start of the page is a little before the place: it would go back each time.
-      if (this.#isSame && this.place) {
-        this.#isSame = false;
-        return;
-      }
+      // epub.js can tell it several times.
+      if (this.#isSame && this.place) return;
       this.place = cfi;
-      this.#events.moved(cfi, this.#hasTurned && at.atEnd === true);
+      this.#events.moved(cfi, this.isWhole || (this.#hasTurned && at.atEnd === true));
     });
-    on.on('rendered', this.#events.rendered);
+    on.on('rendered', (section: Section, view?: View) => {
+      const follow = (click: Event): void => this.#follow(click, section);
+      view?.contents?.document.addEventListener('click', follow, true);
+      this.#events.rendered();
+    });
     return on;
   }
 
