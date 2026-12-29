@@ -1358,6 +1358,26 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn an_export_keeps_a_file_that_someone_replaces(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", true).await;
+        let book = app.book(library, "PDF", &pdf(&["Old"])).await;
+        let key: String = sqlx::query_scalar("SELECT object_key FROM book_formats")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        let export = crate::discarded::Keep::new();
+        let path = format!("/books/{book}/formats?replace=true");
+        let (_, body) = app.send_file(&writer, &path, "a.pdf", &pdf(&["New"])).await;
+        assert_eq!(body["status"], "replaced");
+        assert!(app.store.load(&key).is_ok());
+        drop(export);
+        app.remove_replaced().await;
+        assert!(app.store.load(&key).is_err());
+    }
+
+    #[sqlx::test]
     async fn a_file_is_added_then_replaced_only_when_asked(pool: PgPool) {
         let app = TestApp::new(pool);
         let library = app.library().await;

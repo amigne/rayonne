@@ -1409,3 +1409,27 @@ async fn a_cover_that_cannot_be_read_waits_a_little(pool: PgPool) {
     }
     assert_eq!(app.get_json(&writer, &path).await["publisher"], "Gallimard");
 }
+
+#[sqlx::test]
+async fn catalogues_of_periodicals_are_enough_to_start(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    // All the sources are off after this.
+    shelves(&app, &[]).await;
+    let s = Settings::new(app.pool.clone(), MASTER_KEY);
+    for off in [settings::BNF, settings::DNB] {
+        s.set_bool(off, false).await.unwrap();
+    }
+    add(&app, &admin, library, &epub("Notes", "")).await;
+    sqlx::query("DELETE FROM completions")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let start = format!("/libraries/{library}/completion");
+    let (status, error) = app.post_any(&admin, &start, json!({})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["code"], "source_not_configured");
+    s.set_bool(settings::ZDB, true).await.unwrap();
+    assert_eq!(app.post_json(&admin, &start, json!({})).await["books"], 1);
+}

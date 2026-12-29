@@ -148,13 +148,13 @@ pub async fn put_file(
         ));
     }
     if let Some(key) = old {
-        // With its size, so that an export that has begun still finds it.
+        // With its size, so that an export that has begun still finds it. Old ones may have none.
         sqlx::query(
             "INSERT INTO discarded_files (object_key, size) VALUES ($1, $2) \
              ON CONFLICT DO NOTHING",
         )
         .bind(key)
-        .bind(size)
+        .bind(size.max(1))
         .execute(&mut *tx)
         .await?;
     }
