@@ -111,6 +111,16 @@ A new book or comic also gets a cover that is good enough (`backend/src/complete
    to check.
 3. Otherwise Rayonne makes one, from the title and the authors.
 
+The cover of an EPUB is the image that its package document names. When it names none that can be
+read, the first of these that gives a good image is used (`metadata::epub_cover`):
+
+1. the page that it names as the cover, or that its `guide` does, if this page shows a single image;
+2. the first page in the order of reading, if it shows a single image and no text;
+3. the image whose identifier or file name is `cover`.
+
+The EPUBs of books without a cover are looked at in the background, once for each file, so that
+those added before 0.0.1 get theirs (`backend/src/looks.rs`).
+
 A cover is not good enough when one of these is true (`cover::flaw`):
 
 | Flaw | Limit |
