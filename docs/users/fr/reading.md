@@ -14,6 +14,9 @@ Sous **Sommaire**, la fiche du livre donne ses chapitres, quand un EPUB ou un PD
 des matières. Choisissez-en un pour ouvrir le livre à cet endroit. **Reprendre ma lecture** vous
 ramène ensuite à votre place. Après l'ajout d'un fichier, la liste met un moment à apparaître.
 
+Un gros EPUB met un moment à arriver : le lecteur montre la part déjà reçue. Si la connexion
+est coupée entre-temps, choisissez **Réessayer**.
+
 Rayonne retient votre place, et la retrouve sur un autre appareil.
 
 - Tournez les pages avec les boutons ou les flèches du clavier.
