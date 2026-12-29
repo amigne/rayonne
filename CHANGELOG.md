@@ -4,6 +4,8 @@ Changes that matter to those who use or run Rayonne. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
 ## [0.0.0] - 2026-12-29
 
 The first release.
@@ -107,4 +109,5 @@ The first release.
 - Docker images for amd64 and arm64.
 - Licences and copyrights of all that the image contains, from the bottom of each page.
 
+[Unreleased]: https://github.com/amigne/rayonne/compare/v0.0.0...dev-0.0.1
 [0.0.0]: https://github.com/amigne/rayonne/releases/tag/v0.0.0
