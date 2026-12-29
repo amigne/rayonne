@@ -47,6 +47,7 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("PATCH", "/admin/users/:id") => "account.change",
         ("DELETE", "/admin/users/:id") => "account.delete",
         ("POST", "/admin/invitations") => "account.invite",
+        ("DELETE", "/admin/invitations/:id") => "account.invite_cancel",
         ("PUT", "/admin/settings/registration") => "settings.registration",
         ("PUT", "/admin/settings/ai") => "settings.ai",
         ("PUT", "/admin/settings/sources") => "settings.sources",

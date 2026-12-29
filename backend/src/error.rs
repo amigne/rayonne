@@ -105,6 +105,7 @@ pub const CODES: &[&str] = &[
     "import_source_needed",
     "internal",
     "invitation_invalid",
+    "invitation_not_found",
     "issn_invalid",
     "issue_date_invalid",
     "issue_date_unsuitable",

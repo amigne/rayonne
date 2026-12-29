@@ -9,6 +9,8 @@ Changes that matter to those who use or run Rayonne. The format follows
 ### Added
 
 - An icon for the tabs and bookmarks of browsers, and for the home screen of phones and tablets.
+- *Administration → Accounts* lists the invitations that wait for an answer. A global
+  administrator can cancel one: its link stops working at once.
 
 ### Changed
 

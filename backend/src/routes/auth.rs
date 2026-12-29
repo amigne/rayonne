@@ -166,22 +166,24 @@ struct InvitationData {
     can_download: bool,
 }
 
-/// An invitation gives nothing that its author could no longer give.
+/// An invitation, `i`, gives nothing that its author could no longer give.
+pub(super) const INVITATION_COUNTS: &str = "(i.invited_by IS NULL OR EXISTS ( \
+     SELECT FROM users u WHERE u.id = i.invited_by AND u.is_global_admin \
+     AND u.deactivated_at IS NULL AND (i.library_id IS NULL OR EXISTS ( \
+       SELECT FROM library_members m WHERE m.user_id = u.id \
+       AND m.library_id = i.library_id AND m.role = 'admin'))))";
+
 async fn load_invitation(
     db: &mut sqlx::PgConnection,
     token: &str,
 ) -> Result<Option<InvitationData>, AppError> {
-    let row: Option<InvitationData> = sqlx::query_as(
+    let row: Option<InvitationData> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT email::text AS email, is_global_admin, library_id, \
          library_role::text AS library_role, can_download \
          FROM invitations i \
          WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now() \
-         AND (invited_by IS NULL OR EXISTS ( \
-           SELECT FROM users u WHERE u.id = i.invited_by AND u.is_global_admin \
-           AND u.deactivated_at IS NULL AND (i.library_id IS NULL OR EXISTS ( \
-             SELECT FROM library_members m WHERE m.user_id = u.id \
-             AND m.library_id = i.library_id AND m.role = 'admin')))) FOR UPDATE OF i",
-    )
+         AND {INVITATION_COUNTS} FOR UPDATE OF i"
+    )))
     .bind(auth::token_hash(token))
     .fetch_optional(db)
     .await?;

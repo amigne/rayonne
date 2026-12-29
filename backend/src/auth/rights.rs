@@ -107,6 +107,7 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         | ("GET", "/admin/users/:id/deletion")
         | ("POST" | "PATCH" | "PUT" | "DELETE", "/admin/users" | "/admin/users/:id")
         | ("POST", "/admin/invitations" | "/admin/users/:id/password-link")
+        | ("DELETE", "/admin/invitations/:id")
         | ("POST", "/me/password" | "/me/sessions/end")
         | ("PUT", "/admin/settings/registration" | "/admin/settings/ai")
         | ("PUT", "/admin/settings/sources" | "/admin/settings/absent" | "/admin/settings/smtp")
@@ -179,7 +180,7 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         | (_, "/libraries/:id/names/distinct")
         | ("GET", "/admin/users" | "/admin/audit" | "/admin/settings" | "/admin/settings/ai")
         | ("GET", "/admin/settings/sources" | "/admin/settings/absent" | "/admin/settings/smtp")
-        | ("GET", "/admin/settings/mcp") => {
+        | ("GET", "/admin/settings/mcp" | "/admin/invitations") => {
             Full
         }
         _ => return None,
