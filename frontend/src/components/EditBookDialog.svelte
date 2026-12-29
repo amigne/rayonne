@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type BookRecord, type Publication } from '../lib/api';
   import { types, type DocumentType } from '../lib/browse.svelte';
+  import { keepNewIdentifiers } from '../lib/identifiers';
   import { explain, shownTitle, t, tFor } from '../lib/i18n';
   import { frequencies, isPeriodical, type Frequency } from '../lib/issues';
   import {
@@ -223,6 +224,7 @@
     error = '';
     try {
       const edit = changes();
+      await keepNewIdentifiers(original, edit);
       if (Object.keys(edit).length) await api.editBook(original.id, edit);
       if (cover) await api.replaceCover(original.id, cover);
       onSaved(original.id);

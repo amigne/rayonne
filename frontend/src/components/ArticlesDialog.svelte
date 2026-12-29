@@ -27,6 +27,8 @@
     page: a?.page ?? (null as number | null),
   });
 
+  // svelte-ignore state_referenced_locally
+  const known = articles;
   // The dialog edits a copy taken when it opens.
   // svelte-ignore state_referenced_locally
   let rows = $state(articles.length ? articles.map(row) : [row()]);
@@ -71,7 +73,7 @@
         section: section.trim() || null,
         page: page || null,
       }));
-      await api.saveArticles(bookId, written);
+      await api.saveArticles(bookId, written, known);
       onSaved();
     } catch (err) {
       error = $explain(err);

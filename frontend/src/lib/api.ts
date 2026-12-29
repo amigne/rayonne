@@ -241,7 +241,8 @@ export interface IndexState {
   texts: Progress;
   vectors: Progress;
   failure_count: number;
-  failures: { id: string; title: string; format: string; error: string }[];
+  /** Without a format when the vector of the whole book failed. */
+  failures: { id: string; title: string; format: string | null; error: string }[];
 }
 
 /** Parameters of a request about these libraries. There must be some: without
@@ -391,6 +392,7 @@ export interface Member {
   email: string;
   role: Role;
   can_download: boolean;
+  active: boolean;
 }
 
 /** An account, as administrators see it. */
@@ -406,6 +408,8 @@ export interface Account {
 export interface Deletion {
   /** `people` are the addresses of the others who have access. */
   libraries: { id: string; name: string; books: number; people: string[] }[];
+  /** Names of those that stay, but whose other administrators are all deactivated. */
+  unmanaged: string[];
   /** To send back, so that nothing else is deleted than what was shown. */
   confirmation: string;
 }
@@ -1210,10 +1214,11 @@ export const api = {
   contents(id: string): Promise<BookContents> {
     return request(`/books/${id}/contents`);
   },
-  saveArticles(id: string, articles: Article[]): Promise<void> {
+  /** Refused if others have taken the place of those that were `known`. */
+  saveArticles(id: string, articles: Article[], known: Article[]): Promise<void> {
     return request(`/books/${id}/articles`, {
       method: 'PUT',
-      body: JSON.stringify({ articles }),
+      body: JSON.stringify({ articles, known }),
     });
   },
   myAppreciations(id: string): Promise<{ appreciations: MyRating[] }> {

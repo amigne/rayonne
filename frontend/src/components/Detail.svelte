@@ -270,6 +270,7 @@
             if (c.datatype === 'bool') return value === '1' ? $t('yes') : $t('no');
             if (c.datatype === 'rating') return `${Number(value) / 2}/5`;
             if (c.datatype === 'datetime') return value.slice(0, 10);
+            if (c.datatype === 'comments') return paragraphs(value).join('\n');
             return value;
           });
         return { label: c.label, name: c.name, text: values.join(', ') };
@@ -518,7 +519,7 @@
         {#each customFields(book) as f (f.label)}
           <div>
             <dt>{f.name}</dt>
-            <dd>{f.text}</dd>
+            <dd class="text">{f.text}</dd>
           </div>
         {/each}
         {#if (book.identifiers ?? []).length}
@@ -860,6 +861,9 @@
     margin: 0;
     text-align: right;
     overflow-wrap: anywhere;
+  }
+  .facts .text {
+    white-space: pre-line;
   }
   .identifier {
     display: block;
