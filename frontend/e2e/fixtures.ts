@@ -233,6 +233,8 @@ export async function openRead(person: Person, title: string, entry: string) {
 export async function goThrough(dialog: Locator): Promise<void> {
   const page = dialog.page();
   await expect(dialog.locator(':focus')).toHaveCount(1);
+  // The buttons of the messages over it would be reached too, for as long as they last.
+  await expect(page.locator('.notices button')).toHaveCount(0);
   const at = () =>
     dialog.evaluate((panel) => {
       const all = [...panel.querySelectorAll('button, [href], input, select, textarea')];
