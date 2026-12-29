@@ -177,6 +177,25 @@ async fn put(db: &mut PgConnection, book: Uuid, key: Option<&str>) -> sqlx::Resu
     Ok(())
 }
 
+/// The file of a book that has no cover turned out to have one. Returns false if the book got
+/// one meanwhile.
+pub async fn found_in_file(db: &mut PgConnection, book: Uuid, key: &str) -> sqlx::Result<bool> {
+    let lacks: Option<bool> = sqlx::query_scalar(
+        "SELECT cover_object_key IS NULL AND deleted_at IS NULL AND NOT EXISTS \
+         (SELECT FROM book_origins o WHERE o.book_id = b.id AND o.field = 'cover' \
+          AND o.origin = 'person') FROM books b WHERE id = $1 FOR UPDATE",
+    )
+    .bind(book)
+    .fetch_optional(&mut *db)
+    .await?;
+    if lacks != Some(true) {
+        return Ok(false);
+    }
+    put(&mut *db, book, Some(key)).await?;
+    set_origin(db, book, &[Field::Cover], Origin::File, &[]).await?;
+    Ok(true)
+}
+
 /// Someone chose this cover.
 pub async fn choose(db: &mut PgConnection, book: Uuid, key: &str) -> sqlx::Result<()> {
     put(&mut *db, book, Some(key)).await?;

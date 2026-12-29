@@ -554,6 +554,9 @@ export const messages: Record<Locale, Dict> = {
     part_outdated: 'Rayonne a été mis à jour. Rechargez la page pour continuer votre lecture.',
     part_reload: 'Recharger la page',
     part_retry: 'Réessayer',
+    opening: 'Ouverture du document…',
+    opened: 'Le document est ouvert.',
+    received_part: '{percent} % · {received} sur {total}',
     pdf_reader_missing:
       'Le lecteur de PDF n’a pas pu être chargé. Une extension de votre navigateur le bloque peut-être.',
     pdf_incomplete:
@@ -974,7 +977,6 @@ export const messages: Record<Locale, Dict> = {
     'audit_library.clean': 'Nettoyage des fichiers lancé',
     'audit_library.clean_stop': 'Nettoyage des fichiers arrêté',
     audit_detail_files: 'fichiers :',
-    size_saved: '{size} économisés',
     rejected_too_many_exports: 'Trop d’exports en cours. Réessayez plus tard.',
     second_factor: 'Double authentification',
     second_factor_hint:
@@ -2037,6 +2039,9 @@ export const messages: Record<Locale, Dict> = {
     part_outdated: 'Rayonne was updated. Reload the page to go on reading.',
     part_reload: 'Reload the page',
     part_retry: 'Try again',
+    opening: 'Opening the document…',
+    opened: 'The document is open.',
+    received_part: '{percent}% · {received} of {total}',
     pdf_reader_missing:
       'The PDF reader could not be loaded. An extension of your browser may block it.',
     pdf_incomplete: 'A file of the PDF reader could not be loaded: pages may be incomplete.',
@@ -2446,7 +2451,6 @@ export const messages: Record<Locale, Dict> = {
     'audit_library.clean': 'Cleaning of files started',
     'audit_library.clean_stop': 'Cleaning of files stopped',
     audit_detail_files: 'files:',
-    size_saved: '{size} saved',
     rejected_too_many_exports: 'Too many exports in progress. Try again later.',
     second_factor: 'Two-factor authentication',
     second_factor_hint:

@@ -1,4 +1,5 @@
-//! What a book looks like on a shelf: the colour of its cover and its length.
+//! What a book looks like on a shelf: the colour of its cover and its length. Also looks for
+//! the cover of the EPUBs of books that have none.
 //!
 //! Computed in the background and once for each file, in the same way as the
 //! text (see `indexer.rs`), for new books and for those that were there before.
@@ -11,7 +12,11 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::apart::{self, Task};
+use crate::complete::covers;
 use crate::content::Content;
+use crate::discarded;
+use crate::error::AppError;
+use crate::metadata::ExtractedMeta;
 use crate::poppler::{self, PdfError};
 use crate::storage::EncryptedStore;
 
@@ -63,7 +68,10 @@ impl Looks {
 
     /// Does one piece of the work. Returns false if there is none.
     pub async fn next(&mut self) -> Result<bool> {
-        Ok(self.color().await? || self.estimate().await? || self.count().await?)
+        Ok(self.color().await?
+            || self.cover().await?
+            || self.estimate().await?
+            || self.count().await?)
     }
 
     async fn color(&mut self) -> Result<bool> {
@@ -101,6 +109,71 @@ impl Looks {
         .bind(color.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")))
         .execute(&self.pool)
         .await?;
+        Ok(true)
+    }
+
+    /// Books can be there since a version that did not find it.
+    async fn cover(&mut self) -> Result<bool> {
+        let waiting: Option<(Uuid, String)> = sqlx::query_as(
+            "SELECT b.id, f.object_key FROM books b JOIN book_formats f ON f.book_id = b.id \
+             WHERE b.cover_object_key IS NULL AND b.deleted_at IS NULL AND f.format = 'EPUB' \
+             AND f.object_key IS NOT NULL AND f.cover_key IS DISTINCT FROM f.object_key \
+             AND f.object_key <> ALL($1) AND NOT EXISTS (SELECT FROM book_origins o \
+             WHERE o.book_id = b.id AND o.field = 'cover' AND o.origin = 'person') \
+             ORDER BY f.cover_tries LIMIT 1",
+        )
+        .bind(&self.unavailable)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((book, key)) = waiting else {
+            return Ok(false);
+        };
+        let Some(file) = self.load(book, &key).await? else {
+            return Ok(true);
+        };
+        // Before it is opened, in case the process does not survive it.
+        let tries: Option<i16> = sqlx::query_scalar(
+            "UPDATE book_formats SET cover_tries = cover_tries + 1 \
+             WHERE book_id = $1 AND format = 'EPUB' AND object_key = $2 RETURNING cover_tries",
+        )
+        .bind(book)
+        .bind(&key)
+        .fetch_optional(&self.pool)
+        .await?;
+        let cover = if tries.is_some_and(|tries| tries > MAX_TRIES) {
+            None
+        } else {
+            match good_cover(&file).await {
+                Ok(cover) => cover,
+                Err(error) => {
+                    tracing::warn!(%book, ?error, "the cover of a file cannot be read for now");
+                    self.unavailable.push(key);
+                    return Ok(true);
+                }
+            }
+        };
+        let stored = match cover {
+            Some(cover) => {
+                let cover = Content::from(cover);
+                Some(discarded::store(&self.pool, &self.store, &cover).await?.0)
+            }
+            None => None,
+        };
+        let mut tx = self.pool.begin().await?;
+        if let Some(cover) = stored {
+            if covers::found_in_file(&mut tx, book, &cover).await? {
+                discarded::kept(&mut tx, &cover).await?;
+            }
+        }
+        sqlx::query(
+            "UPDATE book_formats SET cover_key = $2, cover_tries = 0 \
+             WHERE book_id = $1 AND format = 'EPUB' AND object_key = $2",
+        )
+        .bind(book)
+        .bind(&key)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         Ok(true)
     }
 
@@ -205,6 +278,16 @@ impl Looks {
     }
 }
 
+/// The cover of an EPUB. One that is not good enough was already left out by completion.
+async fn good_cover(file: &Content) -> Result<Option<Vec<u8>>, AppError> {
+    let meta: Result<ExtractedMeta> = apart::read_or_tell(Task::Metadata("EPUB"), file).await?;
+    let Some(cover) = meta.ok().and_then(|meta| meta.cover) else {
+        return Ok(None);
+    };
+    let is_good = apart::flaw(&cover).await?.is_none();
+    Ok(is_good.then_some(cover))
+}
+
 fn paged_formats() -> Vec<String> {
     ["PDF", "CBZ", "CBR"].map(String::from).to_vec()
 }
@@ -230,6 +313,74 @@ mod tests {
         while indexer.next().await.unwrap() {}
         let mut looks = Looks::new(app.pool.clone(), app.store.clone());
         while looks.next().await.unwrap() {}
+    }
+
+    #[sqlx::test]
+    async fn epubs_from_before_get_their_cover(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", true).await;
+        let image = image(ImageFormat::Jpeg, 600, 800);
+        let book = |id: &str| {
+            let package = format!(
+                "<package xmlns='http://www.idpf.org/2007/opf'><metadata><title>{id}</title>\
+                 </metadata><manifest><item id='c' href='c.xhtml'/>\
+                 <item id='i' href='i.jpg' media-type='image/jpeg'/></manifest>\
+                 <spine><itemref idref='c'/></spine></package>"
+            );
+            zip(&[
+                (
+                    "META-INF/container.xml",
+                    b"<container><rootfile full-path='p.opf'/></container>",
+                ),
+                ("p.opf", package.as_bytes()),
+                ("c.xhtml", b"<html><body><img src='i.jpg'/></body></html>"),
+                ("i.jpg", &image),
+            ])
+        };
+        for id in ["old", "chosen", "trashed"] {
+            let status = app.upload(&writer, library, "a.epub", &book(id)).await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        // As a version that did not find it would have left them.
+        sqlx::raw_sql(
+            "UPDATE books SET cover_object_key = NULL, has_cover = false; \
+             DELETE FROM book_origins WHERE field = 'cover'; \
+             UPDATE books SET deleted_at = now() WHERE title = 'trashed'; \
+             INSERT INTO book_origins (book_id, field, origin, sources) \
+             SELECT id, 'cover', 'person', '{}' FROM books WHERE title = 'chosen'",
+        )
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        work(&app).await;
+        let covered: Vec<(String, bool, Option<String>)> = sqlx::query_as(
+            "SELECT title, cover_object_key IS NOT NULL AND has_cover, \
+             (SELECT origin FROM book_origins WHERE book_id = b.id AND field = 'cover') \
+             FROM books b ORDER BY title",
+        )
+        .fetch_all(&app.pool)
+        .await
+        .unwrap();
+        let expected = [
+            ("chosen", false, Some("person")),
+            ("old", true, Some("file")),
+            ("trashed", false, None),
+        ];
+        let expected =
+            expected.map(|(title, has, origin)| (title.into(), has, origin.map(String::from)));
+        assert_eq!(covered, expected);
+        // The stored file belongs to the book.
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM discarded_files WHERE object_key IN \
+             (SELECT cover_object_key FROM books)",
+        )
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(waiting, 0);
+        let mut looks = Looks::new(app.pool.clone(), app.store.clone());
+        assert!(!looks.next().await.unwrap());
     }
 
     async fn pages(app: &TestApp, who: &Token, book: Uuid) -> Option<i64> {

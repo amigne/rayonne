@@ -42,9 +42,9 @@ use, such as copies of the same image, and compresses images better, without any
 stays the same, with your reading positions, highlights and notes. Books that were added before an
 update of Rayonne are made smaller too, little by little.
 
-Under **Formats**, the record of the book shows the size of the file and the space saved. A file
-that is protected, signed or damaged stays as it is, and so do PDF and CBR files. The original of a
-file that was made smaller is not kept.
+Under **Formats**, the record of the book shows the present size of the file. A file that is
+protected, signed or damaged stays as it is, and so do PDF and CBR files. The original of a file
+that was made smaller is not kept.
 
 Administrators of a library can do it again, for example after an update, and see what was
 decided:
