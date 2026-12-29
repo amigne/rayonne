@@ -13,6 +13,9 @@ Under **Contents**, the page of the book lists its chapters, when an EPUB or a P
 table of contents. Choose one to open the book there. **Back to where I was** then takes you back
 to your own place. After you add a file, the list takes a moment to appear.
 
+A large EPUB takes a moment to come: the reader shows how much of it is there. If the
+connection is lost meanwhile, choose **Try again**.
+
 Rayonne remembers your place, and finds it again on another device.
 
 - Turn the pages with the buttons or the arrow keys.

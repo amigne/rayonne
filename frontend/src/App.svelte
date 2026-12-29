@@ -148,6 +148,8 @@
   onstorage={onStorage}
   ondragstart={dragStarted}
   ondragend={dragEnded}
+  onpointerdowncapture={dragEnded}
+  onpointermovecapture={dragEnded}
   ondragover={ignoreDrop}
   ondrop={ignoreDrop}
 />

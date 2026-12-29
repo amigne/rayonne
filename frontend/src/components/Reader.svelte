@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
-  import { api, authBlob, type Annotation, type Place, type ReaderSettings } from '../lib/api';
+  import { api, ApiError, type Annotation, type Place, type ReaderSettings } from '../lib/api';
   import { dialogs } from '../lib/dialogs.svelte';
+  import { download, type Received } from '../lib/download';
   import { EpubView } from '../lib/epub';
   import { explain, t } from '../lib/i18n';
   import { notices } from '../lib/notices.svelte';
@@ -15,6 +16,7 @@
   import PartMissing from './PartMissing.svelte';
   import type PdfPages from './PdfPages.svelte';
   import type { PdfLocation } from './PdfPages.svelte';
+  import Waiting from './Waiting.svelte';
 
   let {
     bookId,
@@ -34,6 +36,15 @@
   let container = $state<HTMLDivElement | null>(null);
   let kind = $state<Kind>('other');
   let error = $state('');
+  /** The book could not be opened, for a reason that can pass. */
+  let canRetry = $state(false);
+  let attempt = $state(0);
+  /** A page of the EPUB or of the comic is on screen. */
+  let ready = $state(false);
+  /** The part of the EPUB that came, until it is whole. */
+  let received = $state.raw<Received | null>(null);
+  let opening = $state(false);
+  const stage = $derived($t(ready ? 'opened' : opening ? 'opening' : 'loading'));
   // Comics: number of pages, and first and last pages on screen.
   let pageCount = $state(0);
   let page = $state(0);
@@ -171,6 +182,7 @@
     const places = [found, saved?.cfi].filter((place) => typeof place === 'string');
     const shown = await view.start(places);
     if (epub !== view) return;
+    ready = true;
     // The file can have been replaced since, or be slow. The place is then kept until pages
     // are turned, and can be asked for again.
     looking = !shown || (places.length > 0 && shown.place !== saved?.cfi);
@@ -365,6 +377,7 @@
   }
 
   $effect(() => {
+    void attempt;
     let cancelled = false;
     const leaving = new AbortController();
     const fmt = format.toUpperCase();
@@ -377,6 +390,9 @@
             ? 'comic'
             : 'other';
     kind = opened;
+    error = '';
+    ready = opening = canRetry = false;
+    received = null;
 
     (async () => {
       if (opened === 'other') return;
@@ -386,7 +402,9 @@
             ? api.comicPages(bookId, fmt)
             : opened === 'pdf'
               ? openPartially(`/books/${bookId}/formats/${fmt}/read`, leaving.signal)
-              : authBlob(`/books/${bookId}/formats/${fmt}/read`, leaving.signal),
+              : download(`/books/${bookId}/formats/${fmt}/read`, leaving.signal, (now) => {
+                  received = now;
+                }),
           // Without it, the book would open at its start, and the place would be lost.
           api.getPosition(bookId, fmt).then((r) => r.position),
           api
@@ -395,6 +413,8 @@
             .catch(() => null),
         ]);
         if (cancelled) return;
+        received = null;
+        opening = opened === 'epub';
         settings = kept ?? { double_page: opened === 'epub', rtl: false };
         await loadAnnotations(fmt);
         if (cancelled) return;
@@ -414,7 +434,11 @@
           pageCount = content.pages;
         }
       } catch (e) {
-        if (!cancelled) error = $explain(e);
+        if (cancelled) return;
+        error = $explain(e);
+        // A refusal would be the same again.
+        canRetry = !(e instanceof ApiError && e.status < 500);
+        leaving.abort();
       }
     })();
 
@@ -480,8 +504,12 @@
   <div class="reader__bar">
     <button onclick={onBack}>{@render label('←', $t('back'), true)}</button>
     {#if kind === 'epub'}
-      <button onclick={() => turnPage(false)}>{@render label('‹', $t('prev'))}</button>
-      <button onclick={() => turnPage(true)}>{@render label('›', $t('next'))}</button>
+      <button onclick={() => turnPage(false)} disabled={!ready}>
+        {@render label('‹', $t('prev'))}
+      </button>
+      <button onclick={() => turnPage(true)} disabled={!ready}>
+        {@render label('›', $t('next'))}
+      </button>
       {#if before?.cfi}
         <button onclick={resume}>{@render label('↩', $t('resume_reading'))}</button>
       {/if}
@@ -526,6 +554,7 @@
       <button
         class={settings.double_page ? 'active' : ''}
         aria-pressed={settings.double_page}
+        disabled={kind === 'epub' && !ready}
         onclick={() => changeSettings({ double_page: !settings.double_page })}
       >
         {@render label('◫', $t('double_page'))}
@@ -546,7 +575,12 @@
     {/if}
   </div>
 
-  {#if error}<p class="error">{error}</p>{/if}
+  {#if error}
+    <p class="error" role="alert">
+      {error}
+      {#if canRetry}<button onclick={() => attempt++}>{$t('part_retry')}</button>{/if}
+    </p>
+  {/if}
   {#if unknown}
     <p class="error" role="alert">
       {$t('annotations_missing')}
@@ -557,6 +591,14 @@
 
   <div class="reader__body">
     <div class="reader__main">
+      {#if kind === 'epub' || kind === 'comic'}
+        <!-- The figures are not read aloud each time that they change. -->
+        <p class="spoken" role="status">{ready || !error ? stage : ''}</p>
+        {#if !ready && !error && !(kind === 'comic' && pageCount)}<Waiting
+            text={stage}
+            {received}
+          />{/if}
+      {/if}
       {#if kind === 'epub'}
         <div class="reader__epub" bind:this={container}></div>
       {:else if kind === 'pdf'}
@@ -597,6 +639,7 @@
             start={startPage}
             double={settings.double_page}
             rtl={settings.rtl}
+            onShown={() => (ready = true)}
             onTurn={(from, to) => {
               // Also when the page itself is touched to turn it.
               if (openedPage === null) openedPage = from;
@@ -666,3 +709,14 @@
     {/if}
   </div>
 </section>
+
+<style>
+  .spoken {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+</style>

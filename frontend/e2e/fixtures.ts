@@ -176,9 +176,8 @@ async function createAccount(request: APIRequestContext, url: string): Promise<A
     return answer.json();
   };
   const account = { email: newEmail(), password: newPassword() };
-  const { token } = await post('/auth/login', administrator());
   const invitation = { email: account.email, base_url: url };
-  const { accept_url } = await post('/admin/invitations', invitation, token);
+  const { accept_url } = await post('/admin/invitations', invitation, process.env.E2E_TOKEN);
   const invited = new URL(accept_url).searchParams.get('invite');
   const { password } = account;
   await post('/auth/accept-invitation', { token: invited, name: 'Reader', password });

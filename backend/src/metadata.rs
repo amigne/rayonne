@@ -11,6 +11,7 @@ use tokio::sync::Semaphore;
 
 use crate::apart::{self, Task};
 use crate::archive::{damaged, open_zip};
+use crate::clean::images;
 use crate::comic::{blocking, Comic};
 use crate::content::Content;
 use crate::cover;
@@ -19,7 +20,7 @@ use crate::isbn;
 use crate::poppler::{self, PdfError};
 use crate::roles::{self, Role, Roles};
 use crate::style;
-use crate::text::resolve;
+use crate::text::{self, resolve};
 use crate::xml;
 
 const OPF_NS: &str = "http://www.idpf.org/2007/opf";
@@ -227,6 +228,8 @@ pub type Zip<'a> = zip::ZipArchive<Cursor<&'a [u8]>>;
 
 /// Largest entry read for metadata.
 const MAX_ENTRY_BYTES: u64 = 64 << 20;
+/// A page that only shows a cover is far shorter.
+const MAX_PAGE_BYTES: usize = 1 << 20;
 
 /// Reads one entry of an archive, up to `max` bytes once decompressed.
 pub fn zip_entry(zip: &mut Zip, name: &str, max: u64) -> Result<Vec<u8>> {
@@ -350,17 +353,116 @@ pub fn of_epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
     meta.tags = names(subjects.iter().map(String::as_str));
     meta.tags.truncate(MAX_TAGS);
 
-    let cover = package.descendants().find(|n| {
-        let properties = n.attribute("properties").unwrap_or_default();
-        n.tag_name().name() == "item"
-            && (properties.split(' ').any(|p| p == "cover-image")
-                || (cover_id.is_some() && n.attribute("id") == cover_id.as_deref()))
-    });
-    meta.cover = cover
-        .and_then(|item| item.attribute("href"))
-        .and_then(|href| zip_entry(&mut zip, &resolve(&folder, href), MAX_ENTRY_BYTES).ok())
-        .and_then(|image| cover::from_image(&image));
+    meta.cover = epub_cover(&mut zip, &folder, &package, cover_id.as_deref());
     Ok(meta)
+}
+
+/// The cover that an EPUB names, or else the image that is clearly its cover. See
+/// docs/metadata.md.
+fn epub_cover(
+    zip: &mut Zip,
+    folder: &str,
+    package: &roxmltree::Document,
+    named: Option<&str>,
+) -> Option<Vec<u8>> {
+    let elements = |name: &'static str| {
+        let nodes = package.descendants();
+        nodes.filter(move |n| n.is_element() && n.tag_name().name() == name)
+    };
+    let items = || elements("item").filter_map(|n| Some((n, n.attribute("href")?)));
+    let mut read = |href: &str| {
+        let path = resolve(folder, href);
+        let content = zip_entry(zip, &path, MAX_ENTRY_BYTES).ok()?;
+        Some((path, content))
+    };
+
+    let declared = items().find(|(n, _)| {
+        let properties = n.attribute("properties").unwrap_or_default();
+        properties.split(' ').any(|p| p == "cover-image")
+    });
+    // Some give its address instead of its identifier, or name its page.
+    let named = named.filter(|name| !name.is_empty()).map(|name| {
+        let item = items().find(|(n, _)| n.attribute("id") == Some(name));
+        item.map_or(name, |(_, href)| href)
+    });
+    let mut pages = Vec::new();
+    for href in declared.map(|(_, href)| href).into_iter().chain(named) {
+        let Some((path, content)) = read(href) else {
+            continue;
+        };
+        if images::kind(&content).is_none() {
+            pages.push((path, content, true));
+        } else if let Some(cover) = cover::from_image(&content) {
+            return Some(cover);
+        }
+    }
+
+    // What follows is a guess: a logo or an ornament is not a cover.
+    let good = |image: &[u8]| {
+        let is_good = cover::flaw(image).is_none();
+        is_good.then(|| cover::from_image(image)).flatten()
+    };
+    let guide = elements("reference").find(|n| {
+        let kind = n.attribute("type").unwrap_or_default();
+        kind.eq_ignore_ascii_case("cover")
+    });
+    let guide = guide.and_then(|n| n.attribute("href"));
+    pages.extend(
+        guide
+            .and_then(&mut read)
+            .map(|(path, page)| (path, page, true)),
+    );
+    let first = elements("itemref").find_map(|n| n.attribute("idref"));
+    let first = first.and_then(|id| items().find(|(n, _)| n.attribute("id") == Some(id)));
+    pages.extend(
+        first
+            .and_then(|(_, href)| read(href))
+            .map(|(path, page)| (path, page, false)),
+    );
+    for (path, page, may_have_text) in pages {
+        if images::kind(&page).is_some() {
+            if let Some(cover) = good(&page) {
+                return Some(cover);
+            }
+            continue;
+        }
+        let Some(image) = only_image(&path, &page, may_have_text) else {
+            continue;
+        };
+        let image = zip_entry(zip, &image, MAX_ENTRY_BYTES).ok();
+        if let Some(cover) = image.and_then(|image| good(&image)) {
+            return Some(cover);
+        }
+    }
+
+    let (_, href) = items().find(|(n, href)| {
+        let kind = n.attribute("media-type").unwrap_or_default();
+        let name = href.rsplit('/').next().unwrap_or(href);
+        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        let id = n.attribute("id").unwrap_or_default();
+        kind.starts_with("image/") && [id, stem].iter().any(|n| n.eq_ignore_ascii_case("cover"))
+    })?;
+    let image = zip_entry(zip, &resolve(folder, href), MAX_ENTRY_BYTES).ok()?;
+    good(&image)
+}
+
+/// The place of the image that a page of an EPUB shows, if it is the only one.
+fn only_image(path: &str, page: &[u8], may_have_text: bool) -> Option<String> {
+    if page.len() > MAX_PAGE_BYTES {
+        return None;
+    }
+    let (html, _, _) = encoding_rs::UTF_8.decode(page);
+    if !may_have_text && text::visible_chars(&text::plain(&html)) > 0 {
+        return None;
+    }
+    let shown = text::attribute_values(&html, &[("img", "src"), ("image", "href")]);
+    let image = shown.first()?;
+    let is_alone = shown.iter().all(|other| other == image);
+    if !is_alone || image.len() > text::MAX_HREF_BYTES {
+        return None;
+    }
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    Some(resolve(folder, image))
 }
 
 fn is_isbn(scheme: &str, value: &str) -> bool {
@@ -713,6 +815,85 @@ mod tests {
         assert_eq!(check("a.cbz", zip(&files)).await.unwrap_err(), code);
         files.pop();
         assert!(check("a.cbz", zip(&files)).await.is_ok());
+    }
+
+    /// An EPUB with these parts of its package document, and these files.
+    fn with_cover(meta: &str, manifest: &str, rest: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
+        let package = format!(
+            "<package xmlns='http://www.idpf.org/2007/opf'><metadata>{meta}</metadata>\
+             <manifest>{manifest}</manifest>{rest}</package>"
+        );
+        let container = b"<container><rootfile full-path='OPS/a.opf'/></container>";
+        let mut all: Vec<(&str, &[u8])> =
+            vec![(CONTAINER, container), ("OPS/a.opf", package.as_bytes())];
+        all.extend_from_slice(files);
+        zip(&all)
+    }
+
+    #[test]
+    fn the_cover_of_an_epub_is_found_when_it_is_not_named() {
+        let good = image(ImageFormat::Jpeg, 600, 800);
+        let other = image(ImageFormat::Jpeg, 640, 800);
+        let logo = image(ImageFormat::Png, 60, 60);
+        let page = |body: &str| {
+            format!(
+                "<?xml version='1.0'?><!DOCTYPE html PUBLIC '-//W3C//DTD XHTML 1.1//EN' 'x.dtd'>\
+                 <html><head><title>Cover</title></head><body>{body}</body></html>"
+            )
+        };
+        let alone = page("<div><img src='../images/a%20b.jpg' alt='Cover'/></div>&nbsp;");
+        let drawn = page("<svg><image xlink:href='../images/a%20b.jpg'/></svg>");
+        let with_text = page("<h1>Chapter 1</h1><img src='../images/a%20b.jpg'/>");
+        let two = page("<img src='../images/a%20b.jpg'/><img src='../images/o.jpg'/>");
+        let small = page("<img src='../images/logo.png'/>");
+        let items = "<item id='p' href='text/p.xhtml' media-type='application/xhtml+xml'/>\
+             <item id='i' href='images/a%20b.jpg' media-type='image/jpeg'/>\
+             <item id='o' href='images/o.jpg' media-type='image/jpeg'/>";
+        let spine = "<spine><itemref idref='p'/></spine>";
+        let guide = "<guide><reference type='cover' href='text/p.xhtml#top'/></guide>";
+        let named = |id: &str| format!("<meta name='cover' content='{id}'/>");
+        let cover = |meta: &str, manifest: &str, rest: &str, page: &str| {
+            let files: [(&str, &[u8]); 5] = [
+                ("OPS/text/p.xhtml", page.as_bytes()),
+                ("OPS/images/a b.jpg", &good),
+                ("OPS/images/o.jpg", &other),
+                ("OPS/images/logo.png", &logo),
+                ("OPS/images/damaged.jpg", &good[..200]),
+            ];
+            let found = of_epub(&with_cover(meta, manifest, rest, &files)).unwrap();
+            found.cover.map(|cover| cover == good)
+        };
+
+        // The first page, if it shows nothing else.
+        assert_eq!(cover("", items, spine, &alone), Some(true));
+        assert_eq!(cover("", items, spine, &drawn), Some(true));
+        for page in [&with_text, &two, &small, &page("<p>Text</p>")] {
+            assert_eq!(cover("", items, spine, page), None, "{page}");
+        }
+        // The page that the guide names can have a title.
+        assert_eq!(cover("", items, guide, &with_text), Some(true));
+        for page in [&two, &small] {
+            assert_eq!(cover("", items, guide, page), None, "{page}");
+        }
+        // The name of an image.
+        let called = items.replace("id='i'", "id='Cover'");
+        assert_eq!(cover("", &called, spine, &with_text), Some(true));
+        // What the package names comes first.
+        let declared = named("o");
+        assert_eq!(cover(&declared, items, spine, &alone), Some(false));
+        let declared = items.replace("id='o'", "id='o' properties='cover-image'");
+        assert_eq!(cover("", &declared, spine, &alone), Some(false));
+        // Common mistakes: an address, and the page of the cover.
+        let mistake = named("images/a%20b.jpg");
+        assert_eq!(cover(&mistake, items, spine, &two), Some(true));
+        assert_eq!(cover(&named("p"), items, "", &with_text), Some(true));
+        // What cannot be read does not stop the search, nor the book.
+        let broken = "<item id='d' href='images/damaged.jpg' media-type='image/jpeg'/>\
+             <item id='gone' href='gone.jpg' properties='cover-image'/>";
+        let broken = format!("{broken}{items}");
+        assert_eq!(cover(&named("d"), &broken, spine, &alone), Some(true));
+        let lost = page("<img src='../gone.jpg'/>");
+        assert_eq!(cover(&named("d"), &broken, spine, &lost), None);
     }
 
     #[tokio::test]

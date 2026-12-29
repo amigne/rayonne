@@ -129,6 +129,7 @@ export default async function start(): Promise<() => Promise<void>> {
     await query(server, `DROP DATABASE ${database} WITH (FORCE)`);
   };
 
+  let token: string;
   try {
     await ready(url, () => running.exitCode !== null || running.pid === undefined);
     if ((await readFile(logFile, 'utf-8')).includes('files are stored in S3')) {
@@ -142,6 +143,7 @@ export default async function start(): Promise<() => Promise<void>> {
        ('bne', 'false'), ('open_library', 'false'), ('grand_comics', 'false'),
        ('zdb', 'false'), ('wikidata', 'false')`,
     );
+    token = await signIn(url, email, password);
   } catch (error) {
     console.error(await readFile(logFile, 'utf-8'));
     await stop();
@@ -151,9 +153,24 @@ export default async function start(): Promise<() => Promise<void>> {
     E2E_URL: url,
     E2E_EMAIL: email,
     E2E_PASSWORD: password,
+    E2E_TOKEN: token,
     E2E_CALIBRE_DIR: calibre,
   });
   return stop;
+}
+
+/**
+ * Once for all the accounts that tests create: the server limits how often one account
+ * signs in.
+ */
+async function signIn(url: string, email: string, password: string): Promise<string> {
+  const answer = await fetch(`${url}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!answer.ok) throw new Error(`the administrator cannot sign in: ${answer.status}`);
+  return ((await answer.json()) as { token: string }).token;
 }
 
 async function ready(url: string, stopped: () => boolean): Promise<void> {

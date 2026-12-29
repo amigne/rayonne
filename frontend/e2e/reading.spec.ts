@@ -270,3 +270,41 @@ test('a PDF reader that does not load says why, and comes back to the document',
   await expect(sheet).toBeInViewport();
   expect(failed).toBe(true);
 });
+
+for (const [name, book, path] of [
+  ['an EPUB', epub('Ulysses', 'James Joyce'), '**/formats/EPUB/read'],
+  ['a comic', comic('Ulysses'), '**/formats/CBZ/pages/0'],
+] as const) {
+  test(`the reader is not white while ${name} is loading`, async ({ page, person }) => {
+    await person.createLibrary(unique('Slow'));
+    await person.addBooks(book);
+    let answers = () => {};
+    const slow = new Promise<void>((done) => (answers = done));
+    let cut = true;
+    await page.route(path, async (route) => {
+      if (cut) return route.abort('connectionreset');
+      await slow;
+      return route.fallback();
+    });
+    const record = await person.open('Ulysses');
+    await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+
+    // Cut: it can be asked for again.
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText(person.t('error_network'));
+    cut = false;
+    await alert.getByRole('button', { name: person.t('part_retry') }).click();
+    await expect(alert).toBeHidden();
+    await expect(page.locator('.waiting')).toContainText(person.t('loading'));
+    await expect(page.getByRole('status').getByText(person.t('loading'))).toBeAttached();
+    if (name === 'an EPUB') {
+      await expect(person.button('next')).toBeDisabled();
+      await expect(person.button('double_page')).toBeDisabled();
+    }
+    answers();
+    await readers[name === 'an EPUB' ? 0 : 2].shown(page, 1);
+    await expect(page.locator('.waiting')).toBeHidden();
+    await expect(page.getByRole('status').getByText(person.t('opened'))).toBeAttached();
+    await expect(person.button('next')).toBeEnabled();
+  });
+}
