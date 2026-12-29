@@ -746,3 +746,25 @@ async fn measure_pages() {
         println!("{name} {angle} {doubt}");
     }
 }
+
+#[sqlx::test]
+async fn a_language_that_was_removed_is_waited_for(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let sheets = [Sheet::Scan(FRENCH), Sheet::Scan(RIGHTS)];
+    let book = app.book(library, "PDF", &mixed_pdf(&sheets)).await;
+    index(&app).await;
+    // It was found in the first pages.
+    sqlx::query("UPDATE scans SET language = 'xyz'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert!(reader(&app).await.next().await.unwrap());
+    let scan: (String, Option<String>) = sqlx::query_as("SELECT state, missing FROM scans")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(scan, ("language".to_string(), Some("xyz".to_string())));
+    let states: Vec<String> = pages(&app, book).await.into_iter().map(|p| p.1).collect();
+    assert_eq!(states, ["waiting", "waiting"]);
+}

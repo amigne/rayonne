@@ -14,7 +14,7 @@ pub mod second;
 pub mod straight;
 pub mod tesseract;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 use sqlx::types::Json;
@@ -158,7 +158,7 @@ fn combine(passages: Vec<Passage>, read: Vec<(Vec<Passage>, bool)>) -> Vec<Passa
     for passage in passages.iter().filter(|p| !p.recognised) {
         *own.entry(place(passage)).or_default() += visible_chars(&passage.text);
     }
-    let mut replaced = Vec::new();
+    let mut replaced = HashSet::new();
     let mut all = Vec::new();
     for (page, is_garbled) in read {
         let Some(first) = page.first() else { continue };
@@ -168,7 +168,7 @@ fn combine(passages: Vec<Passage>, read: Vec<(Vec<Passage>, bool)>) -> Vec<Passa
             if !is_garbled && length(&page) < own * 2 {
                 continue;
             }
-            replaced.push(place(first));
+            replaced.insert(place(first));
         }
         all.extend(page.into_iter().map(|passage| Passage {
             recognised: true,

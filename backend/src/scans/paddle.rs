@@ -51,9 +51,10 @@ pub const LANGUAGES: [&str; 46] = [
 
 const TIMEOUT: Duration = Duration::from_secs(1800);
 const MAX_OUTPUT: u64 = 16 << 20;
-/// Kilobytes and seconds of processor. See the measures in `docs/search.md`.
+/// Kilobytes and seconds of processor, as for Tesseract. See the measures in `docs/search.md`.
 const LIMITS: &str =
-    "ulimit -c 0; ulimit -v 4000000 2>/dev/null; ulimit -t 1200; exec nice -n 15 \"$@\"";
+    "ulimit -c 0; ulimit -v 4000000 2>/dev/null; ulimit -t 1205; ulimit -S -t 1200; \
+     exec nice -n 15 \"$@\"";
 
 /// Longest side of the image in which the lines are looked for.
 const SIDE: usize = 1600;
