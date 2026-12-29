@@ -901,8 +901,9 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("Atom feed (OPDS)"), "401": obj("WWW-Authenticate: Basic") } }
             },
             "/opds/libraries/{id}": {
-                "get": { "summary": "OPDS feed of the books of a library", "security": secured(),
-                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                "get": { "summary": "OPDS feed of the books of a library, 100 in a page", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "page", "in": "query", "description": "From 1. The links `next` and `previous` of the feed lead to the others", "schema": { "type": "integer" } } ],
                     "responses": { "200": obj("Atom feed (OPDS)") } }
             },
             "/admin/users": {

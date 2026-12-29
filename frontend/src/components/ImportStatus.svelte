@@ -158,7 +158,7 @@
               {$t('import_give_access')}
             </button>
           {/if}
-        {:else if view.problem}
+        {:else if view.problem && view.problem !== 'import_turn'}
           <button disabled={busy} onclick={() => act(() => api.resumeImport(libraryId))}>
             {$t('import_try_now')}
           </button>

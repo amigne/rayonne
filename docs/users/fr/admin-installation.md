@@ -77,7 +77,8 @@ RAYONNE_PORT=127.0.0.1:8080
 ## Réglages
 
 Ils se trouvent dans `.env`, à côté de `docker-compose.yml`. Après un changement,
-relancez `docker compose up -d`.
+relancez `docker compose up -d`. Écrivez entre apostrophes une valeur qui contient un `$`, comme
+un mot de passe : sinon, Docker Compose en remplacerait une partie.
 
 | Variable | Rôle |
 |---|---|

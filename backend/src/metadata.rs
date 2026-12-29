@@ -171,7 +171,10 @@ fn content_format(data: &[u8]) -> Result<Option<&'static str>, AppError> {
 fn title_from_filename(filename: &str) -> String {
     let stem = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
     let stem = stem.rsplit_once('.').map(|(s, _)| s).unwrap_or(stem);
-    clean(&stem.replace(['_', '.'], " ")).unwrap_or_else(|| "Sans titre".to_string())
+    // Nobody knows here in which language to say that it has none.
+    clean(&stem.replace(['_', '.'], " "))
+        .or_else(|| clean(filename))
+        .unwrap_or_else(|| "?".to_string())
 }
 
 /// Text on one line, without control characters, of a reasonable length.
@@ -191,6 +194,8 @@ fn names<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
 }
 
 /// A year, a month or a day, with anything after it, as `YYYY-MM-DD`.
+const NO_DATE: &str = "0101-01-01";
+
 fn date(text: &str) -> Option<String> {
     let text = text.trim();
     let day = text.get(..10).map(str::to_string);
@@ -200,6 +205,8 @@ fn date(text: &str) -> Option<String> {
         .into_iter()
         .flatten()
         .find(|d| is_date(d))
+        // Calibre writes this one when it knows none.
+        .filter(|d| d != NO_DATE)
 }
 
 pub fn node_text(n: Node) -> String {
@@ -258,6 +265,7 @@ pub fn open_package(zip: &mut Zip) -> Result<(String, String)> {
     let container = zip_entry(zip, CONTAINER, MAX_ENTRY_BYTES)?;
     let container = String::from_utf8(container)?;
     let opf_path = {
+        let container = xml::simple(&container)?;
         let doc = xml::parse(&container)?;
         doc.descendants()
             .find(|n| n.has_tag_name("rootfile"))
@@ -273,7 +281,7 @@ pub fn open_package(zip: &mut Zip) -> Result<(String, String)> {
         .map(|(d, _)| d.to_string())
         .unwrap_or_default();
     let opf = String::from_utf8(zip_entry(zip, &opf_path, MAX_ENTRY_BYTES)?)?;
-    Ok((opf_dir, opf))
+    Ok((opf_dir, xml::simple(&opf)?))
 }
 
 /// What an EPUB says about itself.
@@ -828,6 +836,35 @@ mod tests {
             vec![(CONTAINER, container), ("OPS/a.opf", package.as_bytes())];
         all.extend_from_slice(files);
         zip(&all)
+    }
+
+    #[test]
+    fn a_package_with_a_document_type_and_entities_is_read() {
+        let container = "<?xml version='1.0'?><!DOCTYPE container>\
+            <container><rootfile full-path='a.opf'/></container>";
+        let package = "<?xml version='1.0'?><!DOCTYPE package PUBLIC \
+            '+//ISBN 0-9673008-1-9//DTD OEB 1.2 Package//EN' 'http://openebook.org/oebpkg12.dtd'>\
+            <package xmlns:dc='http://purl.org/dc/elements/1.1/'><metadata>\
+            <dc:title>L&rsquo;&Eacute;t&eacute; &amp; l&#8217;hiver</dc:title>\
+            <dc:date>0101-01-01T00:00:00+00:00</dc:date></metadata>\
+            <manifest><item id='c' href='c.html'/></manifest>\
+            <spine><itemref idref='c'/></spine></package>";
+        let book = zip(&[
+            (CONTAINER, container.as_bytes()),
+            ("a.opf", package.as_bytes()),
+            ("c.html", b"<p>Some text</p>"),
+        ]);
+        let meta = of_epub(&book).unwrap();
+        assert_eq!(meta.title, "L\u{2019}Été & l\u{2019}hiver");
+        assert_eq!(meta.pubdate, None, "Calibre knew none");
+        assert_eq!(crate::text::epub(&book).unwrap()[0].text, "Some text");
+    }
+
+    #[test]
+    fn a_file_without_a_title_has_a_name_in_no_language() {
+        assert_eq!(title_from_filename("My_book.v2.epub"), "My book v2");
+        assert_eq!(title_from_filename("___.epub"), "___.epub");
+        assert_eq!(title_from_filename(""), "?");
     }
 
     #[test]

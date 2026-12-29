@@ -39,7 +39,8 @@ impl Limits {
             .map_err(|e| AppError::Internal(format!("limits of the AI: {e}")))
     }
 
-    pub async fn save(self, s: &Settings) -> Result<(), AppError> {
+    /// Refuses what cannot be a limit.
+    pub fn check(self) -> Result<(), AppError> {
         if [self.user, self.server]
             .iter()
             .flatten()
@@ -47,6 +48,11 @@ impl Limits {
         {
             return Err(AppError::rejected("bad_request", "negative limit"));
         }
+        Ok(())
+    }
+
+    pub async fn save(self, s: &Settings) -> Result<(), AppError> {
+        self.check()?;
         let text = json!(self).to_string();
         s.set_text(settings::AI_LIMITS, Some(&text)).await
     }

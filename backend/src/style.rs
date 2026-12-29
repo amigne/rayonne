@@ -556,6 +556,9 @@ fn is_small(word: &str) -> bool {
 /// "The Name of the Rose"
 fn english(text: &str) -> String {
     const SMALL: &str = "a an the and but or nor for of in on at to by from with as vs de la du";
+    /// Words that a letter can follow.
+    const LETTERED: &str = "vitamin vitamins hepatitis influenza plan type class group grade \
+        level section series part appendix volume book team block unit model company studio";
     let words: Vec<&str> = text.split(' ').collect();
     let last = words.len() - 1;
     let written = words.iter().enumerate().map(|(i, word)| {
@@ -564,7 +567,14 @@ fn english(text: &str) -> String {
             // "The Name Of The Rose"
             let known = ["Of", "The", "And", "A", "An"].contains(word);
             let after_stop = i > 0 && words[i - 1].ends_with(['.', '!', '?', ':', '-', '–', '—']);
-            return match known && i > 0 && i < last && !after_stop {
+            // "Vitamin A and Health"
+            let is_letter = *word == "A"
+                && i > 0
+                && (is_in(LETTERED, &plain(words[i - 1]))
+                    || words
+                        .get(i + 1)
+                        .is_some_and(|next| is_in(SMALL, &plain(next))));
+            return match known && i > 0 && i < last && !after_stop && !is_letter {
                 true => word.to_lowercase(),
                 false => word.to_string(),
             };
@@ -1151,6 +1161,9 @@ mod tests {
             ("THE LITTLE PRINCE", "en", "The Little Prince"),
             ("The little prince", "en", "The Little Prince"),
             ("The Name Of The Rose", "en", "The Name of the Rose"),
+            ("Once Upon A Time", "en", "Once Upon a Time"),
+            ("The Vitamin A Handbook", "en", "The Vitamin A Handbook"),
+            ("From A to B", "en", "From A to B"),
             (
                 "WORLD WAR II: THE FBI FILES",
                 "en",

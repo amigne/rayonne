@@ -130,7 +130,8 @@ pub async fn purge_book(
     .await?
     .ok_or_else(not_in_trash)?;
     let files: Vec<String> = sqlx::query_scalar(
-        "SELECT object_key FROM book_formats WHERE book_id = $1 AND object_key IS NOT NULL",
+        "SELECT object_key FROM book_formats WHERE book_id = $1 AND object_key IS NOT NULL \
+         ORDER BY format FOR UPDATE",
     )
     .bind(book_id)
     .fetch_all(&mut *tx)

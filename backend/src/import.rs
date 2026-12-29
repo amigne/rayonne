@@ -13,7 +13,6 @@ use uuid::Uuid;
 use crate::articles;
 use crate::auth::{share, AuthUser};
 use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
-use crate::comic::blocking;
 use crate::complete::{self, covers};
 use crate::content::Content;
 use crate::discarded;
@@ -44,13 +43,15 @@ pub async fn create_book_from_upload(
     given: &Given,
 ) -> Result<Uuid, AppError> {
     let (file, size, sha) = discarded::store(pool, store, bytes).await?;
-    let covers = (meta.cover.clone(), given.cover.clone());
-    let to = store.clone();
-    let (cover, chosen) = blocking(move || {
-        let put = |image: Option<Vec<u8>>| image.map(|image| to.store(&image)).transpose();
-        Ok((put(covers.0)?, put(covers.1)?))
-    })
-    .await?;
+    // Removed later if the book does not get them.
+    let mut images = [None, None];
+    for (key, image) in images.iter_mut().zip([&meta.cover, &given.cover]) {
+        if let Some(image) = image {
+            let image = Content::from(image.clone());
+            *key = Some(discarded::store(pool, store, &image).await?.0);
+        }
+    }
+    let [cover, chosen] = images;
     let added = async {
         let _place = share::to_write(person).await?;
         let mut tx = pool.begin().await?;
@@ -69,7 +70,10 @@ pub async fn create_book_from_upload(
         .bind(sha)
         .execute(&mut *tx)
         .await?;
-        discarded::kept(&mut tx, &file).await?;
+        let images = [&cover, &chosen].into_iter().flatten();
+        for key in images.chain([&file]) {
+            discarded::kept(&mut tx, key).await?;
+        }
         complete::from_file(&mut tx, book_id).await?;
         complete::enqueue_new(&mut tx, book_id, None).await?;
         if let Some(record) = &given.record {
@@ -83,15 +87,12 @@ pub async fn create_book_from_upload(
     };
     let added: Result<Uuid, AppError> = added.await;
     if added.is_err() {
-        // Nothing refers to them.
-        let (store, keys) = (store.clone(), [Some(file), cover, chosen]);
-        let delete = move || {
-            for key in keys.iter().flatten() {
-                store.delete(key).ok();
-            }
-            Ok(())
-        };
-        blocking(delete).await.ok();
+        let keys = [Some(&*file), cover.as_deref(), chosen.as_deref()];
+        let keys: Vec<&str> = keys.into_iter().flatten().collect();
+        // They will be removed later in any case.
+        if discarded::unused(pool, &keys).await.is_ok() {
+            discarded::remove(pool, store).await.ok();
+        }
     }
     added
 }

@@ -105,17 +105,31 @@ impl Batches {
         .bind(AT_ONCE)
         .fetch_all(&self.pool)
         .await?;
+        let asked: Vec<Uuid> = books.iter().map(|(book, _)| *book).collect();
         let books = books.into_iter().map(|(book, answers)| Gathered {
             book,
             answers: serde_json::from_str(&answers).unwrap_or_default(),
         });
         let outcomes = join_all(books.map(|book| self.ask(&batch, &sources, book))).await;
 
-        let mut problem = None;
-        for outcome in outcomes {
-            let outcome = outcome?;
-            problem = problem.or(outcome.problem);
-            self.save(&batch, outcome).await?;
+        let (mut problem, mut error) = (None, None);
+        for (book, outcome) in asked.into_iter().zip(outcomes) {
+            // The others have their answers, which can be paid for.
+            let saved = match outcome {
+                Ok(outcome) => {
+                    problem = problem.or(outcome.problem);
+                    self.save(&batch, outcome).await
+                }
+                Err(e) => Err(e),
+            };
+            if let Err(e) = saved {
+                tracing::warn!(%book, error = ?e, "asking about a book");
+                self.failed(&batch, book).await?;
+                error = Some(e);
+            }
+        }
+        if let Some(e) = error {
+            return Err(e);
         }
         match problem {
             // The others are asked about the next books in the meantime.
@@ -132,6 +146,22 @@ impl Batches {
             }
         }
         Ok(true)
+    }
+
+    /// A book that could not be asked about for a reason of the server. It does not hold
+    /// the others back forever.
+    async fn failed(&self, batch: &Batch, book: Uuid) -> Result<(), AppError> {
+        sqlx::query(
+            "UPDATE batch_books SET tries = tries + 1, \
+             state = CASE WHEN tries + 1 >= $3 THEN 'failed' ELSE state END \
+             WHERE book_id = $1 AND batch_id = $2 AND state = 'waiting'",
+        )
+        .bind(book)
+        .bind(batch.id)
+        .bind(MAX_TRIES)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     /// Whether some of its books do not wait for a source with a limit.
