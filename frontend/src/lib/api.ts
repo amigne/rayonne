@@ -402,6 +402,22 @@ export interface Account {
   active: boolean;
 }
 
+/** An invitation that nobody has accepted yet. */
+export interface Invitation {
+  id: string;
+  email: string;
+  is_global_admin: boolean;
+  /** Null when it opens no library. */
+  role: Role | null;
+  can_download: boolean;
+  /** Null when it opens none, or one that the caller has no access to. */
+  library: string | null;
+  invited_by: string | null;
+  expires_at: string;
+  /** Whether its author may still make it. Its link does not work otherwise. */
+  works: boolean;
+}
+
 /** What is deleted with an account. */
 export interface Deletion {
   /** `people` are the addresses of the others who have access. */
@@ -833,6 +849,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ...payload, base_url: window.location.origin }),
     });
+  },
+  waitingInvitations(): Promise<{ invitations: Invitation[] }> {
+    return request('/admin/invitations');
+  },
+  cancelInvitation(id: string): Promise<unknown> {
+    return request(`/admin/invitations/${id}`, { method: 'DELETE' });
   },
   getInvitation(token: string): Promise<{ valid: boolean; email?: string }> {
     return request(`/auth/invitations/${encodeURIComponent(token)}`);

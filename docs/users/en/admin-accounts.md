@@ -31,6 +31,10 @@ The link works once, for seven days. A new invitation to the same address replac
 former one. Someone who already has an account does not need an invitation:
 [share a library with them](libraries.md#sharing-it).
 
+Under **Accounts**, **Waiting invitations** lists those that nobody has accepted yet, with their rights,
+who made them and until when they are valid. To take one back, choose **Cancel**, then
+**Cancel the invitation**: its link stops working at once.
+
 **Global admin** lets someone manage the server: accounts, invitations and settings. It
 gives no right on the libraries of others: only their administrators
 [share them](libraries.md#sharing-it).

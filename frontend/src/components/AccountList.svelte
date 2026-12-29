@@ -2,6 +2,7 @@
   import { api, type Account, type User } from '../lib/api';
   import { explain, t } from '../lib/i18n';
   import AccountDialog from './AccountDialog.svelte';
+  import WaitingInvitations from './WaitingInvitations.svelte';
 
   let { user }: { user: User } = $props();
 
@@ -56,6 +57,8 @@
 {:else if !error}
   <p class="muted">{$t('loading')}</p>
 {/if}
+
+<WaitingInvitations />
 
 {#if editing}
   <AccountDialog
