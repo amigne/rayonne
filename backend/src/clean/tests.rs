@@ -153,6 +153,8 @@ async fn what_may_be_used_is_kept() {
         "<html><head><base href='x'/></head><body><p>a</p><img src='extra.jpg'/></body></html>",
         "<html><head><style>p{background:url(\"../images/extra.jpg\")}</style></head>\
          <body><p>a</p></body></html>",
+        "<html><head><style>p{background:url(../images/e\\78 tra.jpg)}</style></head>\
+         <body><p>a</p></body></html>",
     ] {
         let files: [(&str, &[u8]); 3] = [
             (PAGE, page.as_bytes()),
@@ -163,6 +165,27 @@ async fn what_may_be_used_is_kept() {
         assert!(files.contains_key("OEBPS/images/extra.jpg"), "{page}");
         assert!(!files.contains_key("OEBPS/unused.bin"), "{page}");
         assert_eq!(files[PAGE], page.as_bytes());
+    }
+}
+
+#[tokio::test]
+async fn an_address_in_another_encoding_leads_to_its_file() {
+    let image = noise(ImageFormat::Jpeg, 1);
+    let page = |address: &[u8]| {
+        let start = b"<html><body><p>a</p><img src='../images/";
+        [start, address, b"'/></body></html>"].concat()
+    };
+    for address in [&b"%E9t%e9.jpg"[..], b"\xe9t\xe9.jpg", "Été.JPG".as_bytes()] {
+        let page = page(address);
+        let files: [(&str, &[u8]); 3] = [
+            (PAGE, &page),
+            ("OEBPS/images/été.jpg", &image),
+            ("OEBPS/images/hiver.jpg", &image),
+        ];
+        let (files, _) = cleaned("EPUB", &book("", "", &files)).await;
+        assert!(files.contains_key("OEBPS/images/été.jpg"), "{address:?}");
+        assert!(!files.contains_key("OEBPS/images/hiver.jpg"));
+        assert_eq!(files[PAGE], page);
     }
 }
 

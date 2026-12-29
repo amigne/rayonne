@@ -141,20 +141,43 @@ const MAX_ALIKE: usize = 4;
 pub(super) struct Names {
     exact: HashMap<String, usize>,
     loose: HashMap<String, Vec<usize>>,
+    /// Those whose names are not only in ASCII.
+    rough: HashMap<String, Vec<usize>>,
 }
 
 fn loosely(name: &str) -> String {
     name.nfc().collect::<String>().to_lowercase()
 }
 
+/// A name whose letters depend on an encoding that nobody tells, less these letters.
+fn roughly(name: &str) -> String {
+    let mut rough = String::new();
+    for c in loosely(name).chars() {
+        if c.is_ascii() {
+            rough.push(c);
+        } else if !rough.ends_with(char::REPLACEMENT_CHARACTER) {
+            rough.push(char::REPLACEMENT_CHARACTER);
+        }
+    }
+    rough
+}
+
 impl Names {
     pub fn new<'a>(names: impl Iterator<Item = (usize, &'a str)>) -> Self {
         let (mut exact, mut loose) = (HashMap::new(), HashMap::<_, Vec<usize>>::new());
+        let mut rough = HashMap::<_, Vec<usize>>::new();
         for (i, name) in names {
             exact.insert(name.to_string(), i);
             loose.entry(loosely(name)).or_default().push(i);
+            if !name.is_ascii() {
+                rough.entry(roughly(name)).or_default().push(i);
+            }
         }
-        Self { exact, loose }
+        Self {
+            exact,
+            loose,
+            rough,
+        }
     }
 
     /// The files that a reader may find at an address, and whether it is surely the one.
@@ -174,6 +197,17 @@ impl Names {
             }
         }
         (Vec::new(), false)
+    }
+
+    /// The files that may be at an address where [`Names::find`] sees none, because it is
+    /// written in another encoding, and what they have in common.
+    fn guess(&self, folder: &str, r: &Ref) -> Option<(&String, &[usize])> {
+        let (path, _) = refs::local(&r.value)?;
+        [resolve(folder, path), resolve("", path)]
+            .iter()
+            .filter(|wanted| !wanted.is_ascii())
+            .find_map(|wanted| self.rough.get_key_value(&roughly(wanted)))
+            .map(|(name, files)| (name, files.as_slice()))
     }
 }
 
@@ -445,6 +479,7 @@ impl Book<'_> {
         let mut led: HashSet<usize> = waiting.iter().copied().collect();
         led.retain(|i| !self.items.contains_key(i));
         let mut named: HashSet<usize> = HashSet::new();
+        let mut guessed: HashSet<&String> = HashSet::new();
         let items = self.items.values().flatten();
         let lines: HashSet<(usize, usize)> = items.map(|item| (item.doc, item.href)).collect();
         loop {
@@ -457,7 +492,13 @@ impl Book<'_> {
                 };
                 let is_package = packages.contains(&i);
                 for (number, r) in doc.refs.iter().enumerate() {
-                    let (files, exact) = self.names.find(&doc.folder, r);
+                    let (mut files, exact) = self.names.find(&doc.folder, r);
+                    if files.is_empty() {
+                        // Once is enough: there may be many.
+                        let guess = self.names.guess(&doc.folder, r);
+                        let guess = guess.filter(|(name, _)| guessed.insert(name));
+                        files.extend(guess.into_iter().flat_map(|(_, files)| files));
+                    }
                     let listing = is_package && lines.contains(&(i, r.range.start));
                     for file in files {
                         let places = self.places.entry(file).or_default();
