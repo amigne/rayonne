@@ -55,8 +55,8 @@
     found?: string;
     double: boolean;
     highlights: PdfHighlight[];
-    /** `moved` tells whether the user left the page shown first. */
-    onTurn: (at: PdfLocation, count: number, moved: boolean, atEnd: boolean) => void;
+    /** `moved` tells whether the user left the page shown first, `read` whether they saw the end. */
+    onTurn: (at: PdfLocation, count: number, moved: boolean, read: boolean) => void;
     /** Tells whether there is a selection that can be highlighted. */
     onSelect: (selected: boolean) => void;
     /** Loads the page again, and comes back here. */
@@ -121,6 +121,7 @@
   let forget: ReturnType<typeof setTimeout> | undefined;
   /** Page shown before the user did anything. */
   let firstPage = 0;
+  let wasAtEnd = false;
   let touched = false;
   let foundShown = false;
 
@@ -151,10 +152,13 @@
       ({ location }: { location?: { pageNumber: number; top: number } }) => {
         if (ready && location) {
           const page = location.pageNumber;
-          if (!touched) firstPage = page;
           const { scrollHeight, scrollTop, clientHeight } = container!;
           const atEnd = scrollHeight - scrollTop - clientHeight < 5;
-          onTurn({ page, top: location.top }, viewer!.pagesCount, page !== firstPage, atEnd);
+          if (!touched) [firstPage, wasAtEnd] = [page, atEnd];
+          const moved = page !== firstPage;
+          // The last page can be the first one too, or all can be on screen.
+          const read = atEnd && (moved || !wasAtEnd || scrollHeight - clientHeight < 5);
+          onTurn({ page, top: location.top }, viewer!.pagesCount, moved, read);
         }
       },
     );

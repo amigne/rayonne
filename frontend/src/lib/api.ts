@@ -1180,13 +1180,15 @@ export const api = {
     return request(`/books/${id}/position?format=${encodeURIComponent(format)}`);
   },
   /** `finished` tells that the reader has just reached the end. */
-  putPosition(id: string, format: string, position: unknown, finished: boolean): void {
-    positionSaved = request(`/books/${id}/position`, {
+  putPosition(id: string, format: string, position: unknown, finished: boolean): Promise<unknown> {
+    const saving = request(`/books/${id}/position`, {
       method: 'PUT',
       body: JSON.stringify({ format, position, finished }),
       // Lets the request finish when the page is being closed.
       keepalive: true,
-    }).catch(() => {});
+    });
+    positionSaved = saving.catch(() => {});
+    return saving;
   },
   setStatus(id: string, status: Status): Promise<unknown> {
     return request(`/books/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) });
