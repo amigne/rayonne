@@ -147,7 +147,7 @@ To release it:
 7. In `dev`, start the next version: `VERSION` and the same files with its number and `-dev`, and a
    new *Unreleased* section in `CHANGELOG.md`. Then create `dev-X.Y.Z` from it.
 
-The `Image` workflow checks that the tag is exactly the version, builds the image on a
+The `Image` workflow checks that the tag is exactly the version and on a commit of `master`, builds the image on a
 machine of each architecture, starts it, signs in, and publishes `1.0.0`, one tag
 for both. `latest` follows the highest version, but not previews such as
 `v1.1.0-rc.1`.

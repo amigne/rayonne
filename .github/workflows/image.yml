@@ -43,6 +43,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The whole history for a tag, to know whether it is on `master`.
+          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
+      - name: Check that the tag is on master
+        if: github.ref_type == 'tag'
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::The commit of this tag is not on master."
+            exit 1
+          fi
       - name: Check that the tag is the version of the sources
         if: github.ref_type == 'tag'
         run: .github/check-version.sh "$GITHUB_REF_NAME"
