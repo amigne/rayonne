@@ -31,10 +31,17 @@ describe('a drag', () => {
     expect(hasFiles(drag(['Files']))).toBe(true);
     expect(hasFiles(drag(['text/plain']))).toBe(false);
     // A cover of this page, or an image of another one.
-    dragStarted();
+    dragStarted(new Event('dragstart'));
     expect(hasFiles(drag(['Files']))).toBe(false);
     dragEnded();
     expect(hasFiles(drag(['text/html', 'Files']))).toBe(false);
+  });
+
+  it('that the page cancelled does not count', () => {
+    const start = new Event('dragstart', { cancelable: true });
+    start.preventDefault();
+    dragStarted(start);
+    expect(hasFiles(drag(['Files']))).toBe(true);
   });
 
   it('beside a target does not open the file', () => {
