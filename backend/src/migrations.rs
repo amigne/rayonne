@@ -166,8 +166,18 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    /// A database of the first release.
+    async fn make_first(pool: &PgPool) {
+        let first = Migrator {
+            migrations: vec![first().clone()].into(),
+            ..Migrator::DEFAULT
+        };
+        first.run(pool).await.unwrap();
+    }
+
+    #[sqlx::test(migrations = false)]
     async fn a_database_older_than_the_first_release_is_updated(pool: PgPool) {
+        make_first(&pool).await;
         let (current, expected) = (history(&pool).await, tables(&pool).await);
         make_former(&pool).await;
         assert_eq!(history(&pool).await.len(), 50);
@@ -190,9 +200,11 @@ mod tests {
         .unwrap();
         assert!(update_history(&pool).await.unwrap());
         assert_eq!(history(&pool).await, current);
-        run(&pool).await.unwrap();
-        assert_eq!(history(&pool).await, current);
         assert_eq!(tables(&pool).await, expected);
+        // The migrations since then follow.
+        run(&pool).await.unwrap();
+        let current = history(&pool).await;
+        assert_eq!(current.len(), MIGRATIONS.iter().count());
         let isbns: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
             "SELECT title, isbn, val FROM books LEFT JOIN book_identifiers ON book_id = id \
              ORDER BY title",

@@ -6,6 +6,12 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The cover of an EPUB is found when the book has one but does not name it, for example when
+  its first page only shows an image. EPUBs that were there before and have no cover are
+  looked at again, in the background.
+
 ## [0.0.0] - 2026-12-29
 
 The first release.
