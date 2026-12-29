@@ -8,6 +8,11 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ### Fixed
 
+- Files can be dropped to add books after a book with a cover was dragged. Before, the
+  page had to be loaded again.
+- The reader says that an EPUB or a comic is loading, and how much of an EPUB has come,
+  instead of staying white. When the connection is lost, it says so and offers to try
+  again.
 - The cover of an EPUB is found when the book has one but does not name it, for example when
   its first page only shows an image. EPUBs that were there before and have no cover are
   looked at again, in the background.

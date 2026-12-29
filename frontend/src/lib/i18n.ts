@@ -554,6 +554,9 @@ export const messages: Record<Locale, Dict> = {
     part_outdated: 'Rayonne a été mis à jour. Rechargez la page pour continuer votre lecture.',
     part_reload: 'Recharger la page',
     part_retry: 'Réessayer',
+    opening: 'Ouverture du document…',
+    opened: 'Le document est ouvert.',
+    received_part: '{percent} % · {received} sur {total}',
     pdf_reader_missing:
       'Le lecteur de PDF n’a pas pu être chargé. Une extension de votre navigateur le bloque peut-être.',
     pdf_incomplete:
@@ -2024,6 +2027,9 @@ export const messages: Record<Locale, Dict> = {
     part_outdated: 'Rayonne was updated. Reload the page to go on reading.',
     part_reload: 'Reload the page',
     part_retry: 'Try again',
+    opening: 'Opening the document…',
+    opened: 'The document is open.',
+    received_part: '{percent}% · {received} of {total}',
     pdf_reader_missing:
       'The PDF reader could not be loaded. An extension of your browser may block it.',
     pdf_incomplete: 'A file of the PDF reader could not be loaded: pages may be incomplete.',

@@ -274,6 +274,8 @@ describe('the notes of a reader', () => {
     vi.spyOn(api, 'getPosition').mockResolvedValue({ position: null } as never);
     vi.spyOn(api, 'readerSettings').mockResolvedValue({ settings: null } as never);
     vi.spyOn(api, 'putPosition').mockReturnValue(undefined as never);
+    // The pages stay on their way.
+    vi.stubGlobal('fetch', () => new Promise(() => {}));
   });
 
   it('are kept on screen when they could not be saved', async () => {
