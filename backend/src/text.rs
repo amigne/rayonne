@@ -46,6 +46,24 @@ fn is_space(c: char) -> bool {
     (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
 }
 
+/// Removes the NUL characters, which PostgreSQL does not take in a text.
+pub fn without_nul(text: &mut String) {
+    text.retain(|c| c != '\0');
+}
+
+/// The same in all the texts of a value, and in its keys.
+pub fn value_without_nul(value: &mut Value) {
+    match value {
+        Value::String(text) => without_nul(text),
+        Value::Array(values) => values.iter_mut().for_each(value_without_nul),
+        Value::Object(values) => {
+            values.retain(|key, _| !key.contains('\0'));
+            values.values_mut().for_each(value_without_nul);
+        }
+        _ => {}
+    }
+}
+
 pub fn visible_chars(text: &str) -> usize {
     text.chars().filter(|c| !is_space(*c)).count()
 }

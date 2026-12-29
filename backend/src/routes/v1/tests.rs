@@ -468,6 +468,7 @@ async fn a_program_does_all_that_the_description_says(pool: PgPool) {
     let (status, ..) = program.send("get", &pdf_path, &beyond, Body::empty()).await;
     assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
 
+    app.remove_replaced().await;
     let objects = app.stored_objects();
     let left = program.done("delete", &pdf_path, Value::Null).await;
     assert_eq!(left["files"].as_array().unwrap().len(), 1);

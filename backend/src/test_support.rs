@@ -399,6 +399,24 @@ impl TestApp {
         std::fs::read_dir(&self.dir).unwrap().count()
     }
 
+    /// Removes the files that were replaced, once the exports of other tests are over.
+    pub async fn remove_replaced(&self) {
+        let left = "SELECT count(*) FROM discarded_files WHERE removable_at <= now()";
+        for _ in 0..100 {
+            crate::discarded::remove(&self.pool, &self.store)
+                .await
+                .unwrap();
+            let left: i64 = sqlx::query_scalar(left)
+                .fetch_one(&self.pool)
+                .await
+                .unwrap();
+            if left == 0 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+
     /// Uploads a file as a new book.
     pub async fn upload(
         &self,

@@ -16,6 +16,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::articles::{self, Article};
+use crate::calibre::is_moment;
 use crate::calibre_marks;
 use crate::issues::{Frequency, PERIODICAL};
 use crate::kind::Kind;
@@ -35,6 +36,10 @@ pub const NO_DATE: &str = "0101-01-01 00:00:00+00:00";
 /// of more than 260.
 const MAX_FOLDER: usize = 60;
 const MAX_FILE: usize = 120;
+/// Of a name, which gets a number or an extension. Systems accept 255 bytes.
+const MAX_NAME_BYTES: usize = 200;
+/// Calibre has them there.
+const COVER: &str = "cover.jpg";
 
 /// Where an export stands. Read by others while it is being written.
 #[derive(Default)]
@@ -543,14 +548,20 @@ impl Library {
             };
 
             let cover = match &book.cover {
-                Some(key) => add(Some(key), "cover.jpg")?.is_some(),
+                Some(key) => add(Some(key), COVER)?.is_some(),
                 None => false,
             };
             let mut files = Vec::new();
+            let mut used = HashSet::from([COVER.to_string()]);
             for f in self.formats.get(&book.id).into_iter().flatten() {
-                let name = safe_name(&f.name, MAX_FILE);
+                let mut name = safe_name(&f.name, MAX_FILE);
                 let format = safe_format(&f.format);
-                let file = format!("{name}.{}", format.to_lowercase());
+                let extension = format.to_lowercase();
+                // Some systems do not tell capitals from small letters.
+                while !used.insert(format!("{name}.{extension}").to_lowercase()) {
+                    name.push('_');
+                }
+                let file = format!("{name}.{extension}");
                 if let Some(size) = add(f.object_key.as_deref(), &file)? {
                     files.push((format, size, name));
                 }
@@ -574,12 +585,16 @@ impl Library {
     }
 }
 
-/// Numbers of the books in Calibre: the ones they had, if there are any.
+/// Numbers of the books in Calibre: the ones they had, if there are any. Those that leave no
+/// room for others are not kept.
 fn numbers(books: &[Book]) -> Vec<i64> {
     let mut used = HashSet::new();
     let kept: Vec<Option<i64>> = books
         .iter()
-        .map(|b| b.calibre_id.filter(|&id| id > 0 && used.insert(id)))
+        .map(|b| {
+            b.calibre_id
+                .filter(|&id| (1..=i64::from(i32::MAX)).contains(&id) && used.insert(id))
+        })
         .collect();
     let mut free = used.iter().max().map_or(1, |last| last + 1)..;
     kept.into_iter()
@@ -589,7 +604,7 @@ fn numbers(books: &[Book]) -> Vec<i64> {
 
 /// A folder or file name that all systems accept.
 fn safe_name(name: &str, max: usize) -> String {
-    let name: String = name
+    let mut name: String = name
         .chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
@@ -598,6 +613,7 @@ fn safe_name(name: &str, max: usize) -> String {
         })
         .take(max)
         .collect();
+    name.truncate(name.floor_char_boundary(MAX_NAME_BYTES));
     match name.trim().trim_end_matches(['.', ' ']) {
         "" => "_".to_string(),
         name => name.to_string(),
@@ -610,6 +626,33 @@ fn safe_format(format: &str) -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect()
+}
+
+/// A custom value as Calibre keeps it, or none if it cannot. The same numbers get the same
+/// text, as SQLite does not tell them apart.
+fn calibre_value(datatype: &str, value: &str) -> Option<String> {
+    match datatype {
+        "datetime" if !is_moment(value) => None,
+        "datetime" if value.len() == 10 => Some(format!("{value} 00:00:00+00:00")),
+        "int" | "bool" | "rating" | "float" => {
+            let whole = value.trim().parse::<i64>().ok();
+            let number = value.trim().parse::<f64>();
+            let whole = whole.or_else(|| {
+                let number = number.clone().ok()?;
+                (number.fract() == 0.0 && number.abs() < 9.2e18).then_some(number as i64)
+            });
+            match (whole, number) {
+                (Some(whole), _) if datatype == "rating" => {
+                    (0..=10).contains(&whole).then(|| whole.to_string())
+                }
+                (Some(whole), _) if datatype != "float" => Some(whole.to_string()),
+                // Not two zeros.
+                (_, Ok(number)) => number.is_finite().then(|| format!("{:?}", number + 0.0)),
+                (_, Err(_)) => Some(value.to_string()),
+            }
+        }
+        _ => Some(value.to_string()),
+    }
 }
 
 /// Removed when dropped.
@@ -816,7 +859,7 @@ impl Database {
                 )?;
             }
         }
-        if let Some(rating) = book.rating {
+        if let Some(rating) = book.rating.filter(|rating| (0..=10).contains(rating)) {
             let id = self.number("ratings", &rating.to_string(), |db| {
                 db.insert("INSERT INTO ratings (rating) VALUES (?1)", [rating])
             })?;
@@ -867,10 +910,9 @@ impl Database {
         };
         let (n, column) = (i + 1, &library.columns[i]);
         // SQLite turns texts into numbers according to the type of the column.
-        let mut value = custom.value.clone();
-        if column.datatype == "datetime" && value.len() == 10 {
-            value += " 00:00:00+00:00";
-        }
+        let Some(value) = calibre_value(&column.datatype, &custom.value) else {
+            return Ok(());
+        };
         let table = format!("custom_column_{n}");
         if !column.normalized {
             self.insert(
@@ -1460,5 +1502,136 @@ tous pour un.</p>');
         .unwrap();
         let more = Library::weigh(&app.pool, library).await.unwrap() - weight;
         assert!((400_000..500_000).contains(&more), "{more}");
+    }
+
+    #[sqlx::test]
+    async fn what_calibre_would_not_open_is_left_out(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let admin = app.member(library, "admin", true).await;
+        let cover = [&[0xFF, 0xD8, 0xFF][..], b"cover"].concat();
+        // A comic may be a single image, whose name would be that of the cover.
+        let long = "é".repeat(240);
+        for (format, name, content) in [
+            ("JPG", "cover", b"image"),
+            ("EPUB", long.as_str(), b"books"),
+        ] {
+            let book = app.book(library, format, content).await;
+            app.put_bytes(&admin, &format!("/books/{book}/cover"), &cover)
+                .await;
+            sqlx::query("UPDATE book_formats SET original_name = $2 WHERE book_id = $1")
+                .bind(book)
+                .bind(name)
+                .execute(&app.pool)
+                .await
+                .unwrap();
+        }
+        let books: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM books ORDER BY added_at")
+            .fetch_all(&app.pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE books SET calibre_id = $2 WHERE id = $1")
+            .bind(books[0])
+            .bind(i64::MAX)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        for (label, datatype, values) in [
+            ("pages", "int", ["08", "8"]),
+            ("note", "rating", ["11", "10"]),
+            ("prix", "float", ["NaN", "0.5"]),
+            ("quand", "datetime", ["hier", "2020-02-03"]),
+        ] {
+            let column: Uuid = sqlx::query_scalar(
+                "INSERT INTO custom_columns (library_id, label, name, datatype, normalized) \
+                 VALUES ($1, $2, $2, $3, $4) RETURNING id",
+            )
+            .bind(library)
+            .bind(label)
+            .bind(datatype)
+            .bind(datatype == "rating")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+            for (book, value) in books.iter().zip(values) {
+                sqlx::query(
+                    "INSERT INTO custom_column_values (book_id, column_id, value) VALUES ($1, $2, $3)",
+                )
+                .bind(book)
+                .bind(column)
+                .bind(value)
+                .execute(&app.pool)
+                .await
+                .unwrap();
+            }
+        }
+
+        let folder = std::env::temp_dir().join(format!("rayonne-odd-{}", Uuid::new_v4()));
+        let written = export(&app.pool, &app.store, library, &folder).await;
+        assert_eq!(written.unwrap(), 2);
+        let exported = CalibreLibrary::open(&folder).unwrap();
+        for book in &exported.books {
+            assert!(book.id <= i64::from(i32::MAX), "{}", book.id);
+            let folder = folder.join(&book.path);
+            assert_eq!(std::fs::read(folder.join("cover.jpg")).unwrap(), cover);
+            let file = &book.files()[0];
+            assert!(file.file_name().len() <= 255);
+            assert_eq!(
+                std::fs::read(folder.join(file.file_name())).unwrap().len(),
+                5
+            );
+        }
+        std::fs::remove_dir_all(&folder).ok();
+        let values = exported.books.iter().flat_map(|b| &b.custom);
+        let mut values: Vec<_> = values.map(|v| format!("{} {}", v.label, v.value)).collect();
+        values.sort();
+        let kept = [
+            "note 10",
+            "pages 8",
+            "pages 8",
+            "prix 0.5",
+            "quand 2020-02-03 00:00:00+00:00",
+        ];
+        assert_eq!(values, kept);
+    }
+
+    #[sqlx::test]
+    async fn a_column_keeps_its_type_when_calibre_has_another(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        sqlx::query(
+            "INSERT INTO custom_columns (library_id, label, name, datatype) \
+             VALUES ($1, 'pages', 'Mine', 'text')",
+        )
+        .bind(library)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let folder = std::env::temp_dir().join(format!("rayonne-type-{}", Uuid::new_v4()));
+        calibre_library(&folder);
+        let source = CalibreLibrary::open(&folder).unwrap();
+        // The second time, they are found again.
+        for _ in 0..2 {
+            crate::import::import(&app.pool, &app.store, library, &source)
+                .await
+                .unwrap();
+            let columns: Vec<(String, String)> = sqlx::query_as(
+                "SELECT label, datatype FROM custom_columns WHERE label LIKE 'pages%' ORDER BY 1",
+            )
+            .fetch_all(&app.pool)
+            .await
+            .unwrap();
+            let columns: Vec<_> = columns.iter().map(|(l, d)| (&**l, &**d)).collect();
+            assert_eq!(columns, [("pages", "text"), ("pages_2", "int")]);
+        }
+        std::fs::remove_dir_all(&folder).ok();
+        let label: String = sqlx::query_scalar(
+            "SELECT c.label FROM custom_column_values v JOIN custom_columns c ON c.id = v.column_id \
+             WHERE v.value = '1234567890123'",
+        )
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(label, "pages_2");
     }
 }

@@ -253,8 +253,6 @@ async fn download(
     let (blocks, received) = mpsc::channel::<io::Result<Bytes>>(4);
     let (store, handle) = (state.store.clone(), Handle::current());
     tokio::task::spawn_blocking(move || {
-        let (_keep, _room) = (keep, room);
-        let end = end;
         let out = Blocks {
             blocks: blocks.clone(),
             handle: handle.clone(),
@@ -267,10 +265,14 @@ async fn download(
                 // The connection breaks off, so that nobody takes the archive for
                 // a whole one.
                 let error = Err(io::Error::other("export interrupted"));
-                let send = tokio::time::timeout(STALLED, blocks.send(error));
-                handle.block_on(send).ok();
+                handle.spawn(async move {
+                    let send = blocks.send(error);
+                    tokio::time::timeout(STALLED, send).await.ok();
+                });
             }
         }
+        // At once, even if nobody takes the rest of the download.
+        drop((library, keep, room, end));
     });
 
     let body = stream::unfold(received, |mut received| async {
