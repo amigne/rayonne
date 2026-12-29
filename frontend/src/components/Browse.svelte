@@ -280,6 +280,7 @@
       ['order', browse.descending ? 'desc' : 'asc'],
     ] as [string, string][],
   });
+  const requested = $derived(JSON.stringify(request));
   const filterCount = $derived(countFilters(browse.filters));
 
   // Answers may arrive out of order while the user is typing.
@@ -287,14 +288,14 @@
   /** Search text of the results on screen. */
   let shownQuery = $state('');
   /** What the list on screen answers to. */
-  let answered = $state.raw<unknown>(null);
+  let answered = $state('');
   /** The list, unless it is still that of other filters. */
-  const current = $derived(answered === request ? books : null);
+  const current = $derived(answered === requested ? books : null);
 
   /** Shows the books of a library, or those that match the search text. */
   async function loadBooks(): Promise<void> {
-    const asked = request;
-    const { libraries, query, filters, order } = asked;
+    const asked = requested;
+    const { libraries, query, filters, order } = request;
     const number = ++lastRequest;
     if (!libraries.length) {
       loading = false;
@@ -442,7 +443,7 @@
   // The place in the list is kept until something else is asked for.
   let asked = '';
   $effect(() => {
-    const now = JSON.stringify(request);
+    const now = requested;
     if (now === asked) return;
     if (asked) place.current = null;
     asked = now;
