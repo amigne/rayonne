@@ -54,7 +54,7 @@ x-rayonne: &rayonne
 services:
   db:
     # PostgreSQL with pgvector, for the search by meaning.
-    image: pgvector/pgvector:pg19
+    image: pgvector/pgvector:pg19@sha256:982950097fbc56a7e66f3e2a064d767c7421bd58cf879d9ea1e4be403e2bb837
     restart: unless-stopped
     environment:
       POSTGRES_USER: rayonne
@@ -106,7 +106,7 @@ services:
   # Computes vectors on this machine. Downloads the model (374 MB) at first start.
   # With an NVIDIA graphics card, see docs/search.md.
   embeddings:
-    image: ghcr.io/ggml-org/llama.cpp:server-b13642
+    image: ghcr.io/ggml-org/llama.cpp:server-b13642@sha256:f023d5250214d4f28efa3edba6d095d8fe60cd8717d18f195135bf51827c4170
     command:
       - --model-url
       - https://huggingface.co/MongoDB/voyage-4-nano-GGUF/resolve/03547551689253732502486d62de4cd0970d6564/voyage-4-nano-Q8_0.gguf

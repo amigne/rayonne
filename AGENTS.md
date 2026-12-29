@@ -146,7 +146,8 @@ trace kept in `frontend/test-results/`; CI keeps them as an artifact of the run.
 - What the server refuses has a code, listed in `CODES` (`backend/src/error.rs`), and
   a message in English for programs and logs. The interface shows its own text,
   `rejected_<code>`, never the message. Do not rename a code after a release.
-- Lock files are committed, and versions of tools are pinned.
+- Lock files are committed, and versions of tools are pinned: images by their digest, next to
+  their tag, and actions by their commit.
 - A package needs a licence listed in `frontend/notices.ts`, which writes the notices of the image from
   what it contains. When a package has no text of its licence, add it to `frontend/licenses/`. Add
   there what comes from elsewhere, such as a font or a model.

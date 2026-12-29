@@ -1,8 +1,8 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 
 # --- Web interface (Svelte) ---
 # The same files for all architectures: built once, on the one of the builder.
-FROM --platform=$BUILDPLATFORM node:22.23.2-slim AS frontend
+FROM --platform=$BUILDPLATFORM node:22.23.2-slim@sha256:48e4b67d85f87bd551df43704e24d252f56cc5f8e9718841aace50f19948f0f9 AS frontend
 WORKDIR /app/frontend
 RUN corepack enable
 # `packageManager` in package.json gives the version of pnpm.
@@ -13,7 +13,7 @@ RUN pnpm build
 
 # --- Server (Rust) ---
 # Must be the same release of Debian as the runtime image, for the C library.
-FROM rust:1.100.1-slim-trixie AS backend
+FROM rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS backend
 WORKDIR /app/backend
 # Dependencies first: they take most of the time and change less often.
 COPY backend/Cargo.toml backend/Cargo.lock ./
@@ -34,7 +34,7 @@ COPY --from=backend /app/metadata.json /app/metadata.json
 RUN node notices.ts < /app/metadata.json >> dist/notices.txt
 
 # --- Runtime image ---
-FROM debian:trixie-slim AS runtime
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 LABEL org.opencontainers.image.source="https://github.com/amigne/rayonne"
 LABEL org.opencontainers.image.description="Multi-user library of ebooks"
 LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later"

@@ -8,6 +8,8 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ### Changed
 
+- `docker-compose.yml` names the images of the database and of the vector server with their
+  digest: they only change with a new version of this file.
 - The page of a book only shows the present size of each file, no longer the space saved when
   the server made it smaller.
 
