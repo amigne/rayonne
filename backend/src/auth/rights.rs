@@ -86,7 +86,12 @@ pub fn below_api(path: &str) -> &str {
 pub fn access(method: &Method, path: &str) -> Option<Access> {
     use Access::{Any, Full, Open, Person, With};
     use Right::{Add, Catalogue, Delete, Download, Edit, Personal, ReadOnline, Trash};
-    Some(match (method.as_str(), path) {
+    // The same answer, without its content.
+    let method = match *method {
+        Method::HEAD => "GET",
+        _ => method.as_str(),
+    };
+    Some(match (method, path) {
         ("GET", "/health" | "/openapi.json" | "/docs")
         | ("GET", "/auth/registration" | "/auth/invitations/:token" | "/exports/:ticket")
         | ("GET", "/auth/password-links/:token")
@@ -236,6 +241,11 @@ mod tests {
         with.dedup();
         assert_eq!(with, Right::ALL);
         assert_eq!(access(&Method::GET, "/new"), None);
+        assert_eq!(access(&Method::HEAD, "/new"), None);
+        let cover = Some(Access::With(Right::Catalogue));
+        assert_eq!(access(&Method::HEAD, "/books/:id/cover"), cover);
+        let trash = "/books/:id/trash";
+        assert_eq!(access(&Method::HEAD, trash), access(&Method::GET, trash));
     }
 
     #[test]

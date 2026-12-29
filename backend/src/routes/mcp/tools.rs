@@ -515,16 +515,14 @@ pub async fn call(
         "get_contents" => {
             let Contents { document, offset } = read(arguments)?;
             see(state, user, document).await?;
-            Ok(list_contents(
-                contents::of(state, user, document).await?,
-                offset,
-            ))
+            let inside = contents::of(state, user, document).await?;
+            let format = reading::with_contents(state, document, &inside).await?;
+            Ok(list_contents(inside, format, offset))
         }
         "read_text" => {
             let asked: Read = read(arguments)?;
             let title = see(state, user, asked.document).await?.title;
-            let token = user.limits.as_ref().map(|limits| limits.token.to_string());
-            let token = token.unwrap_or_default();
+            let token = token(user);
             // Something must be left before anything is read.
             state.text_rate.check(&token).map_err(AppError::TooFast)?;
             let wanted = Wanted {
@@ -665,7 +663,11 @@ async fn act<T: Send + 'static>(
         .await?;
     // That another library has it is not to be told.
     let known = auth::library_access(&state.pool, user, library.ok_or_else(missing)?).await;
-    known.map_err(|_| missing())?;
+    known.map_err(|e| match e {
+        AppError::Forbidden => missing(),
+        // The database can fail: that is another story.
+        e => e,
+    })?;
     audit::act(
         state.pool.clone(),
         action,
@@ -682,6 +684,12 @@ fn upload(url: &str) -> Value {
         "how": format!("Send the file as the field `file` of a form, for example: curl --fail-with-body -F 'file=@/path/to/book.epub' '{url}'. If you cannot send files, give this command to the user."),
         "minutes": links::MINUTES,
     })
+}
+
+/// Who the text that is read is counted for.
+fn token(user: &AuthUser) -> String {
+    let token = user.limits.as_ref().map(|limits| limits.token.to_string());
+    token.unwrap_or_default()
 }
 
 async fn find(
@@ -721,6 +729,10 @@ async fn find(
     } else {
         /// What the search can rank.
         const MOST: usize = 100;
+        // Excerpts are text of the books too, as for `read_text`.
+        let token = token(user);
+        state.text_rate.check(&token).map_err(AppError::TooFast)?;
+        let mut length = 0;
         let wanted = offset.saturating_add(limit + 1).min(MOST);
         let (found, _) = search::find(state, &scope, &asked.query, wanted as i64).await?;
         has_more = found.len() > offset.saturating_add(limit);
@@ -736,6 +748,7 @@ async fn find(
                 .map(|passage| {
                     let pieces = passage["text"].as_array().into_iter().flatten();
                     let text: String = pieces.filter_map(|piece| piece["text"].as_str()).collect();
+                    length += text.chars().count();
                     json!({
                         "format": passage["format"], "position": passage["position"],
                         "page": passage["location"]["page"], "text": text,
@@ -751,6 +764,7 @@ async fn find(
                 "articles": articles.collect::<Vec<_>>(),
             }));
         }
+        state.text_rate.charge(&token, length);
     }
     let next = has_more.then(|| offset + limit);
     // Assistants search in the language of the user, whatever that of the documents.
@@ -763,10 +777,11 @@ async fn find(
     }))
 }
 
-fn list_contents(inside: contents::Inside, offset: usize) -> Value {
-    // As `read_text` chooses it.
+/// `read` is the file that `read_text` takes for a chapter.
+fn list_contents(inside: contents::Inside, read: Option<String>, offset: usize) -> Value {
     let chapters = inside.chapters.into_iter();
-    let chosen = chapters.min_by_key(|(format, _)| reading::order(format));
+    let chosen =
+        chapters.min_by_key(|(format, _)| (read.as_ref() != Some(format), reading::order(format)));
     let (format, chapters) = match chosen {
         Some((format, sqlx::types::Json(chapters))) => (Some(format), chapters),
         None => (None, Value::Null),
@@ -795,6 +810,7 @@ pub fn advise(mut error: Value) -> Value {
         "download_forbidden" => "The user cannot download the files of this library. `read_text` can still work.",
         "book_not_found" => "Use `search` to find the document. It can also be in the trash.",
         "format_not_found" | "format_needed" => "Use `get_document` to see the files that the document has.",
+        "page_not_found" => "This file has no pages: use `get_contents` and read by chapter, or by position.",
         "chapter_not_found" => "Use `get_contents` to see the chapters, or read by pages or by position.",
         "text_missing" => "The document has no text that can be read: a comic, images, or a protected file. Tell the user, and do not make its content up.",
         "text_waiting" => "The server is still working on this document. Try again in some minutes.",

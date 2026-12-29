@@ -492,6 +492,40 @@ async fn it_says_when_there_is_no_text(pool: PgPool) {
         assistant.refused("read_text", read(book)).await,
         "too_many_requests"
     );
+    // The passages of a search are text too, but not a list of documents.
+    let words = json!({ "query": "word" });
+    assert_eq!(
+        assistant.refused("search", words).await,
+        "too_many_requests"
+    );
+    assistant.call("search", json!({})).await;
+}
+
+#[sqlx::test]
+async fn the_file_that_has_pages_or_chapters_is_read(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let owner = app.member(library, "admin", true).await;
+    let book = added(&app, &owner, library, "a.epub", &novel()).await;
+    let path = format!("/books/{book}/formats");
+    let file = pdf(&["First page.", "Second page."]);
+    let (status, answer) = app.send_file(&owner, &path, "a.pdf", &file).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    index(&app).await.unwrap();
+    let assistant = Assistant::new(&app, app.program(&owner, Some(&READING), None).await);
+
+    let page = json!({ "document": book, "first_page": 2, "last_page": 2 });
+    let read = assistant.call("read_text", page).await;
+    assert_eq!(read["format"], "PDF");
+    assert_eq!(read["parts"][0]["text"], "Second page.");
+    let contents = json!({ "document": book });
+    let contents = assistant.call("get_contents", contents).await;
+    assert_eq!(contents["format"], "EPUB");
+    let chapter = json!({ "document": book, "chapter": 0 });
+    let read = assistant.call("read_text", chapter).await;
+    assert_eq!(read["format"], "EPUB");
+    let none = json!({ "document": book, "format": "epub", "first_page": 1 });
+    assert_eq!(assistant.refused("read_text", none).await, "page_not_found");
 }
 
 #[sqlx::test]

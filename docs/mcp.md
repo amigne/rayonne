@@ -142,7 +142,8 @@ move, deletion and download, with the name of the token.
 
 - A text comes in pieces of 12,000 characters, or up to 40,000 when the assistant asks. It is told how to
   get what follows.
-- Each token reads at most 3,000,000 characters in an hour, about five long novels.
+- Each token reads at most 3,000,000 characters in an hour, about five long novels. The passages
+  that searches give count too.
 - Calls count among the requests of the token, 600 in a minute: see
   [the settings of the API](api.md#settings-of-the-server).
 
