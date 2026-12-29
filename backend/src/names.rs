@@ -283,16 +283,33 @@ fn group(field: Field, names: Vec<(String, i64)>) -> Vec<Vec<(String, i64)>> {
     groups
 }
 
+/// What a merge did.
+pub struct Merged {
+    /// The number of books that changed.
+    pub books: u64,
+    /// The names that the library does not have.
+    pub unknown: Vec<String>,
+}
+
 /// Gives the name `into` to all the books that have one of `names`, those in the
-/// trash included, and removes these names. Returns the number of books changed.
+/// trash included, and removes these names.
 pub async fn merge(
     tx: &mut Transaction<'_, Postgres>,
     field: Field,
     library: Uuid,
     into: &str,
     names: &[String],
-) -> anyhow::Result<u64> {
+) -> anyhow::Result<Merged> {
     let table = field.name();
+    let unknown: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT DISTINCT n FROM unnest($2::text[]) n WHERE n <> $3 AND NOT EXISTS \
+         (SELECT FROM {table} WHERE library_id = $1 AND name = n) ORDER BY n"
+    )))
+    .bind(library)
+    .bind(names)
+    .bind(into)
+    .fetch_all(&mut **tx)
+    .await?;
     // Books that get one of these names from now on wait for the end.
     let old: Vec<(Uuid, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT id, name FROM {table} WHERE library_id = $1 AND name = ANY($2) AND name <> $3 \
@@ -305,7 +322,7 @@ pub async fn merge(
     .await?;
     if old.is_empty() {
         audit::skip();
-        return Ok(0);
+        return Ok(Merged { books: 0, unknown });
     }
     let (old, former): (Vec<Uuid>, Vec<String>) = old.into_iter().unzip();
     // Merging cannot be undone: the log tells what there was. What was not there has no end.
@@ -393,7 +410,8 @@ pub async fn merge(
         issues::rebuild_titles(tx, Among::Series(new)).await?;
     }
     update_views(tx, field, library, into, names).await?;
-    Ok(books.len() as u64)
+    let books = books.len() as u64;
+    Ok(Merged { books, unknown })
 }
 
 /// Computes again what books are sorted by, from their authors.

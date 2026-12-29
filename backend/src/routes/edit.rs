@@ -16,9 +16,11 @@ use super::books::book_library;
 use super::AppState;
 use crate::audit;
 use crate::auth::{self, share, AuthUser};
+use crate::calibre::is_moment;
 use crate::complete::decide::Field;
 use crate::complete::{self, covers};
 use crate::content::Content;
+use crate::db;
 use crate::discarded;
 use crate::error::AppError;
 use crate::filters::Scope;
@@ -27,13 +29,14 @@ use crate::issues::{self, Among, IssueEdit, PERIODICAL};
 use crate::kind::Kind;
 use crate::languages;
 use crate::metadata::is_date;
+use crate::names;
 use crate::records;
 use crate::roles::{self, Roles};
 use crate::style::title_sort;
 
 /// Of a list: each value costs more than the last one.
 const MAX_NAMES: usize = 500;
-const MAX_NAME_CHARS: usize = 500;
+pub const MAX_NAME_CHARS: usize = 500;
 const MAX_IDENTIFIERS: usize = 100;
 const MAX_TITLE_CHARS: usize = 2000;
 const MAX_TEXT_CHARS: usize = 500_000;
@@ -180,7 +183,23 @@ pub async fn change(
 ) -> Result<(), AppError> {
     audit::detail("fields", edit.fields());
     let library_id = writable_book(state, user, book_id).await?;
+    let mut tries = 1;
+    loop {
+        match change_once(state, library_id, book_id, edit, versions).await {
+            // A merge of the same names waited for this one, which waited for it.
+            Err(AppError::Database(e)) if db::is_deadlock(&e) && tries < db::TRIES => tries += 1,
+            done => return done,
+        }
+    }
+}
 
+async fn change_once(
+    state: &AppState,
+    library_id: Uuid,
+    book_id: Uuid,
+    edit: &BookEdit,
+    versions: Option<&[String]>,
+) -> Result<(), AppError> {
     let mut tx = state.pool.begin().await?;
     // Locks the book, so that two edits cannot interleave.
     sqlx::query("UPDATE books SET last_modified = now() WHERE id = $1")
@@ -525,15 +544,21 @@ async fn set_custom(
         return Err(invalid("column_value", "the value does not suit it"));
     }
 
-    let former: Vec<Option<f64>> = sqlx::query_scalar(
-        "DELETE FROM custom_column_values WHERE column_id = $1 AND book_id = $2 RETURNING extra",
+    let former: Vec<(String, Option<f64>)> = sqlx::query_as(
+        "DELETE FROM custom_column_values WHERE column_id = $1 AND book_id = $2 \
+         RETURNING value, extra",
     )
     .bind(column_id)
     .bind(book_id)
     .fetch_all(&mut *db)
     .await?;
-    // The number in a series, when only its name changes.
-    let extra = former.into_iter().flatten().next();
+    // The number in a series, when only the way to write its name changes.
+    let same = |name: &str| {
+        let mut names = values.iter();
+        names.any(|value| names::alike(names::Field::Series, name, value))
+    };
+    let mut former = former.into_iter();
+    let extra = former.find_map(|(name, extra)| extra.filter(|_| same(&name)));
     sqlx::query(
         "INSERT INTO custom_column_values (column_id, book_id, value, position, extra) \
          SELECT $1, $2, v, p - 1, $4 FROM unnest($3::text[]) WITH ORDINALITY AS new (v, p)",
@@ -555,7 +580,7 @@ fn fits(datatype: &str, display: &Value, value: &str) -> bool {
         "bool" => matches!(value, "0" | "1"),
         // Half stars: 10 is five stars.
         "rating" => value.parse::<u8>().is_ok_and(|v| v <= 10),
-        "datetime" => value.get(..10).is_some_and(is_date),
+        "datetime" => is_moment(value),
         "enumeration" => display["enum_values"]
             .as_array()
             .is_none_or(|allowed| allowed.iter().any(|a| a == value)),
@@ -1098,5 +1123,83 @@ mod tests {
         // It can still become smaller.
         let less = json!({ "custom": { "texts0": [] } });
         assert_eq!(app.patch(&who, &path, less).await, StatusCode::OK);
+    }
+
+    #[sqlx::test]
+    async fn a_series_of_a_column_does_not_keep_the_number_of_another(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", b"content").await;
+        custom_column(&app.pool, library, "cycle", "series", json!({})).await;
+        custom_column(&app.pool, library, "quand", "datetime", json!({})).await;
+        let writer = app.member(library, "read_write", false).await;
+        let path = format!("/books/{book}");
+        let edit = |name: &str| json!({ "custom": { "cycle": [name] } });
+        app.patch(&writer, &path, edit("Dune")).await;
+        sqlx::query("UPDATE custom_column_values SET extra = 3")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        for (name, extra) in [("DUNE", Some(3.0)), ("Fondation", None)] {
+            app.patch(&writer, &path, edit(name)).await;
+            let kept: Option<f64> = sqlx::query_scalar("SELECT extra FROM custom_column_values")
+                .fetch_one(&app.pool)
+                .await
+                .unwrap();
+            assert_eq!(kept, extra, "{name}");
+        }
+        for (date, status) in [
+            ("2020-02-03", StatusCode::OK),
+            ("2020-02-03T04:05:06Z", StatusCode::OK),
+            ("infinity", StatusCode::BAD_REQUEST),
+            ("2020-02-03 25:00", StatusCode::BAD_REQUEST),
+        ] {
+            let edit = json!({ "custom": { "quand": [date] } });
+            assert_eq!(app.patch(&writer, &path, edit).await, status, "{date}");
+        }
+    }
+
+    #[sqlx::test]
+    async fn an_edit_that_meets_another_is_made_again(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        let book = app.book(library, "EPUB", b"content").await;
+        let path = format!("/books/{book}");
+        let names = json!({ "series": "S", "publisher": "P" });
+        app.patch(&writer, &path, names.clone()).await;
+
+        let mut other = app.pool.begin().await.unwrap();
+        // It is not the one that gives up.
+        sqlx::query("SET LOCAL deadlock_timeout = '30s'")
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE publishers SET name = name")
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        let edit = app.patch(&writer, &path, names);
+        let meet = async {
+            let waits = "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'";
+            loop {
+                let waits: i64 = sqlx::query_scalar(waits)
+                    .fetch_one(&app.pool)
+                    .await
+                    .unwrap();
+                if waits > 0 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            sqlx::query("UPDATE series SET name = name")
+                .execute(&mut *other)
+                .await
+                .unwrap();
+            other.commit().await.unwrap();
+        };
+        let (status, ()) = tokio::join!(edit, meet);
+        assert_eq!(status, StatusCode::OK);
     }
 }

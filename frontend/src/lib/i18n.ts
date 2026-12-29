@@ -155,6 +155,7 @@ export const messages: Record<Locale, Dict> = {
     rejected_move_in_trash:
       'Cette bibliothèque a déjà ce document dans sa corbeille : « {title} ».',
     rejected_move_access_lost: 'Des personnes ne verraient plus ce document : {count}.',
+    rejected_move_columns_full: 'L’autre bibliothèque aurait trop de colonnes : {max} au plus.',
     rejected_move_column:
       'La colonne « {column} » n’a pas le même type dans les deux bibliothèques.',
     'audit_book.move': 'Déplacement de document',
@@ -328,6 +329,7 @@ export const messages: Record<Locale, Dict> = {
     names_none: 'Aucun doublon trouvé.',
     names_more: 'D’autres groupes apparaîtront quand ceux-ci seront traités.',
     names_merged: ' :',
+    names_unknown: 'Inconnus dans cette bibliothèque : {names}.',
     names_by_hand: 'Remplacer d’autres noms',
     names_replace: 'Noms à remplacer',
     names_with: 'Par',
@@ -875,9 +877,9 @@ export const messages: Record<Locale, Dict> = {
     completion_run_counts: '{done} / {all} traités, {changed} modifiés',
     completion_undo: 'Annuler la complétion',
     completion_undo_hint:
-      'L’annulation remet les valeurs d’avant, sauf ce que quelqu’un a modifié depuis.',
+      'L’annulation remet les valeurs d’avant, sauf ce que quelqu’un a modifié ou confirmé depuis.',
     completion_undo_warning:
-      'Les valeurs d’avant reviennent dans {count} documents, sauf ce que quelqu’un a modifié depuis.',
+      'Les valeurs d’avant reviennent dans {count} documents, sauf ce que quelqu’un a modifié ou confirmé depuis.',
     completion_undoing: 'Annulation en cours…',
     completion_book_waiting: 'Rayonne cherche encore des informations sur ce document.',
     rejected_completion_empty: 'Aucun document à compléter, ou ils attendent déjà.',
@@ -1632,6 +1634,7 @@ export const messages: Record<Locale, Dict> = {
     rejected_move_duplicate: 'This library already has this document: “{title}”.',
     rejected_move_in_trash: 'This library already has this document in its trash: “{title}”.',
     rejected_move_access_lost: 'Some people would no longer see this document: {count}.',
+    rejected_move_columns_full: 'The other library would have too many columns: {max} at most.',
     rejected_move_column: 'The column “{column}” does not have the same type in both libraries.',
     'audit_book.move': 'Document moved',
     audit_detail_move: 'move',
@@ -1803,6 +1806,7 @@ export const messages: Record<Locale, Dict> = {
     names_none: 'No duplicates found.',
     names_more: 'Others will appear once these are dealt with.',
     names_merged: ':',
+    names_unknown: 'Unknown in this library: {names}.',
     names_by_hand: 'Replace other names',
     names_replace: 'Names to replace',
     names_with: 'With',
@@ -2338,9 +2342,9 @@ export const messages: Record<Locale, Dict> = {
     completion_run_counts: '{done} / {all} processed, {changed} changed',
     completion_undo: 'Undo the completion',
     completion_undo_hint:
-      'This brings back the values from before, except what someone changed since.',
+      'This brings back the values from before, except what someone changed or confirmed since.',
     completion_undo_warning:
-      'The values from before come back in {count} documents, except what someone changed since.',
+      'The values from before come back in {count} documents, except what someone changed or confirmed since.',
     completion_undoing: 'Being undone…',
     completion_book_waiting: 'Rayonne is still looking for information about this document.',
     rejected_completion_empty: 'No document to complete, or they already wait.',

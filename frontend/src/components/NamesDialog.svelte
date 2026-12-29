@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, type NameField, type SameNames } from '../lib/api';
-  import { countBooks, explain, t } from '../lib/i18n';
+  import { countBooks, explain, fill, t } from '../lib/i18n';
   import ListInput from './ListInput.svelte';
   import Modal from './Modal.svelte';
 
@@ -74,9 +74,11 @@
 
   function merge(names: string[], name: string): Promise<boolean> {
     return act(async () => {
-      const { books } = await api.mergeNames(libraryId, field, names, name.trim());
+      const { books, unknown } = await api.mergeNames(libraryId, field, names, name.trim());
       onChanged();
-      return `${name.trim()}${$t('names_merged')} ${$countBooks(books)}.`;
+      const merged = `${name.trim()}${$t('names_merged')} ${$countBooks(books)}.`;
+      if (!unknown.length) return merged;
+      return `${merged} ${$fill($t('names_unknown'), { names: unknown.join(' ; ') })}`;
     });
   }
 

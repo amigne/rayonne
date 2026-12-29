@@ -337,7 +337,7 @@
           <details>
             <summary>{$t('import_duplicate_list')} ({report.duplicates.length})</summary>
             <ul class="dups">
-              {#each report.duplicates as d (d)}<li>{d}</li>{/each}
+              {#each report.duplicates as d, i (i)}<li>{d}</li>{/each}
             </ul>
           </details>
         {/if}

@@ -424,6 +424,9 @@ pub async fn put_format(
     Ok(Json(json!({ "status": "replaced", "format": format })))
 }
 
+/// Custom columns of a library that are shown.
+pub const MAX_COLUMNS: i64 = 1000;
+
 /// Library of a book, unless the book is in the trash.
 pub async fn book_library(pool: &sqlx::PgPool, book_id: Uuid) -> Result<Uuid, AppError> {
     sqlx::query_scalar("SELECT library_id FROM books WHERE id = $1 AND deleted_at IS NULL")
@@ -890,9 +893,10 @@ async fn book_detail(
         "SELECT label, name, datatype, is_multiple, CASE WHEN datatype = 'enumeration' \
            AND sum(octet_length(display::text)) OVER (ORDER BY name, id) < 2000000 \
            THEN display::text ELSE '{}' END \
-         FROM custom_columns WHERE library_id = $1 ORDER BY name, id LIMIT 1000",
+         FROM custom_columns WHERE library_id = $1 ORDER BY name, id LIMIT $2",
     )
     .bind(row.library_id)
+    .bind(MAX_COLUMNS)
     .fetch_all(&state.pool)
     .await?;
     let columns: Vec<Value> = columns
@@ -1394,6 +1398,7 @@ mod tests {
         assert_eq!(body, json!({ "status": "replaced", "format": "EPUB" }));
         assert!(app.get(&writer, &file).await.1 == new);
         // The old one is gone.
+        app.remove_replaced().await;
         assert_eq!(app.stored_objects(), 2);
 
         // What the text gives follows. The rest of the book stays.

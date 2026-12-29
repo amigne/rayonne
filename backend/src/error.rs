@@ -119,6 +119,7 @@ pub const CODES: &[&str] = &[
     "mode_unknown",
     "move_access_lost",
     "move_column",
+    "move_columns_full",
     "move_download",
     "move_duplicate",
     "move_in_trash",

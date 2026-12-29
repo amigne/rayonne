@@ -551,7 +551,7 @@ pub fn spec() -> Value {
                         } } } } },
                     "responses": {
                         "200": obj("{ id, library }"),
-                        "400": obj("Nothing moved. `move_access_lost`: `params.count` people would lose access, ask again with `confirm`. `move_duplicate` or `move_in_trash`: the library has the book `params.id`. `move_column`: the custom column `params.column` has another type there. `move_download`: you cannot download from the first library, but could from the other. `move_same_library`: it is already there"),
+                        "400": obj("Nothing moved. `move_access_lost`: `params.count` people would lose access, ask again with `confirm`. `move_duplicate` or `move_in_trash`: the library has the book `params.id`. `move_column`: the custom column `params.column` has another type there. `move_columns_full`: the library would have more than `params.max` custom columns. `move_download`: you cannot download from the first library, but could from the other. `move_same_library`: it is already there"),
                         "403": obj("Write access to both libraries required") } }
             },
             "/books/{id}/trash": {
@@ -580,7 +580,7 @@ pub fn spec() -> Value {
                             "into": { "type": "string", "description": "One of these names, or any other" }
                         }
                     }}}},
-                    "responses": { "200": obj("{ books }: number of books changed"), "403": obj("Write access required") } }
+                    "responses": { "200": obj("{ books, unknown }: number of books changed, and names that the library does not have"), "403": obj("Write access required") } }
             },
             "/libraries/{id}/names/distinct": {
                 "post": { "summary": "Tell that names which look alike are not the same (write access)", "security": secured(),
@@ -1188,7 +1188,7 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("{ books }"), "403": obj("Library admin required") } }
             },
             "/libraries/{id}/completion/undo": {
-                "post": { "summary": "Bring back the values from before in all the books of a run, except what someone changed since. In the background (library admin)", "security": secured(),
+                "post": { "summary": "Bring back the values from before in all the books of a run, except what someone changed or confirmed since. In the background (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["run"], "properties": { "run": { "type": "string", "format": "uuid" } } } } } },
                     "responses": { "200": obj("{ books }"), "400": obj("Code undo_empty"), "403": obj("Library admin required") } }
@@ -1204,11 +1204,11 @@ pub fn spec() -> Value {
             "/books/{id}/confirm": {
                 "post": { "summary": "Take the values of a book for right, once `changes` are made, as for PATCH /books/{id} (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "changes": { "type": "object" } } } } } },
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "changes": { "type": "object" }, "fields": { "type": "array", "items": { "type": "string" }, "description": "Only confirms these fields. All of them otherwise" } } } } } },
                     "responses": { "200": obj("Confirmed"), "400": obj("Invalid value"), "403": obj("Write access required") } }
             },
             "/books/{id}/completion/undo": {
-                "post": { "summary": "Bring back the values from before the completion, except what someone changed since (write access)", "security": secured(),
+                "post": { "summary": "Bring back the values from before the completion, except what someone changed or confirmed since (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Undone"), "400": obj("Code undo_empty"), "403": obj("Write access required") } }
             },

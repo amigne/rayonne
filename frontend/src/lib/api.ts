@@ -1083,11 +1083,11 @@ export const api = {
   undoCompletion(id: string): Promise<unknown> {
     return request(`/books/${id}/completion/undo`, { method: 'POST' });
   },
-  /** Says that a book is right, once these changes are made. */
-  confirmBook(id: string, changes: Record<string, unknown>): Promise<unknown> {
+  /** Says that these fields of a book are right, once these changes are made. */
+  confirmBook(id: string, fields: string[], changes: Record<string, unknown>): Promise<unknown> {
     return request(`/books/${id}/confirm`, {
       method: 'POST',
-      body: JSON.stringify(Object.keys(changes).length ? { changes } : {}),
+      body: JSON.stringify(Object.keys(changes).length ? { fields, changes } : { fields }),
     });
   },
   confirmBooks(
@@ -1366,7 +1366,11 @@ export const api = {
     field: NameField,
     names: string[],
     into: string,
-  ): Promise<{ books: number }> {
+  ): Promise<{
+    books: number;
+    /** Those that the library does not have. */
+    unknown: string[];
+  }> {
     return request(`/libraries/${library}/names/merge`, {
       method: 'POST',
       body: JSON.stringify({ field, names, into }),
