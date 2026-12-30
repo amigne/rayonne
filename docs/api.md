@@ -65,7 +65,8 @@ curl -sS --fail-with-body -H "Authorization: Bearer $TOKEN" \
 ```
 
 `status` is `added`, or `duplicate` if the library had this file: nothing changes then, not even the
-record. It is `restored` if the book that has this file was in the trash: it leaves it, as it was.
+record. It is `restored` if the book that has this file was in the trash: it leaves it, as it was. That needs
+the right `trash` too.
 After a cut, just send it again. To know whether a file is there before sending it, ask for its
 SHA-256.
 
@@ -133,13 +134,15 @@ record = {
     "authors": ["Alexandre Dumas"],
     "identifiers": [{"type": "isbn", "val": "978-2-07-040537-4"}],
 }
+# Read first, so that it is whole again if `call` has to send it twice.
 with open("monte-cristo.epub", "rb") as file:
-    added = call(
-        "POST",
-        f"/libraries/{library}/books",
-        data={"record": json.dumps(record)},
-        files={"file": file},
-    ).json()
+    content = file.read()
+added = call(
+    "POST",
+    f"/libraries/{library}/books",
+    data={"record": json.dumps(record)},
+    files={"file": ("monte-cristo.epub", content)},
+).json()
 print(added["status"], added["book"]["id"])
 
 book = call("GET", "/books", params={"isbn": "9782070405374"}).json()["books"][0]
@@ -248,6 +251,9 @@ until it is empty. `original_sha256` keeps that of the file that you sent, and `
 **Trying again.** After a cut, any request can be sent again: adding the same file, moving, trashing
 or restoring twice changes nothing the second time. `404` on a second deletion means that the first
 one was done. With `If-Match`, `412` can mean that your own change was made: read the record.
+
+**Time.** A request has 60 seconds to send what it has. A file can take longer, as long as no 60
+seconds pass without a part of it.
 
 **Errors.** They have a status, and a body such as
 `{"code": "book_not_found", "error": "no such book"}`, sometimes with `params`. Only count on `code`.

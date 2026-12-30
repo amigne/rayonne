@@ -63,6 +63,14 @@ struct Agreement {
     used: Mutex<Instant>,
 }
 
+impl Agreement {
+    /// One that is being changed still goes on.
+    fn has_ended(&self) -> bool {
+        let state = self.state.try_lock();
+        state.is_ok_and(|state| matches!(&*state, State::Ended(..)))
+    }
+}
+
 enum State {
     Waiting,
     Granted(Login),
@@ -158,8 +166,15 @@ impl Agreements {
     }
 
     fn make_room(&self, user: Uuid) -> Result<(), AppError> {
-        let all = self.all.lock().unwrap();
-        if all.values().filter(|a| a.user == user).count() >= MAX_PER_USER {
+        let mut all = self.all.lock().unwrap();
+        let full = |all: &HashMap<Uuid, Arc<Agreement>>| {
+            all.values().filter(|a| a.user == user).count() >= MAX_PER_USER
+        };
+        if full(&all) {
+            // Those that ended are only there to tell how.
+            all.retain(|_, a| a.user != user || !a.has_ended());
+        }
+        if full(&all) {
             return Err(AppError::TooManyRequests);
         }
         Ok(())
@@ -862,6 +877,14 @@ mod tests {
         }
         let more = all.start_at(user, base, &local()).await;
         assert!(matches!(more, Err(AppError::TooManyRequests)));
+        // Those that ended leave their place.
+        let (_, base) = nextcloud().await;
+        let all = agreements(10, LONG);
+        for _ in 0..MAX_PER_USER {
+            all.start_at(user, base.clone(), &local()).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        all.start_at(user, base, &local()).await.unwrap();
     }
 
     #[test]

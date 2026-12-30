@@ -111,7 +111,8 @@ mod tests {
         .unwrap()
     }
 
-    /// The columns, constraints, indexes and triggers of all tables.
+    /// The columns, constraints, indexes and triggers of all tables, then the functions, the
+    /// lists of values and the sequences. Those of extensions are left out.
     async fn tables(pool: &PgPool) -> Vec<String> {
         sqlx::query_scalar(
             "SELECT concat_ws(' ', table_name, column_name, data_type, \
@@ -122,6 +123,13 @@ mod tests {
              WHERE connamespace = 'public'::regnamespace \
              UNION ALL SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' \
              UNION ALL SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal \
+             UNION ALL SELECT pg_get_functiondef(oid) FROM pg_proc p \
+             WHERE pronamespace = 'public'::regnamespace AND prokind IN ('f', 'p') \
+             AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') \
+             UNION ALL SELECT concat_ws(' ', enumtypid::regtype, enumsortorder, enumlabel) \
+             FROM pg_enum \
+             UNION ALL SELECT concat_ws(' ', sequencename, data_type, start_value, increment_by) \
+             FROM pg_sequences WHERE schemaname = 'public' \
              ORDER BY 1",
         )
         .fetch_all(pool)
@@ -166,8 +174,18 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    /// A database of the first release.
+    async fn make_first(pool: &PgPool) {
+        let first = Migrator {
+            migrations: vec![first().clone()].into(),
+            ..Migrator::DEFAULT
+        };
+        first.run(pool).await.unwrap();
+    }
+
+    #[sqlx::test(migrations = false)]
     async fn a_database_older_than_the_first_release_is_updated(pool: PgPool) {
+        make_first(&pool).await;
         let (current, expected) = (history(&pool).await, tables(&pool).await);
         make_former(&pool).await;
         assert_eq!(history(&pool).await.len(), 50);
@@ -190,9 +208,11 @@ mod tests {
         .unwrap();
         assert!(update_history(&pool).await.unwrap());
         assert_eq!(history(&pool).await, current);
-        run(&pool).await.unwrap();
-        assert_eq!(history(&pool).await, current);
         assert_eq!(tables(&pool).await, expected);
+        // The migrations since then follow.
+        run(&pool).await.unwrap();
+        let current = history(&pool).await;
+        assert_eq!(current.len(), MIGRATIONS.iter().count());
         let isbns: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
             "SELECT title, isbn, val FROM books LEFT JOIN book_identifiers ON book_id = id \
              ORDER BY title",
@@ -214,6 +234,35 @@ mod tests {
         // Once more does no harm.
         assert!(!update_history(&pool).await.unwrap());
         assert_eq!(history(&pool).await, current);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_database_of_the_first_release_keeps_its_data(pool: PgPool) {
+        make_first(&pool).await;
+        sqlx::raw_sql(
+            "INSERT INTO libraries (name) VALUES ('Test'); \
+             INSERT INTO books (library_id, title) SELECT id, 'one' FROM libraries; \
+             INSERT INTO book_formats (book_id, format, original_name) \
+             SELECT id, 'EPUB', 'one.epub' FROM books; \
+             INSERT INTO book_embeddings (book_id, embedding) \
+             SELECT id, array_fill(1, ARRAY[1024])::halfvec FROM books; \
+             INSERT INTO distinct_names SELECT id, 'authors', '{a,b}' FROM libraries; \
+             INSERT INTO master_key_check (proof) VALUES ('\\x01')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        run(&pool).await.unwrap();
+        let kept: (String, i16, bool, Vec<String>, Vec<u8>) = sqlx::query_as(
+            "SELECT original_name, cover_tries, embedding IS NOT NULL AND error IS NULL, names, \
+             proof FROM book_formats JOIN book_embeddings USING (book_id), distinct_names, \
+             master_key_check WHERE cover_key IS NULL AND new_proof IS NULL",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let names = vec!["a".to_string(), "b".to_string()];
+        assert_eq!(kept, ("one.epub".into(), 0, true, names, vec![1]));
     }
 
     #[sqlx::test(migrations = "./migrations")]

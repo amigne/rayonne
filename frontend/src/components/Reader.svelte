@@ -1,20 +1,23 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
-  import { api, authBlob, type Annotation, type Place, type ReaderSettings } from '../lib/api';
+  import { api, ApiError, type Annotation, type Place, type ReaderSettings } from '../lib/api';
   import { dialogs } from '../lib/dialogs.svelte';
+  import { download, type Received } from '../lib/download';
   import { EpubView } from '../lib/epub';
   import { explain, t } from '../lib/i18n';
   import { notices } from '../lib/notices.svelte';
   import { reloadAt } from '../lib/parts';
   import { passageRange, type Destination } from '../lib/search';
   import { openPartially, type PartialFile } from '../lib/remote';
-  import { theme } from '../lib/theme';
+  import { shownTheme } from '../lib/theme';
   import ePub, { type Book } from 'epubjs';
   import ComicPages from './ComicPages.svelte';
   import PartMissing from './PartMissing.svelte';
+  import Question from './Question.svelte';
   import type PdfPages from './PdfPages.svelte';
   import type { PdfLocation } from './PdfPages.svelte';
+  import Waiting from './Waiting.svelte';
 
   let {
     bookId,
@@ -34,6 +37,15 @@
   let container = $state<HTMLDivElement | null>(null);
   let kind = $state<Kind>('other');
   let error = $state('');
+  /** The book could not be opened, for a reason that can pass. */
+  let canRetry = $state(false);
+  let attempt = $state(0);
+  /** A page of the EPUB or of the comic is on screen. */
+  let ready = $state(false);
+  /** The part of the EPUB that came, until it is whole. */
+  let received = $state.raw<Received | null>(null);
+  let opening = $state(false);
+  const stage = $derived($t(ready ? 'opened' : opening ? 'opening' : 'loading'));
   // Comics: number of pages, and first and last pages on screen.
   let pageCount = $state(0);
   let page = $state(0);
@@ -54,6 +66,16 @@
   let unknown = $state('');
   /** Notes that are not saved, by annotation, and why once it failed. */
   const drafts = new SvelteMap<string, { note: string; error: string }>();
+  interface Passage {
+    location: Place;
+    excerpt: string;
+  }
+  /** Passages that could not be highlighted, and why. */
+  let unkept = $state.raw<{ passages: Passage[]; why: string } | null>(null);
+  /** Why the place is not saved. */
+  let unplaced = $state('');
+  /** A highlight with a note, whose deletion was asked for. */
+  let removing = $state.raw<Annotation | null>(null);
   let gone = false;
   onDestroy(() => (gone = true));
 
@@ -92,6 +114,7 @@
   let before = $state<Place | null>(null);
 
   let finished = false;
+  let saves = 0;
 
   /** `atEnd` tells that the user turned the pages up to the end. */
   function savePos(pos: unknown, atEnd: boolean): void {
@@ -103,12 +126,24 @@
   }
 
   /** Saves the position now, for instance before the page is closed. */
-  function flushPos(): void {
+  async function flushPos(): Promise<void> {
     clearTimeout(saveTimer);
     if (unsaved === null) return;
-    api.putPosition(bookId, format.toUpperCase(), unsaved, finished);
+    const [pos, atEnd, mine] = [unsaved, finished, ++saves];
     unsaved = null;
     finished = false;
+    try {
+      await api.putPosition(bookId, format.toUpperCase(), pos, atEnd);
+      if (mine === saves) unplaced = '';
+    } catch (e) {
+      finished ||= atEnd;
+      // Another place was sent since.
+      if (mine !== saves) return;
+      // It is sent again with the next page, or when the reader is closed.
+      unsaved ??= pos;
+      unplaced = $explain(e);
+      if (gone) notices.add({ text: `${$t('place_not_saved')} ${unplaced}`, error: true });
+    }
   }
   onDestroy(flushPos);
 
@@ -136,17 +171,6 @@
     showHighlights();
   }
 
-  function applyHighlight(cfi: string): void {
-    try {
-      epub?.rendition?.annotations?.add('highlight', cfi, {}, undefined, 'rayonne-hl', {
-        fill: color('--highlight'),
-        'fill-opacity': '0.35',
-      });
-    } catch {
-      /* not a place of this book */
-    }
-  }
-
   async function openEpub(el: HTMLElement, buf: ArrayBuffer, saved: Place | null): Promise<void> {
     const book = ePub(buf);
     const view = new EpubView(book, el, settings.double_page, {
@@ -158,45 +182,58 @@
       },
       moved: (cfi, atEnd) => savePos({ cfi }, atEnd),
       turning: () => (looking = false),
+      key: onKeydown,
       selected: (selected) => (canHighlight = selected),
+      followed: (place) => void follow(place),
     });
     epub = view;
     await view.open();
     const found = passage ? await findPassage(book, passage).catch(() => null) : null;
     if (epub !== view) return;
-    // When the user changes the theme.
-    unsubTheme = theme.subscribe(applyEpubTheme);
+    // When the user or the system changes the theme.
+    unsubTheme = shownTheme.subscribe(applyEpubTheme);
     // Nothing is saved before the place is known.
     looking = true;
     const places = [found, saved?.cfi].filter((place) => typeof place === 'string');
     const shown = await view.start(places);
     if (epub !== view) return;
+    ready = true;
     // The file can have been replaced since, or be slow. The place is then kept until pages
     // are turned, and can be asked for again.
     looking = !shown || (places.length > 0 && shown.place !== saved?.cfi);
     before = looking ? saved : null;
-    if (!looking && view.place) savePos({ cfi: view.place }, false);
+    if (!looking && view.place) savePos({ cfi: view.place }, view.isWhole);
     if (found && shown?.place === found) markPassage(found);
     showHighlights();
   }
 
   function showHighlights(): void {
-    for (const a of annotations) {
-      if (a.location?.cfi) applyHighlight(a.location.cfi);
-    }
+    epub?.highlight(annotations.flatMap((a) => a.location?.cfi ?? []));
   }
 
   /** Goes to a place of the EPUB, or tells that it cannot. */
-  async function goToCfi(cfi: string): Promise<boolean> {
+  async function goToCfi(cfi: string): Promise<'shown' | 'lost' | 'left'> {
     error = '';
     try {
-      const end = await epub?.go(cfi);
+      const end = (await epub?.go(cfi)) ?? 'left';
       if (end === 'lost') error = $t('place_lost');
-      return end === 'shown';
+      return end;
     } catch (e) {
       error = $explain(e);
-      return false;
+      return 'lost';
     }
+  }
+
+  /** Follows a link of the EPUB, and keeps the place where it was. */
+  async function follow(place: string | null): Promise<void> {
+    if (place === null) {
+      error = $t('place_lost');
+      return;
+    }
+    const former = { looking, before };
+    if (epub?.place && !(looking && before)) before = { cfi: epub.place };
+    looking = true;
+    if ((await goToCfi(place)) === 'lost') ({ looking, before } = former);
   }
 
   /** Address of a passage, for epub.js. */
@@ -227,7 +264,7 @@
 
   async function resume(): Promise<void> {
     // The place is still there if it cannot be shown.
-    if (kind === 'epub' && !(before?.cfi && (await goToCfi(before.cfi)))) return;
+    if (kind === 'epub' && !(before?.cfi && (await goToCfi(before.cfi)) === 'shown')) return;
     looking = false;
     if (kind === 'pdf') showPdf(before);
     else if (kind === 'comic') void comic?.show(before?.page ?? 0);
@@ -235,7 +272,7 @@
   }
 
   function reload(): void {
-    flushPos();
+    void flushPos();
     reloadAt({ bookId, format, passage });
   }
 
@@ -250,56 +287,71 @@
     pdfFile = file;
   }
 
-  function onPdfTurn(at: PdfLocation, count: number, moved: boolean, atEnd: boolean): void {
+  function onPdfTurn(at: PdfLocation, count: number, moved: boolean, read: boolean): void {
     page = at.page;
     pageCount = count;
     if (moved) looking = false;
-    savePos(at, moved && atEnd);
+    savePos(at, read);
   }
 
-  async function highlight(): Promise<void> {
+  /** Highlights what is selected. */
+  function highlight(): void {
     if (kind === 'epub') {
       const taken = epub?.takeSelection();
-      if (taken) await addHighlight(taken.cfi, taken.excerpt);
-      return;
-    }
-    for (const { location, excerpt } of pdf?.takeSelection() ?? []) {
-      await annotate(location, excerpt, 'yellow');
+      if (taken) void keep([{ location: { cfi: taken.cfi }, excerpt: taken.excerpt }]);
+    } else {
+      void keep(pdf?.takeSelection() ?? []);
     }
   }
 
-  async function annotate(
-    location: Place,
-    excerpt: string | null,
-    color: string,
-  ): Promise<boolean> {
+  function takeUnkept(): Passage[] {
+    const taken = unkept?.passages ?? [];
+    unkept = null;
+    return taken;
+  }
+
+  /** Saves passages, then those that could not be before. */
+  async function keep(passages: Passage[] = []): Promise<void> {
+    const all = [...passages, ...takeUnkept()];
+    for (const [i, { location, excerpt }] of all.entries()) {
+      try {
+        await annotate(location, excerpt, 'yellow');
+      } catch (e) {
+        const why = $explain(e);
+        if (gone) {
+          const text = `${$t('highlight_not_saved')} ${why} «\u00a0${excerpt}\u00a0»`;
+          notices.add({ text, error: true });
+        } else {
+          unkept = { passages: [...all.slice(i), ...takeUnkept()], why };
+        }
+        break;
+      }
+    }
+    showHighlights();
+  }
+
+  async function annotate(location: Place, excerpt: string | null, color: string): Promise<void> {
+    const fmt = format.toUpperCase();
+    const r = await api.createAnnotation(bookId, {
+      format: fmt,
+      location,
+      excerpt: excerpt ?? undefined,
+      color,
+    });
+    annotations = [
+      ...annotations,
+      { id: r.id, format: fmt, location, excerpt, note: null, color, shared: false },
+    ];
+  }
+
+  async function bookmarkPage(): Promise<void> {
     error = '';
     try {
-      const fmt = format.toUpperCase();
-      const r = await api.createAnnotation(bookId, {
-        format: fmt,
-        location,
-        excerpt: excerpt ?? undefined,
-        color,
-      });
-      annotations = [
-        ...annotations,
-        { id: r.id, format: fmt, location, excerpt, note: null, color, shared: false },
-      ];
-      return true;
+      await annotate({ page }, null, 'blue');
     } catch (e) {
       error = $explain(e);
       if (gone) notices.add({ text: `${$t('note_not_saved')} ${error}`, error: true });
-      return false;
     }
-  }
-
-  async function addHighlight(cfi: string, excerpt: string): Promise<void> {
-    if (await annotate({ cfi }, excerpt, 'yellow')) applyHighlight(cfi);
-  }
-
-  function bookmarkPage(): void {
-    void annotate({ page }, null, 'blue');
   }
 
   function goTo(a: Annotation): void {
@@ -312,17 +364,16 @@
     }
   }
 
+  function askToRemove(a: Annotation): void {
+    if (drafts.get(a.id)?.note || a.note) removing = a;
+    else void removeAnnotation(a);
+  }
+
   async function removeAnnotation(a: Annotation): Promise<void> {
     try {
       await api.deleteAnnotation(a.id);
       annotations = annotations.filter((x) => x.id !== a.id);
-      if (a.location?.cfi) {
-        try {
-          epub?.rendition?.annotations?.remove(a.location.cfi, 'highlight');
-        } catch {
-          /* ignore */
-        }
-      }
+      showHighlights();
     } catch (e) {
       error = $explain(e);
     }
@@ -365,6 +416,7 @@
   }
 
   $effect(() => {
+    void attempt;
     let cancelled = false;
     const leaving = new AbortController();
     const fmt = format.toUpperCase();
@@ -377,6 +429,9 @@
             ? 'comic'
             : 'other';
     kind = opened;
+    error = '';
+    ready = opening = canRetry = false;
+    received = null;
 
     (async () => {
       if (opened === 'other') return;
@@ -386,7 +441,9 @@
             ? api.comicPages(bookId, fmt)
             : opened === 'pdf'
               ? openPartially(`/books/${bookId}/formats/${fmt}/read`, leaving.signal)
-              : authBlob(`/books/${bookId}/formats/${fmt}/read`, leaving.signal),
+              : download(`/books/${bookId}/formats/${fmt}/read`, leaving.signal, (now) => {
+                  received = now;
+                }),
           // Without it, the book would open at its start, and the place would be lost.
           api.getPosition(bookId, fmt).then((r) => r.position),
           api
@@ -395,6 +452,8 @@
             .catch(() => null),
         ]);
         if (cancelled) return;
+        received = null;
+        opening = opened === 'epub';
         settings = kept ?? { double_page: opened === 'epub', rtl: false };
         await loadAnnotations(fmt);
         if (cancelled) return;
@@ -414,7 +473,11 @@
           pageCount = content.pages;
         }
       } catch (e) {
-        if (!cancelled) error = $explain(e);
+        if (cancelled) return;
+        error = $explain(e);
+        // A refusal would be the same again.
+        canRetry = !(e instanceof ApiError && e.status < 500);
+        leaving.abort();
       }
     })();
 
@@ -480,8 +543,12 @@
   <div class="reader__bar">
     <button onclick={onBack}>{@render label('←', $t('back'), true)}</button>
     {#if kind === 'epub'}
-      <button onclick={() => turnPage(false)}>{@render label('‹', $t('prev'))}</button>
-      <button onclick={() => turnPage(true)}>{@render label('›', $t('next'))}</button>
+      <button onclick={() => turnPage(false)} disabled={!ready}>
+        {@render label('‹', $t('prev'))}
+      </button>
+      <button onclick={() => turnPage(true)} disabled={!ready}>
+        {@render label('›', $t('next'))}
+      </button>
       {#if before?.cfi}
         <button onclick={resume}>{@render label('↩', $t('resume_reading'))}</button>
       {/if}
@@ -526,6 +593,7 @@
       <button
         class={settings.double_page ? 'active' : ''}
         aria-pressed={settings.double_page}
+        disabled={kind === 'epub' && !ready}
         onclick={() => changeSettings({ double_page: !settings.double_page })}
       >
         {@render label('◫', $t('double_page'))}
@@ -540,13 +608,37 @@
           {$t('manga')}
         </button>
       {/if}
-      <button class={showPanel ? 'active' : ''} onclick={() => (showPanel = !showPanel)}>
+      <button
+        class={showPanel ? 'active' : ''}
+        aria-expanded={showPanel}
+        onclick={() => (showPanel = !showPanel)}
+      >
         {@render label('☰', $t('annotations'))} ({annotations.length})
       </button>
     {/if}
   </div>
 
-  {#if error}<p class="error">{error}</p>{/if}
+  {#if error}
+    <p class="error" role="alert">
+      {error}
+      {#if canRetry}<button onclick={() => attempt++}>{$t('part_retry')}</button>{/if}
+    </p>
+  {/if}
+  {#if unplaced}
+    <p class="error" role="alert">
+      {$t('place_not_saved')}
+      {unplaced}
+      <button onclick={flushPos}>{$t('part_retry')}</button>
+    </p>
+  {/if}
+  {#if unkept}
+    <p class="error" role="alert">
+      {$t('highlight_not_saved')}
+      {unkept.why}
+      <button onclick={() => keep()}>{$t('part_retry')}</button>
+      <button onclick={() => (unkept = null)}>{$t('cancel')}</button>
+    </p>
+  {/if}
   {#if unknown}
     <p class="error" role="alert">
       {$t('annotations_missing')}
@@ -557,6 +649,14 @@
 
   <div class="reader__body">
     <div class="reader__main">
+      {#if kind === 'epub' || kind === 'comic'}
+        <!-- The figures are not read aloud each time that they change. -->
+        <p class="spoken" role="status">{ready || !error ? stage : ''}</p>
+        {#if !ready && !error && !(kind === 'comic' && pageCount)}<Waiting
+            text={stage}
+            {received}
+          />{/if}
+      {/if}
       {#if kind === 'epub'}
         <div class="reader__epub" bind:this={container}></div>
       {:else if kind === 'pdf'}
@@ -597,13 +697,16 @@
             start={startPage}
             double={settings.double_page}
             rtl={settings.rtl}
+            onShown={() => (ready = true)}
             onTurn={(from, to) => {
               // Also when the page itself is touched to turn it.
               if (openedPage === null) openedPage = from;
               else if (from !== openedPage) looking = false;
               page = from;
               lastPage = to;
-              savePos({ page }, page !== startPage && lastPage >= pageCount - 1);
+              // All the pages can be on screen at once, once they came.
+              const turned = page !== startPage || (page === 0 && ready);
+              savePos({ page }, turned && lastPage >= pageCount - 1);
             }}
           />
         {/if}
@@ -645,7 +748,7 @@
                   />
                   {$t('share')}
                 </label>
-                <button class="ghost" onclick={() => removeAnnotation(a)}>{$t('delete')}</button>
+                <button class="ghost" onclick={() => askToRemove(a)}>{$t('delete')}</button>
               </li>
             {/each}
           </ul>
@@ -666,3 +769,30 @@
     {/if}
   </div>
 </section>
+
+{#if removing}
+  <Question
+    title={$t('annotation_delete')}
+    action={$t('delete')}
+    onYes={() => removing && void removeAnnotation(removing)}
+    onClose={() => (removing = null)}
+  >
+    {$t('annotation_delete_hint')} «&nbsp;{drafts.get(removing.id)?.note ?? removing.note}&nbsp;»
+  </Question>
+{/if}
+
+<style>
+  /* The passages are drawn over the frame of the EPUB, not in it. */
+  .reader__epub :global(.rayonne-hl) {
+    fill: var(--highlight);
+    fill-opacity: 0.35;
+  }
+  .spoken {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+</style>

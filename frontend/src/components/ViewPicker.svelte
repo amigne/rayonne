@@ -4,12 +4,14 @@
   import { explain, t } from '../lib/i18n';
   import ChipSelect from './ChipSelect.svelte';
   import Modal from './Modal.svelte';
+  import Question from './Question.svelte';
 
   // Goes back to a saved mode, with its filters and sorting.
   let { onShow }: { onShow: () => void } = $props();
 
   let views = $state.raw<View[]>([]);
   let managing = $state(false);
+  let deleting = $state.raw<View | null>(null);
   let name = $state('');
   let busy = $state(false);
   let error = $state('');
@@ -54,6 +56,8 @@
     }
   }
 
+  const remove = ({ id }: View): Promise<boolean> => run(() => api.deleteView(id));
+
   async function save(e: Event): Promise<void> {
     e.preventDefault();
     if (await run(() => api.saveView(name, now))) managing = false;
@@ -76,7 +80,7 @@
 </ChipSelect>
 
 {#if managing}
-  <Modal title={$t('views')} onClose={() => (managing = false)}>
+  <Modal title={$t('views')} onClose={() => (managing = false)} {busy}>
     <form onsubmit={save}>
       <label for="view-name">{$t('view_name')}</label>
       <div class="row">
@@ -96,7 +100,7 @@
             <button
               disabled={busy}
               aria-label={`${$t('delete')} ${view.name}`}
-              onclick={() => run(() => api.deleteView(view.id))}
+              onclick={() => (deleting = view)}
             >
               {$t('delete')}
             </button>
@@ -105,6 +109,16 @@
       </ul>
     {/if}
   </Modal>
+{/if}
+{#if deleting}
+  <Question
+    title={$t('view_delete')}
+    action={$t('delete')}
+    onYes={() => deleting && void remove(deleting)}
+    onClose={() => (deleting = null)}
+  >
+    {$t('view_delete_hint')} <strong>{deleting.name}</strong>
+  </Question>
 {/if}
 
 <style>

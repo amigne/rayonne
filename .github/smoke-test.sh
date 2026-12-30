@@ -51,6 +51,28 @@ PYTHON
 read_comic() { compose run --rm --no-deps -T app rayonne read-file "$@" <"$files/comic.cbz"; }
 [ "$(read_comic count "")" = 1 ]
 [ "$(read_comic entry 0)" = "first page" ]
+# A small image, whose codes jpegtran makes better.
+python3 - "$files/comic.cbz" <<'PYTHON'
+import base64, sys, zipfile
+image = base64.b64decode("""
+/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcp
+LDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIy
+MjIyMjIyMjIyMjIyMjL/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAA
+AgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6
+Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXG
+x8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREA
+AgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5
+OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPE
+xcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD1/wD4Tvwf/wBDXof/AIMYf/iq3IJ4bq3i
+uLeWOaCVA8ckbBldSMggjggjnNfAlfb/AIE/5J54a/7BVr/6KWgD/9k=
+""")
+with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_STORED) as comic:
+    comic.writestr('1.jpg', image)
+    # It names the image, which then stays a JPEG one.
+    comic.writestr('notes.txt', '1.jpg')
+PYTHON
+read_comic clean CBZ >"$files/cleaned"
+grep -aq '"compressed"' "$files/cleaned"
 
 echo "Licences"
 for file in rayonne/LICENSE rayonne/notices.txt rayonne/rust/COPYRIGHT.html poppler-utils/copyright; do

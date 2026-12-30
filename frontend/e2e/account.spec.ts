@@ -91,6 +91,45 @@ test('inviting someone, who creates an account', async ({ page, language, newPer
   await expect(other.page.getByText(other.t('invitation_invalid'))).toBeVisible();
 });
 
+test('an invitation that waits can be cancelled', async ({ page, language, newPerson }) => {
+  const admin = new Person(page, language);
+  await admin.signIn(administrator());
+  await admin.administer('invitations');
+  const email = newEmail();
+  const form = page.locator('form', { has: admin.button('send_invite') });
+  await form.getByPlaceholder(admin.t('account_email')).fill(email);
+  await admin.button('send_invite').click();
+  const link = await page.getByText(admin.t('invite_not_sent')).locator('code').innerText();
+
+  // The link will not be shown again.
+  await page.getByRole('tab', { name: admin.t('tab_accounts'), exact: true }).click();
+  await admin.button('secret_shown_close').click();
+  const waiting = page
+    .getByRole('list', { name: admin.t('waiting_invitations') })
+    .getByRole('listitem')
+    .filter({ hasText: email });
+  await expect(waiting).toContainText(administrator().email);
+  await expect(waiting).toContainText(admin.t('invited_nothing'));
+  const cancel = waiting.getByRole('button');
+
+  // Not without a question.
+  await cancel.click();
+  const dialog = admin.dialog(admin.t('invitation_cancel'));
+  await expect(dialog).toContainText(email);
+  await dialog.getByRole('button', { name: admin.t('invitation_keep') }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(waiting).toHaveCount(1);
+
+  await cancel.click();
+  await dialog.getByRole('button', { name: admin.t('invitation_cancel') }).click();
+  await expect(waiting).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+
+  const guest = await newPerson();
+  await guest.page.goto(link);
+  await expect(guest.page.getByText(guest.t('invitation_invalid'))).toBeVisible();
+});
+
 test('changing a password, then forgetting it', async ({
   page,
   language,

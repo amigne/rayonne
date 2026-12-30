@@ -355,7 +355,18 @@ async fn a_library_is_imported_in_the_background(pool: PgPool) {
         .unwrap();
     assert!(!String::from_utf8_lossy(&access).contains(PASSWORD));
 
+    // Others take all the room.
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM imports")
+        .fetch_one(&s.app.pool)
+        .await
+        .unwrap();
+    s.importer().wait_turn(&[id]).await.unwrap();
+    let view = s.view().await;
+    assert_eq!(view["problem"], "import_turn");
+    assert_eq!(view["resume_at"], Value::Null);
+
     let view = s.work().await;
+    assert_eq!(view["problem"], Value::Null);
     s.is_whole(&view).await;
     assert_eq!(view["outcome"]["covers_stored"], 1);
     assert_eq!(view["outcome"]["formats_stored"], 3);
@@ -991,4 +1002,78 @@ async fn an_endless_file_does_not_fill_the_disk(pool: PgPool) {
     let got = place.get("large", &to, u64::MAX, 0, &came).await;
     assert!(matches!(got, Err(Trouble::Local(_))), "{got:?}");
     assert!(!to.exists());
+}
+
+#[sqlx::test]
+async fn an_import_that_waits_for_an_access_ends_with_the_right(pool: PgPool) {
+    let s = Setting::new(pool).await;
+    s.start().await;
+    sqlx::query("UPDATE imports SET state = 'needs_access', resume_at = now()")
+        .execute(&s.app.pool)
+        .await
+        .unwrap();
+    s.work().await;
+    let waits = "SELECT count(*) FROM imports WHERE state = 'needs_access'";
+    assert_eq!(s.count(waits).await, 1);
+    sqlx::query("UPDATE library_members SET role = 'read_write'")
+        .execute(&s.app.pool)
+        .await
+        .unwrap();
+    s.importer().once().await;
+    assert_eq!(s.count(waits).await, 0);
+    let ends = "SELECT count(*) FROM audit_log WHERE action = 'library.import_end'";
+    assert_eq!(s.count(ends).await, 1);
+    s.leaves_nothing(0).await;
+}
+
+#[sqlx::test]
+async fn a_book_that_came_another_way_leaves_nothing(pool: PgPool) {
+    let s = Setting::new(pool).await;
+    // The import stops in the middle of the first book.
+    s.change(|f| f.broken.push(("epub", StatusCode::BAD_GATEWAY)));
+    s.change(|f| f.down = None);
+    s.start().await;
+    let seen = s.seen.clone();
+    let stopped = once_asked(&seen, "epub", |f| f.down = Some(StatusCode::BAD_GATEWAY));
+    s.work().await;
+    stopped.await.unwrap();
+    s.change(|f| {
+        f.down = None;
+        f.broken.clear();
+    });
+    let theirs = crate::calibre::CalibreLibrary::open(s.folder.join("site/Calibre")).unwrap();
+    crate::import::import(&s.app.pool, &s.app.store, s.library, &theirs)
+        .await
+        .unwrap();
+    let view = s.work_to_the_end().await;
+    assert_eq!(view["state"], "done", "{view}");
+    assert_eq!(s.count("SELECT count(*) FROM books").await, 2);
+    s.leaves_nothing(4).await;
+}
+
+#[sqlx::test]
+async fn a_missing_file_does_not_follow_its_book_elsewhere(pool: PgPool) {
+    let s = Setting::new(pool).await;
+    s.change(|f| f.broken.push(("epub", StatusCode::NOT_FOUND)));
+    s.start().await;
+    assert_eq!(s.work().await["problems"], 1);
+    let other = s.app.library().await;
+    s.app.join(other, &s.admin, "admin", true).await;
+    s.change(|f| f.broken.clear());
+    let access = json!({ "username": "me", "password": PASSWORD });
+    s.post("resume", access).await;
+    let book: Uuid = sqlx::query_scalar("SELECT id FROM books WHERE calibre_uuid = 'uuid-3'")
+        .fetch_one(&s.app.pool)
+        .await
+        .unwrap();
+    // As if it moved once the import had read what it lacks.
+    sqlx::query("UPDATE books SET library_id = $2 WHERE id = $1")
+        .bind(book)
+        .bind(other)
+        .execute(&s.app.pool)
+        .await
+        .unwrap();
+    s.work_to_the_end().await;
+    s.has_files(&["azw3 1", "pdf"]).await;
+    s.leaves_nothing(3).await;
 }

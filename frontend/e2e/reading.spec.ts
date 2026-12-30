@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { comic, epub, pdf, type Sample } from './books';
+import { comic, epub, linked, pdf, type Sample } from './books';
 import { expect, openRead, test, unique } from './fixtures';
 
 const readers: { book: Sample; title: string; shown: (page: Page, n: number) => unknown }[] = [
@@ -167,6 +167,69 @@ test('a passage of an EPUB is highlighted once it is entirely selected', async (
   await expect(person.button('highlight')).toBeDisabled();
 });
 
+test('the links of an EPUB are followed, with a way back', async ({ page, person }) => {
+  await person.createLibrary(unique('Reading'));
+  await person.addBooks(linked('Adam Bede'));
+  const record = await person.open('Adam Bede');
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  await readers[0].shown(page, 1);
+  const inside = page.frameLocator('.reader__epub iframe');
+  // The image before it is missing.
+  const map = inside.getByRole('img', { name: 'Map' });
+  await expect
+    .poll(() => map.evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+
+  await inside.getByRole('link', { name: 'The note' }).click();
+  await expect(inside.getByText('The text of the note.')).toBeInViewport();
+  await person.button('resume_reading').click();
+  await readers[0].shown(page, 1);
+  await expect(person.button('resume_reading')).toBeHidden();
+
+  await inside.getByRole('link', { name: 'The note' }).click();
+  await expect(inside.getByText('The text of the note.')).toBeInViewport();
+  await person.button('next').click();
+  await readers[0].shown(page, 2);
+  await person.button('resume_reading').click();
+  await readers[0].shown(page, 1);
+
+  await map.click();
+  await readers[0].shown(page, 2);
+  await person.button('resume_reading').click();
+  await readers[0].shown(page, 1);
+
+  await page.context().route('https://example.org/', (route) => route.fulfill({ body: 'A site' }));
+  const site = page.waitForEvent('popup');
+  await inside.getByRole('link', { name: 'The site' }).click();
+  await expect((await site).getByText('A site')).toBeVisible();
+  await readers[0].shown(page, 1);
+});
+
+for (const [name, book] of [
+  ['a PDF', pdf('Leaflet', 1)],
+  ['a comic', comic('Leaflet', 1)],
+  ['an EPUB', epub('Leaflet', 'A. Author', 1)],
+] as const) {
+  test(`${name} of one page is read once it is shown`, async ({ page, person }) => {
+    await person.createLibrary(unique('Reading'));
+    await person.addBooks(book);
+    const record = await person.open('Leaflet');
+    const saved = page.waitForResponse(
+      (r) => r.request().method() === 'PUT' && r.url().endsWith('/position'),
+    );
+    await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+    if (name === 'a PDF') {
+      // Its page can be higher than the screen.
+      await expect(page.locator('.pdfViewer').getByText('Sheet 1')).toBeVisible();
+      await page.locator('.scroll').focus();
+      await page.keyboard.press('End');
+    }
+    await saved;
+    await person.button('back').click();
+    await expect(record.getByLabel(person.t('reading_status'))).toHaveValue('read');
+  });
+}
+
 test('a place that cannot be read is not lost', async ({ page, person }) => {
   await person.createLibrary(unique('Reading'));
   await person.addBooks(epub('Romola', 'George Eliot'));
@@ -270,3 +333,41 @@ test('a PDF reader that does not load says why, and comes back to the document',
   await expect(sheet).toBeInViewport();
   expect(failed).toBe(true);
 });
+
+for (const [name, book, path] of [
+  ['an EPUB', epub('Ulysses', 'James Joyce'), '**/formats/EPUB/read'],
+  ['a comic', comic('Ulysses'), '**/formats/CBZ/pages/0'],
+] as const) {
+  test(`the reader is not white while ${name} is loading`, async ({ page, person }) => {
+    await person.createLibrary(unique('Slow'));
+    await person.addBooks(book);
+    let answers = () => {};
+    const slow = new Promise<void>((done) => (answers = done));
+    let cut = true;
+    await page.route(path, async (route) => {
+      if (cut) return route.abort('connectionreset');
+      await slow;
+      return route.fallback();
+    });
+    const record = await person.open('Ulysses');
+    await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+
+    // Cut: it can be asked for again.
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText(person.t('error_network'));
+    cut = false;
+    await alert.getByRole('button', { name: person.t('part_retry') }).click();
+    await expect(alert).toBeHidden();
+    await expect(page.locator('.waiting')).toContainText(person.t('loading'));
+    await expect(page.getByRole('status').getByText(person.t('loading'))).toBeAttached();
+    if (name === 'an EPUB') {
+      await expect(person.button('next')).toBeDisabled();
+      await expect(person.button('double_page')).toBeDisabled();
+    }
+    answers();
+    await readers[name === 'an EPUB' ? 0 : 2].shown(page, 1);
+    await expect(page.locator('.waiting')).toBeHidden();
+    await expect(page.getByRole('status').getByText(person.t('opened'))).toBeAttached();
+    await expect(person.button('next')).toBeEnabled();
+  });
+}

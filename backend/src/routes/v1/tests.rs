@@ -343,6 +343,14 @@ async fn a_program_does_all_that_the_description_says(pool: PgPool) {
         .form(&books, ("n.pdf", &new), None, Some(b"PNG"))
         .await;
     assert_eq!(sent.1["code"], "cover_not_jpeg");
+    // It is not the file that is too large.
+    let long = "x".repeat(200);
+    let part = "Content-Disposition: form-data; name=\"format\"";
+    let body = format!("--limit\r\n{part}\r\n\r\n{long}\r\n--limit--\r\n");
+    let kind = [("content-type", "multipart/form-data; boundary=limit")];
+    let (_, _, sent) = program.send("post", &books, &kind, Body::from(body)).await;
+    let sent: Value = serde_json::from_slice(&sent).unwrap();
+    assert_eq!(sent["code"], "too_large");
     let sent = program.form(&books, ("n.txt", b"text"), None, None).await;
     assert_eq!(sent.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     let large = vec![b'x'; 1024 * 1024 + 1];
@@ -468,6 +476,7 @@ async fn a_program_does_all_that_the_description_says(pool: PgPool) {
     let (status, ..) = program.send("get", &pdf_path, &beyond, Body::empty()).await;
     assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
 
+    app.remove_replaced().await;
     let objects = app.stored_objects();
     let left = program.done("delete", &pdf_path, Value::Null).await;
     assert_eq!(left["files"].as_array().unwrap().len(), 1);
@@ -752,6 +761,22 @@ async fn each_route_refuses_those_without_the_right(pool: PgPool) {
     let record = program.get(&format!("/books/{second}")).await;
     assert_eq!(record["status"], Value::Null);
     assert_eq!(record["files"][0]["can_download"], false);
+}
+
+#[sqlx::test]
+async fn a_failure_of_the_database_is_not_an_absence(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let book = app.book(library, "EPUB", b"content").await;
+    let owner = app.member(library, "admin", true).await;
+    let program = app.program(&owner, Some(&["trash"]), None).await;
+    sqlx::query("ALTER TABLE books RENAME COLUMN deleted_at TO other")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let path = format!("/v1/books/{book}/restore");
+    let (status, _) = app.any(&program, "POST", &path, Value::Null).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[sqlx::test]
@@ -1069,7 +1094,16 @@ async fn deletions_are_told_for_a_limited_time(pool: PgPool) {
     assert_eq!(found["changes"][0]["id"], json!(books[0]));
     let refused = program.refused("get", &ago(91), Value::Null).await;
     assert_eq!(refused, refusal(410, "changes_expired"));
-    for wrong in ["yesterday", "1.2", "x"] {
+    let nobody = Uuid::nil();
+    let far = i64::MAX;
+    for wrong in [
+        "yesterday".to_string(),
+        "1.2".into(),
+        "x".into(),
+        format!("{far}.{far}.{nobody}"),
+        format!("-{far}.1.{nobody}"),
+        "294000-01-01T00:00:00Z".into(),
+    ] {
         let refused = program
             .refused("get", &format!("/changes?since={wrong}"), Value::Null)
             .await;

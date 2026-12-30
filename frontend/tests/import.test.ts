@@ -179,3 +179,13 @@ it('signs in again to the Nextcloud of an import', async () => {
   await user.click(await button('Se connecter à Nextcloud'));
   expect(start).toHaveBeenCalledWith('l1', 'https://cloud.example.org/nc');
 });
+
+it('shows two books that look the same in the report', async () => {
+  const same = 'Dune [isbn:1]';
+  const found = { ...report.report, duplicate_books: 2, duplicates: [same, same] };
+  imports.mockResolvedValue({ report: found } as unknown as ImportAnswer);
+  await open();
+  granted = true;
+  await pause();
+  expect(await screen.findAllByText(same)).toHaveLength(2);
+});

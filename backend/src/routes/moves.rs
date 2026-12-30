@@ -8,11 +8,12 @@ use serde_json::{json, Value};
 use sqlx::{AssertSqlSafe, PgConnection};
 use uuid::Uuid;
 
-use super::books::book_library;
+use super::books::{book_library, MAX_COLUMNS};
 use super::AppState;
 use crate::audit;
 use crate::auth::rights::Right;
 use crate::auth::{self, AuthUser};
+use crate::batches;
 use crate::error::AppError;
 
 pub fn routes() -> Router<AppState> {
@@ -158,7 +159,7 @@ async fn not_there(db: &mut PgConnection, book: Uuid, to: Uuid) -> Result<(), Ap
 /// The values of custom columns go to those with the same label, made if needed.
 async fn move_columns(db: &mut PgConnection, book: Uuid, to: Uuid) -> Result<(), AppError> {
     const USED: &str = "SELECT column_id FROM custom_column_values WHERE book_id = $1";
-    sqlx::query(AssertSqlSafe(format!(
+    let made = sqlx::query(AssertSqlSafe(format!(
         "INSERT INTO custom_columns \
          (library_id, label, name, datatype, is_multiple, display, normalized, editable) \
          SELECT $2, label, name, datatype, is_multiple, display, normalized, editable \
@@ -169,6 +170,20 @@ async fn move_columns(db: &mut PgConnection, book: Uuid, to: Uuid) -> Result<(),
     .bind(to)
     .execute(&mut *db)
     .await?;
+    if made.rows_affected() > 0 {
+        let columns: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM custom_columns WHERE library_id = $1")
+                .bind(to)
+                .fetch_one(&mut *db)
+                .await?;
+        if columns > MAX_COLUMNS {
+            return Err(AppError::RejectedWith(
+                "move_columns_full",
+                format!("the library would have more than {MAX_COLUMNS} custom columns"),
+                json!({ "max": MAX_COLUMNS }),
+            ));
+        }
+    }
     let other: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT o.name FROM custom_columns o JOIN custom_columns n \
          ON n.library_id = $2 AND n.label = o.label WHERE o.id IN ({USED}) \
@@ -385,9 +400,9 @@ async fn move_names(
 /// What the server still had to do about the book. Its files are cleaned and its pages
 /// are read wherever it is.
 async fn move_work(db: &mut PgConnection, book: Uuid, to: Uuid) -> Result<(), AppError> {
+    // They belong to a request, or to a cleaning, about the former library.
+    batches::forget(&mut *db, book).await?;
     for query in [
-        // They belong to a request, or to a cleaning, about the former library.
-        "DELETE FROM batch_books WHERE book_id = $1",
         "DELETE FROM cleaning_files WHERE book_id = $1",
         // An import must not add a file to a book of another library.
         "UPDATE import_problems SET book_id = NULL, final = true WHERE book_id = $1",
@@ -791,5 +806,39 @@ mod tests {
                      JOIN books b ON b.id = u.book_id AND b.library_id = t.library_id";
         assert_eq!(count(&app, names).await, 1);
         assert_eq!(count(&app, "SELECT count(*) FROM tags").await, 1);
+    }
+
+    #[sqlx::test]
+    async fn a_library_does_not_get_too_many_columns(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let (from, to, writer, book) = two(&app).await;
+        sqlx::query(
+            "INSERT INTO custom_columns (library_id, label, name, datatype) \
+             SELECT $1, 'c' || n, 'c', 'text' FROM generate_series(1, $2) n",
+        )
+        .bind(to)
+        .bind(MAX_COLUMNS)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO custom_columns (library_id, label, name, datatype) \
+             VALUES ($1, 'mine', 'Mine', 'text'), ($1, 'c1', 'c', 'text')",
+        )
+        .bind(from)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let path = format!("/books/{book}");
+        app.patch(&writer, &path, json!({ "custom": { "mine": ["x"] } }))
+            .await;
+        let (status, error) = go(&app, &writer, book, to).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(error["code"], "move_columns_full");
+        assert_eq!(error["params"]["max"], MAX_COLUMNS);
+        // Those that it already has are not a problem.
+        let edit = json!({ "custom": { "mine": [], "c1": ["x"] } });
+        app.patch(&writer, &path, edit).await;
+        assert_eq!(go(&app, &writer, book, to).await.0, StatusCode::OK);
     }
 }

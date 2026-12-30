@@ -543,6 +543,21 @@ mod tests {
             let (status, _) = app.get(&reader, &path).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong}");
         }
+        // A page after the last one still tells how many there are.
+        let path = format!("/libraries/{library}/books?q=suite&limit=1&offset=5");
+        let page = app.get_json(&reader, &path).await;
+        assert_eq!((&page["total"], &page["books"]), (&json!(2), &json!([])));
+        // What is done to those that are chosen refuses these dates too.
+        let writer = app.member(library, "admin", false).await;
+        for (method, path, body) in [
+            ("PUT", "books/type", json!({ "type": "comic" })),
+            ("POST", "books/confirm", json!({})),
+            ("POST", "completion", json!({})),
+        ] {
+            let path = format!("/libraries/{library}/{path}?added_from=soon");
+            let (_, answer) = app.any(&writer, method, &path, body).await;
+            assert_eq!(answer["code"], "date_invalid", "{path}");
+        }
     }
 
     #[sqlx::test]

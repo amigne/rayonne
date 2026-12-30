@@ -220,9 +220,11 @@ async fn list_tokens(
     Ok(Json(json!({ "tokens": tokens, "sign_in": sign_in })))
 }
 
-/// An assistant is only connected once it has used its code.
+/// An assistant is only connected once it has used its code, and as long as it can go on.
+/// One whose end was chosen is still told as ended for a while.
 const CONNECTED: &str = "(client_id IS NULL OR EXISTS (SELECT FROM oauth_secrets s \
-    WHERE s.token_id = t.id AND s.kind = 'refresh'))";
+    WHERE s.token_id = t.id AND s.kind = 'refresh' \
+    AND (s.expires_at > now() OR t.expires_at <= now())))";
 
 fn domain(client: &str) -> String {
     let url = reqwest::Url::parse(client).ok();
@@ -292,14 +294,28 @@ async fn reduce_token(
         return Err(AppError::rejected("token_rights", message));
     }
     if let Some(wanted) = &req.libraries {
-        if libraries.is_some_and(|known| !wanted.iter().all(|library| known.contains(library))) {
-            return Err(more());
+        match libraries {
+            Some(known) if !wanted.iter().all(|library| known.contains(library)) => {
+                return Err(more());
+            }
+            // Its owner may have lost some of them since, which does not prevent this.
+            Some(_) if !wanted.is_empty() => {
+                sqlx::query(
+                    "DELETE FROM api_token_libraries WHERE token_id = $1 AND library_id <> ALL($2)",
+                )
+                .bind(id)
+                .bind(wanted)
+                .execute(&mut *tx)
+                .await?;
+            }
+            _ => {
+                limit(&mut tx, id, user.id, wanted).await?;
+                sqlx::query("UPDATE api_tokens SET all_libraries = false WHERE id = $1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
         }
-        limit(&mut tx, id, user.id, wanted).await?;
-        sqlx::query("UPDATE api_tokens SET all_libraries = false WHERE id = $1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
     }
     if let Some(end) = &req.expires_at {
         let is_sooner: bool = sqlx::query_scalar(
@@ -700,6 +716,33 @@ mod tests {
         assert_eq!(answer["code"], "token_rights");
         let less = json!({ "libraries": [one], "rights": ["edit"] });
         assert_eq!(app.patch(&owner, &path, less).await, StatusCode::OK);
+    }
+
+    #[sqlx::test]
+    async fn a_token_is_reduced_after_its_owner_left_a_library(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let (one, other) = (app.library().await, app.library().await);
+        let owner = app.member(one, "read", true).await;
+        app.join(other, &owner, "read", true).await;
+        app.program(
+            &owner,
+            Some(&["catalogue", "download"]),
+            Some(&[one, other]),
+        )
+        .await;
+        sqlx::query("DELETE FROM library_members WHERE library_id = $1")
+            .bind(other)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let known = app.get_json(&owner, "/tokens").await["tokens"][0].clone();
+        let path = format!("/tokens/{}", known["id"].as_str().unwrap());
+        let less = json!({ "rights": ["catalogue"], "libraries": [one] });
+        assert_eq!(app.patch(&owner, &path, less).await, StatusCode::OK);
+        let (_, answer) = app
+            .patch_any(&owner, &path, json!({ "libraries": [other] }))
+            .await;
+        assert_eq!(answer["code"], "token_limits");
     }
 
     #[sqlx::test]

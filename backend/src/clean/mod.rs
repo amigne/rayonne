@@ -41,6 +41,8 @@ pub enum Reason {
     Signed,
     Damaged,
     TooLarge,
+    /// It took too long or too much memory, or the program stopped on an error.
+    Failed,
     /// The new file was not the same book. Says what differs, and where.
     Refused(Difference, String),
 }
@@ -54,6 +56,7 @@ impl Reason {
             Self::Signed => "signed",
             Self::Damaged => "damaged",
             Self::TooLarge => "too_large",
+            Self::Failed => "failed",
             Self::Refused(..) => "refused",
         }
     }
@@ -348,14 +351,17 @@ fn comic(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result<Plan, Rea
         } else if !entry.folder && !crate::comic::is_page(&entry.name) {
             let content = read(zip, i)?;
             if images::kind(&content).is_none() {
+                // What is not text takes up to three times more room once it is replaced.
+                let content = String::from_utf8_lossy(&content);
                 if others.len() + content.len() > epub::MAX_TEXTS {
                     return Err(Reason::TooLarge);
                 }
-                others.push_str(&String::from_utf8_lossy(&content).to_lowercase());
+                others.push_str(&content.to_lowercase());
             }
         }
     }
     let order = crate::comic::page_order(&names);
+    let time = images::Time::start();
     let mut used = names.iter().map(|name| name.to_lowercase()).collect();
     for (i, entry) in entries.iter().enumerate() {
         if entry.folder || plan.changes.contains_key(&i) {
@@ -367,7 +373,7 @@ fn comic(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result<Plan, Rea
         }
         let file = entry.name.rsplit('/').next().unwrap_or(&entry.name);
         let named = others.contains(&file.to_lowercase());
-        match images::smaller(&data, entry.packed, !named) {
+        match time.smaller(&data, entry.packed, !named) {
             images::Smaller::Same(content) => {
                 let sizes = (entry.packed, images::packed(&content));
                 log.add(Code::Compressed, &entry.name, None, Some(sizes));

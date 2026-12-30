@@ -1,0 +1,47 @@
+# Proposes updates of the images and of the actions, which are pinned. GitHub reads this file
+# on the default branch only.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    # Time for others to find what is wrong with a new version.
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+    labels: [ci, "priority:low"]
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directories: [/, /.github/images]
+    target-branch: dev
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+    labels: [docker, "priority:low"]
+    groups:
+      images:
+        patterns: ["*"]
+
+  - package-ecosystem: docker-compose
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+    labels: [docker, "priority:low"]
+    ignore:
+      # Data of one major version of PostgreSQL cannot be read by another one.
+      - dependency-name: pgvector/pgvector
+        update-types: ["version-update:semver-major"]

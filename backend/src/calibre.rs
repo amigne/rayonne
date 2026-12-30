@@ -27,6 +27,7 @@ use crate::kind::Kind;
 use crate::languages;
 use crate::metadata::is_date;
 use crate::roles::{Role, Roles};
+use crate::text::without_nul;
 
 #[derive(Debug, Clone)]
 pub struct CalibreFormat {
@@ -135,8 +136,42 @@ fn cut(text: &mut String, chars: usize) {
 const MAX_PATH_BYTES: usize = 4096;
 
 impl CalibreBook {
+    /// Removes the characters that PostgreSQL does not take.
+    fn clean(&mut self) {
+        let texts = [&mut self.title, &mut self.uuid, &mut self.path];
+        let others = [
+            &mut self.sort,
+            &mut self.author_sort,
+            &mut self.series,
+            &mut self.publisher,
+            &mut self.isbn,
+            &mut self.comments,
+        ];
+        let lists = [
+            &mut self.authors,
+            &mut self.tags,
+            &mut self.languages,
+            &mut self.unknown_languages,
+        ];
+        texts.into_iter().for_each(without_nul);
+        others.into_iter().flatten().for_each(without_nul);
+        lists.into_iter().flatten().for_each(without_nul);
+        for (kind, value) in &mut self.identifiers {
+            without_nul(kind);
+            without_nul(value);
+        }
+        for format in &mut self.formats {
+            without_nul(&mut format.format);
+            without_nul(&mut format.name);
+        }
+        for custom in &mut self.custom {
+            without_nul(&mut custom.value);
+        }
+    }
+
     /// Leaves out what goes beyond these limits.
     fn bound(&mut self) {
+        self.without_nul();
         for title in [Some(&mut self.title), self.sort.as_mut()] {
             title
                 .into_iter()
@@ -186,6 +221,34 @@ impl CalibreBook {
             left -= if fits { size } else { 0 };
             fits
         });
+    }
+
+    /// PostgreSQL has no room for this character.
+    fn without_nul(&mut self) {
+        let texts = [
+            Some(&mut self.uuid),
+            Some(&mut self.title),
+            self.sort.as_mut(),
+            self.author_sort.as_mut(),
+            self.series.as_mut(),
+            self.publisher.as_mut(),
+            self.isbn.as_mut(),
+            self.comments.as_mut(),
+        ];
+        let lists = [
+            &mut self.authors,
+            &mut self.tags,
+            &mut self.languages,
+            &mut self.unknown_languages,
+        ];
+        let identifiers = self.identifiers.iter_mut().flat_map(|(k, v)| [k, v]);
+        let texts = texts
+            .into_iter()
+            .flatten()
+            .chain(lists.into_iter().flatten());
+        for text in texts.chain(identifiers) {
+            text.retain(|c| c != '\0');
+        }
     }
 
     /// The same for what the columns of Rayonne gave.
@@ -304,6 +367,7 @@ fn author_name(name: String) -> String {
 
 /// The database has an index of names, which refuses the longest.
 fn short(mut name: String) -> String {
+    without_nul(&mut name);
     cut(&mut name, 500);
     name
 }
@@ -439,7 +503,7 @@ fn settings(display: &str) -> String {
                     *value = Value::Null;
                 }
             }
-            Value::String(text) => text.retain(|c| c != '\0'),
+            Value::String(text) => without_nul(text),
             Value::Array(values) => values.iter_mut().for_each(clean),
             Value::Object(values) => {
                 values.retain(|key, _| !key.contains('\0'));
@@ -458,7 +522,7 @@ fn settings(display: &str) -> String {
 
 /// Whether a text is a moment as Calibre writes them, which PostgreSQL takes:
 /// `2011-05-06 07:08:09.123456+00:00`, or a part of it.
-fn is_moment(text: &str) -> bool {
+pub fn is_moment(text: &str) -> bool {
     /// What follows two digits below a number.
     fn after(text: &str, below: u8) -> Option<&str> {
         let (digits, rest) = text.split_at_checked(2)?;
@@ -590,6 +654,7 @@ impl CalibreLibrary {
                     sort: r.get::<_, Option<String>>(1)?.map(short),
                     link: {
                         let mut link = r.get::<_, Option<String>>(2)?.unwrap_or_default();
+                        without_nul(&mut link);
                         cut(&mut link, MAX_TITLE_CHARS);
                         link
                     },
@@ -624,10 +689,25 @@ impl CalibreLibrary {
         })?;
         let mut columns = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut left = MAX_SETTINGS_BYTES;
-        for column in &mut columns {
-            cut(&mut column.label, 500);
-            cut(&mut column.name, 500);
-            cut(&mut column.datatype, 50);
+        for i in 0..columns.len() {
+            let (before, others) = columns.split_at_mut(i);
+            let column = &mut others[0];
+            for (text, chars) in [
+                (&mut column.label, 500),
+                (&mut column.name, 500),
+                (&mut column.datatype, 50),
+            ] {
+                without_nul(text);
+                cut(text, chars);
+            }
+            // The values are found by the label.
+            if before.iter().any(|other| other.label == column.label) {
+                let taken = before.iter().chain(&others[1..]);
+                let taken = taken.map(|other| other.label.as_str());
+                let label = calibre_marks::free_label(&others[0].label, taken);
+                others[0].label = label;
+            }
+            let column = &mut others[0];
             match left.checked_sub(column.display.len()) {
                 Some(rest) => {
                     left = rest;
@@ -821,6 +901,7 @@ impl CalibreLibrary {
                 formats,
                 custom,
             };
+            book.clean();
             book.bound();
             books.push(book);
         }
@@ -863,6 +944,9 @@ impl CalibreLibrary {
                     value
                 }
             };
+            if col.datatype == "datetime" && !is_moment(&value) {
+                continue;
+            }
             let extra: Option<f64> = row.get(1)?;
             values.push((value, extra.filter(|extra| extra.is_finite())));
         }
@@ -968,8 +1052,13 @@ mod tests {
         root
     }
 
+    /// The memory of SQLite is counted for the whole process: a test that fills it makes
+    /// those that run at the same time fail.
+    static MEMORY: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
     #[test]
     fn sorting_stays_within_limits() {
+        let _alone = MEMORY.write();
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT); \
@@ -984,6 +1073,21 @@ mod tests {
                    WHERE l.book = ?1 ORDER BY t.name";
         let error = collect_strings(&conn, sql, 1).unwrap_err();
         assert!(format!("{error:#}").contains("memory"), "{error:#}");
+    }
+
+    #[test]
+    fn what_the_database_cannot_hold_is_left_out() {
+        let mut book = CalibreBook {
+            title: "A\0B".to_string(),
+            authors: vec!["\0Ada".to_string()],
+            comments: Some("\0".to_string()),
+            identifiers: vec![("isbn\0".to_string(), "1".to_string())],
+            ..CalibreBook::default()
+        };
+        book.bound();
+        assert_eq!((&*book.title, &*book.authors[0]), ("AB", "Ada"));
+        assert_eq!(book.comments.as_deref(), Some(""));
+        assert_eq!(book.identifiers[0].0, "isbn");
     }
 
     #[test]
@@ -1135,6 +1239,7 @@ mod tests {
 
     /// The library of the other tests, after a change.
     fn changed(sql: &str) -> Result<CalibreLibrary> {
+        let _shared = MEMORY.read();
         let folder = build_fixture();
         let conn = Connection::open(folder.join("metadata.db")).unwrap();
         conn.execute_batch(sql).unwrap();
@@ -1292,5 +1397,23 @@ mod tests {
         assert!(conn.query_row(endless, [], |r| r.get::<_, i64>(0)).is_err());
         assert!(start.elapsed() < Duration::from_secs(20));
         assert!(conn.check_time().is_err());
+    }
+
+    #[test]
+    fn what_the_database_would_refuse_is_mended() {
+        let sql = r#"UPDATE books SET title = 'Mon' || char(0) || 'te' WHERE id = 1;
+            UPDATE custom_columns SET label = 'gen' || char(0) || 're';
+            UPDATE custom_column_1 SET value = 'x' || char(0);
+            INSERT INTO custom_columns VALUES (2,'genre','Other','datetime',0,'{}',0);
+            CREATE TABLE custom_column_2 (id INTEGER PRIMARY KEY, book INTEGER, value TEXT);
+            INSERT INTO custom_column_2 VALUES (1,1,'hier'), (2,2,'2020-02-03 04:05:06+00:00');"#;
+        let read = changed(sql).unwrap();
+        assert_eq!(read.books[0].title, "Monte");
+        let labels = read.custom_columns.iter().map(|c| c.label.as_str());
+        assert_eq!(labels.collect::<Vec<_>>(), ["genre", "genre_2"]);
+        let values = read.books.iter().flat_map(|b| &b.custom);
+        let values: Vec<_> = values.map(|v| (&*v.label, &*v.value)).collect();
+        let moment = "2020-02-03 04:05:06+00:00";
+        assert_eq!(values, [("genre", "x"), ("genre_2", moment)]);
     }
 }

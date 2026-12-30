@@ -7,7 +7,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::future::Future;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -30,6 +30,8 @@ use crate::storage::EncryptedStore;
 const MAX_PAGE_BYTES: u64 = 64 << 20;
 /// Memory a RAR decoder may use, mostly for its dictionary.
 const MAX_DECODER_BYTES: u64 = 256 << 20;
+/// To take a page out, on a slow computer and with those before it in a solid archive.
+const MAX_TIME: Duration = Duration::from_secs(60);
 /// Files of a solid archive, all together: a page can need all those before it.
 const MAX_SOLID_BYTES: u64 = 1 << 30;
 /// Names of all the files of a comic, which are sorted.
@@ -43,10 +45,34 @@ const PAGE_MIB: u32 = (MAX_PAGE_BYTES >> 20) as u32;
 
 type Source = Cursor<Bytes>;
 
+/// A RAR archive whose reading fails once its time has passed: its decoder has no such limit.
+struct Timed {
+    data: Source,
+    end: End,
+}
+
+/// When the reading of the current entry must end.
+type End = Arc<Mutex<Option<Instant>>>;
+
+impl Read for Timed {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        match *lock(&self.end) {
+            Some(end) if Instant::now() >= end => Err(std::io::ErrorKind::TimedOut.into()),
+            _ => self.data.read(buffer),
+        }
+    }
+}
+
+impl Seek for Timed {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.data.seek(to)
+    }
+}
+
 enum Archive {
     /// With the whole file, for the entries that are read apart.
     Zip(Box<zip::ZipArchive<Source>>, Content),
-    Rar(Box<rar_reader::Archive<Source>>),
+    Rar(Box<rar_reader::Archive<Timed>>, End),
     /// The variants before RAR 5, with the whole file: nothing limits the memory and the
     /// time that their filters take, so that each entry is read apart.
     OldRar(Content),
@@ -81,6 +107,7 @@ fn rar_error(error: rar_reader::Error) -> AppError {
             AppError::Rejected("volumes", "RAR archive in several parts".to_string())
         }
         Error::Limit(_) => too_large(),
+        Error::Io(e) if e.kind() == std::io::ErrorKind::TimedOut => too_large(),
         _ => damaged(),
     }
 }
@@ -96,14 +123,14 @@ impl Comic {
         let data = data.into();
         let mut bytes = data.len();
         let (archive, names) = if data.starts_with(b"Rar!\x1a\x07") {
-            let (rar, names) = open_rar(data.clone().into())?;
+            let (rar, names, end) = open_rar(data.clone().into())?;
             // What the decoder keeps from one page to the next.
             let window = rar.entries().iter().map(|e| e.dictionary_size).max();
             bytes += window.unwrap_or(0).min(MAX_DECODER_BYTES) as usize;
             bytes += names.iter().map(|name| 512 + name.len()).sum::<usize>();
             match is_old(&data) && !apart::is_here() {
                 true => (Archive::OldRar(data), names),
-                false => (Archive::Rar(Box::new(rar)), names),
+                false => (Archive::Rar(Box::new(rar), end), names),
             }
         } else if data.starts_with(b"PK") {
             let zip = open_zip(Bytes::from(data.clone()))?;
@@ -194,6 +221,10 @@ impl Comic {
         match &mut *lock(&self.archive) {
             Archive::Zip(zip, _) => {
                 let file = zip.by_index(entry).map_err(zip_error)?;
+                // Compressed data can be long and give nothing.
+                if file.compressed_size() > MAX_PAGE_BYTES + (MAX_PAGE_BYTES >> 6) {
+                    return Err(too_large());
+                }
                 let mut content = Vec::new();
                 // The declared size may be a lie: limit what is actually read.
                 file.take(MAX_PAGE_BYTES + 1)
@@ -204,7 +235,10 @@ impl Comic {
                 }
                 Ok(content)
             }
-            Archive::Rar(rar) => rar.extract_to_vec(entry).map_err(rar_error),
+            Archive::Rar(rar, end) => {
+                *lock(end) = Some(Instant::now() + MAX_TIME);
+                rar.extract_to_vec(entry).map_err(rar_error)
+            }
             Archive::OldRar(_) => Err(damaged()),
         }
     }
@@ -216,7 +250,7 @@ fn is_old(data: &[u8]) -> bool {
     data.starts_with(b"Rar!\x1a\x07\0")
 }
 
-fn open_rar(data: Bytes) -> Result<(rar_reader::Archive<Source>, Vec<String>), AppError> {
+fn open_rar(data: Bytes) -> Result<(rar_reader::Archive<Timed>, Vec<String>, End), AppError> {
     let is_old = is_old(&data);
     let mut limits = rar_reader::Limits::default();
     limits.max_entry_size = MAX_PAGE_BYTES;
@@ -224,7 +258,12 @@ fn open_rar(data: Bytes) -> Result<(rar_reader::Archive<Source>, Vec<String>), A
     limits.max_entries = MAX_ENTRIES as u32;
     // It counts all the pages read since the comic was opened, again and again.
     limits.max_total_size = u64::MAX;
-    let rar = rar_reader::Archive::with_limits(Cursor::new(data), limits).map_err(rar_error)?;
+    let end = End::default();
+    let source = Timed {
+        data: Cursor::new(data),
+        end: end.clone(),
+    };
+    let rar = rar_reader::Archive::with_limits(source, limits).map_err(rar_error)?;
     let texts = rar.entries().iter().map(|e| {
         use rar_reader::EntryKind::{FileCopy, Hardlink, Junction, Symlink};
         let target = match &e.kind {
@@ -274,7 +313,7 @@ fn open_rar(data: Bytes) -> Result<(rar_reader::Archive<Source>, Vec<String>), A
     if rar.entries().iter().any(solid) {
         return Err(unsupported("unsupported solid RAR 4 archive"));
     }
-    Ok((rar, names))
+    Ok((rar, names, end))
 }
 
 /// Whether a file of an archive is shown as a page.
@@ -526,6 +565,9 @@ impl ComicCache {
     }
 }
 
+/// How long someone waits for their other requests.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 /// Takes `wanted` of the `all` places that each person has.
 async fn place(
     places: &Mutex<HashMap<Uuid, Arc<Semaphore>>>,
@@ -540,7 +582,9 @@ async fn place(
         let new = || Arc::new(Semaphore::new(all as usize));
         places.entry(person).or_insert_with(new).clone()
     };
-    let place = place.acquire_many_owned(wanted).await;
+    // What takes the others can be stuck, such as with a client that reads nothing.
+    let place = tokio::time::timeout(PATIENCE, place.acquire_many_owned(wanted)).await;
+    let place = place.map_err(|_| AppError::TooFast(5))?;
     Ok(place.map_err(anyhow::Error::from)?)
 }
 
@@ -595,6 +639,17 @@ mod tests {
             Err(other) => panic!("{other:?}"),
             Ok(_) => panic!("accepted"),
         }
+    }
+
+    #[test]
+    fn a_page_of_a_rar_archive_has_a_time_limit() {
+        let data = Bytes::from(rar(&[("1.jpg", b"page")]));
+        let (mut archive, _, end) = open_rar(data).unwrap();
+        *lock(&end) = Some(Instant::now());
+        let late = archive.extract_to_vec(0).map_err(rar_error);
+        assert!(matches!(late, Err(AppError::Rejected("archive_limits", _))));
+        *lock(&end) = Some(Instant::now() + MAX_TIME);
+        assert_eq!(archive.extract_to_vec(0).unwrap(), b"page");
     }
 
     #[test]

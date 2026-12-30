@@ -37,6 +37,17 @@ it('goes round the panel with Tab', () => {
   expect(tab('link', element)).toBe(true);
 });
 
+it('goes round a panel that has two elements', () => {
+  const element = panel();
+  document.getElementById('link')!.remove();
+  expect(tab('first', element)).toBe(true);
+  expect(tab('last', element, true)).toBe(true);
+  expect(tab('last', element)).toBe(false);
+  expect(document.activeElement?.id).toBe('first');
+  expect(tab('first', element, true)).toBe(false);
+  expect(document.activeElement?.id).toBe('last');
+});
+
 it('brings the focus back when it is outside', () => {
   const element = panel();
   tab('outside', element);

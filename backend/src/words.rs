@@ -10,6 +10,8 @@ use sqlx::{Arguments, PgConnection, PgPool, Postgres, QueryBuilder};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
+use unicode_normalization::UnicodeNormalization;
+
 use crate::error::AppError;
 
 /// Books of the libraries `$1` matching `$2` (and `$3`, the same as a LIKE pattern), best first: part
@@ -76,9 +78,11 @@ impl Words {
         let languages = sqlx::query_scalar("SELECT search_languages()")
             .fetch_all(pool)
             .await?;
+        // As in the texts, whatever the keyboard.
+        let text: String = text.nfc().collect();
         Ok(Self {
-            text: text.to_string(),
-            pattern: containing(text),
+            pattern: containing(&text),
+            text,
             languages,
         })
     }

@@ -13,6 +13,7 @@ use crate::ai::{Model, Usage};
 use crate::allowance::Payer;
 use crate::error::AppError;
 use crate::names::{self, Spellings};
+use crate::text::value_without_nul;
 
 const INSTRUCTIONS: &str = "\
 You help librarians to complete the records of books and comics. Several sources were \
@@ -197,6 +198,8 @@ impl Question {
 
     /// Keeps what was asked for: a number that is not that of a value is refused.
     fn read(self, answer: &Value) -> Verdict {
+        let mut answer = answer.clone();
+        value_without_nul(&mut answer);
         let picks = self.fields.into_iter().filter_map(|(field, among)| {
             let answer = &answer[field.name()];
             let number = usize::try_from(answer["choice"].as_u64()?).ok()?;

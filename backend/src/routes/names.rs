@@ -10,8 +10,10 @@ use uuid::Uuid;
 use super::AppState;
 use crate::audit;
 use crate::auth::{self, AuthUser};
+use crate::db;
 use crate::error::AppError;
 use crate::names::{self, Field};
+use crate::routes::edit::MAX_NAME_CHARS;
 use crate::words::Turn;
 
 pub fn routes() -> Router<AppState> {
@@ -22,7 +24,6 @@ pub fn routes() -> Router<AppState> {
 }
 
 const MAX_NAMES: usize = 200;
-const MAX_NAME_CHARS: usize = 300;
 /// Groups given for each field. Merging some makes room for others.
 const MAX_GROUPS: usize = 200;
 
@@ -97,26 +98,27 @@ async fn merge(
     audit::target(field.name(), None, into);
 
     let mut tries = 0;
-    let books = loop {
+    let merged = loop {
         let mut tx = state.pool.begin().await?;
         match names::merge(&mut tx, field, library, into, &request.old.names).await {
-            Ok(books) => {
+            Ok(merged) => {
                 tx.commit().await?;
-                break books;
+                break merged;
             }
             Err(e) => {
                 let e = e.downcast::<sqlx::Error>().map_err(AppError::from)?;
                 // Someone saves a book with one of these names, and each waits for the other.
-                let code = e.as_database_error().and_then(|e| e.code());
                 tries += 1;
-                if code.as_deref() != Some("40P01") || tries == 3 {
+                if !db::is_deadlock(&e) || tries == db::TRIES {
                     return Err(e.into());
                 }
             }
         }
     };
-    audit::detail("books", books);
-    Ok(Json(json!({ "books": books })))
+    audit::detail("books", merged.books);
+    Ok(Json(
+        json!({ "books": merged.books, "unknown": merged.unknown }),
+    ))
 }
 
 /// These names look alike, but are not the same. They are no longer proposed.
@@ -147,8 +149,9 @@ async fn distinct(
         return Err(AppError::rejected("too_large", "too many different names"));
     }
     sqlx::query(
-        "INSERT INTO distinct_names (library_id, field, names) VALUES ($1, $2, $3) \
-         ON CONFLICT DO NOTHING",
+        "INSERT INTO distinct_names (library_id, field, names) SELECT $1, $2, $3 \
+         WHERE NOT EXISTS (SELECT FROM distinct_names \
+           WHERE library_id = $1 AND field = $2 AND names = $3)",
     )
     .bind(library)
     .bind(field.name())
@@ -211,6 +214,18 @@ mod tests {
         let distinct = json!({ "field": "tags", "names": ["Arts", "Art"] });
         app.post_json(&writer, &path("distinct"), distinct.clone())
             .await;
+        // Long ones too, once.
+        let long: Vec<String> = (0..60).map(|n| format!("{n}{}", "é".repeat(498))).collect();
+        for _ in 0..2 {
+            let long = json!({ "field": "series", "names": long });
+            app.post_json(&writer, &path("distinct"), long).await;
+        }
+        let known: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM distinct_names WHERE field = 'series'")
+                .fetch_one(&app.pool)
+                .await
+                .unwrap();
+        assert_eq!(known, 1);
         // A name alone, or none, is not different from anything.
         for names in [json!(["Art"]), json!(["Art", "Art"]), json!(["", "Art"])] {
             let wrong = json!({ "field": "tags", "names": names });
@@ -245,6 +260,7 @@ mod tests {
             merge("tags", json!([]), "b"),
             merge("tags", json!(["a"]), " "),
             merge("tags", json!(["a".repeat(MAX_NAMES_BYTES + 1)]), "b"),
+            merge("tags", json!(["a"]), &"b".repeat(MAX_NAME_CHARS + 1)),
         ] {
             let status = app.post(&writer, &path("merge"), wrong).await;
             assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -266,8 +282,12 @@ mod tests {
             app.post_json(&writer, &path("merge"), authors).await["books"],
             4
         );
-        let publishers = merge("publishers", json!(["Éditions Gallimard"]), "Gallimard");
-        app.post_json(&writer, &path("merge"), publishers).await;
+        let publishers = json!(["Nobody", "Éditions Gallimard", "Nobody"]);
+        let publishers = merge("publishers", publishers, "Gallimard");
+        assert_eq!(
+            app.post_json(&writer, &path("merge"), publishers).await,
+            json!({ "books": 1, "unknown": ["Nobody"] })
+        );
         let series = merge("series", json!(["Harry  Potter"]), "Harry Potter");
         app.post_json(&writer, &path("merge"), series).await;
         app.post(&writer, &format!("{}/restore", books[2]), json!({}))

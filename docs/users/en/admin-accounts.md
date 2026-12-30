@@ -14,7 +14,7 @@ Everything is in the account menu, under **Administration**, in tabs.
 
 Invitations go through your mail server. Under **Email server**, give the host, the port,
 the user name, the password and the sender. The password is encrypted, and never shown
-again.
+again. **Delete the password** removes it, for a server that needs none.
 
 The port decides how the connection is encrypted: from its start with 465, by STARTTLS with
 the others, including 587, used if you give none.
@@ -30,6 +30,10 @@ once, with a role, if you are its administrator. Choose **Invite**.
 The link works once, for seven days. A new invitation to the same address replaces the
 former one. Someone who already has an account does not need an invitation:
 [share a library with them](libraries.md#sharing-it).
+
+Under **Accounts**, **Waiting invitations** lists those that nobody has accepted yet, with their rights,
+who made them and until when they are valid. To take one back, choose **Cancel**, then
+**Cancel the invitation**: its link stops working at once.
 
 **Global admin** lets someone manage the server: accounts, invitations and settings. It
 gives no right on the libraries of others: only their administrators

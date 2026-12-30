@@ -337,6 +337,7 @@ impl Cleaner {
         if self.was_stopped(job).await? {
             return Ok(false);
         }
+        let original = hex::encode(Sha256::digest(old));
         let mut tx = self.pool.begin().await?;
         // The text, the chapters and the number of pages are the same: this was checked.
         let changed = sqlx::query(
@@ -359,7 +360,7 @@ impl Cleaner {
         .bind(key)
         .bind(sha)
         .bind(size)
-        .bind(hex::encode(Sha256::digest(old)))
+        .bind(original)
         .bind(old.len() as i64)
         .bind(Json(log))
         // A comic can have more pages, once its bitmaps are shown.

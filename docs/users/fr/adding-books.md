@@ -43,9 +43,9 @@ comme les copies d'une même image, et compresse mieux les images, sans aucune p
 reste le même, avec vos positions de lecture, surlignages et notes. Les livres ajoutés avant une mise
 à jour de Rayonne sont allégés eux aussi, peu à peu.
 
-Sous **Formats**, la fiche du livre indique la taille du fichier et la place gagnée. Un fichier
-protégé, signé ou abîmé reste tel quel, comme les PDF et les CBR. L'original d'un fichier allégé
-n'est pas conservé.
+Sous **Formats**, la fiche du livre indique la taille actuelle du fichier. Un fichier protégé,
+signé ou abîmé reste tel quel, comme les PDF et les CBR. L'original d'un fichier allégé n'est pas
+conservé.
 
 Les administrateurs d'une bibliothèque peuvent recommencer, par exemple après une mise à jour, et
 voir ce qui a été décidé :
@@ -202,7 +202,8 @@ Pour confirmer beaucoup de livres tels quels, choisissez **Confirmer plusieurs d
 **Gérer**.
 
 **Origine des informations**, sur la page d'un livre, donne la provenance de chaque valeur et sa
-date. **Annuler la complétion** remet les valeurs d'avant, sauf ce que quelqu'un a modifié depuis.
+date. **Annuler la complétion** remet les valeurs d'avant, sauf ce que quelqu'un a modifié ou confirmé
+depuis.
 
 Une couverture absente, vide ou trop petite est aussi recherchée. Si aucune n'est trouvée, Rayonne en
 compose une avec le titre et les auteurs. Sur la page du livre, **Couverture précédente** reprend

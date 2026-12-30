@@ -1,12 +1,14 @@
 //! Makes the version of a scanned PDF whose text can be selected, when someone asks for it:
 //! the same file, with the recognised words, invisible, over its pages. The original stays.
 
+use std::collections::HashSet;
 use std::io::Write;
-use std::os::fd::AsRawFd;
-use std::sync::Arc;
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Context, Result};
+use nix::fcntl::{fcntl, FcntlArg};
 use nix::sys::memfd::{memfd_create, MFdFlags};
 use serde_json::{json, Value};
 use sqlx::types::Json;
@@ -46,6 +48,8 @@ enum Problem {
     Signed,
     Protected,
     TooLarge,
+    /// Storage has a problem, not the file.
+    Unavailable(anyhow::Error),
     Failed(anyhow::Error),
 }
 
@@ -76,11 +80,17 @@ struct Job {
 pub struct Copier {
     pool: PgPool,
     store: Arc<EncryptedStore>,
+    /// Originals that storage could not give, or whose copy it could not take, for now.
+    unavailable: Mutex<Vec<String>>,
 }
 
 impl Copier {
     pub fn new(pool: PgPool, store: Arc<EncryptedStore>) -> Self {
-        Self { pool, store }
+        Self {
+            pool,
+            store,
+            unavailable: Mutex::default(),
+        }
     }
 
     /// Runs for as long as the server.
@@ -89,6 +99,7 @@ impl Copier {
         loop {
             if looked.is_none_or(|at| at.elapsed() > LOOK_AGAIN) {
                 looked = Some(tokio::time::Instant::now());
+                self.unavailable.lock().unwrap().clear();
                 if let Err(e) = self.look_for_tool().await {
                     tracing::warn!(error = %format!("{e:#}"), "looking for qpdf");
                 }
@@ -136,6 +147,7 @@ impl Copier {
         )
         .execute(&self.pool)
         .await?;
+        let unavailable = self.unavailable.lock().unwrap().clone();
         // First those that someone waits for. When the text changed, the former copy is
         // there until no page waits for a second reading.
         let job: Option<Job> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -143,7 +155,7 @@ impl Copier {
              FROM scan_copies c JOIN scans s ON s.book_id = c.book_id AND s.format = c.format \
              JOIN book_formats f ON f.book_id = c.book_id AND f.format = c.format \
              JOIN books b ON b.id = c.book_id \
-             WHERE b.deleted_at IS NULL AND {POSSIBLE} \
+             WHERE b.deleted_at IS NULL AND {POSSIBLE} AND f.object_key <> ALL($1) \
              AND EXISTS (SELECT FROM ocr_engines WHERE name = 'qpdf') \
              AND (c.state = 'waiting' OR c.state = 'ready' AND c.made_from <> s.changes \
                AND NOT EXISTS (SELECT FROM scan_pages p WHERE p.book_id = c.book_id \
@@ -151,6 +163,7 @@ impl Copier {
              ORDER BY c.state DESC, c.queued_at LIMIT 1",
             second::AWAITED,
         )))
+        .bind(unavailable)
         .fetch_optional(&self.pool)
         .await?;
         let Some(job) = job else {
@@ -164,16 +177,32 @@ impl Copier {
             .await?;
         let made = match job.tries {
             tries if tries >= MAX_TRIES => Err(Problem::Failed(anyhow!("tried too many times"))),
-            _ => self.make(&job).await,
+            _ => match self.make(&job).await {
+                Ok(file) => self.stored(file).await,
+                Err(problem) => Err(problem),
+            },
         };
         match made {
             Ok(file) => self.keep(&job, file).await?,
+            Err(Problem::Unavailable(e)) => {
+                tracing::warn!(book = %job.book_id, error = %format!("{e:#}"), "storage unavailable");
+                self.unavailable.lock().unwrap().push(job.source);
+                // This was not a try.
+                sqlx::query(
+                    "UPDATE scan_copies SET tries = tries - 1 \
+                     WHERE book_id = $1 AND format = $2 AND tries > 0",
+                )
+                .bind(job.book_id)
+                .bind(&job.format)
+                .execute(&self.pool)
+                .await?;
+            }
             Err(problem) => {
                 let reason = match problem {
                     Problem::Signed => "signed",
                     Problem::Protected => "protected",
                     Problem::TooLarge => "too_large",
-                    Problem::Failed(e) => {
+                    Problem::Failed(e) | Problem::Unavailable(e) => {
                         #[cfg(test)]
                         eprintln!("{e:#}");
                         tracing::warn!(book = %job.book_id, error = %format!("{e:#}"), "no PDF with text");
@@ -201,7 +230,8 @@ impl Copier {
         let (store, key) = (self.store.clone(), job.source.clone());
         let original = tokio::task::spawn_blocking(move || store.whole(&key))
             .await
-            .map_err(|e| anyhow!(e))??;
+            .map_err(|e| anyhow!(e))?
+            .map_err(Problem::Unavailable)?;
         let readings: Vec<(i32, Json<Reading>)> = sqlx::query_as(
             "SELECT page, words FROM scan_pages WHERE book_id = $1 AND format = $2 \
              AND words IS NOT NULL AND confidence >= $3 ORDER BY page",
@@ -215,9 +245,17 @@ impl Copier {
         add_text(&original, readings.into_iter().map(|(page, r)| (page, r.0))).await
     }
 
-    async fn keep(&self, job: &Job, file: Vec<u8>) -> Result<()> {
+    /// Name and size of the copy in storage.
+    async fn stored(&self, file: Vec<u8>) -> Result<(String, i64), Problem> {
         let (store, size) = (self.store.clone(), file.len() as i64);
-        let key = tokio::task::spawn_blocking(move || store.store(&file)).await??;
+        let key = tokio::task::spawn_blocking(move || store.store(&file))
+            .await
+            .map_err(|e| anyhow!(e))?
+            .map_err(Problem::Unavailable)?;
+        Ok((key, size))
+    }
+
+    async fn keep(&self, job: &Job, (key, size): (String, i64)) -> Result<()> {
         // Not if the original was replaced or deleted in the meantime.
         let kept = sqlx::query(
             "UPDATE scan_copies c SET state = 'ready', reason = NULL, source_key = $3, \
@@ -263,10 +301,12 @@ async fn add_text(
         return Err(Problem::TooLarge);
     }
     // What a signature covers is always written as it is.
-    if is_signed(original) {
+    let file = original.clone();
+    let signed = tokio::task::spawn_blocking(move || is_signed(&file)).await;
+    if signed.context("looking for a signature")? {
         return Err(Problem::Signed);
     }
-    let input = memory(original)?;
+    let input = named(original)?;
     // 2: it is not, or cannot be read, which the next command tells.
     if qpdf(&["--is-encrypted", &input.path]).await?.0 == Some(0) {
         return Err(Problem::Protected);
@@ -300,6 +340,8 @@ async fn add_text(
     let (status, made) = qpdf_within(most, &[&input.path, &update, "-"]).await?;
     ensure_done(status)?;
     let read: Vec<i32> = words.iter().map(|(page, ..)| *page as i32).collect();
+    // Before the new file is compared, which takes memory too.
+    drop((input, change, objects, words));
     check(original, &made, &pages, &read).await?;
     Ok(made)
 }
@@ -343,7 +385,8 @@ async fn check(
         .map(|i| read[i * (read.len() - 1) / (COMPARED - 1)])
         .collect();
     // And one that has nothing new.
-    compared.extend((1..=pages.len() as i32).find(|page| !read.contains(page)));
+    let known: HashSet<i32> = read.iter().copied().collect();
+    compared.extend((1..=pages.len() as i32).find(|page| !known.contains(page)));
     compared.dedup();
     for page in compared {
         let before = super::pages::draw(original, page, SIDE).await?;
@@ -368,6 +411,19 @@ async fn check(
 struct Memory {
     path: String,
     _file: std::fs::File,
+}
+
+/// Same, without another copy of what is already in a file.
+fn named(content: &Content) -> Result<Memory> {
+    let Some(file) = content.file() else {
+        return memory(content);
+    };
+    // As below, the programs that are started get it.
+    let copy = fcntl(file, FcntlArg::F_DUPFD(3)).context("temporary file")?;
+    // SAFETY: this descriptor was just made, and nothing else has it.
+    let file = unsafe { std::fs::File::from_raw_fd(copy) };
+    let path = format!("/dev/fd/{}", file.as_raw_fd());
+    Ok(Memory { path, _file: file })
 }
 
 fn memory(content: &[u8]) -> Result<Memory> {

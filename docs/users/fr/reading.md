@@ -14,12 +14,18 @@ Sous **Sommaire**, la fiche du livre donne ses chapitres, quand un EPUB ou un PD
 des matières. Choisissez-en un pour ouvrir le livre à cet endroit. **Reprendre ma lecture** vous
 ramène ensuite à votre place. Après l'ajout d'un fichier, la liste met un moment à apparaître.
 
-Rayonne retient votre place, et la retrouve sur un autre appareil.
+Un gros EPUB met un moment à arriver : le lecteur montre la part déjà reçue. Si la connexion
+est coupée entre-temps, choisissez **Réessayer**.
+
+Rayonne retient votre place, et la retrouve sur un autre appareil. Un message vous prévient
+quand elle n'a pas pu être enregistrée.
 
 - Tournez les pages avec les boutons ou les flèches du clavier.
 - **Double page** montre deux pages côte à côte.
 - **Manga** lit une bande dessinée de droite à gauche.
 - Dans un PDF, les boutons + et − changent la taille.
+- Dans un EPUB, un lien vers une note ou un chapitre l'affiche, et **Reprendre ma lecture** vous
+  ramène à votre place. Un lien vers un site s'ouvre dans un autre onglet.
 
 ## Annoter
 
@@ -36,4 +42,4 @@ cochez **Partager avec la bibliothèque**.
 ## Statut de lecture
 
 Un livre passe à **En cours** quand vous l'ouvrez, et à **Lu** quand vous
-arrivez à la fin. Vous pouvez aussi le changer sur sa fiche. Personne d'autre ne le voit.
+arrivez à la fin, ou aussitôt s'il tient entièrement à l'écran. Vous pouvez aussi le changer sur sa fiche. Personne d'autre ne le voit.

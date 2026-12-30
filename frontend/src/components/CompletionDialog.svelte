@@ -30,6 +30,8 @@
   let completion = $state.raw<CompletionState | null>(null);
   let busy = $state(false);
   let error = $state('');
+  /** Why what is on screen could not be refreshed, the last time. */
+  let stale = $state('');
   /** The run that is about to be undone. */
   let undoing = $state('');
 
@@ -54,9 +56,10 @@
       const now = await api.completion(libraryId);
       const moved = completion && left(now) < left(completion);
       completion = now;
+      stale = '';
       if (moved) onChanged();
     } catch (e) {
-      error = $explain(e);
+      stale = $explain(e);
     }
   }
   $effect(() => {
@@ -77,9 +80,9 @@
   }
 </script>
 
-<Modal title={$t('completion')} {onClose} wide>
+<Modal title={$t('completion')} {onClose} {busy} wide>
   <p class="muted">{$t('completion_about')}</p>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if error || stale}<p class="error" role="alert">{error || stale}</p>{/if}
   {#if completion}
     <label class="switch">
       <input
@@ -208,7 +211,7 @@
         {/each}
       </ul>
     {/if}
-  {:else if !error}
+  {:else if !stale}
     <p class="muted">{$t('loading')}</p>
   {/if}
 </Modal>

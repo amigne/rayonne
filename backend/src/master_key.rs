@@ -21,22 +21,47 @@ const WRONG: &str = "RAYONNE_MASTER_KEY is not the key of this database and of i
 const CHANGING: &str = "a change of the master key was interrupted: some files need the former \
      key, and others the new one. Run the same command again, then start the server. \
      See docs/encryption.md";
+const OTHER_CHANGE: &str = "an interrupted change of the master key went to another new key, \
+     which some files need now. Set RAYONNE_NEW_MASTER_KEY to that one. Nothing was changed. \
+     See docs/encryption.md";
 
 #[derive(sqlx::FromRow)]
 struct Check {
     proof: Vec<u8>,
     changing: bool,
+    /// Where an interrupted change goes. Null if it began before this was written.
+    new_proof: Option<Vec<u8>>,
 }
 
 impl Check {
     async fn read(pool: &PgPool) -> Result<Option<Self>> {
-        let sql = "SELECT proof, changing FROM master_key_check";
+        // The last column is not there before the migrations.
+        let sql = "SELECT proof, changing, \
+                   decode(substr(to_jsonb(c)->>'new_proof', 3), 'hex') AS new_proof \
+                   FROM master_key_check c";
         Ok(sqlx::query_as(sql).fetch_optional(pool).await?)
     }
 
     fn is_for(&self, master: &Key) -> bool {
         sealed::open_value(master, LABEL, &self.proof).is_ok()
     }
+
+    /// Whether the server can start with this key.
+    fn accept(&self, master: &Key) -> Result<()> {
+        ensure!(!self.changing, CHANGING);
+        ensure!(self.is_for(master), WRONG);
+        Ok(())
+    }
+}
+
+/// Before new migrations: refuses a key that is known to be wrong, so that nothing changes.
+pub async fn verify_known(pool: &PgPool, master: &Key) -> Result<()> {
+    let table = "SELECT to_regclass('master_key_check') IS NOT NULL";
+    if !sqlx::query_scalar::<_, bool>(table).fetch_one(pool).await? {
+        return Ok(());
+    }
+    let known = Check::read(pool).await?;
+    known.map_or(Ok(()), |check| check.accept(master))
 }
 
 /// Refuses another key than that of the data. `keep` remembers this one from now on, if
@@ -67,9 +92,7 @@ pub async fn verify(
         }
     }
     let check = Check::read(pool).await?;
-    ensure!(!check.as_ref().is_some_and(|c| c.changing), CHANGING);
-    ensure!(check.is_none_or(|check| check.is_for(master)), WRONG);
-    Ok(())
+    check.map_or(Ok(()), |check| check.accept(master))
 }
 
 /// Refuses to change a key that is not that of the data, even if nothing told yet which one
@@ -134,13 +157,20 @@ pub async fn is_changing(pool: &PgPool) -> Result<bool> {
 }
 
 /// Before a command protects everything with another key: neither key can start the server
-/// until it is done.
-pub async fn begin_change(pool: &PgPool, former: &Key) -> Result<()> {
+/// until it is done. A change that starts again must go to the same `new` key.
+pub async fn begin_change(pool: &PgPool, former: &Key, new: Option<&Key>) -> Result<()> {
+    let check = Check::read(pool).await?.filter(|check| check.changing);
+    if let (Some(new), Some(proof)) = (new, check.and_then(|check| check.new_proof)) {
+        ensure!(sealed::open_value(new, LABEL, &proof).is_ok(), OTHER_CHANGE);
+    }
+    let new = new.map(|new| sealed::seal_value(new, LABEL, VALUE));
     sqlx::query(
-        "INSERT INTO master_key_check (proof, changing) VALUES ($1, true) \
-         ON CONFLICT (only_row) DO UPDATE SET changing = true",
+        "INSERT INTO master_key_check (proof, changing, new_proof) VALUES ($1, true, $2) \
+         ON CONFLICT (only_row) DO UPDATE SET changing = true, \
+         new_proof = COALESCE($2, master_key_check.new_proof)",
     )
     .bind(sealed::seal_value(former, LABEL, VALUE)?)
+    .bind(new.transpose()?)
     .execute(pool)
     .await?;
     Ok(())
@@ -150,7 +180,7 @@ pub async fn begin_change(pool: &PgPool, former: &Key) -> Result<()> {
 pub async fn end_change(pool: &PgPool, new: &Key) -> Result<()> {
     sqlx::query(
         "INSERT INTO master_key_check (proof) VALUES ($1) \
-         ON CONFLICT (only_row) DO UPDATE SET proof = $1, changing = false",
+         ON CONFLICT (only_row) DO UPDATE SET proof = $1, changing = false, new_proof = NULL",
     )
     .bind(sealed::seal_value(new, LABEL, VALUE)?)
     .execute(pool)
@@ -160,7 +190,7 @@ pub async fn end_change(pool: &PgPool, new: &Key) -> Result<()> {
 
 /// Nothing was changed after all.
 pub async fn give_up_change(pool: &PgPool) -> Result<()> {
-    sqlx::query("UPDATE master_key_check SET changing = false")
+    sqlx::query("UPDATE master_key_check SET changing = false, new_proof = NULL")
         .execute(pool)
         .await?;
     Ok(())
@@ -235,6 +265,38 @@ mod tests {
         assert!(is_known(&app).await && !starts(&app, OTHER).await);
     }
 
+    #[sqlx::test(migrations = false)]
+    async fn a_wrong_key_is_refused_before_the_migrations(pool: PgPool) {
+        // Nothing is there yet.
+        verify_known(&pool, &OTHER).await.unwrap();
+        crate::migrations::run(&pool).await.unwrap();
+        verify_known(&pool, &OTHER).await.unwrap();
+        let app = TestApp::new(pool);
+        assert!(starts(&app, MASTER_KEY).await);
+        // As the first release left it.
+        sqlx::query("ALTER TABLE master_key_check DROP COLUMN new_proof")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        verify_known(&app.pool, &MASTER_KEY).await.unwrap();
+        let refused = verify_known(&app.pool, &OTHER).await.unwrap_err();
+        assert_eq!(refused.to_string(), WRONG);
+    }
+
+    #[sqlx::test]
+    async fn a_change_goes_on_with_the_same_key(pool: PgPool) {
+        let app = TestApp::new(pool);
+        assert!(starts(&app, MASTER_KEY).await);
+        let begin = |new| begin_change(&app.pool, &MASTER_KEY, Some(new));
+        begin(&OTHER).await.unwrap();
+        let refused = begin(&[9; 32]).await.unwrap_err();
+        assert_eq!(refused.to_string(), OTHER_CHANGE);
+        begin(&OTHER).await.unwrap();
+        // Once it is over, the next change goes where one wants.
+        give_up_change(&app.pool).await.unwrap();
+        begin(&[9; 32]).await.unwrap();
+    }
+
     #[sqlx::test]
     async fn storage_out_of_reach_decides_nothing(pool: PgPool) {
         let app = TestApp::new(pool);
@@ -254,11 +316,12 @@ mod tests {
     async fn nothing_starts_during_a_change(pool: PgPool) {
         let app = TestApp::new(pool);
         assert!(starts(&app, MASTER_KEY).await);
-        begin_change(&app.pool, &MASTER_KEY).await.unwrap();
+        begin_change(&app.pool, &MASTER_KEY, None).await.unwrap();
         assert!(!starts(&app, MASTER_KEY).await && !starts(&app, OTHER).await);
+        assert!(verify_known(&app.pool, &MASTER_KEY).await.is_err());
         give_up_change(&app.pool).await.unwrap();
         assert!(starts(&app, MASTER_KEY).await);
-        begin_change(&app.pool, &MASTER_KEY).await.unwrap();
+        begin_change(&app.pool, &MASTER_KEY, None).await.unwrap();
         end_change(&app.pool, &OTHER).await.unwrap();
         assert!(!starts(&app, MASTER_KEY).await && starts(&app, OTHER).await);
         for (keys, expected) in [(&[&MASTER_KEY][..], false), (&[&MASTER_KEY, &OTHER], true)] {

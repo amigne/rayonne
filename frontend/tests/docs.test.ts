@@ -111,8 +111,8 @@ it('no link of the documentation is broken, and images have a text', () => {
 it('Docker Compose passes all the settings of the documentation', () => {
   const settings = (text: string) => new Set(text.match(/RAYONNE_[A-Z0-9_]*[A-Z0-9]/g) ?? []);
   const compose = settings(read(join(root, 'docker-compose.yml')));
-  // The image has its own.
-  const inside = ['RAYONNE_STATIC_DIR'];
+  // The image has its own folders.
+  const inside = ['RAYONNE_STATIC_DIR', 'RAYONNE_PPOCR_DIR'];
   const missing = [...settings(read(join(root, '.env.example')))].filter(
     (name) => !compose.has(name) && !inside.includes(name),
   );

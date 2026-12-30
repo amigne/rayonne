@@ -3,7 +3,16 @@
   import { explain, t } from '../lib/i18n';
 
   // The page of a link that an administrator gave to someone who forgot their password.
-  let { token, onDone }: { token: string; onDone: () => void } = $props();
+  let {
+    token,
+    onDone,
+    onBack,
+  }: {
+    token: string;
+    onDone: () => void;
+    /** Nothing changed: whoever is signed in here stays so. */
+    onBack: () => void;
+  } = $props();
 
   let email = $state<string>();
   let step = $state<'loading' | 'over' | 'choose' | 'done'>('loading');
@@ -71,7 +80,7 @@
       <button class="primary" onclick={onDone}>{$t('sign_in')}</button>
     {:else}
       <p class="error" role="alert">{error || $t('rejected_link_over')}</p>
-      <button onclick={onDone}>{$t('back')}</button>
+      <button onclick={onBack}>{$t('back')}</button>
     {/if}
   </div>
 {/if}

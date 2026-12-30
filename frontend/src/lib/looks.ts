@@ -58,7 +58,7 @@ export function titleFit(title: string): { size: number; lines: number } {
   const words = title
     .split(/\s+/)
     // Letters such as those of Chinese are wider, and lines can end after each.
-    .flatMap((word) => word.split(/(?<=[\u2e80-\uffff])|(?=[\u2e80-\uffff])/))
+    .flatMap((word) => word.match(/[\u2e80-\uffff]|[^\u2e80-\uffff]+/g) ?? [''])
     .map((word) => (word > '\u2e80' ? 1 : [...word].length * 0.68));
   const fits = (size: number) => {
     const width = TITLE_WIDTH / size;

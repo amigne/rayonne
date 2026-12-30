@@ -25,7 +25,7 @@ use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::PgPool;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::Instant;
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 use uuid::Uuid;
@@ -35,10 +35,12 @@ use crate::error::AppError;
 use crate::kind::Kind;
 use crate::languages;
 use crate::metadata::is_date;
+use crate::outside::{self, Unread};
 use crate::proposals::Extent;
 use crate::roles::{Role, Roles};
 use crate::settings::{self, Settings};
 use crate::style;
+use crate::text::without_nul;
 
 /// Tells sources which application asks, as Open Library wants.
 const USER_AGENT: &str = concat!(
@@ -55,7 +57,7 @@ static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::limited(5))
+        .redirect(outside::to_public_names())
         .pool_max_idle_per_host(0)
         .build()
         .expect("HTTP client")
@@ -145,6 +147,34 @@ pub struct Matched {
     pub authors: Vec<String>,
     /// Its page in the source.
     pub url: Option<String>,
+}
+
+impl Found {
+    /// Removes the characters that PostgreSQL does not take.
+    fn clean(&mut self) {
+        let facts = &mut self.facts;
+        let mut texts: Vec<&mut String> = Vec::new();
+        texts.extend(&mut facts.authors);
+        texts.extend(facts.roles.values_mut().flatten());
+        texts.extend(&mut facts.tags);
+        for text in [
+            &mut facts.summary,
+            &mut facts.series,
+            &mut facts.publisher,
+            &mut facts.published,
+            &mut facts.language,
+            &mut facts.isbn,
+            &mut self.cover,
+        ] {
+            texts.extend(text);
+        }
+        if let Some(matched) = &mut self.matched {
+            texts.push(&mut matched.title);
+            texts.extend(&mut matched.authors);
+            texts.extend(&mut matched.url);
+        }
+        texts.into_iter().for_each(without_nul);
+    }
 }
 
 impl Record {
@@ -271,6 +301,7 @@ impl Source {
                 let message = format!("{} cannot be asked more for now", self.name());
                 return AppError::Rejected("source_limit", message);
             }
+            Failure::Database(e) => return AppError::Database(e),
             Failure::Other(reason) => ("source_failed", reason),
         };
         tracing::warn!(reason, source = self.name(), "no answer from a source");
@@ -434,7 +465,10 @@ impl Source {
             Self::Ai(model) => model::ask(model, lookup).await.map(Some),
         };
         found.map(|mut found| {
-            found.iter_mut().for_each(style::of_source);
+            if let Some(found) = &mut found {
+                found.clean();
+                style::of_source(found);
+            }
             found
         })
     }
@@ -455,6 +489,8 @@ pub enum Failure {
     Key(String),
     /// It would be asked more than it accepts.
     Limit,
+    /// Ours. The source may well have an answer.
+    Database(sqlx::Error),
     Other(String),
 }
 
@@ -466,7 +502,7 @@ impl From<reqwest::Error> for Failure {
 
 impl From<sqlx::Error> for Failure {
     fn from(e: sqlx::Error) -> Self {
-        Failure::Other(e.to_string())
+        Failure::Database(e)
     }
 }
 
@@ -481,6 +517,12 @@ pub struct Pace {
 impl Pace {
     const INTERVAL: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 1000 });
     const PATIENCE: Duration = Duration::from_secs(15);
+
+    /// Waits for the requests of others to a source that is asked one at a time.
+    async fn alone(&self, patience: Duration) -> Result<MutexGuard<'_, ()>, Failure> {
+        let turn = tokio::time::timeout(patience, self.alone.lock()).await;
+        turn.map_err(|_| Failure::Busy("too many requests are waiting".to_string()))
+    }
 
     async fn turn(&self, source: &'static str) -> Result<(), Failure> {
         let turn = {
@@ -546,8 +588,10 @@ impl Request<'_> {
 
         // The same answer may have come while this one waited for its turn.
         let _alone = match &self.gate {
-            Some(_) => {
-                let alone = pace.alone.lock().await;
+            Some(gate) => {
+                // Someone does not wait as long as automatic work.
+                let patience = Duration::from_secs(if gate.by_hand { 30 } else { 300 });
+                let alone = pace.alone(patience).await?;
                 if let Some(kept) = self.kept(pool).await? {
                     return parse(&kept).map(|(value, _)| value);
                 }
@@ -586,8 +630,9 @@ impl Request<'_> {
             _ if !status.is_success() => return Err(self.refused(pool, pace, &response).await?),
             _ => {
                 let answer = read(response, MAX_ANSWER_BYTES).await?;
-                let answer =
+                let mut answer =
                     String::from_utf8(answer).map_err(|e| Failure::Other(e.to_string()))?;
+                without_nul(&mut answer);
                 (answer, etag)
             }
         };
@@ -649,15 +694,11 @@ impl Request<'_> {
     }
 }
 
-async fn read(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, Failure> {
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        bytes.extend_from_slice(&chunk);
-        if bytes.len() > max {
-            return Err(Failure::Other("the answer is too long".to_string()));
-        }
-    }
-    Ok(bytes)
+async fn read(response: reqwest::Response, max: usize) -> Result<Vec<u8>, Failure> {
+    outside::read(response, max).await.map_err(|e| match e {
+        Unread::Cut(e) => Failure::from(e),
+        _ => Failure::Other("the answer is too long".to_string()),
+    })
 }
 
 fn parse(answer: &[u8]) -> Result<Value, Failure> {
@@ -865,5 +906,31 @@ mod tests {
         ] {
             assert_eq!(valid_isbn(isbn), None, "{isbn}");
         }
+    }
+
+    #[test]
+    fn answers_have_no_character_that_the_database_refuses() {
+        let mut found = Found {
+            cover: Some("a\0b".to_string()),
+            ..Found::default()
+        };
+        found.facts.tags = vec!["\0c".to_string()];
+        found.facts.summary = Some("d\0".to_string());
+        found.clean();
+        assert_eq!(found.cover.as_deref(), Some("ab"));
+        assert_eq!(found.facts.tags, ["c"]);
+        assert_eq!(found.facts.summary.as_deref(), Some("d"));
+    }
+
+    #[tokio::test]
+    async fn nobody_waits_for_ever_behind_the_others() {
+        let pace = Pace::default();
+        let held = pace.alone.lock().await;
+        let patience = Duration::from_millis(5);
+        let turn = pace.alone(patience).await;
+        assert!(matches!(turn, Err(Failure::Busy(_))));
+        drop(turn);
+        drop(held);
+        assert!(pace.alone(patience).await.is_ok());
     }
 }

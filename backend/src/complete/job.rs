@@ -23,6 +23,7 @@ use super::{
 use crate::ai::Model;
 use crate::audit;
 use crate::batches::ask_all;
+use crate::discarded;
 use crate::error::AppError;
 use crate::isbn::{self, Edition};
 use crate::kind::Kind;
@@ -34,6 +35,7 @@ use crate::proposals::{self, Extent};
 use crate::settings::Settings;
 use crate::sources::{self, isbn13, Found, Lookup, Pace, Record, Source};
 use crate::storage::EncryptedStore;
+use crate::text::value_without_nul;
 
 const POLL: Duration = Duration::from_secs(5);
 /// Books that are asked about at the same time.
@@ -41,6 +43,9 @@ const AT_ONCE: i64 = 3;
 /// Minutes to wait when a source does not answer. After the last one, the others are
 /// enough.
 const DELAYS: [i32; 6] = [1, 5, 15, 60, 240, 720];
+/// How many times a book waits for a cover that cannot be read. The rest of its record does not
+/// wait longer.
+const COVER_TRIES: i32 = 3;
 const MAX_TEXT_CHARS: usize = 5000;
 const MAX_NAME_CHARS: usize = 200;
 const MAX_NAMES: usize = 10;
@@ -247,12 +252,27 @@ impl Completer {
         if problem.is_some() && !last {
             return self.later(job, Some(&answers)).await;
         }
+        let poor = match self.poor(job).await {
+            Ok(poor) => poor,
+            Err(_) if job.tries < COVER_TRIES => return self.later(job, Some(&answers)).await,
+            Err(_) => None,
+        };
         let failed = answers.values().any(|answer| answer["error"].is_string());
         let mut answers = Answers::read(&record, sources, &answers);
         answers.suspicion = suspicion;
         answers.is_asked = !sources.is_empty();
-        self.save(job, &record, sources, answers, problem.is_some() || failed)
+        let unanswered = problem.is_some() || failed;
+        self.save(job, &record, sources, answers, unanswered, poor)
             .await
+    }
+
+    /// Looks at the cover of a book. See [`covers::poor`].
+    async fn poor(&self, job: &Job) -> Result<Option<Poor>, AppError> {
+        let poor = covers::poor(&self.pool, &self.store, job.book_id).await;
+        if let Err(e) = &poor {
+            tracing::warn!(book = %job.book_id, error = ?e, "a cover cannot be read");
+        }
+        poor
     }
 
     /// Whether a document is an issue, or a book whose type nobody told.
@@ -289,6 +309,14 @@ impl Completer {
             self.later(job, None).await?;
             return Ok(true);
         }
+        let poor = match self.poor(job).await {
+            Ok(poor) => poor,
+            Err(_) if job.tries < COVER_TRIES => {
+                self.later(job, None).await?;
+                return Ok(true);
+            }
+            Err(_) => None,
+        };
         let is_collection = found.answer.found.iter().any(|p| p.is_collection);
         if is_collection && job.kind == Kind::Book {
             return Ok(false);
@@ -297,7 +325,7 @@ impl Completer {
             issue: Some((clues, &found)),
             ..Answers::default()
         };
-        self.save(job, &record, &[], answers, false).await?;
+        self.save(job, &record, &[], answers, false, poor).await?;
         Ok(true)
     }
 
@@ -328,7 +356,9 @@ impl Completer {
         }
         said.is_draft = true;
         said.suspicion = suspicion;
-        self.save(job, record, sources, said, true).await
+        // It is looked at again in the end.
+        let poor = self.poor(job).await.unwrap_or_default();
+        self.save(job, record, sources, said, true, poor).await
     }
 
     async fn save(
@@ -338,6 +368,7 @@ impl Completer {
         sources: &[Source],
         mut answers: Answers<'_>,
         unanswered: bool,
+        poor: Option<Poor>,
     ) -> Result<(), AppError> {
         for said in &mut answers.said {
             self.spell(job.library_id, &mut said.values).await?;
@@ -347,17 +378,21 @@ impl Completer {
         let mut case = case(&mut connection, job, answers.said.clone(), unanswered).await?;
         case.about = answers.issue.map(|(clues, _)| clues.about.clone());
         // It is asked once, when all is known.
-        let verdict = match answers.is_draft {
+        let decision = match answers.is_draft {
             true => None,
-            false => {
-                let decision = decide(&mut connection, job, &case, &answers).await?;
-                self.judge(job, &case, &decision).await?
-            }
+            false => Some(decide(&mut connection, job, &case, &answers).await?),
         };
+        // The AI can take minutes.
         drop(connection);
-        let poor = covers::poor(&self.pool, &self.store, job.book_id).await?;
+        let verdict = match &decision {
+            Some(decision) => self.judge(job, &case, decision).await?,
+            None => None,
+        };
         let better = match &poor {
-            Some(_) => covers::better(&self.store, sources, &case.decide().covers).await?,
+            Some(_) => {
+                let proposed = case.decide().covers;
+                covers::better(&self.pool, &self.store, sources, &proposed).await?
+            }
             None => None,
         };
         let cover = (poor.as_ref(), better.as_ref());
@@ -366,10 +401,7 @@ impl Completer {
             .await;
         if let Some(better) = better.filter(|_| !matches!(is_used, Ok(true))) {
             // Removed from storage by the server, which knows which files its exports need.
-            sqlx::query("INSERT INTO discarded_files (object_key) VALUES ($1)")
-                .bind(&better.key)
-                .execute(&self.pool)
-                .await?;
+            discarded::unused(&self.pool, &[&*better.key]).await?;
         }
         is_used.map(drop)
     }
@@ -637,7 +669,8 @@ impl Answers<'_> {
     fn read(record: &Record, sources: &[Source], answers: &Map<String, Value>) -> Self {
         let (mut said, mut pages) = (Vec::new(), Vec::new());
         for source in sources {
-            let found = answers.get(source.id()).cloned().unwrap_or_default();
+            let mut found = answers.get(source.id()).cloned().unwrap_or_default();
+            value_without_nul(&mut found);
             // Those that failed or were not asked have no such form.
             let found: Option<Found> = serde_json::from_value(found).unwrap_or_default();
             let Some(found) = found else {

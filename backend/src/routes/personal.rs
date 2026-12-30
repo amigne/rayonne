@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
+use anyhow::Context;
 use axum::extract::{Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
@@ -128,20 +129,10 @@ async fn export(
     }
     let room = state.comics.list_room(user.id, bytes).await?;
     let turn = EXPORTS.acquire().await.map_err(anyhow::Error::from)?;
-    let export = collect(&state, user.id, options.book).await?;
-    let (content, kind, extension) = match options.format {
-        Format::Json => {
-            let content = serde_json::to_string_pretty(&export)
-                .map_err(|e| anyhow::anyhow!("export: {e}"))?;
-            (content, "application/json", "json")
-        }
-        Format::Markdown => (
-            markdown(&export, options.lang),
-            "text/markdown; charset=utf-8",
-            "md",
-        ),
-    };
-    let day = &export.exported_at[..10];
+    let read = collect(&state, user.id, options.book).await?;
+    // Places are read and sorted, for up to all the notes of someone.
+    let done = tokio::task::spawn_blocking(move || write(read.sorted(), &options));
+    let (content, day, kind, extension) = done.await.map_err(anyhow::Error::from)??;
     let disposition = format!("attachment; filename=\"rayonne-{day}.{extension}\"");
     let headers = [
         (header::CONTENT_TYPE, kind.to_string()),
@@ -150,6 +141,34 @@ async fn export(
     ];
     drop(turn);
     Ok((headers, Sent::keep(content.into_bytes(), room)).into_response())
+}
+
+/// The content of the file, its day, its type and its extension.
+fn write(
+    export: Export,
+    options: &Options,
+) -> anyhow::Result<(String, String, &'static str, &'static str)> {
+    let (content, kind, extension) = match options.format {
+        Format::Json => {
+            let content = serde_json::to_string_pretty(&export).context("export")?;
+            (content, "application/json", "json")
+        }
+        Format::Markdown => (
+            markdown(&export, options.lang),
+            "text/markdown; charset=utf-8",
+            "md",
+        ),
+    };
+    let day = export.exported_at[..10].to_string();
+    Ok((content, day, kind, extension))
+}
+
+/// What the database has for an export.
+struct Read {
+    exported_at: String,
+    books: Vec<Book>,
+    ratings: Vec<Rating>,
+    annotations: Vec<Annotation>,
 }
 
 /// SQL for a date in RFC 3339, in UTC.
@@ -188,7 +207,7 @@ async fn weigh(state: &AppState, user: Uuid, book: Option<Uuid>) -> sqlx::Result
     .await
 }
 
-async fn collect(state: &AppState, user: Uuid, book: Option<Uuid>) -> Result<Export, AppError> {
+async fn collect(state: &AppState, user: Uuid, book: Option<Uuid>) -> Result<Read, AppError> {
     // One snapshot, so that the parts match each other.
     let mut tx = state.pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -197,7 +216,7 @@ async fn collect(state: &AppState, user: Uuid, book: Option<Uuid>) -> Result<Exp
     let exported_at = sqlx::query_scalar(concat!("SELECT ", rfc3339!("now()")))
         .fetch_one(&mut *tx)
         .await?;
-    let mut books: Vec<Book> = sqlx::query_as(
+    let books: Vec<Book> = sqlx::query_as(
         "SELECT b.id, b.title, s.name AS series, p.name AS publisher, \
          CASE WHEN s.id IS NOT NULL THEN b.series_index END AS series_index, \
          ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
@@ -244,30 +263,43 @@ async fn collect(state: &AppState, user: Uuid, book: Option<Uuid>) -> Result<Exp
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-
-    let places: BTreeMap<Uuid, usize> = books.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
-    for rating in ratings {
-        if let Some(i) = places.get(&rating.book_id) {
-            books[*i].ratings.push(rating);
-        }
-    }
-    for mut annotation in annotations {
-        annotation.count_pages_from_one();
-        if let Some(i) = places.get(&annotation.book_id) {
-            books[*i].annotations.push(annotation);
-        }
-    }
-    for book in &mut books {
-        // Stable: those at the same place stay in the order they were made.
-        book.annotations
-            .sort_by_cached_key(|a| (a.format.clone(), a.order()));
-    }
-    Ok(Export {
-        application: "Rayonne",
-        version: 1,
+    Ok(Read {
         exported_at,
         books,
+        ratings,
+        annotations,
     })
+}
+
+impl Read {
+    /// Puts notes and ratings with their books.
+    fn sorted(self) -> Export {
+        let mut books = self.books;
+        let places: BTreeMap<Uuid, usize> =
+            books.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
+        for rating in self.ratings {
+            if let Some(i) = places.get(&rating.book_id) {
+                books[*i].ratings.push(rating);
+            }
+        }
+        for mut annotation in self.annotations {
+            annotation.count_pages_from_one();
+            if let Some(i) = places.get(&annotation.book_id) {
+                books[*i].annotations.push(annotation);
+            }
+        }
+        for book in &mut books {
+            // Stable: those at the same place stay in the order they were made.
+            book.annotations
+                .sort_by_cached_key(|a| (a.format.clone(), a.order()));
+        }
+        Export {
+            application: "Rayonne",
+            version: 1,
+            exported_at: self.exported_at,
+            books,
+        }
+    }
 }
 
 impl Annotation {
