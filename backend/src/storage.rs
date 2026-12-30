@@ -189,6 +189,8 @@ pub struct EncryptedStore {
     backend: Box<dyn ObjectStore>,
     master: Key,
     recovery: Option<RecoveryPublicKey>,
+    /// Held by the one who removes the files that nothing uses any more.
+    pub removing: tokio::sync::Mutex<()>,
 }
 
 /// Far more than an image of a cover.
@@ -205,6 +207,7 @@ impl EncryptedStore {
             backend,
             master,
             recovery,
+            removing: Default::default(),
         }
     }
 

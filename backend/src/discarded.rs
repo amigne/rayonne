@@ -42,17 +42,22 @@ impl Drop for Keep {
 }
 
 /// Removes all that can be. Files that resist do not hold the others, and give an error at
-/// the end.
+/// the end. One at a time, because this holds a connection to the database while storage
+/// answers: when someone else is at it, they do it for all.
 pub async fn remove(pool: &PgPool, store: &Arc<EncryptedStore>) -> Result<()> {
+    let Ok(_turn) = store.removing.try_lock() else {
+        return Ok(());
+    };
     let mut failed: Vec<String> = Vec::new();
     let mut error = None;
     loop {
-        // Locked until they are gone: nothing can start to use one meanwhile.
+        // Locked until they are gone: nothing can start to use one meanwhile. In any order, so
+        // that it does not start each time with those that resist.
         let mut tx = pool.begin().await?;
         let keys: Vec<String> = sqlx::query_scalar(
             "SELECT object_key FROM discarded_files \
                  WHERE removable_at <= now() AND (size = 0 OR NOT $2) \
-                 AND object_key <> ALL($3) ORDER BY 1 LIMIT $1 \
+                 AND object_key <> ALL($3) ORDER BY random() LIMIT $1 \
              FOR UPDATE SKIP LOCKED",
         )
         .bind(BATCH)
@@ -205,7 +210,15 @@ mod tests {
             .unwrap();
         assert_eq!(left, keys[..1]);
         std::fs::remove_dir(&file).unwrap();
+        // Someone is at it already.
+        let turn = app.store.removing.lock().await;
         remove(&pool, &app.store).await.unwrap();
+        let left = "SELECT count(*) FROM discarded_files";
+        let count = || sqlx::query_scalar::<_, i64>(left).fetch_one(&pool);
+        assert_eq!(count().await.unwrap(), 1);
+        drop(turn);
+        remove(&pool, &app.store).await.unwrap();
+        assert_eq!(count().await.unwrap(), 0);
     }
 
     #[sqlx::test]
