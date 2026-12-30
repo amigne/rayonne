@@ -28,10 +28,7 @@ test('giving types to documents, then finding them by type', async ({ person }) 
   // Those chosen.
   await person.menu('manage', 'select_books');
   await person.books.filter({ hasText: 'Daily' }).click();
-  await page
-    .locator('.count')
-    .getByRole('button', { name: person.t('change_type') })
-    .click();
+  await person.menu('choose_actions', 'change_type');
   const change = person.dialog(person.t('change_type'));
   await expect(change.locator('strong')).toHaveText(`1 ${person.t('books_one')}`);
   await change.getByRole('radio', { name: person.t('type_newspaper') }).check();

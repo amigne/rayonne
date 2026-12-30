@@ -89,10 +89,12 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("PUT", "/books/:id/cover") => "book.cover",
         ("POST", "/books/:id/cover/previous") => "book.cover",
         ("POST", "/books/:id/formats") => "book.format",
-        ("POST", "/books/:id/move") => "book.move",
+        ("POST", "/books/:id/move" | "/libraries/:id/books/move") => "book.move",
         ("DELETE", "/books/:id/formats/:format") => "book.format_remove",
-        ("POST", "/books/trash" | "/books/:id/trash") => "book.trash",
-        ("POST", "/books/:id/restore") => "book.restore",
+        ("POST", "/books/trash" | "/books/:id/trash" | "/libraries/:id/books/trash") => {
+            "book.trash"
+        }
+        ("POST", "/books/:id/restore" | "/libraries/:id/books/restore") => "book.restore",
         ("DELETE", "/books/:id") => "book.delete",
         // Only what programs receive with a link.
         ("GET", "/links/:ticket") => "book.download",
@@ -550,7 +552,7 @@ mod tests {
     use crate::test_support::{TestApp, Token};
 
     /// Changes that have no entry, on purpose.
-    const NOT_RECORDED: [(&str, &str); 31] = [
+    const NOT_RECORDED: [(&str, &str); 32] = [
         // Changes nothing.
         ("POST", "/oauth/request"),
         // Each hour. The end of a connection writes its own entry.
@@ -590,6 +592,8 @@ mod tests {
         ("POST", "/books/:id/proposals"),
         ("DELETE", "/books/:id/proposals"),
         ("POST", "/libraries/:id/batches/estimate"),
+        // Only tells which ones the filters keep.
+        ("POST", "/libraries/:id/books/ids"),
         // Only hides a suggestion.
         ("POST", "/libraries/:id/names/distinct"),
     ];

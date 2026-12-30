@@ -15,6 +15,7 @@ mod export;
 mod health;
 mod issues;
 mod libraries;
+mod many;
 pub mod mcp;
 mod moves;
 mod names;
@@ -148,6 +149,7 @@ pub fn router(
         .merge(edit::routes())
         .merge(trash::routes())
         .merge(moves::routes())
+        .merge(many::routes())
         .merge(reader::routes())
         .merge(recommendations::routes())
         .merge(annotations::routes())

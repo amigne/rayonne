@@ -1,6 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { api } from './api';
 import type { DocumentType, Status } from './browse.svelte';
+import { MAX_CHOSEN } from './choosing';
 import type { Issue } from './issues';
 
 export interface Book {
@@ -74,6 +75,14 @@ export class BookPages {
       if (at >= 0) return page * PAGE + at;
     }
     return near;
+  }
+
+  /** The identifiers of the books between two places, up to as many as can be chosen. */
+  async ids(first: number, last: number): Promise<string[]> {
+    const count = Math.min(last - first + 1, MAX_CHOSEN);
+    const known = Array.from({ length: count }, (_, i) => this.get(first + i)?.id);
+    if (known.every((id) => id !== undefined)) return known;
+    return (await api.bookIds(this.libraries[0], this.params, first, count)).books;
   }
 
   private seen: [number, number] = [0, 0];

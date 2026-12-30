@@ -692,10 +692,20 @@ pub struct Page {
 
 /// Finds the books of a scope, in the order asked.
 pub async fn find(state: &AppState, scope: &Scope, q: &ListQuery) -> Result<Page, AppError> {
+    find_up_to(200, state, scope, q).await
+}
+
+/// The same, up to a number of books.
+pub async fn find_up_to(
+    most: i64,
+    state: &AppState,
+    scope: &Scope,
+    q: &ListQuery,
+) -> Result<Page, AppError> {
     if matches!(q.sort, Some(Sort::Status)) && !scope.is_personal {
         return Err(AppError::MissingRight(Right::Personal.name()));
     }
-    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let limit = q.limit.unwrap_or(50).clamp(1, most);
     let offset = q.offset.unwrap_or(0).max(0);
     let search = q.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
 

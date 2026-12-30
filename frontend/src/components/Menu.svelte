@@ -21,6 +21,7 @@
     class: classes = '',
     title,
     start = false,
+    up = false,
   }: {
     /** Name of the menu, and of the button if it only shows an icon. */
     label: string;
@@ -32,9 +33,15 @@
     title?: string;
     /** Opens from the left edge of the button, not the right one. */
     start?: boolean;
+    /** Opens above the button. */
+    up?: boolean;
   } = $props();
 
   let open = $state(false);
+  /** Opens it, for a key of the page. */
+  export function show(): void {
+    open = true;
+  }
   let rootEl = $state<HTMLDivElement>();
   let buttonEl = $state<HTMLButtonElement>();
   let menuEl = $state<HTMLDivElement>();
@@ -97,7 +104,7 @@
     {@render trigger()}
   </button>
   {#if open}
-    <div class={['menu', start && 'start']}>
+    <div class={['menu', start && 'start', up && 'up']}>
       {@render header?.()}
       <div
         class="menu__items"
@@ -143,6 +150,10 @@
   .mark {
     display: inline-block;
     width: 1.5em;
+  }
+  .up {
+    top: auto;
+    bottom: calc(100% + var(--space-1));
   }
   .start {
     right: auto;

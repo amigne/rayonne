@@ -11,6 +11,7 @@
     type ViewMode,
   } from '../lib/browse.svelte';
   import type { Book, BookPages } from '../lib/books.svelte';
+  import { adds, held, isIn, swallowClick, touched, type Area } from '../lib/choosing';
   import { covers } from '../lib/covers';
   import { byline, cardTitle, inSeries, issueDate, locale, shownTitle, t } from '../lib/i18n';
   import { languageName } from '../lib/languages';
@@ -28,14 +29,21 @@
     books,
     origins,
     selected = null,
+    choosing = false,
+    onChoose,
     checking,
     onOpen,
   }: {
     books: BookPages;
     /** Names of the libraries, if they matter. */
     origins: Map<string, string> | null;
-    /** The books chosen so far, while the user chooses some. */
+    /** The books chosen so far, if there are some or if the user chooses some. */
     selected?: ReadonlySet<string> | null;
+    /** Clicks choose books instead of opening them. */
+    choosing?: boolean;
+    /** Chooses these books instead of the others, with them, or the contrary of now. Without
+     * it, the user cannot choose books. `cut` tells that there were too many of them. */
+    onChoose?: (ids: string[], how: 'only' | 'add' | 'toggle', cut?: boolean) => void;
     /** Shows which books are to check. */
     checking: boolean;
     onOpen: (bookId: string) => void;
@@ -209,6 +217,257 @@
 
   $effect(() => books.show(first, last));
 
+  // Choosing books with the mouse and the keyboard, as in a file manager.
+  let root = $state<HTMLElement | null>(null);
+  /** The shelves have their own gestures. */
+  const gestures = $derived(!!onChoose && (browse.mode === 'grid' || browse.mode === 'list'));
+  /** Where a range starts: the last book that was clicked. */
+  let anchor: { id: string; index: number } | null = null;
+  /** The book that has the focus, or had it last. */
+  let cursor = 0;
+  /** Only the last range counts: some have to be asked to the server. */
+  let turn = 0;
+
+  async function choosePlaces(
+    [from, to]: [number, number],
+    how: 'only' | 'add',
+    keep: (index: number) => boolean = () => true,
+  ): Promise<void> {
+    const now = ++turn;
+    const asked = books;
+    let ids: string[];
+    try {
+      ids = await asked.ids(from, to);
+    } catch (e) {
+      asked.error = e;
+      return;
+    }
+    if (now !== turn || asked !== books) return;
+    onChoose?.(
+      ids.filter((_, i) => keep(from + i)),
+      how,
+      to - from >= ids.length && ids.length > 0,
+    );
+  }
+
+  async function chooseRange(index: number, add: boolean): Promise<void> {
+    const start = anchor;
+    let from = index;
+    if (start) {
+      // Another order or other filters may have put it elsewhere.
+      const at = await books.locate(start.id, start.index);
+      if (books.get(at)?.id === start.id) from = at;
+    }
+    if (from === index) setAnchor(index);
+    await choosePlaces([Math.min(from, index), Math.max(from, index)], add ? 'add' : 'only');
+  }
+  function setAnchor(index: number): void {
+    const id = books.get(index)?.id;
+    anchor = id ? { id, index } : null;
+  }
+
+  function toggle(index: number): void {
+    const book = books.get(index);
+    if (!book) return;
+    turn += 1;
+    setAnchor(index);
+    onChoose?.([book.id], 'toggle');
+  }
+
+  function click(book: Book, index: number, e: MouseEvent): void {
+    cursor = index;
+    if (gestures && e.shiftKey) void chooseRange(index, adds(e));
+    else if (choosing || (gestures && adds(e))) toggle(index);
+    else {
+      setAnchor(index);
+      onOpen(book.id);
+    }
+  }
+
+  /** A rectangle that the mouse draws: where it started in the list, and where it is in
+   * the window. */
+  let drawn = $state.raw<{ x: number; y: number; to: [number, number]; add: boolean } | null>(null);
+  let isDrawn = $state(false);
+  /** Goes up when the page scrolls under the pointer. */
+  let scrolled = $state(0);
+  const inList = (x: number, y: number) => {
+    const { left, top } = list!.getBoundingClientRect();
+    return { x: x - left, y: y - top };
+  };
+  const rectangle = $derived.by((): { area: Area | null; style: string } | null => {
+    void scrolled;
+    if (!drawn || !isDrawn || !list) return null;
+    const to = inList(...drawn.to);
+    const { perLine, line, gap } = layout;
+    const tiles = { perLine, width, line, gap, total: books.total };
+    const origin = list.getBoundingClientRect();
+    const [left, right] = [drawn.x, to.x].sort((a, b) => a - b).map((x) => x + origin.left);
+    const [top, bottom] = [drawn.y, to.y]
+      .sort((a, b) => a - b)
+      .map((y) => Math.max(barHeight(), Math.min(window.innerHeight, y + origin.top)));
+    return {
+      area: touched(drawn, to, tiles),
+      style: `left: ${left}px; top: ${top}px; width: ${right - left}px; height: ${bottom - top}px`,
+    };
+  });
+
+  function startDrawing(e: PointerEvent): void {
+    if (!gestures || !root || !list || e.pointerType !== 'mouse' || e.button !== 0) return;
+    const at = e.target;
+    if (!(at instanceof Element) || !(root.contains(at) || at.contains(root))) return;
+    // The head sorts, a book is carried, and the scroll bar of a wide table scrolls it.
+    if (at.closest('.head') || held(e)) return;
+    if (at === root && e.offsetY > root.clientHeight) return;
+    drawn = { ...inList(e.clientX, e.clientY), to: [e.clientX, e.clientY], add: adds(e) };
+  }
+  function onMousedown(e: MouseEvent): void {
+    if (!drawn || (e.target instanceof Element && e.target.closest('[data-book]'))) return;
+    // No text is selected, and the keys are for the list.
+    e.preventDefault();
+    root?.focus({ preventScroll: true });
+  }
+  function draw(e: PointerEvent): void {
+    if (!drawn || !list) return;
+    const now = inList(e.clientX, e.clientY);
+    if (!isDrawn && Math.hypot(now.x - drawn.x, now.y - drawn.y) < 6) return;
+    drawn = { ...drawn, to: [e.clientX, e.clientY] };
+    if (isDrawn) return;
+    isDrawn = true;
+    requestAnimationFrame(scrollAtEdge);
+  }
+  /** Room at the bottom for what is fixed there. */
+  const bottomRoom = () =>
+    (document.querySelector<HTMLElement>('.footer')?.offsetHeight ?? 0) +
+    (document.querySelector<HTMLElement>('.choice')?.offsetHeight ?? 0);
+  function scrollAtEdge(): void {
+    if (!drawn || !isDrawn) return;
+    const EDGE = 48;
+    const y = drawn.to[1];
+    const above = y - (barHeight() + EDGE);
+    const below = y - (window.innerHeight - bottomRoom() - EDGE);
+    const by = above < 0 ? above : below > 0 ? below : 0;
+    if (by) window.scrollBy({ top: Math.max(-40, Math.min(40, by / 2)), behavior: 'instant' });
+    requestAnimationFrame(scrollAtEdge);
+  }
+  function stopDrawing(): void {
+    drawn = null;
+    isDrawn = false;
+  }
+  function endDrawing(e: PointerEvent): void {
+    if (!drawn) return;
+    const { add } = drawn;
+    const area = rectangle?.area;
+    const moved = isDrawn;
+    stopDrawing();
+    if (moved) {
+      swallowClick();
+      if (!area) {
+        if (!add) onChoose?.([], 'only');
+        return;
+      }
+      const { perLine } = layout;
+      const from = area.lines[0] * perLine + area.columns[0];
+      const to = Math.min(area.lines[1] * perLine + area.columns[1], books.total - 1);
+      setAnchor(from);
+      cursor = from;
+      void choosePlaces([from, to], add ? 'add' : 'only', (index) => isIn(area, index, perLine));
+      return;
+    }
+    // A line opens its book, as a click on it tells.
+    if (e.target instanceof Element && e.target.closest('[data-book]')) return;
+    if (!add && !e.shiftKey) onChoose?.([], 'only');
+  }
+  $effect(() => {
+    if (!gestures || !root) return;
+    // The margins around the books are an empty place too.
+    const around = root.closest<HTMLElement>('main') ?? root;
+    around.addEventListener('pointerdown', startDrawing);
+    around.addEventListener('mousedown', onMousedown);
+    return () => {
+      around.removeEventListener('pointerdown', startDrawing);
+      around.removeEventListener('mousedown', onMousedown);
+      stopDrawing();
+    };
+  });
+  const isChosen = (book: Book, index: number): boolean => {
+    if (!rectangle) return selected?.has(book.id) ?? false;
+    const { area } = rectangle;
+    if (area && isIn(area, index, layout.perLine)) return true;
+    return !!drawn?.add && (selected?.has(book.id) ?? false);
+  };
+
+  /** The book to give the focus to, once it is in the page. */
+  let focusing = $state<number | null>(null);
+  function focusAt(index: number): void {
+    if (!list || !books.total) return;
+    cursor = Math.max(0, Math.min(index, books.total - 1));
+    const top = list.getBoundingClientRect().top + Math.floor(cursor / layout.perLine) * step;
+    const above = top - barHeight();
+    const below = top + layout.line - (window.innerHeight - bottomRoom());
+    if (above < 0 || below > 0) {
+      window.scrollBy({ top: above < 0 ? above : below, behavior: 'instant' });
+    }
+    focusing = cursor;
+  }
+  $effect(() => {
+    if (focusing === null || !root) return;
+    const book = places.includes(focusing) ? books.get(focusing) : undefined;
+    const button = book && root.querySelector<HTMLElement>(`[data-book="${book.id}"]`);
+    // The keys still have to come here meanwhile.
+    (button ?? root).focus({ preventScroll: true });
+    if (button) focusing = null;
+  });
+  /** Gives the focus to the list, where it was. */
+  export function focus(): void {
+    focusAt(cursor);
+  }
+  // The book that had the focus may be gone.
+  let hadFocus = false;
+  $effect.pre(() => {
+    void books;
+    hadFocus = !!root?.contains(document.activeElement);
+  });
+  $effect(() => {
+    void books;
+    if (gestures && hadFocus && document.activeElement === document.body) untrack(focus);
+  });
+
+  function onFocusin(e: FocusEvent): void {
+    const id = e.target instanceof HTMLElement ? e.target.dataset.book : undefined;
+    if (id) cursor = places.find((index) => books.get(index)?.id === id) ?? cursor;
+  }
+
+  const onBook = (e: KeyboardEvent): boolean =>
+    e.target === root || (e.target instanceof HTMLElement && !!e.target.dataset.book);
+
+  function onKeydown(e: KeyboardEvent): void {
+    if (!gestures || e.altKey || !onBook(e)) return;
+    const inGrid = browse.mode === 'grid';
+    const to: Record<string, number> = {
+      ArrowUp: cursor - layout.perLine,
+      ArrowDown: cursor + layout.perLine,
+      ...(inGrid && { ArrowLeft: cursor - 1, ArrowRight: cursor + 1 }),
+      Home: 0,
+      End: books.total - 1,
+    };
+    if (e.key === ' ') {
+      if (!e.repeat) toggle(cursor);
+    } else if (e.key.toLowerCase() === 'a' && adds(e) && !e.shiftKey) {
+      void choosePlaces([0, books.total - 1], 'only');
+    } else if (e.key in to) {
+      const index = to[e.key];
+      const isThere = index >= 0 && index < books.total;
+      if (e.shiftKey && !anchor) setAnchor(cursor);
+      if (isThere) focusAt(index);
+      if (e.shiftKey && isThere) void chooseRange(index, adds(e));
+    } else return;
+    e.preventDefault();
+  }
+  /** The space bar would click when it goes up. */
+  function onKeyup(e: KeyboardEvent): void {
+    if (gestures && e.key === ' ' && onBook(e)) e.preventDefault();
+  }
+
   // The book that is taken off its shelf to show its cover, one at a time.
   interface Taken {
     book: Book;
@@ -381,11 +640,16 @@
   onscroll={() => {
     drop();
     look();
+    if (drawn) scrolled += 1;
   }}
   onresize={() => {
     drop();
     hold();
   }}
+  onpointermove={draw}
+  onpointerup={endDrawing}
+  onpointercancel={stopDrawing}
+  onblur={stopDrawing}
 />
 
 {#snippet status(book: Book)}
@@ -417,7 +681,7 @@
   {#each places as index (index)}
     {const book = $derived(books.get(index))}
     <div
-      class={['row', book && selected?.has(book.id) && 'selected']}
+      class={['row', book && isChosen(book, index) && 'selected']}
       role="row"
       aria-rowindex={index + 2}
       style:grid-template-columns={template}
@@ -429,7 +693,7 @@
             class="card__title"
             data-book={book.id}
             aria-pressed={selected?.has(book.id)}
-            onclick={() => onOpen(book.id)}
+            onclick={(e) => click(book, index, e)}
           >
             {$shownTitle(book)}
           </button>
@@ -469,7 +733,7 @@
           style:flex="{full ? look.width : 0} 1 {look.width}px"
           style:min-width="{THINNEST}px"
           style:max-width="{look.width * 1.6}px"
-          onclick={() => onOpen(book.id)}
+          onclick={(e) => click(book, index, e)}
           onpointerenter={(e) => {
             // A finger opens the book at once, and another book may be carried over this one.
             if (e.pointerType !== 'touch' && !e.buttons) take(book, e.currentTarget);
@@ -515,9 +779,19 @@
   {/key}
 {/if}
 
+{#if rectangle}<div class="rectangle" style={rectangle.style}></div>{/if}
+
+<!-- The keys act on the books, which are buttons. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
-  class={['booklist', browse.mode, tooWide && 'wide']}
-  role={browse.mode === 'list' ? 'table' : undefined}
+  class={['booklist', browse.mode, tooWide && 'wide', gestures && 'choosable']}
+  role={browse.mode === 'list' ? 'table' : 'group'}
+  aria-label={$t('books_list')}
+  tabindex={gestures ? -1 : undefined}
+  bind:this={root}
+  onfocusin={onFocusin}
+  onkeydown={onKeydown}
+  onkeyup={onKeyup}
   aria-rowcount={browse.mode === 'list' ? books.total + 1 : undefined}
   bind:clientWidth={width}
 >
@@ -563,9 +837,9 @@
             <button
               data-book={book.id}
               data-carry={book.id}
-              class={['card', selected?.has(book.id) && 'selected']}
+              class={['card', isChosen(book, index) && 'selected']}
               aria-pressed={selected?.has(book.id)}
-              onclick={() => onOpen(book.id)}
+              onclick={(e) => click(book, index, e)}
             >
               <Cover
                 bookId={book.id}
@@ -601,6 +875,42 @@
   }
   .row.selected {
     background: var(--accent-weak);
+  }
+  /* More than a colour. */
+  .card.selected::after,
+  .row.selected .name::before,
+  .spine.selected::before {
+    content: '✓';
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-weight: var(--weight-bold);
+    line-height: 1;
+    writing-mode: horizontal-tb;
+  }
+  .card.selected::after {
+    position: absolute;
+    right: var(--space-2);
+    bottom: var(--space-2);
+    box-shadow: 0 0 0 2px var(--surface);
+  }
+  .choosable {
+    user-select: none;
+  }
+  .choosable:focus {
+    outline: none;
+  }
+  .rectangle {
+    position: fixed;
+    z-index: 3;
+    border: 1px solid var(--accent);
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    pointer-events: none;
   }
 
   .all {

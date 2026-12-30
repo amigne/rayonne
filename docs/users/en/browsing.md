@@ -2,6 +2,7 @@
 
 - [Display modes](#display-modes)
 - [Sorting and filtering](#sorting-and-filtering)
+- [Choosing several books](#choosing-several-books)
 - [Going through the issues of a newspaper](#going-through-the-issues-of-a-newspaper)
 - [Saving a view](#saving-a-view)
 - [Searching](#searching)
@@ -39,6 +40,35 @@ them all.
 
 Under **Type**, **Newspapers and magazines** chooses both at once. This filter appears when the
 libraries on screen have documents of several types.
+
+## Choosing several books
+
+If you can change the books of a library, choose several of them in **Grid** or in **List**, like
+files on a computer. On a Mac, the Cmd key replaces Ctrl.
+
+| Gesture | Effect |
+|---|---|
+| Draw a rectangle with the mouse, from an empty place or from a line, beside the title | chooses the books that it touches; with Ctrl, adds them to the others |
+| Ctrl and click | adds a book, or takes it out |
+| Shift and click | chooses all the books from the last one clicked |
+| Arrows, then Space | goes from one book to another, then chooses it or takes it out |
+| Shift and arrows | chooses the books on the way |
+| Ctrl and A | chooses all the books of the list, with the current filters |
+| Escape, or a click on an empty place | chooses nothing any more |
+
+A click without a key still opens the book. On a touch screen, or in **Shelves**, first choose
+**Choose documents** in **Manage**: a click then chooses a book.
+
+A bar tells how many books are chosen:
+
+- **Move to trash**, or the Delete key, takes all of them out of the library;
+- **Move to…** puts them in another library. You can also drag one of them to the bar on the left:
+  all of them follow;
+- **Actions** can also complete them, change their type or mark them as checked. The Menu key, or
+  Shift and F10, opens it.
+
+**Undo**, in the message that follows, puts all the books back where they were. You can choose 5,000
+of them at a time.
 
 ## Going through the issues of a newspaper
 

@@ -125,6 +125,7 @@ pub const CODES: &[&str] = &[
     "move_download",
     "move_duplicate",
     "move_in_trash",
+    "move_not_found",
     "move_same_library",
     "name",
     "name_invalid",

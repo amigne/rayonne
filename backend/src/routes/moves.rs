@@ -5,7 +5,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::{AssertSqlSafe, PgConnection};
+use sqlx::{AssertSqlSafe, PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::books::{book_library, MAX_COLUMNS};
@@ -46,11 +46,24 @@ pub async fn move_book(
         ));
     }
 
+    move_one(&state.pool, user.id, book, (from, library), confirm).await?;
+    audit::moved_to(library);
+    Ok(Json(json!({ "id": book, "library": library })))
+}
+
+/// Moves a book for someone whose rights were checked, and checks them again.
+pub async fn move_one(
+    pool: &PgPool,
+    user: Uuid,
+    book: Uuid,
+    (from, library): (Uuid, Uuid),
+    confirm: bool,
+) -> Result<(), AppError> {
     // One move at a time: two of them could wait for the names of each other. The others wait
     // without a connection, which other requests need, then for those of another server.
     static MOVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _moving = MOVING.lock().await;
-    let mut tx = state.pool.begin().await?;
+    let mut tx = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('rayonne move'))")
         .execute(&mut *tx)
         .await?;
@@ -66,25 +79,10 @@ pub async fn move_book(
     if held.is_none() {
         return Err(AppError::rejected("book_not_found", "no such book"));
     }
-    allowed(&mut tx, user.id, from, library).await?;
+    allowed(&mut tx, user, from, library).await?;
     not_there(&mut tx, book, library).await?;
     if !confirm {
-        let people: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM library_members m WHERE m.library_id = $1 AND NOT EXISTS \
-             (SELECT FROM library_members o WHERE o.library_id = $2 AND o.user_id = m.user_id)",
-        )
-        .bind(from)
-        .bind(library)
-        .fetch_one(&mut *tx)
-        .await?;
-        if people > 0 {
-            audit::skip();
-            return Err(AppError::RejectedWith(
-                "move_access_lost",
-                "people would lose access to the book: ask again with `confirm`".to_string(),
-                json!({ "count": people }),
-            ));
-        }
+        nobody_loses(&mut tx, from, library).await?;
     }
     move_columns(&mut tx, book, library).await?;
     // Changing the names looks like a new text, although it is the same: what was computed
@@ -101,14 +99,39 @@ pub async fn move_book(
         .await?;
     move_work(&mut tx, book, library).await?;
     tx.commit().await?;
-    audit::moved_to(library);
-    Ok(Json(json!({ "id": book, "library": library })))
+    Ok(())
+}
+
+/// Refuses when people see the books of a library, and not those of the other one.
+pub async fn nobody_loses(db: &mut PgConnection, from: Uuid, to: Uuid) -> Result<(), AppError> {
+    let people: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM library_members m WHERE m.library_id = $1 AND NOT EXISTS \
+         (SELECT FROM library_members o WHERE o.library_id = $2 AND o.user_id = m.user_id)",
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_one(db)
+    .await?;
+    if people == 0 {
+        return Ok(());
+    }
+    audit::skip();
+    Err(AppError::RejectedWith(
+        "move_access_lost",
+        "people would lose access to the book: ask again with `confirm`".to_string(),
+        json!({ "count": people }),
+    ))
 }
 
 /// Checks the rights again, now that nobody can change them before the end. Whoever
 /// cannot download the book must not be able to because it moved, at once or once they gave
 /// themself this right.
-async fn allowed(db: &mut PgConnection, user: Uuid, from: Uuid, to: Uuid) -> Result<(), AppError> {
+pub async fn allowed(
+    db: &mut PgConnection,
+    user: Uuid,
+    from: Uuid,
+    to: Uuid,
+) -> Result<(), AppError> {
     let rights: Vec<(Uuid, bool, bool)> = sqlx::query_as(
         "SELECT library_id, can_download, role = 'admin' FROM library_members WHERE user_id = $1 \
          AND library_id IN ($2, $3) AND role IN ('read_write', 'admin') FOR SHARE",

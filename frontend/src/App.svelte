@@ -104,7 +104,7 @@
   $effect(() => {
     if (!moves.done) return;
     untrack(() => {
-      if (drawerBook === moves.last) drawerBook = null;
+      if (drawerBook && moves.last.includes(drawerBook)) drawerBook = null;
       void browseView?.refresh();
     });
   });

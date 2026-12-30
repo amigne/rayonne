@@ -104,7 +104,8 @@ it('forgets the choice that the carousel hides', async () => {
   await manage(user);
   await user.click(screen.getByRole('menuitem', { name: fr.select_books }));
   await user.click(button(/Emma/));
-  await user.click(button(fr.change_type));
+  await user.click(button(fr.choose_actions));
+  await user.click(screen.getByRole('menuitem', { name: fr.change_type }));
   expect(screen.getByRole('dialog').textContent).toContain(fr.change_type_chosen);
   await user.keyboard('{Escape}');
   browse.mode = 'carousel';
