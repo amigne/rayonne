@@ -4,7 +4,8 @@
   import { api, ApiError, type Annotation, type Place, type ReaderSettings } from '../lib/api';
   import { dialogs } from '../lib/dialogs.svelte';
   import { download, type Received } from '../lib/download';
-  import { EpubView } from '../lib/epub';
+  import { EpubView, type EpubEvents } from '../lib/epub';
+  import { openBook, type EpubFiles } from '../lib/epub-files';
   import { explain, t } from '../lib/i18n';
   import { notices } from '../lib/notices.svelte';
   import { reloadAt } from '../lib/parts';
@@ -12,7 +13,7 @@
   import { openPartially, type PartialFile } from '../lib/remote';
   import { shownTheme } from '../lib/theme';
   import { holdPage } from '../lib/unsaved.svelte';
-  import ePub, { type Book } from 'epubjs';
+  import type { Book } from 'epubjs';
   import ComicPages from './ComicPages.svelte';
   import PartMissing from './PartMissing.svelte';
   import Question from './Question.svelte';
@@ -41,6 +42,8 @@
   /** The book could not be opened, for a reason that can pass. */
   let canRetry = $state(false);
   let attempt = $state(0);
+  /** A part of the EPUB that did not come. */
+  let cut = $state.raw<{ text: string; again: () => void } | null>(null);
   /** A page of the EPUB or of the comic is on screen. */
   let ready = $state(false);
   /** The part of the EPUB that came, until it is whole. */
@@ -184,9 +187,21 @@
     showHighlights();
   }
 
-  async function openEpub(el: HTMLElement, buf: ArrayBuffer, saved: Place | null): Promise<void> {
-    const book = ePub(buf);
-    const view = new EpubView(book, el, settings.double_page, {
+  /** What did not come. Someone may have replaced the file since the book was opened. */
+  function tellCut(why: unknown, again: () => void, text = ''): void {
+    const isOther = why instanceof ApiError && why.status === 412;
+    cut = {
+      text: isOther ? $t('pdf_interrupted') : `${text} ${$explain(why)}`.trim(),
+      again: isOther ? () => attempt++ : again,
+    };
+  }
+
+  async function openEpub(
+    el: HTMLElement,
+    { book, files }: { book: Book; files: EpubFiles },
+    saved: Place | null,
+  ): Promise<void> {
+    const events: EpubEvents = {
       renewed: applyEpubTheme,
       // Shows the highlighted passages again in each section.
       rendered: () => {
@@ -198,11 +213,20 @@
       key: onKeydown,
       selected: (selected) => (canHighlight = selected),
       followed: (place) => void follow(place),
-    });
+      failed: (why, again) => tellCut(why, again),
+      completed: (why) => {
+        if (why === undefined) cut = null;
+        else tellCut(why, () => void epub?.again(), $t('images_missing'));
+      },
+    };
+    const view = new EpubView(book, el, settings.double_page, events, files);
     epub = view;
     await view.open();
     const found = passage ? await findPassage(book, passage).catch(() => null) : null;
     if (epub !== view) return;
+    const lost = files.takeError();
+    // It would open elsewhere, without a word.
+    if (lost !== undefined) throw lost;
     // When the user or the system changes the theme.
     unsubTheme = shownTheme.subscribe(applyEpubTheme);
     // Nothing is saved before the place is known.
@@ -227,12 +251,13 @@
   /** Goes to a place of the EPUB, or tells that it cannot. */
   async function goToCfi(cfi: string): Promise<'shown' | 'lost' | 'left'> {
     error = '';
+    cut = null;
     try {
       const end = (await epub?.go(cfi)) ?? 'left';
       if (end === 'lost') error = $t('place_lost');
       return end;
     } catch (e) {
-      error = $explain(e);
+      tellCut(e, () => void goToCfi(cfi));
       return 'lost';
     }
   }
@@ -437,6 +462,10 @@
     let cancelled = false;
     const leaving = new AbortController();
     const fmt = format.toUpperCase();
+    const path = `/books/${bookId}/formats/${fmt}/read`;
+    const onReceived = (now: Received): void => {
+      if (!cancelled) received = now;
+    };
     const opened =
       fmt === 'EPUB'
         ? 'epub'
@@ -448,7 +477,7 @@
     kind = opened;
     error = '';
     ready = opening = canRetry = false;
-    received = null;
+    received = cut = null;
 
     (async () => {
       if (opened === 'other') return;
@@ -456,11 +485,7 @@
         const [content, saved, kept] = await Promise.all([
           opened === 'comic'
             ? api.comicPages(bookId, fmt)
-            : opened === 'pdf'
-              ? openPartially(`/books/${bookId}/formats/${fmt}/read`, leaving.signal)
-              : download(`/books/${bookId}/formats/${fmt}/read`, leaving.signal, (now) => {
-                  received = now;
-                }),
+            : openPartially(path, leaving.signal, onReceived),
           // Without it, the book would open at its start, and the place would be lost.
           api.getPosition(bookId, fmt).then((r) => r.position),
           api
@@ -474,10 +499,15 @@
         settings = kept ?? { double_page: opened === 'epub', rtl: false };
         await loadAnnotations(fmt);
         if (cancelled) return;
-        if (content instanceof Blob) {
-          const [el, buf] = [await waitContainer(), await content.arrayBuffer()];
-          if (cancelled) return;
-          await openEpub(el, buf, saved);
+        if ('read' in content && opened === 'epub') {
+          const el = await waitContainer();
+          const found = await openBook(content, () => download(path, leaving.signal, onReceived));
+          if (cancelled) {
+            found.files.close();
+            return;
+          }
+          received = null;
+          await openEpub(el, found, saved);
         } else if ('read' in content) {
           openPdf(content, saved);
         } else {
@@ -639,6 +669,20 @@
     <p class="error" role="alert">
       {error}
       {#if canRetry}<button onclick={() => attempt++}>{$t('part_retry')}</button>{/if}
+    </p>
+  {/if}
+  {#if cut}
+    <p class="error" role="alert">
+      {cut.text}
+      <button
+        onclick={() => {
+          const again = cut?.again;
+          cut = null;
+          again?.();
+        }}
+      >
+        {$t('part_retry')}
+      </button>
     </p>
   {/if}
   {#if unplaced}
