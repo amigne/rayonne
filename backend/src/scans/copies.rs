@@ -50,6 +50,9 @@ enum Problem {
     TooLarge,
     /// Storage has a problem, not the file.
     Unavailable(anyhow::Error),
+    /// The system stopped a tool, for want of memory for instance. It may be because of the
+    /// file: this counts as a try.
+    Stopped(anyhow::Error),
     Failed(anyhow::Error),
 }
 
@@ -61,10 +64,15 @@ impl From<anyhow::Error> for Problem {
 
 impl From<PdfError> for Problem {
     fn from(error: PdfError) -> Self {
-        Self::Failed(match error {
+        let is_passing = error.is_passing();
+        let error = match error {
             PdfError::NoTool => anyhow!("a tool is not installed"),
             PdfError::File(error) => error,
-        })
+        };
+        match is_passing {
+            true => Self::Stopped(error),
+            false => Self::Failed(error),
+        }
     }
 }
 
@@ -197,12 +205,16 @@ impl Copier {
                 .execute(&self.pool)
                 .await?;
             }
+            Err(Problem::Stopped(e)) => {
+                tracing::warn!(book = %job.book_id, error = %format!("{e:#}"), "no text added for now");
+                self.unavailable.lock().unwrap().push(job.source);
+            }
             Err(problem) => {
                 let reason = match problem {
                     Problem::Signed => "signed",
                     Problem::Protected => "protected",
                     Problem::TooLarge => "too_large",
-                    Problem::Failed(e) | Problem::Unavailable(e) => {
+                    Problem::Failed(e) | Problem::Unavailable(e) | Problem::Stopped(e) => {
                         #[cfg(test)]
                         eprintln!("{e:#}");
                         tracing::warn!(book = %job.book_id, error = %format!("{e:#}"), "no PDF with text");
@@ -446,7 +458,11 @@ async fn qpdf(arguments: &[&str]) -> Result<(Option<i32>, Vec<u8>), PdfError> {
 async fn qpdf_within(max: u64, arguments: &[&str]) -> Result<(Option<i32>, Vec<u8>), PdfError> {
     let arguments = [&["-c", LIMITS, "sh", TOOL], arguments].concat();
     let (output, status) = poppler::execute("sh", &arguments, &[][..], max, TIMEOUT).await?;
-    Ok((status.code(), output))
+    let stopped = PdfError::from_status(status, format!("qpdf was stopped ({status})"));
+    match stopped.is_passing() {
+        true => Err(stopped),
+        false => Ok((status.code(), output)),
+    }
 }
 
 /// What the page of a book says of its copy. Null if it cannot have one.
@@ -523,5 +539,14 @@ mod tests {
         assert!(is_signed(b"<</Type/Sig/ByteRange [0 1 2 3]>>"));
         assert!(is_signed(b"/ByteRange[0"));
         assert!(!is_signed(b"/ByteRange") && !is_signed(b"about /ByteRange here ["));
+    }
+
+    #[test]
+    fn a_tool_that_the_system_stopped_is_no_failure_of_the_file() {
+        let stopped = std::io::Error::other("stopped");
+        let problem = Problem::from(PdfError::File(stopped.into()));
+        assert!(matches!(problem, Problem::Stopped(_)));
+        let problem = Problem::from(PdfError::File(anyhow!("damaged")));
+        assert!(matches!(problem, Problem::Failed(_)));
     }
 }

@@ -69,13 +69,17 @@ pub async fn of_pdf(file: &Content) -> Result<Vec<Found>, PdfError> {
         run("pdftotext", vec!["-q", "-enc", "UTF-8", "-", "-"]),
     );
     // A page without any image can have a garbled text.
-    let (sizes, text) = (sizes?, text.unwrap_or_default());
+    let sizes = sizes?;
+    let text = match text {
+        Err(e) if e.is_passing() => return Err(e),
+        text => text.unwrap_or_default(),
+    };
     let pictures = match pictures {
         Ok(list) => list,
-        Err(PdfError::NoTool) => return Err(PdfError::NoTool),
-        Err(PdfError::File(e)) => {
+        Err(e) if e.is_passing() => return Err(e),
+        Err(e) => {
             // Its scans are then only known by their lack of text.
-            tracing::warn!(error = %format!("{e:#}"), "the images of a PDF cannot be listed");
+            tracing::warn!(error = ?e, "the images of a PDF cannot be listed");
             String::new()
         }
     };

@@ -295,9 +295,10 @@ impl Embedder {
         Err(match status.as_u16() {
             // Another address, which would get the texts: the administrator gives it.
             300..=399 => Failure::Unavailable(format!("{status}: redirected elsewhere")),
-            // Wrong address or key, too many requests, model being loaded, or a proxy that
-            // finds no server behind it.
-            401 | 403 | 404 | 408 | 429 | 502..=504 => Failure::Unavailable(message),
+            // Wrong address or key, too many requests, or model being loaded.
+            401 | 403 | 404 | 408 | 429 | 503 => Failure::Unavailable(message),
+            // From a proxy: there is no server behind it, or this text takes it too long.
+            502 | 504 => Failure::TooSlow(message),
             _ if body.contains("exceed_context_size") || body.contains("too large") => {
                 Failure::TooLong
             }

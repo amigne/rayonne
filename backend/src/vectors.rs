@@ -605,14 +605,19 @@ mod tests {
         let _server = embeddings_server(&app).await;
         let library = app.library().await;
         let admin = app.member(library, "admin", false).await;
-        for (content, title) in [("a", "whale"), ("b", "endless"), ("c", "city")] {
+        for (content, title) in [
+            ("a", "whale"),
+            ("b", "endless"),
+            ("c", "proxied"),
+            ("d", "city"),
+        ] {
             let book = app.book(library, "CBZ", content.as_bytes()).await;
             let title = json!({ "title": title });
             app.patch(&admin, &format!("/books/{book}"), title).await;
         }
         let mut vectors = indexer(&app);
         let mut errors = 0;
-        // The group, then the one that is too long.
+        // The group, then those that are too long.
         loop {
             match vectors.next().await {
                 Ok(true) => {}
@@ -620,7 +625,7 @@ mod tests {
                 Err(_) => errors += 1,
             }
         }
-        assert_eq!(errors, 2);
+        assert_eq!(errors, 3);
         let done: Vec<String> = sqlx::query_scalar(
             "SELECT b.title FROM books b JOIN book_embeddings e ON e.book_id = b.id ORDER BY 1",
         )

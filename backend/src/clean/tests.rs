@@ -141,6 +141,21 @@ async fn files_that_nothing_refers_to_are_removed() {
     assert!(!codes(&log, "OEBPS/images/cover.jpg").contains(&Code::KeptListed));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_document_type_is_no_damage() {
+    let page: (&str, &[u8]) = (PAGE, b"<html><body><p>a</p></body></html>");
+    let mut files = unpacked(&book("", "", &[page, ("unused", &[7; 3000])]));
+    let package = String::from_utf8(files["OEBPS/book.opf"].clone()).unwrap();
+    let kind = "<!DOCTYPE package PUBLIC '+//ISBN 0-9673008-1-9//DTD OEB 1.2 Package//EN' 'a.dtd'>";
+    let package = package.replacen("<package", &format!("{kind}<package"), 1);
+    files.insert("OEBPS/book.opf".to_string(), package.into_bytes());
+    let mimetype = files.remove("mimetype").unwrap();
+    let mut all: Vec<(&str, &[u8])> = vec![("mimetype", &mimetype)];
+    all.extend(files.iter().map(|(name, data)| (&**name, &**data)));
+    let (files, _) = cleaned("EPUB", &zip(&all)).await;
+    assert!(!files.contains_key("unused"));
+}
+
 #[tokio::test]
 async fn what_may_be_used_is_kept() {
     let extra = noise(ImageFormat::Jpeg, 1);

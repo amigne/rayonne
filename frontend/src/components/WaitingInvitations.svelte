@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type Invitation } from '../lib/api';
   import { explain, locale, t } from '../lib/i18n';
+  import { tellLate } from '../lib/late';
   import Modal from './Modal.svelte';
 
   // The invitations that nobody has accepted yet, and the way to take them back.
@@ -44,14 +45,18 @@
   }
 
   async function cancel(): Promise<void> {
-    if (!cancelling) return;
+    const asked = cancelling;
+    if (!asked) return;
     busy = true;
     refusal = '';
     try {
-      await api.cancelInvitation(cancelling.id);
-      cancelling = null;
+      await api.cancelInvitation(asked.id);
+      if (cancelling === asked) cancelling = null;
     } catch (e) {
-      refusal = $explain(e);
+      const why = $explain(e);
+      // The question can be closed when the answer is late.
+      if (cancelling === asked) refusal = why;
+      else tellLate(`${$t('invitation_cancel')} ${asked.email}`, why);
     }
     busy = false;
     // Also after a refusal: it may have been accepted meanwhile.
@@ -88,11 +93,13 @@
 {/if}
 
 {#if cancelling}
-  <Modal title={$t('invitation_cancel')} onClose={() => (cancelling = null)}>
+  <Modal title={$t('invitation_cancel')} onClose={() => (cancelling = null)} {busy}>
     <p>{$t('invitation_cancel_ask')} <strong>{cancelling.email}</strong></p>
     {#if refusal}<p class="error" role="alert">{refusal}</p>{/if}
     <div class="actions">
-      <button class="ghost" onclick={() => (cancelling = null)}>{$t('invitation_keep')}</button>
+      <button class="ghost" disabled={busy} onclick={() => (cancelling = null)}>
+        {$t('invitation_keep')}
+      </button>
       <button class="danger" disabled={busy} onclick={cancel}>
         {$t('invitation_cancel')}
       </button>

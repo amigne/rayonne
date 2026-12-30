@@ -11,6 +11,26 @@ Changes that matter to those who use or run Rayonne. The format follows
 - When the page is reloaded, the same libraries, filters, search and books are on screen. Opening
   Rayonne again on the same device shows the last libraries that were chosen. Signing out forgets
   all of it.
+- Deactivating an account first tells which libraries nobody could manage any more.
+- Links and tokens can be copied with their button without HTTPS too.
+- EPUBs that 0.0.0 could not read are read again by themselves, once.
+
+### Fixed
+
+- A file is no longer told to be unreadable when the server was only short of memory, and a cover
+  waits when the storage refuses it.
+- An EPUB with a document type can be cleaned, and one that mentions it in a comment can be read.
+- Words typed with separate accents, as some keyboards and programs do, are highlighted.
+- One long text that takes a proxy too long no longer stops the search by meaning for the others.
+- A wrong date in the filters is told when suggestions are asked for many documents.
+- An export to Calibre has a number for each new book, even if one had the largest number.
+- Files can be stored on network disks that refuse to flush a folder.
+- A second identifier of the same type is refused, rather than dropped without a word.
+- When an answer takes more than 30 seconds, it no longer closes a dialog that was opened since, and
+  its failure is told.
+- A password link that was not copied stays when the account is saved or deactivated.
+- Closing the tab while a note is being typed in the reader asks first, and closing the book saves it.
+- In French, signs such as « : » and « ? » no longer start a line.
 
 ## [0.0.1] - 2026-12-30
 
