@@ -1,6 +1,6 @@
 [package]
 name = "rayonne"
-version = "0.0.1"
+version = "0.0.2-dev"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 description = "Rayonne: libraries of ebooks for many users"
