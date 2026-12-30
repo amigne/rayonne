@@ -1321,11 +1321,11 @@ pub async fn open_format(
 #[cfg(test)]
 mod tests {
     use axum::http::{header, StatusCode};
-    use serde_json::json;
+    use serde_json::{json, Value};
     use sqlx::PgPool;
     use uuid::Uuid;
 
-    use crate::test_support::{epub, index, pdf, TestApp};
+    use crate::test_support::{epub, index, pdf, TestApp, Token};
 
     #[sqlx::test]
     async fn a_file_is_sent_whatever_its_name(pool: PgPool) {
