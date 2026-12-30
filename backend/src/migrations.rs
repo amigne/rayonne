@@ -236,6 +236,35 @@ mod tests {
         assert_eq!(history(&pool).await, current);
     }
 
+    #[sqlx::test(migrations = false)]
+    async fn a_database_of_the_first_release_keeps_its_data(pool: PgPool) {
+        make_first(&pool).await;
+        sqlx::raw_sql(
+            "INSERT INTO libraries (name) VALUES ('Test'); \
+             INSERT INTO books (library_id, title) SELECT id, 'one' FROM libraries; \
+             INSERT INTO book_formats (book_id, format, original_name) \
+             SELECT id, 'EPUB', 'one.epub' FROM books; \
+             INSERT INTO book_embeddings (book_id, embedding) \
+             SELECT id, array_fill(1, ARRAY[1024])::halfvec FROM books; \
+             INSERT INTO distinct_names SELECT id, 'authors', '{a,b}' FROM libraries; \
+             INSERT INTO master_key_check (proof) VALUES ('\\x01')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        run(&pool).await.unwrap();
+        let kept: (String, i16, bool, Vec<String>, Vec<u8>) = sqlx::query_as(
+            "SELECT original_name, cover_tries, embedding IS NOT NULL AND error IS NULL, names, \
+             proof FROM book_formats JOIN book_embeddings USING (book_id), distinct_names, \
+             master_key_check WHERE cover_key IS NULL AND new_proof IS NULL",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let names = vec!["a".to_string(), "b".to_string()];
+        assert_eq!(kept, ("one.epub".into(), 0, true, names, vec![1]));
+    }
+
     #[sqlx::test(migrations = "./migrations")]
     async fn a_database_with_another_history_is_left_as_it_is(pool: PgPool) {
         for change in [
