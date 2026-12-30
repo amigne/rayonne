@@ -90,7 +90,7 @@ async fn cover(
             format!("{source} is not used"),
         ));
     };
-    proposals::image(&source, &cover).await
+    proposals::image(&state, &source, &cover).await
 }
 
 /// Absent books that one person refused.

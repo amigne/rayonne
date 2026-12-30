@@ -391,7 +391,7 @@ impl Completer {
         let better = match &poor {
             Some(_) => {
                 let proposed = case.decide().covers;
-                covers::better(&self.pool, &self.store, sources, &proposed).await?
+                covers::better(&self.pool, &self.store, &self.pace, sources, &proposed).await?
             }
             None => None,
         };

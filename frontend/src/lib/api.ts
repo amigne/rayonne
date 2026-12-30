@@ -650,8 +650,38 @@ export interface Source {
   name: string;
   /** Who receives the questions. */
   server: string;
-  /** That of the books that it knows best, if it has one. */
-  language: string | null;
+  /** Those of the books that it knows best. Empty for no preference. */
+  languages: string[];
+}
+
+/** A program that finds books in another catalogue, as everyone sees it. */
+export interface SourceModule {
+  id: string;
+  name: string;
+  attribution: { text: string; url: string | null } | null;
+}
+
+/** What it says of itself. */
+export interface ModuleDescription {
+  id: string;
+  name: string;
+  types: ('book' | 'comic')[];
+  languages: string[];
+  fields: string[];
+  may_be_kept: boolean;
+  seconds_between_requests: number;
+  attribution: SourceModule['attribution'];
+}
+
+/** As the administrator set it up. */
+export interface ModuleSetup {
+  id: string;
+  url: string;
+  key_set: boolean;
+  enabled: boolean;
+  /** Whether new books are completed with it. */
+  completes: boolean;
+  description: ModuleDescription;
 }
 
 /** All that is known of a book. */
@@ -1008,6 +1038,30 @@ export const api = {
   },
   adminSetSources(change: Record<string, unknown>): Promise<SourceSettings> {
     return request('/admin/settings/sources', { method: 'PUT', body: JSON.stringify(change) });
+  },
+  sourceModules(): Promise<{ modules: SourceModule[] }> {
+    return request('/source-modules');
+  },
+  adminGetModules(): Promise<{ modules: ModuleSetup[] }> {
+    return request('/admin/settings/modules');
+  },
+  adminTestModule(what: { url: string; key?: string; id?: string }): Promise<ModuleDescription> {
+    return request('/admin/settings/modules/test', { method: 'POST', body: JSON.stringify(what) });
+  },
+  adminAddModule(what: Record<string, unknown>): Promise<{ modules: ModuleSetup[] }> {
+    return request('/admin/settings/modules', { method: 'POST', body: JSON.stringify(what) });
+  },
+  adminChangeModule(
+    id: string,
+    change: Record<string, unknown>,
+  ): Promise<{ modules: ModuleSetup[] }> {
+    return request(`/admin/settings/modules/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(change),
+    });
+  },
+  adminRemoveModule(id: string): Promise<{ modules: ModuleSetup[] }> {
+    return request(`/admin/settings/modules/${id}`, { method: 'DELETE' });
   },
   adminSetAi(change: Record<string, unknown>): Promise<AiSettings> {
     return request('/admin/settings/ai', { method: 'PUT', body: JSON.stringify(change) });

@@ -51,6 +51,9 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("PUT", "/admin/settings/registration") => "settings.registration",
         ("PUT", "/admin/settings/ai") => "settings.ai",
         ("PUT", "/admin/settings/sources") => "settings.sources",
+        ("POST", "/admin/settings/modules") => "settings.module_add",
+        ("PATCH", "/admin/settings/modules/:id") => "settings.module_change",
+        ("DELETE", "/admin/settings/modules/:id") => "settings.module_remove",
         ("PUT", "/admin/settings/absent") => "settings.absent",
         ("PUT", "/admin/settings/smtp") => "settings.smtp",
         ("PUT", "/admin/settings/mcp") => "settings.mcp",
@@ -553,7 +556,7 @@ mod tests {
     use crate::test_support::{TestApp, Token};
 
     /// Changes that have no entry, on purpose.
-    const NOT_RECORDED: [(&str, &str); 33] = [
+    const NOT_RECORDED: &[(&str, &str)] = &[
         // Changes nothing.
         ("POST", "/oauth/request"),
         // Each hour. The end of a connection writes its own entry.
@@ -581,6 +584,8 @@ mod tests {
         ("DELETE", "/views/:id"),
         // Only prepares a file to download.
         ("POST", "/books/:id/formats/:format/text"),
+        // Only asks the module what it is.
+        ("POST", "/admin/settings/modules/test"),
         // Only prepares a second factor.
         ("POST", "/auth/totp/setup"),
         // Computes the same data again.

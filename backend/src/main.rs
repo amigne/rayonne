@@ -107,6 +107,9 @@ async fn serve(args: Vec<String>) -> anyhow::Result<()> {
     if scans::paddle::run(&args)? {
         return Ok(());
     }
+    if sources::modules::check::run(&args).await? {
+        return Ok(());
+    }
     if !is_worker && maintenance::run(&args).await? {
         return Ok(());
     }

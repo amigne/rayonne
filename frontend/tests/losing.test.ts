@@ -634,7 +634,9 @@ it('someone who could not sign out is told so', async () => {
 it('what was taken from a source is not lost without a question', async () => {
   const user = userEvent.setup();
   const onClose = vi.fn();
-  const sources = [{ id: 'bnf', name: 'BnF' }] as BookRecord['sources'];
+  const sources = [
+    { id: 'bnf', name: 'BnF', server: 'bnf.fr', languages: [] },
+  ] as BookRecord['sources'];
   const book = record('b', 'Emma', { sources });
   const proposals = { publisher: 'Archipoche' };
   const answer = { matched: null, cover: null, proposals };
