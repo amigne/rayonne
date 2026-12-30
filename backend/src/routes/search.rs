@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::types::Json as Jsonb;
 use sqlx::QueryBuilder;
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use super::books::book_library;
@@ -260,7 +261,9 @@ pub async fn find(
     limit: i64,
 ) -> Result<(Vec<Value>, &'static str), AppError> {
     let limit = limit.clamp(1, 100);
-    let query = query.trim();
+    // As in the texts, whatever the keyboard: words are compared to highlight them too.
+    let query: String = query.trim().nfc().collect();
+    let query = query.as_str();
     if query.is_empty() {
         return Ok((Vec::new(), "off"));
     }
@@ -830,5 +833,18 @@ mod tests {
     fn excluded_words_have_no_meaning_to_search_for() {
         assert_eq!(without_exclusions("rose -film nom"), "rose nom");
         assert_eq!(without_exclusions("-film"), "");
+    }
+
+    #[sqlx::test]
+    async fn words_can_be_typed_with_separate_accents(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let reader = app.member(library, "read", false).await;
+        let file = epub(&["Il passait tout son été au bord de la mer."]);
+        let book = app.book(library, "EPUB", &file).await;
+        index(&app).await.unwrap();
+        let answer = find(&app, &reader, library, "e\u{301}te\u{301}").await;
+        assert_eq!(ids(&answer), [&json!(book)]);
+        assert_eq!(found(&answer), ["été"]);
     }
 }

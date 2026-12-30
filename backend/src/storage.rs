@@ -81,6 +81,19 @@ pub fn room(folder: &std::path::Path) -> Option<u64> {
 /// Ends the name of an object that is being written.
 const TEMPORARY: &str = ".tmp";
 
+/// Some file systems, such as those of a network, cannot be asked to write a folder: they
+/// do it in their own way, and this is not a failure of the file.
+fn named(written: std::io::Result<()>) -> std::io::Result<()> {
+    use nix::errno::Errno;
+    let code = written.as_ref().err().and_then(|e| e.raw_os_error());
+    match code.map(Errno::from_raw) {
+        Some(Errno::EINVAL | Errno::EBADF | Errno::ENOSYS | Errno::ENOTTY | Errno::EOPNOTSUPP) => {
+            Ok(())
+        }
+        _ => written,
+    }
+}
+
 /// Storage on the local disk.
 pub struct LocalStore {
     root: PathBuf,
@@ -114,7 +127,7 @@ impl ObjectStore for LocalStore {
             file.sync_all()?;
             fs::rename(&temporary, self.path(key))?;
             // The new name too must survive a power cut.
-            fs::File::open(&self.root)?.sync_all()
+            named(fs::File::open(&self.root)?.sync_all())
         };
         write()
             .inspect_err(|_| drop(fs::remove_file(&temporary)))
@@ -557,5 +570,14 @@ mod tests {
         let hex = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
         assert_eq!(parse_master_key(hex).unwrap().len(), 32);
         assert!(parse_master_key("tropcourt").is_err());
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_flushed_is_no_failure() {
+        use nix::errno::Errno;
+        let failed = |code: Errno| named(Err(std::io::Error::from_raw_os_error(code as i32)));
+        assert!(failed(Errno::EINVAL).is_ok() && failed(Errno::EOPNOTSUPP).is_ok());
+        assert!(failed(Errno::EIO).is_err() && failed(Errno::ENOSPC).is_err());
+        assert!(named(Ok(())).is_ok());
     }
 }

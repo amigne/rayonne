@@ -29,6 +29,12 @@ describe('translations', () => {
     }
   });
 
+  it('are written as French is', () => {
+    // A space before these signs would let them start a line.
+    const wrong = /(^|\S) [:;?!%»]|« |\p{L}'\p{L}/u;
+    expect(Object.entries(messages.fr).filter(([, text]) => wrong.test(text))).toEqual([]);
+  });
+
   it('have the same variable parts in both languages', () => {
     const parts = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
     for (const key of Object.keys(messages.fr)) {

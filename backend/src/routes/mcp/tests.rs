@@ -828,3 +828,32 @@ async fn links_follow_the_sign_in_and_add_one_file(pool: PgPool) {
     let (_, answer) = app.send_file(&nobody(), &link, "a.epub", &files[0]).await;
     assert_eq!(answer["code"], "link_over");
 }
+
+#[sqlx::test]
+async fn links_count_with_the_requests_of_their_token(pool: PgPool) {
+    let programs = crate::config::Programs {
+        per_minute: 3,
+        ..Default::default()
+    };
+    let app = TestApp::with_programs(pool.clone(), programs);
+    let library = app.library().await;
+    let owner = app.member(library, "admin", true).await;
+    let book = app.book(library, "PDF", b"text").await;
+    let program = app.program(&owner, Some(&ALL), None).await;
+    sqlx::query(
+        "INSERT INTO file_links (ticket_hash, token_id, book_id, format, replaces, expires_at) \
+         SELECT $1, id, $2, 'PDF', false, now() + interval '1 hour' FROM api_tokens",
+    )
+    .bind(crate::auth::token_hash("ticket"))
+    .bind(book)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let anyone = nobody();
+    let link = || app.get(&anyone, "/links/ticket");
+    assert_eq!(link().await.0, StatusCode::OK);
+    for _ in 0..2 {
+        app.get_json(&program, "/books").await;
+    }
+    assert_eq!(link().await.0, StatusCode::TOO_MANY_REQUESTS);
+}

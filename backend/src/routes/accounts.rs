@@ -296,7 +296,7 @@ async fn delete_account(
     tx.commit().await?;
 
     // The account is gone. If storage does not answer, the server tries again later.
-    if let Err(e) = discarded::remove(&state.pool, &state.store).await {
+    if let Err(e) = discarded::remove_some(&state.pool, &state.store).await {
         tracing::warn!(error = %e, "removing the files of deleted libraries");
     }
     Ok(Json(json!({ "id": id, "libraries": libraries })))

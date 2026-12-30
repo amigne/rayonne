@@ -66,7 +66,8 @@ d'une personne. Vous pouvez aussi :
   un nouveau le remplace. Vous ne connaissez jamais le mot de passe ;
 - **Désactiver** : la personne ne peut plus se connecter, et ses jetons d'API sont
   refusés, mais rien n'est effacé. **Réactiver** lui rend tout. D'ici là, personne ne
-  peut partager ou gérer les bibliothèques qu'elle est seule à administrer ;
+  peut partager ou gérer les bibliothèques qu'elle est seule à administrer : l'écran en donne
+  la liste et demande confirmation ;
 - **Supprimer le compte** : ses annotations, ses notes et ses autres données personnelles sont
   effacées, ainsi que les bibliothèques qu'elle est seule à administrer. L'écran liste
   ces bibliothèques et les personnes qui en perdront l'accès. Pour en garder une,

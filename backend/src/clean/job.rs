@@ -339,7 +339,7 @@ impl Cleaner {
         }
         let original = hex::encode(Sha256::digest(old));
         let mut tx = self.pool.begin().await?;
-        // The text, the chapters and the number of pages are the same: this was checked.
+        // The text, the chapters, the cover and the number of pages are the same: this was checked.
         let changed = sqlx::query(
             "UPDATE book_formats SET object_key = $4, sha256 = $5, file_size = $6, \
              original_sha256 = COALESCE(original_sha256, $7), \
@@ -350,6 +350,7 @@ impl Cleaner {
              scan_key = CASE WHEN scan_key = $3 THEN $4 ELSE scan_key END, \
              isbn_key = CASE WHEN isbn_key = $3 THEN $4 ELSE isbn_key END, \
              contents_key = CASE WHEN contents_key = $3 THEN $4 ELSE contents_key END, \
+             cover_key = CASE WHEN cover_key = $3 THEN $4 ELSE cover_key END, \
              vectors_key = CASE WHEN vectors_key = $3 THEN $4 ELSE vectors_key END, \
              pages_key = CASE WHEN pages_key = $3 AND $10 THEN $4 ELSE pages_key END \
              WHERE book_id = $1 AND format = $2 AND object_key = $3",
@@ -456,10 +457,13 @@ mod tests {
         let page = format!("{path}/formats/CBZ/pages/1");
         let shown = app.get(&writer, &page).await.1;
         assert!(app.get_json(&writer, &path).await["formats"][0]["original_size"].is_null());
-        sqlx::query("UPDATE book_formats SET contents_key = object_key, text_key = 'older'")
-            .execute(&app.pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "UPDATE book_formats SET contents_key = object_key, cover_key = object_key, \
+             text_key = 'older'",
+        )
+        .execute(&app.pool)
+        .await
+        .unwrap();
         let first = column(&app, book, "object_key").await;
         let first = first.as_str().unwrap().to_string();
 
@@ -485,6 +489,7 @@ mod tests {
         // What was read from the original is not read again.
         let key = column(&app, book, "object_key").await;
         assert_eq!(column(&app, book, "contents_key").await, key);
+        assert_eq!(column(&app, book, "cover_key").await, key);
         assert_eq!(column(&app, book, "text_key").await, "older");
 
         // The original goes, but not from under those who are receiving it.

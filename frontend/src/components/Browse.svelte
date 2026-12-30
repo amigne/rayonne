@@ -20,6 +20,7 @@
   } from '../lib/browse.svelte';
   import { BookPages } from '../lib/books.svelte';
   import { dropped, hasFiles, type Dropped } from '../lib/drop';
+  import { choiceShown, keepChoice, keepTab, recalledChoice, takeSought } from '../lib/kept';
   import { countBooks, explain, fill, locale, shownTitle, t } from '../lib/i18n';
   import { moves, writes, type Moving } from '../lib/moves.svelte';
   import { notices } from '../lib/notices.svelte';
@@ -209,7 +210,9 @@
   ];
 
   /** Loads the libraries, then shows `catalogue` or what was on screen. */
-  async function loadLibraries(catalogue = browse.catalogue): Promise<void> {
+  async function loadLibraries(chosen?: string): Promise<void> {
+    const wanted = recalledChoice() ?? browse;
+    const catalogue = chosen ?? wanted.catalogue;
     try {
       const [mine, saved, remembered] = await Promise.all([
         api.libraries(),
@@ -232,9 +235,16 @@
     if (known || catalogue === 'all') {
       chooseLibraries(known?.libraries ?? all, catalogue);
     } else {
-      const left = browse.libraries.filter((id) => all.includes(id));
+      const left = wanted.libraries.filter((id) => all.includes(id));
+      // The filters, the search and the place were for what is no longer there.
+      if (wanted.libraries.length && !left.length) {
+        q = browse.query = '';
+        browse.filters = noFilters();
+        place.current = null;
+      }
       chooseLibraries(left.length ? left : all.slice(0, 1), '');
     }
+    choiceShown();
   }
 
   function chooseLibraries(ids: string[], catalogue: string): void {
@@ -311,10 +321,14 @@
         meaningFailed = r.meaning === 'failed';
       } else {
         const next = new BookPages(libraries, [...filters, ...order]);
-        const start = place.current?.index ?? 0;
-        await next.load(start, start);
+        const at = place.current;
+        const sought = takeSought();
+        // Someone at the start of the list stays there, whatever was added.
+        const start = at && sought && at.index ? await next.locate(sought, at.index) : at?.index;
+        await next.load(start ?? 0, start ?? 0);
         if (number !== lastRequest) return;
         if (next.error) throw next.error;
+        if (at && start !== undefined) at.index = start;
         books = next;
         answered = asked;
       }
@@ -442,10 +456,13 @@
   });
   // The place in the list is kept until something else is asked for.
   let asked = '';
+  let placed = false;
   $effect(() => {
     const now = requested;
     if (now === asked) return;
-    if (asked) place.current = null;
+    if (placed) place.current = null;
+    // Until the libraries are known, there is no list to have a place in.
+    placed ||= browse.libraries.length > 0;
     asked = now;
     untrack(loadBooks);
   });
@@ -462,6 +479,28 @@
       place.current = { index: 0, offset: 0, page: window.scrollY };
     }
   }
+
+  // Remembers the libraries that the user chooses, not those that the page starts with.
+  let known = '';
+  $effect(() => {
+    if (!librariesLoaded) return;
+    const { libraries, catalogue } = browse;
+    const now = JSON.stringify([libraries, catalogue]);
+    if (known && now !== known) keepChoice({ libraries, catalogue });
+    known = now;
+  });
+  /** Remembers what is on screen: the page may be about to go. */
+  function keep(): void {
+    // Until then, what was kept is still to be shown.
+    if (!librariesLoaded || recalledChoice()) return;
+    keepTab(place.current && current ? current.get(place.current.index)?.id : undefined);
+  }
+  onDestroy(keep);
+  // The browser would go back to a place in pixels, before the books are there.
+  $effect(() => {
+    history.scrollRestoration = 'manual';
+    return () => (history.scrollRestoration = 'auto');
+  });
 
   // Remembers the display, once the user is done with changing it.
   const display = $derived(JSON.stringify(currentDisplay()));
@@ -541,7 +580,10 @@
 
 <svelte:window
   onscroll={onScroll}
-  onpagehide={saveDisplay}
+  onpagehide={() => {
+    keep();
+    saveDisplay();
+  }}
   ondragover={onDragOver}
   ondragleave={(e) => {
     // Out of the window.
@@ -556,6 +598,9 @@
     if (e.key === 'Escape' && carried) letGo();
   }}
 />
+
+<!-- A phone may close a page that is not on screen without telling it. -->
+<svelte:document onvisibilitychange={() => document.hidden && keep()} />
 
 <div class={['shell', rail && 'rail', navOpen && 'nav-open', carried && 'carrying']}>
   <!-- Sidebar: the brand and the libraries, fixed to the left. -->
@@ -900,7 +945,9 @@
       catDialog = '';
       pick(chosen, '');
     }}
-    onSaved={(id) => {
+    onSaved={(id, isHere) => {
+      // Later, only the list changes, and not what is on screen.
+      if (!isHere) return void loadLibraries();
       catDialog = '';
       navOpen = false;
       void loadLibraries(id);
@@ -968,9 +1015,11 @@
     filters={request.filters}
     {chosen}
     total={current?.total ?? 0}
-    onChanged={() => {
-      showType = false;
-      selected = null;
+    onChanged={(isHere) => {
+      if (isHere) {
+        showType = false;
+        selected = null;
+      }
       void refresh();
     }}
     onClose={() => (showType = false)}
@@ -1019,9 +1068,11 @@
     filters={request.filters}
     {chosen}
     total={current?.toCheck ?? 0}
-    onChanged={() => {
-      showConfirm = false;
-      selected = null;
+    onChanged={(isHere) => {
+      if (isHere) {
+        showConfirm = false;
+        selected = null;
+      }
       void refresh();
     }}
     onClose={() => (showConfirm = false)}

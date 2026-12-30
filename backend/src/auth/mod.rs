@@ -212,6 +212,8 @@ pub struct AuthUser {
     pub is_global_admin: bool,
     /// Of the API token that a program sent. None for someone who signed in.
     pub limits: Option<Limits>,
+    /// Hash of the token of their session, for someone who signed in.
+    pub session: Option<String>,
 }
 
 impl AuthUser {
@@ -252,15 +254,19 @@ struct AuthRow {
 
 /// Finds who a session token belongs to.
 async fn session_user(pool: &sqlx::PgPool, token: &str) -> Result<Option<AuthUser>, AppError> {
+    let hash = token_hash(token);
     let row: Option<AuthRow> = sqlx::query_as(
         "SELECT u.id, u.email::text AS email, u.is_global_admin \
          FROM sessions s JOIN users u ON u.id = s.user_id \
          WHERE s.token_hash = $1 AND s.expires_at > now() AND u.deactivated_at IS NULL",
     )
-    .bind(token_hash(token))
+    .bind(&hash)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(AuthRow::signed_in))
+    Ok(row.map(|row| AuthUser {
+        session: Some(hash),
+        ..row.signed_in()
+    }))
 }
 
 #[derive(sqlx::FromRow)]
@@ -290,7 +296,7 @@ async fn api_token_user(
         return Ok(None);
     };
     if parts.extensions.insert(Counted).is_none() {
-        state.token_rate.spend(&hash).map_err(AppError::TooFast)?;
+        spend(state, row.token)?;
     }
     used(pool, row.token).await;
     let user = row.limited();
@@ -323,10 +329,15 @@ async fn used(pool: &sqlx::PgPool, token: uuid::Uuid) {
     .await;
 }
 
+/// Counts a request against what a token can send, however it came: by itself or with a link.
+fn spend(state: &AppState, token: uuid::Uuid) -> Result<(), AppError> {
+    let rate = state.token_rate.spend(&token.to_string());
+    rate.map_err(AppError::TooFast)
+}
+
 /// Counts a request of an assistant that someone connected, as those of the other tokens.
 pub async fn count(state: &AppState, connection: uuid::Uuid) -> Result<(), AppError> {
-    let rate = state.token_rate.spend(&connection.to_string());
-    rate.map_err(AppError::TooFast)?;
+    spend(state, connection)?;
     used(&state.pool, connection).await;
     Ok(())
 }
@@ -357,8 +368,8 @@ pub async fn token_owner(pool: &sqlx::PgPool, id: uuid::Uuid) -> sqlx::Result<Op
     Ok(row.map(TokenRow::limited))
 }
 
-/// Refuses someone whose account or token has ended since they asked, or whose token has fewer
-/// rights: a file can take long to come.
+/// Refuses someone whose account, session or token has ended since they asked, or whose token has
+/// fewer rights: a file can take long to come.
 pub async fn still(pool: &sqlx::PgPool, user: &AuthUser) -> Result<(), AppError> {
     let is_same = match &user.limits {
         Some(limits) => {
@@ -368,9 +379,12 @@ pub async fn still(pool: &sqlx::PgPool, user: &AuthUser) -> Result<(), AppError>
         }
         None => {
             sqlx::query_scalar(
-                "SELECT EXISTS (SELECT FROM users WHERE id = $1 AND deactivated_at IS NULL)",
+                "SELECT EXISTS (SELECT FROM users WHERE id = $1 AND deactivated_at IS NULL) \
+                 AND ($2::text IS NULL OR EXISTS (SELECT FROM sessions \
+                      WHERE token_hash = $2 AND user_id = $1 AND expires_at > now()))",
             )
             .bind(user.id)
+            .bind(&user.session)
             .fetch_one(pool)
             .await?
         }
@@ -404,6 +418,7 @@ impl AuthRow {
             email: self.email,
             is_global_admin: self.is_global_admin,
             limits: None,
+            session: None,
         }
     }
 }
@@ -447,9 +462,7 @@ impl FromRequestParts<AppState> for SessionUser {
         let token = token.to_string();
         if let Some(user) = session_user(&state.pool, &token).await? {
             if share::take(parts, &user).await? {
-                session_user(&state.pool, &token)
-                    .await?
-                    .ok_or(AppError::Unauthorized)?;
+                still(&state.pool, &user).await?;
             }
             return Ok(Self(user));
         }
@@ -626,6 +639,21 @@ mod tests {
             assert!(still(&pool, &program).await.is_err(), "{change}");
         }
         assert!(still(&pool, &person).await.is_err());
+    }
+
+    #[sqlx::test]
+    async fn a_session_closed_during_a_wait_is_seen(pool: sqlx::PgPool) {
+        let app = crate::test_support::TestApp::new(pool.clone());
+        let token = app.user().await;
+        let user = session_user(&pool, &token.0).await.unwrap().unwrap();
+        still(&pool, &user).await.unwrap();
+        for change in [
+            "UPDATE sessions SET expires_at = now()",
+            "DELETE FROM sessions",
+        ] {
+            sqlx::query(change).execute(&pool).await.unwrap();
+            assert!(still(&pool, &user).await.is_err(), "{change}");
+        }
     }
 
     #[tokio::test]

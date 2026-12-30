@@ -396,7 +396,7 @@ impl Book<'_> {
         for index in &packages {
             let doc = &self.docs[index];
             // Both must see the same thing.
-            let parsed = crate::xml::parse(&doc.text).map_err(|_| Reason::Damaged)?;
+            let parsed = crate::xml::parse_lenient(&doc.text).map_err(|_| Reason::Damaged)?;
             let hrefs = parsed
                 .descendants()
                 .filter(|n| n.is_element() && n.tag_name().name() == "item")

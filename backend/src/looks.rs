@@ -147,6 +147,9 @@ impl Looks {
                 Ok(cover) => cover,
                 Err(error) => {
                     tracing::warn!(%book, ?error, "the cover of a file cannot be read for now");
+                    if matches!(error, AppError::TooFast(_)) {
+                        self.not_tried(&key).await?;
+                    }
                     self.unavailable.push(key);
                     return Ok(true);
                 }
@@ -155,7 +158,15 @@ impl Looks {
         let stored = match cover {
             Some(cover) => {
                 let cover = Content::from(cover);
-                Some(discarded::store(&self.pool, &self.store, &cover).await?.0)
+                match discarded::store(&self.pool, &self.store, &cover).await {
+                    Ok((cover, ..)) => Some(cover),
+                    Err(e) => {
+                        tracing::warn!(%book, error = %format!("{e:#}"), "storage takes no cover");
+                        self.not_tried(&key).await?;
+                        self.unavailable.push(key);
+                        return Ok(true);
+                    }
+                }
             }
             None => None,
         };
@@ -175,6 +186,18 @@ impl Looks {
         .await?;
         tx.commit().await?;
         Ok(true)
+    }
+
+    /// The cover of this file waits, for a reason that has nothing to do with it.
+    async fn not_tried(&self, key: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE book_formats SET cover_tries = cover_tries - 1 \
+             WHERE object_key = $1 AND cover_tries > 0",
+        )
+        .bind(key)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     /// Lengths of the EPUBs whose text is there.
@@ -229,6 +252,12 @@ impl Looks {
         } else if format == "PDF" {
             match pdf_pages(&file).await {
                 Ok(pages) => pages,
+                Err(PdfError::File(error)) if error.is::<std::io::Error>() => {
+                    // The system stopped the tool. It counts as a try.
+                    tracing::warn!(%book, ?error, "the file cannot be read for now");
+                    self.unavailable.push(key);
+                    return Ok(true);
+                }
                 Err(PdfError::File(_)) => None,
                 Err(PdfError::NoTool) => {
                     tracing::warn!("pdfinfo (poppler-utils) is not installed: no length of PDFs");
@@ -301,11 +330,17 @@ async fn pdf_pages(file: &Content) -> Result<Option<i32>, PdfError> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
+    use std::ops::Range;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::SystemTime;
+
     use axum::http::StatusCode;
     use image::ImageFormat;
 
     use super::*;
     use crate::indexer::Indexer;
+    use crate::storage::{Object, ObjectStore};
     use crate::test_support::{epub, image, pdf, zip, TestApp, Token};
 
     async fn work(app: &TestApp) {
@@ -470,5 +505,64 @@ mod tests {
         let path = format!("/books/{book}/cover");
         app.put_bytes(&writer, &path, &[0xFF, 0xD8, 0xFF]).await;
         assert!(color().await.is_null());
+    }
+
+    /// Storage that can refuse what it is given.
+    struct Refusing(crate::storage::LocalStore, std::sync::Arc<AtomicBool>);
+
+    impl ObjectStore for Refusing {
+        fn put(&self, key: &str, content: &mut dyn Read) -> Result<()> {
+            anyhow::ensure!(!self.1.load(Ordering::Relaxed), "no room");
+            self.0.put(key, content)
+        }
+        fn get(&self, key: &str) -> Result<Object> {
+            self.0.get(key)
+        }
+        fn get_range(&self, key: &str, range: Range<u64>) -> Result<(Box<dyn Read + Send>, u64)> {
+            self.0.get_range(key, range)
+        }
+        fn delete(&self, key: &str) -> Result<()> {
+            self.0.delete(key)
+        }
+        fn clean(&self, before: SystemTime, is_named: &dyn Fn(&str) -> bool) -> Result<usize> {
+            self.0.clean(before, is_named)
+        }
+    }
+
+    #[sqlx::test]
+    async fn a_cover_waits_for_storage_as_long_as_it_takes(pool: PgPool) {
+        let folder = std::env::temp_dir().join(format!("rayonne-looks-{}", Uuid::new_v4()));
+        let refuses = std::sync::Arc::new(AtomicBool::new(false));
+        let local = crate::storage::LocalStore::new(&folder).unwrap();
+        let app = TestApp::with_storage(pool, Box::new(Refusing(local, refuses.clone())));
+        let library = app.library().await;
+        let image = image(ImageFormat::Jpeg, 600, 800);
+        let package = "<package><manifest><item id='c' href='c.xhtml'/>\
+             <item id='i' href='i.jpg' media-type='image/jpeg'/></manifest>\
+             <spine><itemref idref='c'/></spine></package>";
+        let file = zip(&[
+            (
+                "META-INF/container.xml",
+                b"<container><rootfile full-path='p.opf'/></container>",
+            ),
+            ("p.opf", package.as_bytes()),
+            ("c.xhtml", b"<html><body><img src='i.jpg'/></body></html>"),
+            ("i.jpg", &image),
+        ]);
+        app.book(library, "EPUB", &file).await;
+        let has_cover = || async {
+            let found = "SELECT cover_object_key IS NOT NULL FROM books";
+            let found = sqlx::query_scalar::<_, bool>(found).fetch_one(&app.pool);
+            found.await.unwrap()
+        };
+        refuses.store(true, Ordering::Relaxed);
+        for _ in 0..=MAX_TRIES {
+            work(&app).await;
+            assert!(!has_cover().await);
+        }
+        refuses.store(false, Ordering::Relaxed);
+        work(&app).await;
+        assert!(has_cover().await);
+        std::fs::remove_dir_all(&folder).ok();
     }
 }

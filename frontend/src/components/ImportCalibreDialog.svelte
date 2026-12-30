@@ -2,6 +2,7 @@
   import { onDestroy, untrack } from 'svelte';
   import { api, ApiError, type ImportAnswer, type ImportReport, type ImportView } from '../lib/api';
   import { explain, t } from '../lib/i18n';
+  import { tellLate } from '../lib/late';
   import { inTime } from '../lib/wait';
   import Modal from './Modal.svelte';
 
@@ -195,10 +196,12 @@
       access = null;
       busy = false;
       onStarted();
-      onClose();
+      // Another one can be open since.
+      if (!closed) onClose();
       return;
     } catch (err) {
       error = $explain(err);
+      if (closed) tellLate($t('import_calibre'), error);
       if (isOver(err)) await leaveNextcloud();
     }
     busy = starting = false;

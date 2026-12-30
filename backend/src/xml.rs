@@ -55,13 +55,29 @@ pub fn parse_lenient(xml: &str) -> Result<Document<'_>> {
 
 /// What follows the document type.
 fn without_type(xml: &str) -> Result<&str> {
-    let Some(start) = xml.find("<!DOCTYPE") else {
+    let Some(start) = type_at(xml) else {
         return Ok(xml);
     };
     let end = xml[start..].find('>').context("document type")?;
     let (kind, content) = xml[start..].split_at(end + 1);
     ensure!(!kind.contains('['), "declarations in the document type");
     Ok(content)
+}
+
+/// Where the document type is. It can only be before the first element: the same words in a
+/// comment or in a text are not one.
+fn type_at(xml: &str) -> Option<usize> {
+    let mut at = 0;
+    loop {
+        at += xml[at..].find('<')?;
+        let rest = &xml[at..];
+        if rest.starts_with("<!DOCTYPE") {
+            return Some(at);
+        }
+        let skipped = [("<!--", "-->"), ("<?", "?>")];
+        let (open, close) = skipped.iter().find(|(open, _)| rest.starts_with(open))?;
+        at += open.len() + rest[open.len()..].find(close)? + close.len();
+    }
 }
 
 /// The same document, without what only programs that know HTML can read.
@@ -277,5 +293,21 @@ mod tests {
         };
         assert!(parse(&around(20)).is_ok());
         assert!(parse(&around(MAX_PREFIXES)).is_err());
+    }
+
+    #[test]
+    fn a_document_type_is_only_looked_for_before_the_first_element() {
+        for xml in [
+            "<a>b</a>",
+            "<!DOCTYPE a><a>b</a>",
+            "<?xml version='1.0'?>\n<!-- <!DOCTYPE x> --><!DOCTYPE a PUBLIC 'b' 'c'>\n<a>b</a>",
+            "<!-- <!DOCTYPE x> --><a>b</a>",
+            "<a><![CDATA[<!DOCTYPE x>]]><!-- <!DOCTYPE y> --></a>",
+        ] {
+            let document = parse_lenient(xml).unwrap();
+            let text = document.root_element().text().unwrap();
+            assert!(["b", "<!DOCTYPE x>"].contains(&text), "{xml}");
+        }
+        assert!(parse_lenient("<!DOCTYPE a [<!ENTITY b 'c'>]><a>&b;</a>").is_err());
     }
 }

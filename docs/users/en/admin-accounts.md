@@ -62,7 +62,8 @@ rights of a person. You can also:
   the password;
 - **Deactivate**: the person can no longer sign in, and their API tokens are
   refused, but nothing is erased. **Activate again** gives them everything back. Until
-  then, nobody can share or manage the libraries that they alone administer;
+  then, nobody can share or manage the libraries that they alone administer: the screen lists
+  them, and asks first;
 - **Delete account**: their annotations, ratings and other personal data are erased, and
   so are the libraries that nobody else administers. The screen lists these libraries and
   the people who will lose access to them. To keep one, ask its owner to give it another
