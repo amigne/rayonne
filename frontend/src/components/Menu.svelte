@@ -2,6 +2,8 @@
   export interface MenuItem {
     label: string;
     run: () => void;
+    /** For a choice between the items: whether this one is chosen. */
+    chosen?: boolean;
   }
 </script>
 
@@ -47,11 +49,12 @@
   }
 
   const entries = () =>
-    Array.from(menuEl?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    Array.from(menuEl?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
 
   $effect(() => {
     if (!open) return;
-    entries()[0]?.focus();
+    const all = entries();
+    (all.find((item) => item.getAttribute('aria-checked') === 'true') ?? all[0])?.focus();
     const outside = (e: PointerEvent) => {
       if (!rootEl?.contains(e.target as Node)) open = false;
     };
@@ -103,7 +106,18 @@
         onkeydown={onKeydown}
       >
         {#each items as item (item.label)}
-          <button type="button" role="menuitem" onclick={() => run(item)}>{item.label}</button>
+          {#if item.chosen === undefined}
+            <button type="button" role="menuitem" onclick={() => run(item)}>{item.label}</button>
+          {:else}
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={item.chosen}
+              onclick={() => run(item)}
+            >
+              <span class="mark" aria-hidden="true">{item.chosen ? '✓' : ''}</span>{item.label}
+            </button>
+          {/if}
         {/each}
       </div>
     </div>
@@ -113,6 +127,10 @@
 <style>
   .anchor {
     position: relative;
+  }
+  .mark {
+    display: inline-block;
+    width: 1.5em;
   }
   .start {
     right: auto;

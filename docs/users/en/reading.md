@@ -9,6 +9,11 @@
 **Read**, on the page of a book, opens it in the browser. EPUB, PDF and CBZ or CBR comics
 are supported. Other formats can be downloaded, if you have the right to.
 
+When a book has several of these formats, the button names the one that it opens, such as
+**Read** · EPUB. The triangle beside it, **Choose the format**, gives the others. The next time,
+on any device, the button starts with the format that you read last. Each format keeps its own
+place.
+
 Under **Contents**, the page of the book lists its chapters, when an EPUB or a PDF has a
 table of contents. Choose one to open the book there. **Back to where I was** then takes you back
 to your own place. After you add a file, the list takes a moment to appear.

@@ -6,6 +6,11 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The button that reads a book chooses the format, when the browser can read several of them. It
+  starts with the one that you read last.
+
 ### Changed
 
 - Programs that send two identifiers of the same type for a book are refused, as in the dialog.

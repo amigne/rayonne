@@ -51,3 +51,20 @@ it('closes when something else is touched', async () => {
   await user.click(document.body);
   expect(screen.queryByRole('menu')).toBeNull();
 });
+
+it('tells which item is chosen, and starts there', async () => {
+  const items = ['EPUB', 'PDF'].map((label) => ({
+    label,
+    run: vi.fn(),
+    chosen: label === 'PDF',
+  }));
+  render(Menu, { label: 'Format', items, trigger: html('<span>…</span>') });
+  const user = userEvent.setup();
+  screen.getByRole('button', { name: 'Format' }).focus();
+  await user.keyboard('{Enter}');
+  const chosen = screen.getByRole('menuitemradio', { name: 'PDF', checked: true });
+  expect(document.activeElement).toBe(chosen);
+  await user.keyboard('{ArrowUp}{Enter}');
+  expect(items[0].run).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('menu')).toBeNull();
+});

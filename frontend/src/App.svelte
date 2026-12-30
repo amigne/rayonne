@@ -69,6 +69,9 @@
     | { name: 'reader'; bookId: string; format: string; passage?: Destination; found?: boolean }
     | { name: 'admin' };
 
+  /** What the reader was closed on: the server may still be saving it. */
+  let justRead = $state<{ bookId: string; format: string } | null>(null);
+
   /** The administration page is found again when it is loaded again. */
   const firstView = (u: User): View => ({
     name: u.is_global_admin && isAdminAddress(window.location.hash) ? 'admin' : 'browse',
@@ -190,11 +193,15 @@
     <!-- The book opens in a drawer, over the list. -->
     <Detail
       bookId={drawerBook}
+      justRead={justRead?.bookId === drawerBook ? justRead.format : undefined}
       onRead={(id, format, passage) => {
         drawerBook = null;
         view = { name: 'reader', bookId: id, format, passage };
       }}
-      onClose={() => (drawerBook = null)}
+      onClose={() => {
+        drawerBook = null;
+        justRead = null;
+      }}
       onChanged={() => void browseView?.refresh()}
       onOpen={(id) => (drawerBook = id)}
       onPublication={(name) => {
@@ -265,8 +272,9 @@
           passage={view.passage}
           onBack={() => {
             if (view.name !== 'reader') return;
-            const { bookId, found } = view;
+            const { bookId, format, found } = view;
             view = { name: 'browse' };
+            justRead = { bookId, format };
             // Back from a search goes to the grid; otherwise the drawer reopens.
             drawerBook = found ? null : bookId;
           }}
