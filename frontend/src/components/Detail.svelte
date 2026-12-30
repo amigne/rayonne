@@ -186,8 +186,18 @@
     }
     coverVersions.set(id, (coverVersions.get(id) ?? 0) + 1);
     onChanged();
-    const now = await api.book(id);
-    if (id === bookId) book = now;
+    await reload(id);
+  }
+
+  /** Shows a book as it is now, if it is still on screen. */
+  async function reload(id: string): Promise<void> {
+    const name = title;
+    try {
+      const now = await api.book(id);
+      if (id === bookId) book = now;
+    } catch (e) {
+      if (id === bookId) failed(id, name, e);
+    }
   }
 
   async function previousCover(): Promise<void> {
@@ -205,8 +215,7 @@
   async function onFilesChanged(): Promise<void> {
     const id = bookId;
     onChanged();
-    const now = await api.book(id).catch(() => null);
-    if (now && id === bookId) book = now;
+    await reload(id);
   }
 
   function onDragOver(e: DragEvent): void {

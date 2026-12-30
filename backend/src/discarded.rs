@@ -41,13 +41,16 @@ impl Drop for Keep {
 
 pub async fn remove(pool: &PgPool, store: &Arc<EncryptedStore>) -> Result<()> {
     loop {
+        // Locked until they are gone: nothing can start to use one meanwhile.
+        let mut tx = pool.begin().await?;
         let keys: Vec<String> = sqlx::query_scalar(
             "SELECT object_key FROM discarded_files \
-                 WHERE removable_at <= now() AND (size = 0 OR NOT $2) ORDER BY 1 LIMIT $1",
+                 WHERE removable_at <= now() AND (size = 0 OR NOT $2) ORDER BY 1 LIMIT $1 \
+             FOR UPDATE SKIP LOCKED",
         )
         .bind(BATCH)
         .bind(EXPORTS.load(Ordering::SeqCst) > 0)
-        .fetch_all(pool)
+        .fetch_all(&mut *tx)
         .await?;
         if keys.is_empty() {
             return Ok(());
@@ -66,8 +69,9 @@ pub async fn remove(pool: &PgPool, store: &Arc<EncryptedStore>) -> Result<()> {
         .await?;
         sqlx::query("DELETE FROM discarded_files WHERE object_key = ANY($1)")
             .bind(&removed)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         outcome?;
     }
 }
@@ -102,6 +106,27 @@ pub async fn kept(db: &mut PgConnection, key: &str) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// After a failure to use files that [`store`] gave. When nobody knows whether the
+/// transaction ended well, those that a book has are no longer listed, and stay.
+pub async fn unused(pool: &PgPool, keys: &[&str]) -> sqlx::Result<()> {
+    sqlx::query("UPDATE discarded_files SET removable_at = now() WHERE object_key = ANY($1)")
+        .bind(keys)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Whether the database names this file. It is kept if this cannot be known.
+async fn is_named(pool: &PgPool, key: &str) -> bool {
+    let named = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM book_formats WHERE object_key = $1) \
+         OR EXISTS (SELECT FROM books WHERE cover_object_key = $1 OR previous_cover_key = $1) \
+         OR EXISTS (SELECT FROM scan_copies WHERE object_key = $1) \
+         OR EXISTS (SELECT FROM imports WHERE catalogue_key = $1)",
+    );
+    named.bind(key).fetch_one(pool).await.unwrap_or(true)
+}
+
 /// Tries again what could not be removed, for as long as the server runs.
 pub async fn keep_removing(pool: PgPool, store: Arc<EncryptedStore>) {
     let mut cleaned: Option<Instant> = None;
@@ -113,7 +138,9 @@ pub async fn keep_removing(pool: PgPool, store: Arc<EncryptedStore>) {
             cleaned = Some(Instant::now());
             let store = store.clone();
             let before = SystemTime::now() - UNFINISHED;
-            match tokio::task::spawn_blocking(move || store.clean(before)).await {
+            let (pool, server) = (pool.clone(), tokio::runtime::Handle::current());
+            let is_named = move |key: &str| server.block_on(is_named(&pool, key));
+            match tokio::task::spawn_blocking(move || store.clean(before, &is_named)).await {
                 Ok(Ok(0)) => {}
                 Ok(Ok(removed)) => tracing::info!(removed, "unfinished transfers removed"),
                 Ok(Err(e)) => {

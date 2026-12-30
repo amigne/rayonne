@@ -18,6 +18,11 @@ Changes that matter to those who use or run Rayonne. The format follows
   digest: they only change with a new version of this file.
 - The page of a book only shows the present size of each file, no longer the space saved when
   the server made it smaller.
+- The OPDS catalogue gives large libraries in pages of 100 books, which reading applications
+  follow by themselves.
+- Clearing a rating asks before it deletes the review, and so does deleting a highlight that has
+  a note, a view or a catalogue.
+- When three imports are in progress, the others say that they wait for their turn.
 
 ### Fixed
 
@@ -29,6 +34,28 @@ Changes that matter to those who use or run Rayonne. The format follows
 - The cover of an EPUB is found when the book has one but does not name it, for example when
   its first page only shows an image. EPUBs that were there before and have no cover are
   looked at again, in the background.
+- Edits are no longer lost: those of a record when another book finishes moving, those of an
+  account when it is activated or deactivated, and corrections of proposals with Escape.
+- *Back* on a password link that has expired no longer signs you out, and signing out without a
+  network says that it failed.
+- Errors are shown when a record is loaded again after a change, and long lists no longer keep
+  empty places when books are added or removed.
+- With the keyboard, the arrows turn the pages of an EPUB from its text, *Undo* can be reached
+  while a dialog is open, and the closed side menu of small screens is skipped.
+- Numbers, dates and punctuation follow the language of the interface everywhere.
+- EPUBs whose package has a document type or entities get their text, authors and cover, and
+  chapters protected by DRM are recognised whatever their name.
+- A file whose date is 0101-01-01, which Calibre writes when it knows none, gets no date, and one
+  without a title no longer gets a French one.
+- English titles keep the capital of a letter, as in "Vitamin A".
+- A PDF with text is made later when storage does not answer, and what was read again before a
+  second reading was stopped goes to the search.
+- Settings of the AI that are refused change nothing.
+- When one book of a request about many books fails, the answers for the others are kept.
+- Titles with a control character no longer break the OPDS catalogue, nor an import from Calibre.
+- When the database stops answering while a book is added, its files are never deleted if the book
+  was saved. On a local disk, a file that was just stored survives a power cut.
+- A background job that fails unexpectedly starts again, without stopping the others.
 
 ## [0.0.0] - 2026-12-29
 

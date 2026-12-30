@@ -1,6 +1,6 @@
 //! Reads the XML of files that people send.
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use roxmltree::{Document, ParsingOptions};
 
 /// Levels of elements, far more than any metadata have.
@@ -40,6 +40,60 @@ pub fn parse(xml: &str) -> Result<Document<'_>> {
     });
     ensure!(!long, "a name is too long");
     Ok(document)
+}
+
+/// Parses XML that has a reasonable shape. A document type is left out, and one with
+/// its own declarations refused: nothing useful has any.
+pub fn parse_lenient(xml: &str) -> Result<Document<'_>> {
+    parse(without_type(xml)?)
+}
+
+/// What follows the document type.
+fn without_type(xml: &str) -> Result<&str> {
+    let Some(start) = xml.find("<!DOCTYPE") else {
+        return Ok(xml);
+    };
+    let end = xml[start..].find('>').context("document type")?;
+    let (kind, content) = xml[start..].split_at(end + 1);
+    ensure!(!kind.contains('['), "declarations in the document type");
+    Ok(content)
+}
+
+/// The same document, without what only programs that know HTML can read.
+pub fn simple(xml: &str) -> Result<String> {
+    Ok(plain(without_type(xml)?))
+}
+
+/// Writes the named entities of HTML, such as `&nbsp;`, as characters: XML does not
+/// know them. Characters that it forbids are left out.
+pub fn plain(text: &str) -> String {
+    let allowed = |c: &char| !c.is_control() || matches!(c, '\n' | '\t' | '\r');
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('&') {
+        out.extend(rest[..start].chars().filter(allowed));
+        rest = &rest[start..];
+        let name = rest[1..].split(|c: char| !c.is_ascii_alphanumeric()).next();
+        let name = name.unwrap_or_default();
+        let end = name.len() + 2;
+        let known =
+            ["amp", "lt", "gt", "quot", "apos"].contains(&name) || rest[1..].starts_with('#');
+        if !known && !name.is_empty() && rest[1 + name.len()..].starts_with(';') {
+            let decoded = html_escape::decode_html_entities(&rest[..end]);
+            if decoded == rest[..end] {
+                out.push_str("&amp;");
+                rest = &rest[1..];
+            } else {
+                out.push_str(&html_escape::encode_text(&decoded));
+                rest = &rest[end..];
+            }
+        } else {
+            out.push('&');
+            rest = &rest[1..];
+        }
+    }
+    out.extend(rest.chars().filter(allowed));
+    out
 }
 
 /// Whether elements are nested at most [`MAX_DEPTH`] times, with few attributes and

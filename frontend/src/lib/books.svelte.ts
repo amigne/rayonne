@@ -63,7 +63,7 @@ export class BookPages {
     return [...this.pages.values()].flat().find((book) => book.id === id);
   }
 
-  private seen = [0, 0];
+  private seen: [number, number] = [0, 0];
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** Loads the books between two places, on screen, and as many before and after.
    * Not at once: dragging the scroll bar goes through thousands of books. */
@@ -98,6 +98,8 @@ export class BookPages {
         this.pages.clear();
         // eslint-disable-next-line svelte/prefer-svelte-reactivity -- as above
         this.asked = new Set([page]);
+        // Those on screen would stay empty until the list is scrolled.
+        this.show(...this.seen);
       }
       this.total = answer.total;
       this.toCheck = answer.to_check;

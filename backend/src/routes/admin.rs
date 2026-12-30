@@ -136,8 +136,9 @@ async fn set_ai_settings(
     ]);
     auth::ensure_global_admin(&user)?;
     let s = &state.settings;
+    // All of it before the first change: what is refused changes nothing.
     if let Some(limits) = req.limits {
-        limits.save(s).await?;
+        limits.check()?;
     }
     let url = req.openai_url.as_deref().and_then(opt);
     if url.is_some_and(|url| !url.starts_with("http://") && !url.starts_with("https://")) {
@@ -146,10 +147,21 @@ async fn set_ai_settings(
             "not an http or https address",
         ));
     }
-    if let Some(name) = req.provider.as_deref() {
-        let Some(provider) = Provider::parse(name) else {
-            return Err(AppError::rejected("provider_unknown", "unknown provider"));
-        };
+    let provider = match req.provider.as_deref().map(Provider::parse) {
+        Some(None) => return Err(AppError::rejected("provider_unknown", "unknown provider")),
+        provider => provider.flatten(),
+    };
+    if let Some(price) = &req.price {
+        let valid = |amount: f64| (0.0..=100_000.0).contains(&amount);
+        if !valid(price.input) || !valid(price.output) {
+            return Err(AppError::rejected("price_invalid", "invalid price"));
+        }
+    }
+
+    if let Some(limits) = req.limits {
+        limits.save(s).await?;
+    }
+    if let Some(provider) = provider {
         audit::detail("provider", provider.name());
         s.set_text(settings::AI_PROVIDER, Some(provider.name()))
             .await?;
@@ -176,10 +188,6 @@ async fn set_ai_settings(
         s.set_text(settings::ANTHROPIC_MODEL, opt(v)).await?;
     }
     if let Some(price) = req.price {
-        let valid = |amount: f64| (0.0..=100_000.0).contains(&amount);
-        if !valid(price.input) || !valid(price.output) {
-            return Err(AppError::rejected("price_invalid", "invalid price"));
-        }
         if let Some(model) = Model::resolve(s).await? {
             ai::set_price(s, &model.name, Some(price)).await?;
         }
@@ -938,6 +946,28 @@ mod tests {
 
     fn acceptance(token: &str) -> serde_json::Value {
         json!({ "token": token, "name": "Ada", "password": "password" })
+    }
+
+    #[sqlx::test]
+    async fn settings_of_the_ai_that_are_refused_change_nothing(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let admin = global_admin(&app).await;
+        let path = "/admin/settings/ai";
+        let before = app.get_json(&admin, path).await;
+        for wrong in [
+            json!({ "price": { "input": -1.0, "output": 1.0 } }),
+            json!({ "provider": "nobody" }),
+            json!({ "openai_url": "ftp://example.org" }),
+            json!({ "limits": { "user": -1, "server": null } }),
+        ] {
+            let mut all = json!({ "anthropic_model": "m", "anthropic_api_key": "secret",
+                "provider": "openai", "limits": { "user": 5, "server": 6 } });
+            let wanted = wrong.as_object().unwrap().clone();
+            all.as_object_mut().unwrap().extend(wanted);
+            let status = app.put_json(&admin, path, all).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong}");
+            assert_eq!(app.get_json(&admin, path).await, before, "{wrong}");
+        }
     }
 
     #[sqlx::test]

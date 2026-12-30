@@ -152,7 +152,7 @@
               {$t('import_give_access')}
             </button>
           {/if}
-        {:else if view.problem}
+        {:else if view.problem && view.problem !== 'import_turn'}
           <button disabled={busy} onclick={() => act(() => api.resumeImport(libraryId))}>
             {$t('import_try_now')}
           </button>
@@ -163,16 +163,25 @@
       {#if view.problem}<p class="error">{$t(`import_end_${view.problem}`)}</p>{/if}
       {#if view.state !== 'failed'}
         <ul>
-          <li>{$t('import_imported')} : <strong>{view.outcome.imported}</strong></li>
-          <li>{$t('import_skipped')} : <strong>{view.outcome.skipped_duplicates}</strong></li>
+          <li>{$t('import_imported')}{$t('colon')} <strong>{view.outcome.imported}</strong></li>
+          <li>
+            {$t('import_skipped')}{$t('colon')} <strong>{view.outcome.skipped_duplicates}</strong>
+          </li>
           {#if view.outcome.skipped_trashed}
-            <li>{$t('import_trashed')} : <strong>{view.outcome.skipped_trashed}</strong></li>
+            <li>
+              {$t('import_trashed')}{$t('colon')} <strong>{view.outcome.skipped_trashed}</strong>
+            </li>
           {/if}
-          <li>{$t('import_formats_stored')} : <strong>{view.outcome.formats_stored}</strong></li>
-          <li>{$t('import_covers_stored')} : <strong>{view.outcome.covers_stored}</strong></li>
+          <li>
+            {$t('import_formats_stored')}{$t('colon')}
+            <strong>{view.outcome.formats_stored}</strong>
+          </li>
+          <li>
+            {$t('import_covers_stored')}{$t('colon')} <strong>{view.outcome.covers_stored}</strong>
+          </li>
           {#if view.outcome.unknown_languages?.length}
             <li>
-              {$t('import_unknown_languages')} :
+              {$t('import_unknown_languages')}{$t('colon')}
               <strong>{view.outcome.unknown_languages.join(', ')}</strong>
             </li>
           {/if}

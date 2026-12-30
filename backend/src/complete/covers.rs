@@ -12,6 +12,8 @@ use uuid::Uuid;
 use super::decide::{Field, Origin, Reason};
 use super::set_origin;
 use crate::apart;
+use crate::content::Content;
+use crate::discarded;
 use crate::error::AppError;
 use crate::sources::Source;
 use crate::storage::EncryptedStore;
@@ -75,6 +77,7 @@ pub async fn poor(
 
 /// The first good cover among those proposed.
 pub async fn better(
+    pool: &PgPool,
     store: &Arc<EncryptedStore>,
     sources: &[Source],
     proposed: &[Proposed],
@@ -92,11 +95,7 @@ pub async fn better(
         if apart::flaw(&image).await?.is_some() {
             continue;
         }
-        let store = store.clone();
-        let stored = tokio::task::spawn_blocking(move || store.store(&image));
-        let key = stored
-            .await
-            .map_err(|e| AppError::Internal(e.to_string()))??;
+        let (key, ..) = discarded::store(pool, store, &Content::from(image)).await?;
         return Ok(Some(Better {
             key,
             source: one.source.clone(),
@@ -137,6 +136,7 @@ pub async fn replace(
             .await?;
         return Ok(true);
     };
+    discarded::kept(&mut *db, &better.key).await?;
     put(&mut *db, book, Some(&better.key)).await?;
     let sources = [better.source.clone()];
     set_origin(&mut *db, book, &[Field::Cover], Origin::Source, &sources).await?;

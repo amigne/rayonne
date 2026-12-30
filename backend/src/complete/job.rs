@@ -23,6 +23,7 @@ use super::{
 use crate::ai::Model;
 use crate::audit;
 use crate::batches::ask_all;
+use crate::discarded;
 use crate::error::AppError;
 use crate::isbn::{self, Edition};
 use crate::kind::Kind;
@@ -347,17 +348,21 @@ impl Completer {
         let mut case = case(&mut connection, job, answers.said.clone(), unanswered).await?;
         case.about = answers.issue.map(|(clues, _)| clues.about.clone());
         // It is asked once, when all is known.
-        let verdict = match answers.is_draft {
+        let decision = match answers.is_draft {
             true => None,
-            false => {
-                let decision = decide(&mut connection, job, &case, &answers).await?;
-                self.judge(job, &case, &decision).await?
-            }
+            false => Some(decide(&mut connection, job, &case, &answers).await?),
         };
+        // The AI can take minutes.
         drop(connection);
+        let verdict = match &decision {
+            Some(decision) => self.judge(job, &case, decision).await?,
+            None => None,
+        };
         let poor = covers::poor(&self.pool, &self.store, job.book_id).await?;
         let better = match &poor {
-            Some(_) => covers::better(&self.store, sources, &case.decide().covers).await?,
+            Some(_) => {
+                covers::better(&self.pool, &self.store, sources, &case.decide().covers).await?
+            }
             None => None,
         };
         let cover = (poor.as_ref(), better.as_ref());
@@ -366,10 +371,7 @@ impl Completer {
             .await;
         if let Some(better) = better.filter(|_| !matches!(is_used, Ok(true))) {
             // Removed from storage by the server, which knows which files its exports need.
-            sqlx::query("INSERT INTO discarded_files (object_key) VALUES ($1)")
-                .bind(&better.key)
-                .execute(&self.pool)
-                .await?;
+            discarded::unused(&self.pool, &[&*better.key]).await?;
         }
         is_used.map(drop)
     }

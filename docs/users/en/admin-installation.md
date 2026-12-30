@@ -75,7 +75,8 @@ RAYONNE_PORT=127.0.0.1:8080
 ## Settings
 
 They are in `.env`, next to `docker-compose.yml`. After a change, run
-`docker compose up -d` again.
+`docker compose up -d` again. Put a value that has a `$`, such as a password, between single
+quotes: Docker Compose would otherwise replace a part of it.
 
 | Variable | Role |
 |---|---|

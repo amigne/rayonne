@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type IndexState, type Progress } from '../lib/api';
-  import { explain, t } from '../lib/i18n';
+  import { explain, t, locale } from '../lib/i18n';
   import { repeat } from '../lib/repeat';
   import Modal from './Modal.svelte';
 
@@ -41,7 +41,7 @@
   <label class="bar">
     <span>{label}</span>
     <span class="muted">
-      {progress.done.toLocaleString()} / {progress.total.toLocaleString()}
+      {progress.done.toLocaleString($locale)} / {progress.total.toLocaleString($locale)}
     </span>
     <progress value={progress.total ? progress.done : 1} max={progress.total || 1}></progress>
   </label>
@@ -66,7 +66,7 @@
     {/if}
 
     {#if index.failure_count}
-      <h3>{$t('index_failures')} ({index.failure_count.toLocaleString()})</h3>
+      <h3>{$t('index_failures')} ({index.failure_count.toLocaleString($locale)})</h3>
       {#if index.failure_count > index.failures.length}
         <p class="muted">{$t('index_first_failures')}</p>
       {/if}

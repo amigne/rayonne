@@ -73,7 +73,11 @@ pub async fn of_pdf(file: &Content) -> Result<Vec<Found>, PdfError> {
     let pictures = match pictures {
         Ok(list) => list,
         Err(PdfError::NoTool) => return Err(PdfError::NoTool),
-        Err(PdfError::File(_)) => String::new(),
+        Err(PdfError::File(e)) => {
+            // Its scans are then only known by their lack of text.
+            tracing::warn!(error = %format!("{e:#}"), "the images of a PDF cannot be listed");
+            String::new()
+        }
     };
     Ok(choose(&page_sizes(&sizes), &covered(&pictures), &text))
 }

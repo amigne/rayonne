@@ -14,6 +14,7 @@
   import ePub, { type Book } from 'epubjs';
   import ComicPages from './ComicPages.svelte';
   import PartMissing from './PartMissing.svelte';
+  import Question from './Question.svelte';
   import type PdfPages from './PdfPages.svelte';
   import type { PdfLocation } from './PdfPages.svelte';
   import Waiting from './Waiting.svelte';
@@ -65,6 +66,8 @@
   let unknown = $state('');
   /** Notes that are not saved, by annotation, and why once it failed. */
   const drafts = new SvelteMap<string, { note: string; error: string }>();
+  /** A highlight with a note, whose deletion was asked for. */
+  let removing = $state.raw<Annotation | null>(null);
   let gone = false;
   onDestroy(() => (gone = true));
 
@@ -169,6 +172,7 @@
       },
       moved: (cfi, atEnd) => savePos({ cfi }, atEnd),
       turning: () => (looking = false),
+      key: onKeydown,
       selected: (selected) => (canHighlight = selected),
     });
     epub = view;
@@ -322,6 +326,11 @@
     } else if (kind === 'pdf' && a.location?.page) {
       showPdf(a.location);
     }
+  }
+
+  function askToRemove(a: Annotation): void {
+    if (drafts.get(a.id)?.note || a.note) removing = a;
+    else void removeAnnotation(a);
   }
 
   async function removeAnnotation(a: Annotation): Promise<void> {
@@ -688,7 +697,7 @@
                   />
                   {$t('share')}
                 </label>
-                <button class="ghost" onclick={() => removeAnnotation(a)}>{$t('delete')}</button>
+                <button class="ghost" onclick={() => askToRemove(a)}>{$t('delete')}</button>
               </li>
             {/each}
           </ul>
@@ -709,6 +718,17 @@
     {/if}
   </div>
 </section>
+
+{#if removing}
+  <Question
+    title={$t('annotation_delete')}
+    action={$t('delete')}
+    onYes={() => removing && void removeAnnotation(removing)}
+    onClose={() => (removing = null)}
+  >
+    {$t('annotation_delete_hint')} «&nbsp;{drafts.get(removing.id)?.note ?? removing.note}&nbsp;»
+  </Question>
+{/if}
 
 <style>
   .spoken {

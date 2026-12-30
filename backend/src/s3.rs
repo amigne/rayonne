@@ -464,7 +464,7 @@ impl ObjectStore for S3Store {
             .map(|_| ())
     }
 
-    fn clean(&self, before: SystemTime) -> Result<usize> {
+    fn clean(&self, before: SystemTime, _: &dyn Fn(&str) -> bool) -> Result<usize> {
         let before = before.duration_since(SystemTime::UNIX_EPOCH)?.as_secs() as i64;
         let before = format_iso(before);
         let mut removed = 0;
@@ -630,8 +630,8 @@ mod tests {
             self.0.put(key, content)
         }
 
-        fn clean(&self, before: SystemTime) -> Result<usize> {
-            self.0.clean(before)
+        fn clean(&self, before: SystemTime, is_named: &dyn Fn(&str) -> bool) -> Result<usize> {
+            self.0.clean(before, is_named)
         }
 
         fn get(&self, key: &str) -> Result<Object> {
@@ -917,9 +917,15 @@ mod tests {
             store.send_part(name, &upload, 1, &"x".into()).unwrap();
         }
         let hour = Duration::from_secs(3600);
-        assert_eq!(store.clean(SystemTime::now() - hour).unwrap(), 0);
+        assert_eq!(
+            store.clean(SystemTime::now() - hour, &|_| false).unwrap(),
+            0
+        );
         assert!(names.iter().all(|name| unfinished(&store).contains(name)));
-        assert_eq!(store.clean(SystemTime::now() + hour).unwrap(), 2);
+        assert_eq!(
+            store.clean(SystemTime::now() + hour, &|_| false).unwrap(),
+            2
+        );
         let left = names.map(|name| unfinished(&store).contains(&name));
         assert_eq!(left, [false, false, true]);
     }
@@ -966,7 +972,7 @@ mod tests {
         store.delete(&name).unwrap();
         assert_eq!(stored.unwrap(), read.unwrap());
         // The server also has the right to look for what was interrupted.
-        assert_eq!(store.clean(SystemTime::UNIX_EPOCH).unwrap(), 0);
+        assert_eq!(store.clean(SystemTime::UNIX_EPOCH, &|_| false).unwrap(), 0);
     }
 
     #[sqlx::test]
