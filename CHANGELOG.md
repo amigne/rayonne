@@ -20,6 +20,9 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ### Changed
 
+- The log of the cleaning tells a file that takes too long, too much memory or stops on an error
+  from one that is too large. When the images of a file take more than three hours, the others
+  stay as they are.
 - `docker-compose.yml` names the images of the database and of the vector server with their
   digest: they only change with a new version of this file.
 - The page of a book only shows the present size of each file, no longer the space saved when

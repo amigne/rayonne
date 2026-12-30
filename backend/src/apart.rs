@@ -44,6 +44,8 @@ const MAX_SECONDS_TO_CLEAN: &str = "86400";
 const TIMEOUT: Duration = Duration::from_secs(1800);
 const TIMEOUT_TO_CLEAN: Duration = Duration::from_secs(6 * 3600);
 const MAX_ANSWER: u64 = 512 << 20;
+/// Of the passages of a book, with the place of each: well above the text that is read.
+const MAX_ANSWER_OF_TEXT: u64 = 160 << 20;
 /// What was decided comes with the file.
 const MAX_CLEANED: u64 = clean::MAX_FILE + (64 << 20);
 /// The process ends with this code after it wrote a [`Refusal`].
@@ -277,7 +279,7 @@ pub async fn clean(
 ) -> Result<(clean::Outcome, clean::log::Log), AppError> {
     let answer = ask(Task::Clean(format), file.into()).await?.ok();
     Ok(answer.and_then(clean::unpack).unwrap_or_else(|| {
-        let left = clean::Outcome::Left(clean::Reason::TooLarge);
+        let left = clean::Outcome::Left(clean::Reason::Failed);
         (left, Default::default())
     }))
 }
@@ -305,6 +307,7 @@ async fn ask(task: Task, file: Input<'_>) -> Result<Result<Vec<u8>, Refusal>, Ap
             MAX_CLEANED,
             TIMEOUT_TO_CLEAN,
         ),
+        Task::Text => (MAX_MEMORY, MAX_SECONDS, MAX_ANSWER_OF_TEXT, TIMEOUT),
         _ => (MAX_MEMORY, MAX_SECONDS, MAX_ANSWER, TIMEOUT),
     };
     let _place = match &task {

@@ -99,6 +99,10 @@ pub async fn is_password_of(password: &str, hash: Option<&str>) -> Result<bool, 
         })
         .await;
     }
+    // As long as the others wait at this moment, but without keeping the place.
+    let turn = PLACES[For::Known as usize].acquire();
+    let turn = tokio::time::timeout(PASSWORD_WAIT, turn).await;
+    drop(turn.map_err(|_| AppError::TooManyRequests)?);
     let Ok(place) = PLACES[For::Strangers as usize].try_acquire() else {
         // The answer is known. Waiting for a place, or refusing for lack of one, would tell
         // that this address has no account.

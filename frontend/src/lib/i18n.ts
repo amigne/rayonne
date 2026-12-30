@@ -958,6 +958,8 @@ export const messages: Record<Locale, Dict> = {
       'Fichier laissé tel quel : il est signé, et un changement annulerait sa signature.',
     clean_result_damaged: 'Fichier laissé tel quel : il est abîmé.',
     clean_result_too_large: 'Fichier laissé tel quel : il est trop volumineux.',
+    clean_result_failed:
+      'Fichier laissé tel quel : son nettoyage demande trop de temps ou de mémoire, ou s’arrête sur une erreur.',
     clean_result_refused: 'Fichier laissé tel quel : le contrôle final a refusé le nouveau.',
     clean_result_unavailable: 'Échec : le stockage n’a pas donné ou enregistré le fichier.',
     clean_result_interrupted: 'Échec : le nettoyage de ce fichier s’est interrompu plusieurs fois.',
@@ -991,6 +993,7 @@ export const messages: Record<Locale, Dict> = {
     clean_image_name: 'image laissée telle quelle : son nom ne peut pas être changé sans risque',
     clean_image_order: 'image laissée telle quelle : elle décalerait les pages',
     clean_image_no_tool: 'image laissée telle quelle : l’outil jpegtran manque sur le serveur',
+    clean_image_no_time: 'image laissée telle quelle : les autres ont pris tout le temps prévu',
     rejected_cleaning_running: 'Un nettoyage est déjà en cours dans cette bibliothèque.',
     rejected_cleaning_empty: 'Aucun fichier à nettoyer.',
     'audit_library.clean': 'Nettoyage des fichiers lancé',
@@ -2459,6 +2462,8 @@ export const messages: Record<Locale, Dict> = {
       'File left as it was: it is signed, and a change would break its signature.',
     clean_result_damaged: 'File left as it was: it is damaged.',
     clean_result_too_large: 'File left as it was: it is too large.',
+    clean_result_failed:
+      'File left as it was: cleaning it takes too long or too much memory, or stops on an error.',
     clean_result_refused: 'File left as it was: the final check refused the new one.',
     clean_result_unavailable: 'Failure: storage did not give or save the file.',
     clean_result_interrupted: 'Failure: the cleaning of this file was interrupted several times.',
@@ -2491,6 +2496,7 @@ export const messages: Record<Locale, Dict> = {
     clean_image_name: 'image left as it was: its name cannot be changed safely',
     clean_image_order: 'image left as it was: it would shift the pages',
     clean_image_no_tool: 'image left as it was: the server lacks the tool jpegtran',
+    clean_image_no_time: 'image left as it was: the others took all the time allowed',
     rejected_cleaning_running: 'The files of this library are already being cleaned.',
     rejected_cleaning_empty: 'No file to clean.',
     'audit_library.clean': 'Cleaning of files started',

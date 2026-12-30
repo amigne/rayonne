@@ -3,11 +3,12 @@
 
 use std::collections::HashSet;
 use std::io::Write;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Context, Result};
+use nix::fcntl::{fcntl, FcntlArg};
 use nix::sys::memfd::{memfd_create, MFdFlags};
 use serde_json::{json, Value};
 use sqlx::types::Json;
@@ -305,7 +306,7 @@ async fn add_text(
     if signed.context("looking for a signature")? {
         return Err(Problem::Signed);
     }
-    let input = memory(original)?;
+    let input = named(original)?;
     // 2: it is not, or cannot be read, which the next command tells.
     if qpdf(&["--is-encrypted", &input.path]).await?.0 == Some(0) {
         return Err(Problem::Protected);
@@ -339,6 +340,8 @@ async fn add_text(
     let (status, made) = qpdf_within(most, &[&input.path, &update, "-"]).await?;
     ensure_done(status)?;
     let read: Vec<i32> = words.iter().map(|(page, ..)| *page as i32).collect();
+    // Before the new file is compared, which takes memory too.
+    drop((input, change, objects, words));
     check(original, &made, &pages, &read).await?;
     Ok(made)
 }
@@ -408,6 +411,19 @@ async fn check(
 struct Memory {
     path: String,
     _file: std::fs::File,
+}
+
+/// Same, without another copy of what is already in a file.
+fn named(content: &Content) -> Result<Memory> {
+    let Some(file) = content.file() else {
+        return memory(content);
+    };
+    // As below, the programs that are started get it.
+    let copy = fcntl(file, FcntlArg::F_DUPFD(3)).context("temporary file")?;
+    // SAFETY: this descriptor was just made, and nothing else has it.
+    let file = unsafe { std::fs::File::from_raw_fd(copy) };
+    let path = format!("/dev/fd/{}", file.as_raw_fd());
+    Ok(Memory { path, _file: file })
 }
 
 fn memory(content: &[u8]) -> Result<Memory> {
