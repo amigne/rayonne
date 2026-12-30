@@ -708,7 +708,10 @@ pub async fn undo(
     let is_ours = |field: &Field| {
         let origin = origins.get(field).filter(|o| !o.confirmed);
         let origin = origin.map(|o| o.origin);
-        matches!(origin, Some(Origin::Source | Origin::Ai | Origin::File))
+        matches!(
+            origin,
+            Some(Origin::Source | Origin::Ai | Origin::AiAlone | Origin::File)
+        )
     };
     let mut fields: HashSet<Field> = before.values.keys().copied().filter(is_ours).collect();
     // These two only make sense together.

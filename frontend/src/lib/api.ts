@@ -1222,7 +1222,10 @@ export const api = {
   completion(library: string): Promise<CompletionState> {
     return request(`/libraries/${library}/completion`);
   },
-  setCompletion(library: string, change: { enabled?: boolean; ai?: boolean }): Promise<unknown> {
+  setCompletion(
+    library: string,
+    change: { enabled?: boolean; ai?: boolean; unknown?: boolean },
+  ): Promise<unknown> {
     return request(`/libraries/${library}/completion`, {
       method: 'PUT',
       body: JSON.stringify(change),

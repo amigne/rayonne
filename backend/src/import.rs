@@ -224,9 +224,9 @@ async fn insert_upload(
     let tags = spell(known, &meta.tags);
     let book_id: Uuid = sqlx::query_scalar(
         "INSERT INTO books (library_id, title, title_sort, author_sort, publisher_id, series_id, series_index, pubdate, \
-         comments, cover_object_key, has_cover, added_at, last_modified, kind) \
+         comments, cover_object_key, has_cover, added_at, last_modified, kind, title_is_file_name) \
          VALUES ($1, $2, $9, NULLIF($10, ''), $3, $4, COALESCE($5, 1), \
-         $6::timestamp AT TIME ZONE 'UTC', $7, $8, $8 IS NOT NULL, now(), now(), $11) RETURNING id",
+         $6::timestamp AT TIME ZONE 'UTC', $7, $8, $8 IS NOT NULL, now(), now(), $11, $12) RETURNING id",
     )
     .bind(library_id)
     .bind(&meta.title)
@@ -239,6 +239,7 @@ async fn insert_upload(
     .bind(title_sort(&meta.title, meta.language.as_deref()))
     .bind(roles::sort_key(&authors))
     .bind(kind)
+    .bind(meta.title_is_file_name)
     .fetch_one(&mut *db)
     .await?;
 

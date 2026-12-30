@@ -158,6 +158,7 @@ administrators of a library can do without it, in the same place.
 - It writes a summary and tags when no source has any, for books that at least one source knows.
   They are marked as written by an AI. It takes the tags that the library uses first.
 - It is asked once for each book, and only if there is something to choose or to write.
+- It says nothing of a book that no source knows, unless the library asks for it: see below.
 - When there is no AI, when it does not answer, or when its [monthly limit](#limits-of-the-ai) is
   reached, the rules are enough and the book does not wait. Tokens count for the person who started
   the work, or only for the whole server when a book was just added.
@@ -165,6 +166,27 @@ administrators of a library can do without it, in the same place.
   is the choice of another value of the list, or a wrong summary.
 
 The page of the book tells which values the AI chose, and between which.
+
+### Books that no source knows
+
+No source knows some books and comics: small publishers, old editions, self-published works. The
+administrators of a library can let the AI write their summary and their tags, with "Let the AI
+describe the books that no source knows", in "Automatic completion". It is off at first, and needs
+the AI of the option above.
+
+- **Nothing can confirm what it writes.** The AI must first say whether it knows this very book. If
+  it does not, or is not sure, nothing is written.
+- It only writes the summary and the tags, never a title, a date, a publisher or an ISBN.
+- It is asked once all the sources answered that they do not know the book. When one of them is out
+  of order, the book waits as the others do; if it never answers, the AI is not asked.
+- It is not asked without an author, when the title is only the name of the file, nor about what can
+  be an issue of a newspaper or a magazine.
+- These values are to check, with a reason of their own. The page of the book says that an AI wrote
+  the description, also once someone confirmed it.
+- When a source knows the book later, what it says replaces what the AI wrote and nobody confirmed.
+  Undoing the completion of the book removes it too.
+- Each book counts within the [monthly limits](#limits-of-the-ai). The estimate shown before
+  completing books that are already there includes them, since it counts a question for each book.
 
 ## Many books at once
 

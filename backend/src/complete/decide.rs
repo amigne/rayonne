@@ -108,6 +108,8 @@ pub enum Origin {
     File,
     Source,
     Ai,
+    /// Written by the AI about a document that no source knows.
+    AiAlone,
     Person,
 }
 
@@ -134,6 +136,8 @@ pub struct Case {
     pub unanswered: bool,
     /// The title of an issue is already made from the rest.
     pub title_built: bool,
+    /// The title is only the name of the file.
+    pub title_is_file_name: bool,
     /// What the file of an issue says of it, for the AI.
     pub about: Option<Value>,
 }
@@ -162,6 +166,8 @@ pub enum Reason {
     Order,
     /// The library already has this issue.
     Duplicate,
+    /// The AI wrote it, and no source knows the document.
+    AiAlone,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -387,7 +393,12 @@ impl Case {
         };
         // They tell about the book whatever its edition, and cannot be compared.
         if matches!(field, Field::Comments | Field::Tags) {
-            if current.is_none() && !suspect {
+            // What the AI wrote was only for want of a source.
+            let is_from_ai = matches!(
+                self.origins.get(&field),
+                Some((Origin::Ai | Origin::AiAlone, false))
+            );
+            if (current.is_none() || is_from_ai) && !suspect {
                 change(first, vec![first.source.to_string()]);
             }
             return;
