@@ -242,6 +242,7 @@ mod tests {
             email: String::new(),
             is_global_admin: false,
             limits,
+            session: None,
         }
     }
 

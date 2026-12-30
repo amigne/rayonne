@@ -665,6 +665,8 @@ pub async fn replace_cover(
     Path(book_id): Path<Uuid>,
     image: Bytes,
 ) -> Result<Json<Value>, AppError> {
+    // It can have taken long to come.
+    auth::still(&state.pool, &user).await?;
     let library = writable_book(&state, &user, book_id).await?;
     check_cover(&image)?;
     let image = Content::from(image.to_vec());
@@ -1213,5 +1215,29 @@ mod tests {
         };
         let (status, ()) = tokio::join!(edit, meet);
         assert_eq!(status, StatusCode::OK);
+    }
+
+    #[sqlx::test]
+    async fn a_cover_that_comes_after_the_end_of_the_session_is_refused(pool: PgPool) {
+        let app = TestApp::new(pool.clone());
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        let book = app.book(library, "PDF", b"text").await;
+        let slow = futures_util::stream::once(async move {
+            sqlx::query("DELETE FROM sessions")
+                .execute(&pool)
+                .await
+                .map(|_| vec![0xFF, 0xD8, 0xFF])
+        });
+        let request = axum::http::Request::put(format!("/api/books/{book}/cover"));
+        let body = axum::body::Body::from_stream(slow);
+        let (status, ..) = app.exchange(&writer, request, body).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let covers: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM books WHERE cover_object_key IS NOT NULL")
+                .fetch_one(&app.pool)
+                .await
+                .unwrap();
+        assert_eq!(covers, 0);
     }
 }
