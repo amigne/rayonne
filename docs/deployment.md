@@ -113,7 +113,7 @@ taking others. Debian packages are the current ones of the release.
 Images are named with their digest, so that the same sources always use the same ones, for
 both architectures. Dependabot proposes their updates and those of the actions of CI every
 week, in pull requests to `dev`: see `.github/dependabot.yml`. Those of the tools and of the
-services of CI are in `.github/images/Dockerfile`. When it changes an image that is also
+services of CI are in `docker/Dockerfile`. When it changes an image that is also
 named in `.github/workflows/ci.yml`, such as `pgvector` of `docker-compose.yml` and `versitygw`,
 or in the first line of the `Dockerfile`, change it there too: a check compares them.
 

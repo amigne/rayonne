@@ -15,6 +15,7 @@ server, a PostgreSQL database and a Svelte interface, released as one Docker ima
 | `docs/` | Documentation |
 | `.github/` | CI workflows and the scripts they run |
 | `Dockerfile`, `docker-compose*.yml` | Image and deployment |
+| `docker/` | List of the images that only CI uses |
 | `VERSION` | Version number of the whole project |
 
 `backend/` and `frontend/` stay at the root of the repository: do not move them into
