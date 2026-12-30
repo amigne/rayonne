@@ -2,9 +2,11 @@
   import { untrack } from 'svelte';
   import { api, ApiError, type Account, type Deletion, type PasswordLink } from '../lib/api';
   import { countBooks, explain, fill, t } from '../lib/i18n';
+  import { presence, tellLate } from '../lib/late';
   import { draft } from '../lib/unsaved.svelte';
   import CopyButton from './CopyButton.svelte';
   import Modal from './Modal.svelte';
+  import Question from './Question.svelte';
 
   let {
     account,
@@ -30,7 +32,12 @@
   let deletion = $state<Deletion | null>(null);
   let link = $state<PasswordLink | null>(null);
   let copied = $state('');
+  const here = presence();
   let busy = $state(false);
+  /** Libraries that only this account manages, before it is deactivated. */
+  let alone = $state<string[]>([]);
+  /** A link that was not copied would be lost with the dialog. */
+  const isShown = $derived(!!link && !link.email_sent && copied !== link.link);
   let error = $state('');
 
   async function run(action: () => Promise<unknown>): Promise<void> {
@@ -41,6 +48,7 @@
       await action();
     } catch (e) {
       error = $explain(e);
+      if (here.gone) tellLate(account.email, error);
     }
     busy = false;
   }
@@ -48,14 +56,24 @@
   async function change(changes: Partial<Account>): Promise<void> {
     await run(async () => {
       await api.changeAccount(id, changes);
-      onChanged(id);
+      edited.saved();
+      onChanged(id, isShown ? { ...account, ...changes } : undefined);
     });
+  }
+
+  /** Deactivates it, unless this would leave libraries that nobody can manage: it asks first. */
+  async function deactivate(): Promise<void> {
+    await run(async () => {
+      const { libraries, unmanaged } = await api.accountDeletion(id);
+      alone = [...libraries.map(({ name }) => name), ...unmanaged];
+    });
+    if (!error && !alone.length && !here.gone) await activate(false);
   }
 
   async function activate(active: boolean): Promise<void> {
     await run(async () => {
       await api.changeAccount(account.id, { active });
-      onChanged(id, edited.changed ? { ...account, active } : undefined);
+      onChanged(id, edited.changed || isShown ? { ...account, active } : undefined);
     });
   }
 
@@ -89,7 +107,7 @@
   {onClose}
   {busy}
   changed={edited.changed}
-  secret={!!link && !link.email_sent && copied !== link.link}
+  secret={isShown}
 >
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if deletion}
@@ -144,7 +162,7 @@
       </div>
     </form>
     {#if !own}
-      {#if account.active}
+      {#if account.active || isShown}
         <hr />
         <p class="muted">{$t('password_link_hint')}</p>
         {#if link}
@@ -163,7 +181,7 @@
             {/key}
           {/if}
           <button
-            disabled={busy}
+            disabled={busy || !account.active}
             onclick={() => run(async () => (link = await api.givePasswordLink(id)))}
           >
             {$t('password_link')}
@@ -173,7 +191,7 @@
       <hr />
       <p class="muted">{$t('account_deactivate_hint')}</p>
       <div class="actions">
-        <button disabled={busy} onclick={() => activate(!account.active)}>
+        <button disabled={busy} onclick={() => (account.active ? deactivate() : activate(true))}>
           {$t(account.active ? 'account_deactivate' : 'account_activate')}
         </button>
         <button class="danger ghost" disabled={busy} onclick={() => run(show)}>
@@ -183,6 +201,17 @@
     {/if}
   {/if}
 </Modal>
+
+{#if alone.length}
+  <Question
+    title={$t('account_deactivate')}
+    action={$t('account_deactivate')}
+    onYes={() => void activate(false)}
+    onClose={() => (alone = [])}
+  >
+    {$t('account_deactivate_unmanaged')} <strong>{alone.join(', ')}</strong>
+  </Question>
+{/if}
 
 <style>
   form {

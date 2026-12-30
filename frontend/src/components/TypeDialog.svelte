@@ -2,6 +2,7 @@
   import { api } from '../lib/api';
   import { types, type DocumentType } from '../lib/browse.svelte';
   import { countBooks, explain, t } from '../lib/i18n';
+  import { presence, tellLate } from '../lib/late';
   import { notices } from '../lib/notices.svelte';
   import Modal from './Modal.svelte';
 
@@ -21,11 +22,13 @@
     chosen: string[] | null;
     /** How many documents are on screen. */
     total: number;
-    onChanged: () => void;
+    /** The dialog may have been closed before the answer. */
+    onChanged: (isHere: boolean) => void;
     onClose: () => void;
   } = $props();
 
   let type = $state<DocumentType>();
+  const here = presence();
   let busy = $state(false);
   let error = $state('');
 
@@ -37,9 +40,10 @@
     try {
       const { changed } = await api.changeTypes(libraryId, filters, type, chosen);
       notices.add({ text: `${$t('change_type_done')} ${$countBooks(changed)}`, error: false });
-      onChanged();
+      onChanged(!here.gone);
     } catch (err) {
       error = $explain(err);
+      if (here.gone) tellLate($t('change_type'), error);
       busy = false;
     }
   }

@@ -2,6 +2,7 @@
   import { api } from '../lib/api';
   import { currentView, sameView, showView, type View } from '../lib/browse.svelte';
   import { explain, t } from '../lib/i18n';
+  import { tellLate } from '../lib/late';
   import ChipSelect from './ChipSelect.svelte';
   import Modal from './Modal.svelte';
   import Question from './Question.svelte';
@@ -11,6 +12,8 @@
 
   let views = $state.raw<View[]>([]);
   let managing = $state(false);
+  /** How many times the dialog was closed: an answer can come later. */
+  let closed = 0;
   let deleting = $state.raw<View | null>(null);
   let name = $state('');
   let busy = $state(false);
@@ -41,15 +44,24 @@
     }
   }
 
+  function close(): void {
+    managing = false;
+    closed += 1;
+  }
+
+  /** Whether it is done, with the dialog still there. */
   async function run(request: () => Promise<unknown>): Promise<boolean> {
+    const before = closed;
     busy = true;
     error = '';
     try {
       await request();
       await load();
-      return true;
+      return closed === before;
     } catch (e) {
-      error = $explain(e);
+      const why = $explain(e);
+      if (closed === before) error = why;
+      else tellLate($t('views'), why);
       return false;
     } finally {
       busy = false;
@@ -60,7 +72,7 @@
 
   async function save(e: Event): Promise<void> {
     e.preventDefault();
-    if (await run(() => api.saveView(name, now))) managing = false;
+    if (await run(() => api.saveView(name, now))) close();
   }
 </script>
 
@@ -80,7 +92,7 @@
 </ChipSelect>
 
 {#if managing}
-  <Modal title={$t('views')} onClose={() => (managing = false)} {busy}>
+  <Modal title={$t('views')} onClose={close} {busy}>
     <form onsubmit={save}>
       <label for="view-name">{$t('view_name')}</label>
       <div class="row">

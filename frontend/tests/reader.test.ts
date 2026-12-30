@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import Reader from '../src/components/Reader.svelte';
 import { api, ApiError } from '../src/lib/api';
 import type { EpubEvents } from '../src/lib/epub';
+import { messages } from '../src/lib/i18n';
 import { notices } from '../src/lib/notices.svelte';
+import { unsaved } from '../src/lib/unsaved.svelte';
 
 /** Stands for the pages of an EPUB. */
 const pages = vi.hoisted(() => ({
@@ -169,4 +171,26 @@ describe('a comic whose pages are all on screen', () => {
     expect(await read(3, async () => {})).toBe(false));
   it('is not read when its page did not come', async () =>
     expect(await read(1, () => Promise.reject(new Error('damaged')))).toBe(false));
+});
+
+it('a note being typed holds the page, and is saved when the book is closed', async () => {
+  const user = userEvent.setup();
+  const location = { cfi: 'passage' };
+  const one = { id: 'n', format: 'EPUB', location, excerpt: 'Words', color: 'blue' };
+  const annotations = [{ ...one, note: null, shared: false }];
+  vi.spyOn(api, 'annotations').mockResolvedValue({ annotations, shared: [] } as never);
+  const update = vi.spyOn(api, 'updateAnnotation').mockResolvedValue(undefined as never);
+  const { unmount } = await open();
+  await user.click(button(/Annotations/));
+  const note = await screen.findByLabelText(messages.fr.note_ph);
+  expect(unsaved.onPage).toBe(false);
+  await user.type(note, 'First');
+  expect(unsaved.onPage).toBe(true);
+  await user.tab();
+  await waitFor(() => expect(unsaved.onPage).toBe(false));
+  expect(update).toHaveBeenLastCalledWith('n', { note: 'First', color: 'blue' });
+  await user.type(note, ' more');
+  unmount();
+  expect(update).toHaveBeenLastCalledWith('n', { note: 'First more', color: 'blue' });
+  expect(update).toHaveBeenCalledTimes(2);
 });

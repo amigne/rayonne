@@ -150,7 +150,7 @@ it('gives a new access to an import that waits for it', async () => {
   expect(screen.queryByRole('tab')).toBeNull();
   const address = screen.getByLabelText<HTMLInputElement>(/URL du serveur WebDAV/);
   expect([address.value, address.disabled]).toEqual(['https://nas.example.org/dav', true]);
-  await user.type(screen.getByLabelText(/Nom d'utilisateur/), 'me');
+  await user.type(screen.getByLabelText(/Nom d’utilisateur/), 'me');
   await user.type(screen.getByLabelText(/^Mot de passe/), 'new');
   await user.click(await button('Continuer l’import'));
   expect(resumes).toHaveBeenCalledWith('l1', { username: 'me', password: 'new' });

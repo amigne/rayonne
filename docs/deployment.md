@@ -114,8 +114,8 @@ Images are named with their digest, so that the same sources always use the same
 both architectures. Dependabot proposes their updates and those of the actions of CI every
 week, in pull requests to `dev`: see `.github/dependabot.yml`. Those of the tools and of the
 services of CI are in `docker/Dockerfile`. When it changes an image that is also
-named in `.github/workflows/ci.yml` or in the first line of the `Dockerfile`, change it
-there too: a check compares them.
+named in `.github/workflows/ci.yml`, such as `pgvector` of `docker-compose.yml` and `versitygw`,
+or in the first line of the `Dockerfile`, change it there too: a check compares them.
 
 ## Releasing (maintainers)
 
@@ -135,8 +135,8 @@ To release it:
 2. In `dev`, remove the suffix of the version as above. In `CHANGELOG.md`, replace *Unreleased* with
    the version and the date, change the sentence below it, and make its link at the end lead to the
    release. In `docs/users/*/admin-installation.md`, write the version
-   in the address of `docker-compose.yml` and in `RAYONNE_VERSION`: `check-version.sh` compares the
-   first one.
+   in the address of `docker-compose.yml` and in `RAYONNE_VERSION`: `check-version.sh` compares
+   them.
 3. Merge `dev` into `master` with a pull request.
 4. Once CI is green on `master`, tag that commit:
    `git fetch origin && git tag v1.0.0 origin/master && git push origin v1.0.0`.

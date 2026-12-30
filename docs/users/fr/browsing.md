@@ -24,6 +24,10 @@ de temps elles continuent.
 
 Votre choix est retrouvé sur tous vos appareils.
 
+Quand vous rechargez la page, les mêmes livres sont à l'écran, avec les mêmes filtres et la même
+recherche. Quand vous ouvrez à nouveau Rayonne sur cet appareil, il montre les dernières
+bibliothèques que vous avez choisies. Vous déconnecter efface tout cela.
+
 ## Trier et filtrer
 
 Choisissez l'ordre avec le bouton de tri. Le bouton voisin l'inverse.

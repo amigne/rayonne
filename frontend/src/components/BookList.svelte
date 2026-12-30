@@ -15,6 +15,7 @@
   import { byline, cardTitle, inSeries, issueDate, locale, shownTitle, t } from '../lib/i18n';
   import { languageName } from '../lib/languages';
   import { spine, SPINE, THINNEST } from '../lib/looks';
+  import { onResize } from '../lib/steady';
   import type { Box } from '../lib/taken';
   import CheckBadge from './CheckBadge.svelte';
   import Cover from './Cover.svelte';
@@ -111,6 +112,7 @@
     (sorts as readonly string[]).includes(column);
 
   const lines = $derived(Math.ceil(books.total / layout.perLine));
+  const height = $derived(lines * step - layout.gap);
   const firstLine = $derived(Math.max(0, Math.floor(position / step) - 2));
   const lastLine = $derived(Math.ceil((position + viewport) / step) + 2);
   const first = $derived(Math.min(firstLine * layout.perLine, Math.max(0, books.total - 1)));
@@ -137,11 +139,30 @@
     (document.querySelector<HTMLElement>('.appbar')?.offsetHeight ?? 0) +
     (tooWide ? 0 : (head?.offsetHeight ?? 0));
 
+  /** The layout to have, and the one in which the place was last restored. */
+  const wanted = $derived(`${browse.mode} ${layout.perLine} ${step}`);
+  let shown = '';
+
+  /** Where the list was in the window. */
+  let top = 0;
+  /** Keeps the same books on screen when what is above them has another height, such as
+   * suggestions that arrive later, unless the start of the list is there too. */
+  function hold(): void {
+    if (!list) return;
+    const by = list.getBoundingClientRect().top - top;
+    if (shown === wanted && !leaving && position > 0) {
+      window.scrollBy({ top: by, behavior: 'instant' });
+    }
+    look();
+  }
+  $effect(() => (list ? onResize(list, hold) : undefined));
+
   /** Looks at what is on screen, and remembers it. */
   function look(): void {
-    // Not laid out yet: the scrolling is not the user's.
-    if (!list || !shown || leaving) return;
-    position = barHeight() - list.getBoundingClientRect().top;
+    // Not laid out yet, or no longer the same way: the scrolling is not the user's.
+    if (!list || shown !== wanted || leaving) return;
+    top = list.getBoundingClientRect().top;
+    position = barHeight() - top;
     viewport = window.innerHeight - barHeight();
     const line = Math.min(Math.max(0, Math.floor(position / step)), Math.max(0, lines - 1));
     const start = line * layout.perLine;
@@ -160,19 +181,21 @@
     const at = place.current;
     if (!list) return;
     const line = Math.floor((at?.index ?? 0) / layout.perLine);
-    const offset = exactly ? (at?.offset ?? 0) : 0;
+    // The lines may have had another height when it was remembered.
+    const offset = exactly ? Math.min(at?.offset ?? 0, layout.line) : 0;
     if (at && (exactly || at.index > 0)) {
+      // It may still have the height of the former layout, too low to scroll that far.
+      list.style.height = `${height}px`;
       const top = list.getBoundingClientRect().top + window.scrollY - barHeight();
       window.scrollTo(0, top + line * step + offset);
     }
   }
 
   // Layout and books on screen.
-  let shown = '';
   let shownMode: ViewMode | undefined;
   let shownBooks: BookPages | undefined;
   $effect(() => {
-    const now = `${browse.mode} ${layout.perLine} ${step}`;
+    const now = wanted;
     if (!width || leaving || (now === shown && books === shownBooks)) return;
     const exactly = !shown || (books !== shownBooks && browse.mode === shownMode);
     shown = now;
@@ -361,7 +384,7 @@
   }}
   onresize={() => {
     drop();
-    look();
+    hold();
   }}
 />
 
@@ -515,7 +538,7 @@
   <div
     class="all"
     role={browse.mode === 'list' ? 'rowgroup' : undefined}
-    style:height="{lines * step - layout.gap}px"
+    style:height="{height}px"
     style:min-width="{tooWide ? least : 0}px"
     bind:this={list}
   >

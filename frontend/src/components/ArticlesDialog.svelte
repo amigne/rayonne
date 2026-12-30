@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import { api, type Article } from '../lib/api';
   import { explain, fill, t } from '../lib/i18n';
+  import { presence, tellLate } from '../lib/late';
   import { draft } from '../lib/unsaved.svelte';
   import ListInput from './ListInput.svelte';
   import Modal from './Modal.svelte';
@@ -15,7 +16,8 @@
     bookId: string;
     articles: Article[];
     onClose: () => void;
-    onSaved: () => void;
+    /** The dialog may have been closed before the answer. */
+    onSaved: (isHere: boolean) => void;
   } = $props();
 
   let lastKey = 0;
@@ -35,6 +37,7 @@
   const edited = draft(() => rows);
   let inputs = $state<Record<number, ListInput | undefined>>({});
   let list = $state<HTMLOListElement>();
+  const here = presence();
   let busy = $state(false);
   let error = $state('');
 
@@ -74,9 +77,10 @@
         page: page || null,
       }));
       await api.saveArticles(bookId, written, known);
-      onSaved();
+      onSaved(!here.gone);
     } catch (err) {
       error = $explain(err);
+      if (here.gone) tellLate($t('articles'), error);
     }
     busy = false;
   }
