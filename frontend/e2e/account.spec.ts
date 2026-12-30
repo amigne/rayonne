@@ -197,6 +197,10 @@ test('deactivating and deleting an account', async ({ page, language, newPerson,
 
   await row.getByRole('button').click();
   await button('account_deactivate').click();
+  // Nobody else can manage this library.
+  const deactivation = admin.dialog(admin.t('account_deactivate'));
+  await expect(deactivation.getByText(library)).toBeVisible();
+  await deactivation.getByRole('button', { name: admin.t('account_deactivate') }).click();
   await expect(row).toContainText(admin.t('account_off'));
   await owner.page.reload();
   await expect(owner.page.getByLabel(owner.t('password'))).toBeVisible();

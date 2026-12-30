@@ -531,7 +531,7 @@ fn routes() -> Vec<Route> {
                 json!({ "library": LIBRARY }),
             ),
             answer: Reply::Book,
-            errors: &["book_not_found", "move_access_lost", "move_column", "move_download", "move_duplicate", "move_in_trash"],
+            errors: &["book_not_found", "move_access_lost", "move_column", "move_columns_full", "move_download", "move_duplicate", "move_in_trash"],
         },
         Route {
             method: "post",

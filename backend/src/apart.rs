@@ -52,11 +52,14 @@ const MAX_CLEANED: u64 = clean::MAX_FILE + (64 << 20);
 const REFUSED: i32 = 3;
 const SIGKILL: i32 = 9;
 
-/// Processes at the same time, whoever asks: each can take much memory.
-static PLACES: LazyLock<Semaphore> = LazyLock::new(|| {
-    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
-    Semaphore::new((2 * processors).max(4))
-});
+/// Processes at the same time, whoever asks: each can take much memory. Files that people add
+/// can keep theirs for minutes, so those who read have others.
+static PLACES: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(processors().max(3)));
+static PLACES_OF_PAGES: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(processors().max(2)));
+
+fn processors() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
 /// Far longer than most files take.
 const PATIENCE: Duration = Duration::from_secs(120);
 /// Between two looks at the server, which can stop without a word to its processes.
@@ -133,6 +136,14 @@ impl From<Refusal> for AppError {
 }
 
 impl Task {
+    /// Where it waits for its turn.
+    fn places(&self) -> &'static Semaphore {
+        match self {
+            Self::Entry(_) | Self::Count => &PLACES_OF_PAGES,
+            _ => &PLACES,
+        }
+    }
+
     fn arguments(&self) -> [String; 2] {
         let (name, detail) = match self {
             Self::Metadata(format) => ("metadata", format.to_string()),
@@ -313,8 +324,8 @@ async fn ask(task: Task, file: Input<'_>) -> Result<Result<Vec<u8>, Refusal>, Ap
     let _place = match &task {
         // One at a time, for hours.
         Task::Clean(_) => None,
-        _ => {
-            let place = tokio::time::timeout(PATIENCE, PLACES.acquire()).await;
+        task => {
+            let place = tokio::time::timeout(PATIENCE, task.places().acquire()).await;
             let place = place.map_err(|_| AppError::TooFast(5))?;
             Some(place.map_err(anyhow::Error::from)?)
         }
@@ -449,6 +460,14 @@ mod tests {
         }
         for (name, detail) in [("other", ""), ("metadata", "EXE"), ("entry", "-1")] {
             assert!(Task::parse(name, detail).is_err());
+        }
+    }
+
+    #[test]
+    fn those_who_read_do_not_wait_behind_added_files() {
+        let added = Task::Metadata("EPUB").places();
+        for task in [Task::Entry(0), Task::Count] {
+            assert!(!std::ptr::eq(task.places(), added));
         }
     }
 

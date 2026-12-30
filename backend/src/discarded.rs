@@ -14,6 +14,8 @@ use crate::storage::EncryptedStore;
 
 /// How many files to remove between two looks at the database.
 const BATCH: i64 = 100;
+/// Batches that a request removes: someone waits for its answer, and the server does the rest.
+const MAX_BATCHES: usize = 3;
 /// Files that cannot be removed, one after the other, before giving up until the next time.
 const MAX_FAILURES: usize = 5;
 /// Between two looks for transfers that were never finished.
@@ -45,12 +47,21 @@ impl Drop for Keep {
 /// the end. One at a time, because this holds a connection to the database while storage
 /// answers: when someone else is at it, they do it for all.
 pub async fn remove(pool: &PgPool, store: &Arc<EncryptedStore>) -> Result<()> {
+    remove_batches(pool, store, usize::MAX).await
+}
+
+/// Same, during a request: only a part when there are many.
+pub async fn remove_some(pool: &PgPool, store: &Arc<EncryptedStore>) -> Result<()> {
+    remove_batches(pool, store, MAX_BATCHES).await
+}
+
+async fn remove_batches(pool: &PgPool, store: &Arc<EncryptedStore>, most: usize) -> Result<()> {
     let Ok(_turn) = store.removing.try_lock() else {
         return Ok(());
     };
     let mut failed: Vec<String> = Vec::new();
     let mut error = None;
-    loop {
+    for _ in 0..most {
         // Locked until they are gone: nothing can start to use one meanwhile. In any order, so
         // that it does not start each time with those that resist.
         let mut tx = pool.begin().await?;
@@ -66,7 +77,7 @@ pub async fn remove(pool: &PgPool, store: &Arc<EncryptedStore>) -> Result<()> {
         .fetch_all(&mut *tx)
         .await?;
         if keys.is_empty() {
-            return error.map_or(Ok(()), Err);
+            break;
         }
         let store = store.clone();
         let (removed, resisting, problem) = tokio::task::spawn_blocking(move || {
@@ -95,9 +106,10 @@ pub async fn remove(pool: &PgPool, store: &Arc<EncryptedStore>) -> Result<()> {
         error = error.or(problem);
         failed.extend(resisting);
         if removed.is_empty() && failed.len() >= MAX_FAILURES {
-            return error.map_or(Ok(()), Err);
+            break;
         }
     }
+    error.map_or(Ok(()), Err)
 }
 
 /// Stores a file that nothing refers to yet. If it is not [`kept`] in the end, because the
@@ -246,5 +258,26 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(waiting, 0);
+    }
+
+    #[sqlx::test]
+    async fn a_request_only_removes_a_part(pool: PgPool) {
+        let app = TestApp::new(pool.clone());
+        let most = MAX_BATCHES as i64 * BATCH;
+        // Those that storage does not have are as good as removed.
+        sqlx::query(
+            "INSERT INTO discarded_files (object_key, removable_at) \
+             SELECT md5(n::text), now() FROM generate_series(1, $1) n",
+        )
+        .bind(most + 7)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let left = "SELECT count(*) FROM discarded_files";
+        let count = || sqlx::query_scalar::<_, i64>(left).fetch_one(&pool);
+        remove_some(&pool, &app.store).await.unwrap();
+        assert_eq!(count().await.unwrap(), 7);
+        remove(&pool, &app.store).await.unwrap();
+        assert_eq!(count().await.unwrap(), 0);
     }
 }

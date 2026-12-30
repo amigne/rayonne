@@ -125,7 +125,7 @@ it('reminds of an import elsewhere than in its library', async () => {
   const onShow = vi.fn();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   const { rerender } = render(ImportReminder, { except: '', onShow });
-  await user.click(await screen.findByRole('button', { name: /«\sRomans\s» : 34 %/ }));
+  await user.click(await screen.findByRole('button', { name: /«\sRomans\s»\s: 34\s%/ }));
   expect(onShow).toHaveBeenCalledWith('l1');
   await rerender({ except: 'l1' });
   expect(screen.queryByRole('button')).toBeNull();

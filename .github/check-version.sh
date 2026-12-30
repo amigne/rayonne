@@ -28,7 +28,15 @@ if [[ $version != *-* ]]; then
   for language in en fr; do
     guide=docs/users/$language/admin-installation.md
     check "$guide" "$(sed -n 's|.*/rayonne/v\(.*\)/docker-compose.yml$|\1|p' "$guide")"
+    check "$guide, for RAYONNE_VERSION," \
+      "$(sed -n 's|.*echo "RAYONNE_VERSION=\(.*\)" >> .env$|\1|p' "$guide")"
   done
+fi
+# The image is built with the Rust of the checks.
+rust=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+if [ -z "$rust" ] || ! grep -q "^FROM rust:$rust-" Dockerfile; then
+  echo "Dockerfile does not have the version of Rust of rust-toolchain.toml: '$rust'"
+  status=1
 fi
 if [ $# -gt 0 ]; then check "The tag $1" "${1#v}"; fi
 

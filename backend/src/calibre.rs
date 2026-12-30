@@ -171,7 +171,7 @@ impl CalibreBook {
 
     /// Leaves out what goes beyond these limits.
     fn bound(&mut self) {
-        self.without_nul();
+        self.clean();
         for title in [Some(&mut self.title), self.sort.as_mut()] {
             title
                 .into_iter()
@@ -223,35 +223,7 @@ impl CalibreBook {
         });
     }
 
-    /// PostgreSQL has no room for this character.
-    fn without_nul(&mut self) {
-        let texts = [
-            Some(&mut self.uuid),
-            Some(&mut self.title),
-            self.sort.as_mut(),
-            self.author_sort.as_mut(),
-            self.series.as_mut(),
-            self.publisher.as_mut(),
-            self.isbn.as_mut(),
-            self.comments.as_mut(),
-        ];
-        let lists = [
-            &mut self.authors,
-            &mut self.tags,
-            &mut self.languages,
-            &mut self.unknown_languages,
-        ];
-        let identifiers = self.identifiers.iter_mut().flat_map(|(k, v)| [k, v]);
-        let texts = texts
-            .into_iter()
-            .flatten()
-            .chain(lists.into_iter().flatten());
-        for text in texts.chain(identifiers) {
-            text.retain(|c| c != '\0');
-        }
-    }
-
-    /// The same for what the columns of Rayonne gave.
+    /// The same as `bound`, for what the columns of Rayonne gave.
     fn bound_marked(&mut self) {
         let issue = &mut self.issue;
         let texts = [
@@ -901,7 +873,6 @@ impl CalibreLibrary {
                 formats,
                 custom,
             };
-            book.clean();
             book.bound();
             books.push(book);
         }

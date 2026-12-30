@@ -17,8 +17,9 @@ updates:
       actions:
         patterns: ["*"]
 
+  # It cannot change what is below `.github` here: only the actions are updated there.
   - package-ecosystem: docker
-    directories: [/, /.github/images]
+    directories: [/, /docker]
     target-branch: dev
     schedule:
       interval: weekly
@@ -30,6 +31,10 @@ updates:
     groups:
       images:
         patterns: ["*"]
+    ignore:
+      # Changed on purpose, together with the version that CI and developers have.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker-compose
     directory: /

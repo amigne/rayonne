@@ -14,6 +14,7 @@ import { currentView } from '../src/lib/browse.svelte';
 import { html } from './text';
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const nothingLost = { libraries: [], unmanaged: [], confirmation: '' };
 const dialog = (name: string) => within(screen.getByRole('dialog', { name }));
 
 beforeEach(() => {
@@ -70,7 +71,7 @@ it('a catalogue', async () => {
   await user.click(button('Supprimer'));
   expect(remove).not.toHaveBeenCalled();
   await user.click(dialog('Supprimer ce catalogue').getByRole('button', { name: 'Supprimer' }));
-  await waitFor(() => expect(onSaved).toHaveBeenCalledWith(''));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith('', true));
   expect(remove).toHaveBeenCalledWith('c');
 });
 
@@ -106,16 +107,54 @@ it('a highlight that has a note', async () => {
   await waitFor(() => expect(remove).toHaveBeenCalledWith('n'));
 });
 
+const account: Account = {
+  id: 'u',
+  email: 'a@example.org',
+  name: 'Ada',
+  is_global_admin: false,
+  active: true,
+};
+
+it('an account whose libraries nobody else can manage', async () => {
+  const user = userEvent.setup();
+  const change = vi.spyOn(api, 'changeAccount').mockResolvedValue(undefined);
+  const essays = { id: 'l', name: 'Essais', books: 1, people: [] };
+  const lost = { libraries: [essays], unmanaged: ['Romans'], confirmation: '' };
+  vi.spyOn(api, 'accountDeletion').mockResolvedValue(lost);
+  render(AccountDialog, { account, own: false, onClose: vi.fn(), onChanged: vi.fn() });
+  await user.click(button('Désactiver'));
+  const question = dialog('Désactiver');
+  question.getByText('Essais, Romans');
+  await user.click(question.getByRole('button', { name: 'Annuler' }));
+  expect(change).not.toHaveBeenCalled();
+  await user.click(button('Désactiver'));
+  await user.click(dialog('Désactiver').getByRole('button', { name: 'Désactiver' }));
+  expect(change).toHaveBeenCalledWith('u', { active: false });
+});
+
+it('a password link that was not copied stays when the account is saved', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api, 'changeAccount').mockResolvedValue(undefined);
+  vi.spyOn(api, 'accountDeletion').mockResolvedValue(nothingLost);
+  const link = { link: 'https://books.example.org/p', hours: 24, email_sent: false };
+  vi.spyOn(api, 'givePasswordLink').mockResolvedValue({ ...link, email_failed: false } as never);
+  const onChanged = vi.fn();
+  render(AccountDialog, { account, own: false, onClose: vi.fn(), onChanged });
+  await user.click(button(/Créer un lien|mot de passe/));
+  await screen.findByText(link.link);
+  await user.click(button('Enregistrer'));
+  expect(onChanged).toHaveBeenLastCalledWith('u', expect.objectContaining({ id: 'u' }));
+  await user.click(button('Désactiver'));
+  expect(onChanged).toHaveBeenLastCalledWith('u', { ...account, active: false });
+  await user.click(button('Copier'));
+  await user.click(button('Enregistrer'));
+  expect(onChanged).toHaveBeenLastCalledWith('u', undefined);
+});
+
 it('activating an account keeps what is typed about it', async () => {
   const user = userEvent.setup();
   vi.spyOn(api, 'changeAccount').mockResolvedValue(undefined);
-  const account: Account = {
-    id: 'u',
-    email: 'a@example.org',
-    name: 'Ada',
-    is_global_admin: false,
-    active: true,
-  };
+  vi.spyOn(api, 'accountDeletion').mockResolvedValue(nothingLost);
   const onChanged = vi.fn();
   render(AccountDialog, { account, own: false, onClose: vi.fn(), onChanged });
   await user.click(button('Désactiver'));

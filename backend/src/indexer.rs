@@ -4,6 +4,7 @@
 //! `object_key`, and for its chapters as long as `contents_key` is not. New and replaced files are therefore found without being
 //! announced, and nothing is lost when the server stops.
 
+use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,7 +15,6 @@ use uuid::Uuid;
 use crate::apart::{self, Task};
 use crate::content::Content;
 use crate::contents;
-use crate::error::AppError;
 use crate::isbn;
 use crate::passages;
 use crate::scans;
@@ -95,7 +95,7 @@ impl Indexer {
     }
 
     /// Leaves a file for a while, when this is not its fault. It counts as a try.
-    fn later(&mut self, book: Uuid, object_key: String, error: AppError) -> bool {
+    fn later(&mut self, book: Uuid, object_key: String, error: impl Debug) -> bool {
         tracing::warn!(%book, ?error, "the file cannot be read for now");
         self.unavailable.push(object_key);
         true
@@ -163,6 +163,9 @@ impl Indexer {
         } else if format == "PDF" {
             match contents::pdf(&bytes).await {
                 Ok(chapters) => Ok(chapters),
+                Err(PdfError::File(e)) if e.is::<std::io::Error>() => {
+                    return Ok(self.later(book, key, e));
+                }
                 Err(PdfError::File(e)) => Err(e),
                 Err(PdfError::NoTool) => {
                     self.no_poppler();
@@ -274,6 +277,9 @@ impl Indexer {
         } else if job.format == "PDF" {
             match text::pdf(bytes).await {
                 Ok(passages) => Ok(passages),
+                Err(PdfError::File(e)) if e.is::<std::io::Error>() => {
+                    return Ok(self.later(job.book_id, job.object_key, e));
+                }
                 Err(PdfError::File(e)) => Err(e),
                 Err(PdfError::NoTool) => {
                     self.no_poppler();
@@ -347,6 +353,9 @@ impl Indexer {
         } else if format == "PDF" {
             match scans::pages::of_pdf(&bytes).await {
                 Ok(found) => Ok(found),
+                Err(PdfError::File(e)) if e.is::<std::io::Error>() => {
+                    return Ok(self.later(book, key, e));
+                }
                 Err(PdfError::File(e)) => Err(e),
                 Err(PdfError::NoTool) => {
                     self.no_poppler();
@@ -731,5 +740,46 @@ mod tests {
             .unwrap();
         index(&app).await;
         assert_eq!(state(&app, book).await, (true, 0, None));
+    }
+
+    #[sqlx::test]
+    async fn books_that_the_former_version_could_not_read_are_read_again(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", &epub(&[FRENCH])).await;
+        let damaged = app.book(library, "PDF", b"x").await;
+        sqlx::query(
+            "UPDATE book_formats SET text_key = object_key, contents_key = object_key, \
+             isbn_key = object_key, scan_key = object_key, pages_key = object_key, \
+             cover_key = object_key, text_error = 'former'",
+        )
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        index(&app).await;
+        assert_eq!(state(&app, book).await.2.as_deref(), Some("former"));
+        sqlx::raw_sql(include_str!("../migrations/0003_version_0_0_2.sql"))
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let again: Vec<bool> = sqlx::query_scalar(
+            "SELECT num_nonnulls(isbn_key, scan_key, pages_key, cover_key) = 0 \
+             FROM book_formats ORDER BY format",
+        )
+        .fetch_all(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(again, [true, false]);
+        index(&app).await;
+        assert_eq!(state(&app, book).await, (true, 0, None));
+        let looked: bool = sqlx::query_scalar(
+            "SELECT isbn_key = object_key AND scan_key = object_key FROM book_formats \
+             WHERE format = 'EPUB'",
+        )
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        assert!(looked);
+        assert_eq!(state(&app, damaged).await.2.as_deref(), Some("former"));
     }
 }

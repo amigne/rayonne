@@ -2,6 +2,7 @@
   import { api } from '../lib/api';
   import type { CompletionState } from '../lib/completion';
   import { countBooks, explain, fill, locale, t } from '../lib/i18n';
+  import { presence, tellLate } from '../lib/late';
   import { repeat } from '../lib/repeat';
   import Modal from './Modal.svelte';
 
@@ -28,6 +29,7 @@
   } = $props();
 
   let completion = $state.raw<CompletionState | null>(null);
+  const here = presence();
   let busy = $state(false);
   let error = $state('');
   /** Why what is on screen could not be refreshed, the last time. */
@@ -74,6 +76,7 @@
       undoing = '';
     } catch (e) {
       error = $explain(e);
+      if (here.gone) tellLate($t('completion'), error);
     }
     await load();
     busy = false;

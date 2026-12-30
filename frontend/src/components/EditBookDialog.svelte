@@ -1,8 +1,8 @@
 <script lang="ts">
   import { api, type BookRecord, type Publication } from '../lib/api';
   import { types, type DocumentType } from '../lib/browse.svelte';
-  import { keepNewIdentifiers } from '../lib/identifiers';
-  import { explain, shownTitle, t, tFor } from '../lib/i18n';
+  import { keepNewIdentifiers, repeatedType } from '../lib/identifiers';
+  import { explain, fill, shownTitle, t, tFor } from '../lib/i18n';
   import { frequencies, isPeriodical, type Frequency } from '../lib/issues';
   import {
     roles,
@@ -250,6 +250,11 @@
     if (busy || drawing) return;
     [...lists, ...roleLists].forEach((l) => l?.commit());
     if (!languages!.commit()) return;
+    const twice = repeatedType(form.identifiers);
+    if (twice) {
+      error = $fill($t('identifier_twice'), { type: twice });
+      return;
+    }
     busy = true;
     error = '';
     let isEdited = false;

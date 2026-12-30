@@ -514,7 +514,11 @@ impl Library {
             progress.unknown_languages.lock().unwrap().extend(unknown);
         }
 
-        for (book, number) in self.books.iter().zip(numbers(&self.books)) {
+        for (book, number) in self
+            .books
+            .iter()
+            .zip(numbers(self.books.iter().map(|b| b.calibre_id)))
+        {
             let author = self.authors.get(&book.id).and_then(|a| a.first());
             let path = format!(
                 "{}/{} ({number})",
@@ -585,18 +589,17 @@ impl Library {
     }
 }
 
-/// Numbers of the books in Calibre: the ones they had, if there are any. Those that leave no
-/// room for others are not kept.
-fn numbers(books: &[Book]) -> Vec<i64> {
+/// Numbers of the books in Calibre: the ones they had, if Calibre can have them.
+fn numbers(had: impl Iterator<Item = Option<i64>>) -> Vec<i64> {
     let mut used = HashSet::new();
-    let kept: Vec<Option<i64>> = books
-        .iter()
-        .map(|b| {
-            b.calibre_id
-                .filter(|&id| (1..=i64::from(i32::MAX)).contains(&id) && used.insert(id))
-        })
+    let kept: Vec<Option<i64>> = had
+        .map(|id| id.filter(|&id| (1..=i64::from(i32::MAX)).contains(&id) && used.insert(id)))
         .collect();
-    let mut free = used.iter().max().map_or(1, |last| last + 1)..;
+    // After the others, unless there is no room there.
+    let last = used.iter().max().copied().unwrap_or_default();
+    let has_room = last + kept.len() as i64 <= i64::from(i32::MAX);
+    let first = if has_room { last + 1 } else { 1 };
+    let mut free = (first..).filter(|id| !used.contains(id));
     kept.into_iter()
         .map(|id| id.unwrap_or_else(|| free.next().unwrap_or_default()))
         .collect()
@@ -1633,5 +1636,15 @@ tous pour un.</p>');
         .await
         .unwrap();
         assert_eq!(label, "pages_2");
+    }
+
+    #[test]
+    fn each_book_has_a_number_that_calibre_can_have() {
+        let last = i64::from(i32::MAX);
+        let of = |had: &[Option<i64>]| numbers(had.iter().copied());
+        assert_eq!(of(&[None, Some(7), None]), [8, 7, 9]);
+        assert_eq!(of(&[Some(7), Some(7), Some(0)]), [7, 8, 9]);
+        assert_eq!(of(&[Some(last), None, Some(2), None]), [last, 1, 2, 3]);
+        assert_eq!(of(&[Some(last + 1), None]), [1, 2]);
     }
 }

@@ -168,7 +168,7 @@ pub async fn purge_book(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    if let Err(e) = discarded::remove(&state.pool, &state.store).await {
+    if let Err(e) = discarded::remove_some(&state.pool, &state.store).await {
         tracing::warn!(error = %e, "removing the files of a book");
     }
     Ok(Json(json!({ "id": book_id })))

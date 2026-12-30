@@ -426,7 +426,7 @@ pub async fn put_format(
     if put.is_err() {
         // It will be removed later in any case.
         crate::discarded::unused(&state.pool, &[&*key]).await.ok();
-        crate::discarded::remove(&state.pool, &state.store)
+        crate::discarded::remove_some(&state.pool, &state.store)
             .await
             .ok();
     }
@@ -435,7 +435,7 @@ pub async fn put_format(
     }
     audit::action_is("book.format_replace");
     // Those that cannot be removed now will be later.
-    if let Err(e) = crate::discarded::remove(&state.pool, &state.store).await {
+    if let Err(e) = crate::discarded::remove_some(&state.pool, &state.store).await {
         tracing::warn!(error = %format!("{e:#}"), "removing a replaced file");
     }
     Ok(Json(json!({ "status": "replaced", "format": format })))
@@ -499,7 +499,7 @@ pub async fn remove_format(
     .await?;
     tx.commit().await?;
     // What cannot be removed from storage now will be later.
-    if let Err(e) = crate::discarded::remove(&state.pool, &state.store).await {
+    if let Err(e) = crate::discarded::remove_some(&state.pool, &state.store).await {
         tracing::warn!(error = %format!("{e:#}"), "removing the file of a book");
     }
     Ok(Json(json!({ "id": book_id })))

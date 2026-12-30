@@ -15,6 +15,7 @@ server, a PostgreSQL database and a Svelte interface, released as one Docker ima
 | `docs/` | Documentation |
 | `.github/` | CI workflows and the scripts they run |
 | `Dockerfile`, `docker-compose*.yml` | Image and deployment |
+| `docker/` | List of the images that only CI uses |
 | `VERSION` | Version number of the whole project |
 
 `backend/` and `frontend/` stay at the root of the repository: do not move them into
@@ -119,7 +120,7 @@ touch the others. Those of the interface are in `frontend/tests/`.
 
 `pnpm run test:e2e` builds the server and the interface, then follows the main
 journeys in a browser, in French, in English and on a small screen, and those of the
-shelves and of dragged books in Firefox too. It needs its browsers once:
+shelves, of dragged books and of reloaded pages in Firefox too. It needs its browsers once:
 `pnpm exec playwright install --only-shell chromium firefox`. These tests are in
 `frontend/e2e/`. They share one server with an empty database, so each one creates its
 own accounts and libraries. When one fails, `pnpm exec playwright show-trace` opens the
