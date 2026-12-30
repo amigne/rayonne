@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, FromRequest, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, Method};
 use axum::response::Response;
 use axum::routing::get;
@@ -123,6 +123,7 @@ async fn receive(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let (link, user) = open(&state, &ticket).await?;
+    auth::count(&state, link.token_id).await?;
     let (Some(book), Some(format)) = (link.book_id, link.format) else {
         return Err(over());
     };
@@ -190,14 +191,18 @@ async fn send(
     State(state): State<AppState>,
     Path(ticket): Path<String>,
     place: Option<Extension<Place>>,
-    form: Form,
+    request: Request,
 ) -> Result<Json<Value>, AppError> {
     let _turn = Turn::take(&ticket)?;
     let (link, user) = open(&state, &ticket).await?;
+    auth::count(&state, link.token_id).await?;
     if let Some(Extension(place)) = place {
         place.take(&user).await?;
     }
     user.ensure(Right::Add)?;
+    // Nothing is read for those who have no link.
+    let form = Form::from_request(request, &state).await;
+    let form = form.map_err(AppError::malformed)?;
     let (status, book) = match (link.library_id, link.book_id) {
         (Some(library), _) => {
             audit::library(library);

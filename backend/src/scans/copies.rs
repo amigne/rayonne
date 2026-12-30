@@ -300,7 +300,9 @@ async fn add_text(
         return Err(Problem::TooLarge);
     }
     // What a signature covers is always written as it is.
-    if is_signed(original) {
+    let file = original.clone();
+    let signed = tokio::task::spawn_blocking(move || is_signed(&file)).await;
+    if signed.context("looking for a signature")? {
         return Err(Problem::Signed);
     }
     let input = memory(original)?;

@@ -12,6 +12,7 @@ use super::AppState;
 use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
+use crate::outside;
 use crate::settings;
 
 pub fn routes() -> Router<AppState> {
@@ -84,10 +85,9 @@ async fn verify_captcha(state: &AppState, token: Option<&str>) -> Result<(), App
         .send()
         .await
         .map_err(|e| AppError::Internal(format!("checking the captcha: {e}")))?;
-    let body: Value = resp
-        .json()
+    let body: Value = outside::json(resp, 64 << 10)
         .await
-        .map_err(|e| AppError::Internal(format!("answer about the captcha: {e}")))?;
+        .map_err(|e| AppError::Internal(format!("answer about the captcha: {e:?}")))?;
     if body.get("success").and_then(Value::as_bool) == Some(true) {
         Ok(())
     } else {

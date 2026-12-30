@@ -526,6 +526,9 @@ impl ComicCache {
     }
 }
 
+/// How long someone waits for their other requests.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 /// Takes `wanted` of the `all` places that each person has.
 async fn place(
     places: &Mutex<HashMap<Uuid, Arc<Semaphore>>>,
@@ -540,7 +543,9 @@ async fn place(
         let new = || Arc::new(Semaphore::new(all as usize));
         places.entry(person).or_insert_with(new).clone()
     };
-    let place = place.acquire_many_owned(wanted).await;
+    // What takes the others can be stuck, such as with a client that reads nothing.
+    let place = tokio::time::timeout(PATIENCE, place.acquire_many_owned(wanted)).await;
+    let place = place.map_err(|_| AppError::TooFast(5))?;
     Ok(place.map_err(anyhow::Error::from)?)
 }
 

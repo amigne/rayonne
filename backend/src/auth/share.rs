@@ -28,6 +28,8 @@ const MAX_AT_ONCE: usize = 6;
 const MAX_OF_PROGRAMS: usize = 4;
 /// To send what a request has, such as a form without a file.
 const MAX_SENDING: Duration = Duration::from_secs(60);
+/// A right can be taken back during a longer one.
+const SHORT_WAIT: Duration = Duration::from_secs(1);
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// Of a person, or of their programs.
@@ -138,16 +140,17 @@ async fn to_its_end(work: impl Future<Output = Response> + Send + 'static) -> Re
     }
 }
 
-/// Fails when the whole body has not come after this time.
+/// Fails when the whole body has not come after this time, once it is asked for: waiting for a
+/// place is not the fault of the client.
 fn in_time(body: Body, time: Duration) -> Body {
-    let end = tokio::time::Instant::now() + time;
     let parts = Box::pin(body.into_data_stream());
-    let body = stream::unfold(parts, move |mut parts| async move {
+    let body = stream::unfold((parts, None), move |(mut parts, end)| async move {
+        let end = end.unwrap_or_else(|| tokio::time::Instant::now() + time);
         let part = match tokio::time::timeout_at(end, parts.next()).await {
             Ok(part) => part?,
             Err(late) => Err(axum::Error::new(late)),
         };
-        Some((part, parts))
+        Some((part, (parts, Some(end))))
     });
     // It can be asked again after its end.
     Body::from_stream(body.fuse())
@@ -184,12 +187,14 @@ pub async fn to_write(person: &AuthUser) -> Result<OwnedSemaphorePermit, AppErro
     Ok(place.map_err(anyhow::Error::from)?)
 }
 
-/// Waits for a place for this person, without a connection to the database.
-pub async fn take(parts: &Parts, person: &AuthUser) -> Result<(), AppError> {
-    match parts.extensions.get::<Place>() {
-        Some(place) => place.take(person).await,
-        None => Ok(()),
+/// Waits for a place for this person, without a connection to the database. Returns whether it
+/// took long enough for their rights to be looked at again.
+pub async fn take(parts: &Parts, person: &AuthUser) -> Result<bool, AppError> {
+    let start = tokio::time::Instant::now();
+    if let Some(place) = parts.extensions.get::<Place>() {
+        place.take(person).await?;
     }
+    Ok(start.elapsed() > SHORT_WAIT)
 }
 
 impl Place {

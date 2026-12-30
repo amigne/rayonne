@@ -65,7 +65,8 @@ curl -sS --fail-with-body -H "Authorization: Bearer $TOKEN" \
 ```
 
 `status` is `added`, or `duplicate` if the library had this file: nothing changes then, not even the
-record. It is `restored` if the book that has this file was in the trash: it leaves it, as it was.
+record. It is `restored` if the book that has this file was in the trash: it leaves it, as it was. That needs
+the right `trash` too.
 After a cut, just send it again. To know whether a file is there before sending it, ask for its
 SHA-256.
 

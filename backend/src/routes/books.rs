@@ -273,6 +273,9 @@ pub async fn add_with(
         claimed,
         mut given,
     } = receive(multipart, state.max_upload_bytes, name_known).await?;
+    // It can have taken long to come.
+    auth::still(&state.pool, user).await?;
+    auth::ensure_library_write(&state.pool, user, library_id).await?;
     if record.is_some() {
         given.record = record;
     }
@@ -295,12 +298,13 @@ pub async fn add_with(
     .await?;
     if let Some((book_id, title, trashed)) = existing {
         audit::target("book", Some(book_id), &title);
-        audit::detail("result", if trashed { "restored" } else { "duplicate" });
         if trashed {
+            user.ensure(Right::Trash)?;
             // Adding the file again shows the book is wanted: bring it back with
             // its annotations rather than report a duplicate nobody can see.
-            super::trash::restore(&state.pool, book_id).await?;
+            super::trash::restore(&state.pool, library_id, book_id).await?;
         }
+        audit::detail("result", if trashed { "restored" } else { "duplicate" });
         return Ok(Added {
             status: if trashed { "restored" } else { "duplicate" },
             book: book_id,
@@ -377,6 +381,9 @@ pub async fn put_format(
     audit::target("book", Some(book_id), &title);
 
     let received = receive(multipart, state.max_upload_bytes, |_| ()).await?;
+    // It can have taken long to come.
+    auth::still(&state.pool, &user).await?;
+    auth::ensure_library_write(&state.pool, &user, library_id).await?;
     let claimed = metadata::supported(&received.claimed)?;
     let (data, filename) = (received.data, received.filename);
     let (format, _) = metadata::inspect(claimed, &filename, data.clone()).await?;
@@ -414,7 +421,7 @@ pub async fn put_format(
         sha256: &sha,
     };
     let place = share::to_write(&user).await?;
-    let put = import::put_file(&state.pool, book_id, &file, query.replace).await;
+    let put = import::put_file(&state.pool, (library_id, book_id), &file, query.replace).await;
     drop(place);
     if put.is_err() {
         // It will be removed later in any case.
@@ -457,16 +464,18 @@ pub async fn remove_format(
     user: AuthUser,
     Path((book_id, format)): Path<(Uuid, String)>,
 ) -> Result<Json<Value>, AppError> {
-    edit::writable_book(&state, &user, book_id).await?;
+    let library = edit::writable_book(&state, &user, book_id).await?;
     let format = format.to_uppercase();
     audit::detail("format", format.as_str());
     let mut tx = state.pool.begin().await?;
     // One change at a time for a book, which may also have been deleted.
     let formats: Vec<String> = sqlx::query_scalar(
-        "SELECT f.format FROM (SELECT id FROM books WHERE id = $1 AND deleted_at IS NULL \
+        "SELECT f.format FROM (SELECT id FROM books \
+           WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL \
            FOR UPDATE) b JOIN book_formats f ON f.book_id = b.id",
     )
     .bind(book_id)
+    .bind(library)
     .fetch_all(&mut *tx)
     .await?;
     if !formats.contains(&format) {

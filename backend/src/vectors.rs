@@ -563,6 +563,13 @@ mod tests {
         assert_eq!(state(&app, &admin, library).await["books"]["done"], 0);
         index(&app).await.unwrap();
         assert_eq!(vectors(&app).await, 2);
+        // Not again and again: each vector can be paid for.
+        for expected in [200, 200, 429] {
+            let status = app.post(&admin, &path, json!({ "all": true })).await;
+            assert_eq!(status.as_u16(), expected);
+        }
+        index(&app).await.unwrap();
+        assert_eq!(vectors(&app).await, 2);
 
         // Another language only changes the words, which the vectors ignore.
         let edit = json!({ "languages": ["fra"] });

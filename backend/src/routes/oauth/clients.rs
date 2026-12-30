@@ -240,9 +240,13 @@ impl Clients {
         if kept.len() >= MANY {
             kept.retain(|_, (_, end)| *end > now);
         }
-        if kept.len() < MANY {
-            kept.insert(id.to_string(), (client.clone(), now + during));
+        if kept.len() >= MANY {
+            // One person can ask for many: the others keep having theirs remembered.
+            let first = kept.iter().min_by_key(|(_, (_, end))| *end);
+            let first = first.map(|(id, _)| id.clone());
+            first.map(|id| kept.remove(&id));
         }
+        kept.insert(id.to_string(), (client.clone(), now + during));
         Ok(client)
     }
 

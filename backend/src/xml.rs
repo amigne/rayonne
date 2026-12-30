@@ -15,12 +15,17 @@ const MAX_ATTRIBUTES: usize = 250;
 const MAX_NAME: usize = 1000;
 /// Prefixes known at one place: each element that adds one copies those around it.
 const MAX_PREFIXES: usize = 64;
+/// Each takes 72 bytes in the parser. An element has two, and texts can have others.
+const MAX_MARKS: usize = 4 * MAX_NODES as usize;
 /// Bytes that the parser copies to join sections of text: each one copies those before.
 const MAX_JOINED: usize = 256 << 20;
 
 /// Parses a document that has a reasonable shape.
 pub fn parse(xml: &str) -> Result<Document<'_>> {
     ensure!(xml.len() <= MAX_BYTES, "the document is too long");
+    // The parser keeps room for as many elements and attributes before it reads anything.
+    let marks = memchr::memchr2_iter(b'<', b'=', xml.as_bytes()).take(MAX_MARKS + 1);
+    ensure!(marks.count() <= MAX_MARKS, "too many elements");
     ensure!(
         is_reasonable(xml),
         "too many nested elements, attributes or sections"
@@ -222,6 +227,13 @@ mod tests {
             assert!(is_reasonable(&level.repeat(MAX_DEPTH)), "{level}");
             assert!(!is_reasonable(&level.repeat(MAX_DEPTH + 1)), "{level}");
         }
+    }
+
+    #[test]
+    fn the_room_of_the_parser_is_limited() {
+        let marks = |count| format!("<a>{}</a>", "=".repeat(count));
+        assert!(parse(&marks(MAX_MARKS - 2)).is_ok());
+        assert!(parse(&marks(MAX_MARKS)).is_err());
     }
 
     #[test]

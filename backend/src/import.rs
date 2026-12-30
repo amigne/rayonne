@@ -15,6 +15,7 @@ use crate::auth::{share, AuthUser};
 use crate::calibre::{CalibreBook, CalibreCustomColumn, CalibreLibrary, ImportReport};
 use crate::complete::{self, covers};
 use crate::content::Content;
+use crate::db;
 use crate::discarded;
 use crate::error::AppError;
 use crate::isbn;
@@ -52,8 +53,7 @@ pub async fn create_book_from_upload(
         }
     }
     let [cover, chosen] = images;
-    let added = async {
-        let _place = share::to_write(person).await?;
+    let add = async || {
         let mut tx = pool.begin().await?;
         let kind = Kind::of_formats([format]);
         let book_id = insert_upload(&mut tx, library_id, meta, kind, cover.as_deref()).await?;
@@ -67,7 +67,7 @@ pub async fn create_book_from_upload(
         .bind(original_name)
         .bind(size)
         .bind(&file)
-        .bind(sha)
+        .bind(&sha)
         .execute(&mut *tx)
         .await?;
         let images = [&cover, &chosen].into_iter().flatten();
@@ -85,7 +85,16 @@ pub async fn create_book_from_upload(
         tx.commit().await?;
         Ok(book_id)
     };
-    let added: Result<Uuid, AppError> = added.await;
+    let place = share::to_write(person).await?;
+    let mut added: Result<Uuid, AppError> = add().await;
+    for _ in 1..db::TRIES {
+        // Two books with the same names, in another order, wait for each other.
+        match &added {
+            Err(AppError::Database(e)) if db::is_deadlock(e) => added = add().await,
+            _ => break,
+        }
+    }
+    drop(place);
     if added.is_err() {
         let keys = [Some(&*file), cover.as_deref(), chosen.as_deref()];
         let keys: Vec<&str> = keys.into_iter().flatten().collect();
@@ -111,16 +120,17 @@ pub struct NewFile<'a> {
 /// computed from a file follows, since its key has changed.
 pub async fn put_file(
     pool: &PgPool,
-    book_id: Uuid,
+    (library, book_id): (Uuid, Uuid),
     file: &NewFile<'_>,
     replace: bool,
 ) -> Result<bool, AppError> {
     let mut tx = pool.begin().await?;
     // One change at a time for a book, which may also have been deleted.
     sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM books WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        "SELECT id FROM books WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL FOR UPDATE",
     )
     .bind(book_id)
+    .bind(library)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::rejected("book_not_found", "no such book"))?;

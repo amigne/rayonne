@@ -35,6 +35,7 @@ use crate::error::AppError;
 use crate::kind::Kind;
 use crate::languages;
 use crate::metadata::is_date;
+use crate::outside::{self, Unread};
 use crate::proposals::Extent;
 use crate::roles::{Role, Roles};
 use crate::settings::{self, Settings};
@@ -56,7 +57,7 @@ static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::limited(5))
+        .redirect(outside::to_public_names())
         .pool_max_idle_per_host(0)
         .build()
         .expect("HTTP client")
@@ -693,15 +694,11 @@ impl Request<'_> {
     }
 }
 
-async fn read(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, Failure> {
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        bytes.extend_from_slice(&chunk);
-        if bytes.len() > max {
-            return Err(Failure::Other("the answer is too long".to_string()));
-        }
-    }
-    Ok(bytes)
+async fn read(response: reqwest::Response, max: usize) -> Result<Vec<u8>, Failure> {
+    outside::read(response, max).await.map_err(|e| match e {
+        Unread::Cut(e) => Failure::from(e),
+        _ => Failure::Other("the answer is too long".to_string()),
+    })
 }
 
 fn parse(answer: &[u8]) -> Result<Value, Failure> {

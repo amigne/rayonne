@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::error::AppError;
+use crate::outside::{self, Unread};
 use crate::settings::{self, Settings};
 
 const VOYAGE_URL: &str = "https://api.voyageai.com/v1/embeddings";
@@ -23,6 +24,8 @@ const DIMENSIONS: [usize; 4] = [256, 512, 1024, 2048];
 
 const QUERY_TIMEOUT: Duration = Duration::from_secs(20);
 const DOCUMENT_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 600 });
+/// Many vectors, with each number in full.
+const MAX_ANSWER_BYTES: usize = 64 << 20;
 /// Tries of a text on which the server fails.
 const TRIES: usize = 3;
 
@@ -30,6 +33,8 @@ const TRIES: usize = 3;
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
+        // They could take the texts and the key elsewhere.
+        .redirect(reqwest::redirect::Policy::none())
         .pool_max_idle_per_host(0)
         .build()
         .expect("HTTP client")
@@ -277,15 +282,19 @@ impl Embedder {
         let status = response.status();
         if status.is_success() {
             // One of the texts can give what is no number.
-            let answer: Answer = response.json().await.map_err(|e| match e.is_decode() {
-                true => Failure::Failed(describe(&e)),
-                false => unavailable(e),
+            let answer = outside::json(response, MAX_ANSWER_BYTES).await;
+            let answer: Answer = answer.map_err(|e| match e {
+                Unread::Cut(e) => unavailable(e),
+                Unread::Unclear(e) => Failure::Failed(format!("unclear answer: {e}")),
+                Unread::TooLong => Failure::Failed("the answer is too long".to_string()),
             })?;
             return Ok(answer.data.into_iter().map(|i| i.embedding).collect());
         }
-        let body = response.text().await.unwrap_or_default();
+        let body = outside::reason(response).await;
         let message: String = format!("{status}: {body}").chars().take(300).collect();
         Err(match status.as_u16() {
+            // Another address, which would get the texts: the administrator gives it.
+            300..=399 => Failure::Unavailable(format!("{status}: redirected elsewhere")),
             // Wrong address or key, too many requests, model being loaded, or a proxy that
             // finds no server behind it.
             401 | 403 | 404 | 408 | 429 | 502..=504 => Failure::Unavailable(message),

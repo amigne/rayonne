@@ -4,8 +4,9 @@
 
 use std::fs::File;
 use std::io::{Read, Write};
-use std::os::unix::process::ExitStatusExt;
+use std::os::unix::process::{parent_id, ExitStatusExt};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -13,11 +14,13 @@ use axum::body::Bytes;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::sync::Semaphore;
 
 use crate::archive::damaged;
 use crate::comic::Comic;
 use crate::cover::Flaw;
 use crate::error::{AppError, CODES};
+use crate::periodicals::clues;
 use crate::poppler::{self, Input, PdfError};
 use crate::scans::pages;
 use crate::{clean, contents, cover, isbn, metadata, text};
@@ -47,6 +50,16 @@ const MAX_CLEANED: u64 = clean::MAX_FILE + (64 << 20);
 const REFUSED: i32 = 3;
 const SIGKILL: i32 = 9;
 
+/// Processes at the same time, whoever asks: each can take much memory.
+static PLACES: LazyLock<Semaphore> = LazyLock::new(|| {
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    Semaphore::new((2 * processors).max(4))
+});
+/// Far longer than most files take.
+const PATIENCE: Duration = Duration::from_secs(120);
+/// Between two looks at the server, which can stop without a word to its processes.
+const LOOK: Duration = Duration::from_secs(5);
+
 /// Whether this is the process that reads.
 static IS_HERE: AtomicBool = AtomicBool::new(false);
 
@@ -61,6 +74,8 @@ pub enum Task {
     Chapters,
     /// What an EPUB or a comic says of its ISBN.
     Isbns { is_epub: bool },
+    /// What an EPUB says of itself as an issue: a [`clues::Declared`].
+    Declared,
     /// The pictures of an EPUB that are at these places, with their longest side.
     Pictures(Vec<(i32, i32)>),
     /// The pictures of an EPUB that are pages to read: a list of [`pages::Found`].
@@ -123,6 +138,7 @@ impl Task {
             Self::Chapters => ("chapters", String::new()),
             Self::Isbns { is_epub: true } => ("isbns", "EPUB".to_string()),
             Self::Isbns { is_epub: false } => ("isbns", "CBZ".to_string()),
+            Self::Declared => ("declared", String::new()),
             Self::Pictures(wanted) => ("pictures", json!(wanted).to_string()),
             Self::Pages => ("pages", String::new()),
             Self::Count => ("count", String::new()),
@@ -147,6 +163,7 @@ impl Task {
             "isbns" => Self::Isbns {
                 is_epub: detail == "EPUB",
             },
+            "declared" => Self::Declared,
             "pictures" => Self::Pictures(serde_json::from_str(detail).context("places")?),
             "entry" => Self::Entry(detail.parse().context("position of the entry")?),
             "color" => Self::Color,
@@ -165,6 +182,7 @@ impl Task {
             Self::Text => json(&text::epub(&file)?),
             Self::Chapters => json(&contents::epub(&file)?),
             Self::Isbns { is_epub } => json(&isbn::of_archive(is_epub, file)),
+            Self::Declared => json(&clues::of_epub(&file)),
             Self::Pictures(wanted) => {
                 let drawn = pages::draw_epub(&file, &wanted)?.into_iter();
                 let drawn = drawn.map(|image| match image {
@@ -289,6 +307,15 @@ async fn ask(task: Task, file: Input<'_>) -> Result<Result<Vec<u8>, Refusal>, Ap
         ),
         _ => (MAX_MEMORY, MAX_SECONDS, MAX_ANSWER, TIMEOUT),
     };
+    let _place = match &task {
+        // One at a time, for hours.
+        Task::Clean(_) => None,
+        _ => {
+            let place = tokio::time::timeout(PATIENCE, PLACES.acquire()).await;
+            let place = place.map_err(|_| AppError::TooFast(5))?;
+            Some(place.map_err(anyhow::Error::from)?)
+        }
+    };
     let memory = (memory + size / 1024).to_string();
     let server = program().map_err(|e| AppError::Internal(e.to_string()))?;
     let [name, detail] = task.arguments();
@@ -305,6 +332,10 @@ async fn ask(task: Task, file: Input<'_>) -> Result<Result<Vec<u8>, Refusal>, Ap
         Ok((_, status)) if status.signal() == Some(SIGKILL) => {
             Err(AppError::Internal("the process was killed".to_string()))
         }
+        // The shell could not start this program.
+        Ok((_, status)) if matches!(status.code(), Some(126 | 127)) => Err(AppError::Internal(
+            format!("the process did not start: {status}"),
+        )),
         Ok((_, status)) => {
             tracing::warn!(?task, %status, "a file could not be read within the limits");
             Ok(Err(anyhow!(
@@ -348,6 +379,14 @@ pub fn run(arguments: &[String]) -> Result<bool> {
     };
     let task = Task::parse(name, detail)?;
     IS_HERE.store(true, Ordering::Relaxed);
+    let server = parent_id();
+    std::thread::spawn(move || {
+        while parent_id() == server {
+            std::thread::sleep(LOOK);
+        }
+        // Nobody waits for the answer any more.
+        std::process::exit(1);
+    });
     let mut file = File::open("/dev/stdin").context("standard input")?;
     let about = file.metadata()?;
     let content = if about.is_file() && about.len() > 0 {
@@ -391,6 +430,7 @@ mod tests {
             Task::Chapters,
             Task::Isbns { is_epub: true },
             Task::Isbns { is_epub: false },
+            Task::Declared,
             Task::Pictures(vec![(1, 2000), (3, 1500)]),
             Task::Pages,
             Task::Count,

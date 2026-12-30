@@ -164,6 +164,22 @@ pub async fn writable_book(
     Ok(library_id)
 }
 
+/// Locks a book of the library whose rights were checked. It can have been deleted, or have
+/// moved, in the meantime.
+pub async fn lock_book(db: &mut PgConnection, library: Uuid, book: Uuid) -> Result<(), AppError> {
+    let found: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM books WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(book)
+    .bind(library)
+    .fetch_optional(db)
+    .await?;
+    match found {
+        Some(_) => Ok(()),
+        None => Err(AppError::rejected("book_not_found", "no such book")),
+    }
+}
+
 async fn edit_book(
     State(state): State<AppState>,
     user: AuthUser,
@@ -202,7 +218,8 @@ async fn change_once(
     versions: Option<&[String]>,
 ) -> Result<(), AppError> {
     let mut tx = state.pool.begin().await?;
-    // Locks the book, so that two edits cannot interleave.
+    // Two edits cannot interleave.
+    lock_book(&mut tx, library_id, book_id).await?;
     sqlx::query("UPDATE books SET last_modified = now() WHERE id = $1")
         .bind(book_id)
         .execute(&mut *tx)
@@ -648,22 +665,14 @@ pub async fn replace_cover(
     Path(book_id): Path<Uuid>,
     image: Bytes,
 ) -> Result<Json<Value>, AppError> {
-    writable_book(&state, &user, book_id).await?;
+    let library = writable_book(&state, &user, book_id).await?;
     check_cover(&image)?;
     let image = Content::from(image.to_vec());
     // Removed later if the book does not get it.
     let (new_key, ..) = discarded::store(&state.pool, &state.store, &image).await?;
     let _place = share::to_write(&user).await?;
     let mut tx = state.pool.begin().await?;
-    let found: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM books WHERE id = $1 AND deleted_at IS NULL FOR UPDATE")
-            .bind(book_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    if found.is_none() {
-        // Trashed or purged in the meantime.
-        return Err(AppError::rejected("book_not_found", "no such book"));
-    }
+    lock_book(&mut tx, library, book_id).await?;
     discarded::kept(&mut tx, &new_key).await?;
     covers::choose(&mut tx, book_id, &new_key).await?;
     tx.commit().await?;
@@ -694,8 +703,9 @@ async fn previous_cover(
     user: AuthUser,
     Path(book_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
-    writable_book(&state, &user, book_id).await?;
+    let library = writable_book(&state, &user, book_id).await?;
     let mut tx = state.pool.begin().await?;
+    lock_book(&mut tx, library, book_id).await?;
     if !covers::bring_back(&mut tx, book_id).await? {
         return Err(AppError::rejected(
             "no_previous_cover",
