@@ -149,9 +149,9 @@ describe('a dialog that follows a work', () => {
       ],
     });
     render(IndexDialog, { libraryId: 'l', onClose: vi.fn() });
-    await screen.findByText(fr.index_failed_text);
+    await screen.findByText(fr.index_failed_text.replace(/\s/g, ' '));
     expect(screen.queryByText(fr.index_failed_meaning)).not.toBeNull();
-    expect(screen.queryByText(fr.index_stopped)).not.toBeNull();
+    expect(screen.queryByText(fr.index_stopped.replace(/\s/g, ' '))).not.toBeNull();
     expect(screen.queryByText(/unreachable/)).toBeNull();
   });
 });

@@ -3,6 +3,7 @@
   import { api } from '../lib/api';
   import { browse, type Catalogue, type Library } from '../lib/browse.svelte';
   import { explain, t } from '../lib/i18n';
+  import { presence, tellLate } from '../lib/late';
   import { draft } from '../lib/unsaved.svelte';
   import Modal from './Modal.svelte';
   import Question from './Question.svelte';
@@ -20,13 +21,15 @@
     catalogue?: Catalogue;
     onClose: () => void;
     onShow: (libraries: string[]) => void;
-    onSaved: (id: string) => void;
+    /** The dialog may have been closed before the answer. */
+    onSaved: (id: string, isHere: boolean) => void;
   } = $props();
 
   let name = $state(untrack(() => catalogue?.name ?? ''));
   let chosen = $state(untrack(() => [...(catalogue?.libraries ?? browse.libraries)]));
   const edited = draft(() => [name, chosen]);
   let deleting = $state(false);
+  const here = presence();
   let busy = $state(false);
   let error = $state('');
 
@@ -35,9 +38,11 @@
     busy = true;
     error = '';
     try {
-      onSaved(await request());
+      const id = await request();
+      onSaved(id, !here.gone);
     } catch (e) {
       error = $explain(e);
+      if (here.gone) tellLate($t(catalogue ? 'edit_catalogue' : 'new_catalogue'), error);
       busy = false;
     }
   }

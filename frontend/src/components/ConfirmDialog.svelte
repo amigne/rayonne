@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from '../lib/api';
   import { countBooks, explain, t } from '../lib/i18n';
+  import { presence, tellLate } from '../lib/late';
   import { notices } from '../lib/notices.svelte';
   import Modal from './Modal.svelte';
 
@@ -19,10 +20,12 @@
     chosen: string[] | null;
     /** How many of the documents on screen are to check. */
     total: number;
-    onChanged: () => void;
+    /** The dialog may have been closed before the answer. */
+    onChanged: (isHere: boolean) => void;
     onClose: () => void;
   } = $props();
 
+  const here = presence();
   let busy = $state(false);
   let error = $state('');
 
@@ -32,9 +35,10 @@
     try {
       const { books } = await api.confirmBooks(libraryId, filters, chosen);
       notices.add({ text: `${$t('check_done')} ${$countBooks(books)}`, error: false });
-      onChanged();
+      onChanged(!here.gone);
     } catch (e) {
       error = $explain(e);
+      if (here.gone) tellLate($t('check_all'), error);
       busy = false;
     }
   }

@@ -3397,7 +3397,7 @@
                 }
               }
             },
-            "description": "`bad_request`, `move_column`"
+            "description": "`bad_request`, `move_column`, `move_columns_full`"
           },
           "401": {
             "content": {

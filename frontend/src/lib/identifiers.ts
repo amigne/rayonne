@@ -24,3 +24,11 @@ export async function keepNewIdentifiers(
   const { identifiers } = await api.book(book.id);
   edit.identifiers = onlyChanges(book.identifiers, edit.identifiers as Identifier[], identifiers);
 }
+
+/** A type that two of the identifiers have, if any: a book has one of each. */
+export function repeatedType(identifiers: Identifier[]): string | undefined {
+  const types = identifiers
+    .filter(({ type, val }) => type.trim() && val.trim())
+    .map(({ type }) => type.trim().toLowerCase());
+  return types.find((type, i) => types.indexOf(type) !== i);
+}

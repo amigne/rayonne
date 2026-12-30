@@ -11,6 +11,7 @@
   import { passageRange, type Destination } from '../lib/search';
   import { openPartially, type PartialFile } from '../lib/remote';
   import { shownTheme } from '../lib/theme';
+  import { holdPage } from '../lib/unsaved.svelte';
   import ePub, { type Book } from 'epubjs';
   import ComicPages from './ComicPages.svelte';
   import PartMissing from './PartMissing.svelte';
@@ -66,6 +67,13 @@
   let unknown = $state('');
   /** Notes that are not saved, by annotation, and why once it failed. */
   const drafts = new SvelteMap<string, { note: string; error: string }>();
+  /** The note being typed, which is only sent once it is left. */
+  let typed = $state.raw<{ of: Annotation; note: string } | null>(null);
+  const isTyped = $derived(typed !== null && typed.note !== (typed.of.note ?? ''));
+  holdPage(() => (isTyped || drafts.size > 0) && 'changes');
+  onDestroy(() => {
+    if (typed && isTyped) void saveNote(typed.of, typed.note);
+  });
   interface Passage {
     location: Place;
     excerpt: string;
@@ -380,6 +388,7 @@
   }
 
   async function saveNote(a: Annotation, note: string): Promise<void> {
+    if (typed?.of.id === a.id) typed = null;
     const draft = { note, error: '' };
     drafts.set(a.id, draft);
     try {
@@ -731,6 +740,7 @@
                   placeholder={$t('note_ph')}
                   aria-label={$t('note_ph')}
                   value={unsaid?.note ?? a.note ?? ''}
+                  oninput={(e) => (typed = { of: a, note: e.currentTarget.value })}
                   onchange={(e) => saveNote(a, (e.currentTarget as HTMLInputElement).value)}
                 />
                 {#if unsaid?.error}

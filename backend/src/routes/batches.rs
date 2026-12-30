@@ -262,7 +262,8 @@ async fn start(
          (SELECT batch_id, count(*)::int AS books FROM taken GROUP BY batch_id) t \
          WHERE id = t.batch_id",
     );
-    query.build().execute(&mut *tx).await?;
+    let left = query.build().execute(&mut *tx).await;
+    left.map_err(words::error)?;
 
     // Books of the same author and series are reviewed one after the other.
     let mut query =
@@ -1122,5 +1123,18 @@ mod tests {
         let batch = s.batch().await;
         let counts = ["ready", "failed", "waiting"].map(|name| batch[name].clone());
         assert_eq!(counts, [json!(2), json!(1), json!(0)]);
+    }
+
+    #[sqlx::test]
+    async fn a_date_that_is_none_is_told(pool: PgPool) {
+        let s = Setting::new(pool).await;
+        s.book(json!({ "title": "First" })).await;
+        let request = json!({ "sources": ["open_library"], "language": "fr" });
+        let path = s.path("batches?added_from=soon");
+        let (status, answer) = s.app.post_any(&s.writer, &path, request).await;
+        assert_eq!(
+            (status, &answer["code"]),
+            (StatusCode::BAD_REQUEST, &json!("date_invalid"))
+        );
     }
 }

@@ -138,8 +138,8 @@
     bookId={book.id}
     articles={contents.articles}
     onClose={() => (editing = false)}
-    onSaved={() => {
-      editing = false;
+    onSaved={(isHere) => {
+      if (isHere) editing = false;
       onChanged();
       void load(book.id);
     }}

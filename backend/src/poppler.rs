@@ -68,7 +68,7 @@ impl PdfError {
     }
 
     /// Why a tool failed, from how it ended.
-    fn from_status(status: ExitStatus, problem: String) -> Self {
+    pub fn from_status(status: ExitStatus, problem: String) -> Self {
         // Without memory, the system stops it.
         let is_system = matches!(status.code(), Some(NOT_FOUND | NOT_STARTED))
             || status.signal() == Some(SIGKILL);

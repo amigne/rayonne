@@ -945,7 +945,9 @@
       catDialog = '';
       pick(chosen, '');
     }}
-    onSaved={(id) => {
+    onSaved={(id, isHere) => {
+      // Later, only the list changes, and not what is on screen.
+      if (!isHere) return void loadLibraries();
       catDialog = '';
       navOpen = false;
       void loadLibraries(id);
@@ -1013,9 +1015,11 @@
     filters={request.filters}
     {chosen}
     total={current?.total ?? 0}
-    onChanged={() => {
-      showType = false;
-      selected = null;
+    onChanged={(isHere) => {
+      if (isHere) {
+        showType = false;
+        selected = null;
+      }
       void refresh();
     }}
     onClose={() => (showType = false)}
@@ -1064,9 +1068,11 @@
     filters={request.filters}
     {chosen}
     total={current?.toCheck ?? 0}
-    onChanged={() => {
-      showConfirm = false;
-      selected = null;
+    onChanged={(isHere) => {
+      if (isHere) {
+        showConfirm = false;
+        selected = null;
+      }
       void refresh();
     }}
     onClose={() => (showConfirm = false)}

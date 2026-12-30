@@ -635,7 +635,7 @@ pub async fn index(app: &TestApp) -> anyhow::Result<()> {
 /// Starts a stand-in for the local embeddings server, and uses it in `app`.
 /// Texts that share words get close vectors. It refuses texts with the word
 /// "refused", and those of more than 1000 characters as being too long. It never
-/// answers those with "endless".
+/// answers those with "endless", and a proxy gives up those with "proxied".
 pub async fn embeddings_server(app: &TestApp) -> tokio::task::JoinHandle<()> {
     use axum::http::HeaderMap;
     use axum::Json;
@@ -649,6 +649,9 @@ pub async fn embeddings_server(app: &TestApp) -> tokio::task::JoinHandle<()> {
         assert!(prompt.starts_with("Represent the "), "{prompt}");
         if text.contains("endless") {
             std::future::pending::<()>().await;
+        }
+        if text.contains("proxied") {
+            return (StatusCode::GATEWAY_TIMEOUT, Json(Value::Null));
         }
         if text.contains("refused") {
             return (StatusCode::BAD_REQUEST, Json(json!({ "error": "no" })));

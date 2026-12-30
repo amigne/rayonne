@@ -59,7 +59,9 @@ describe('the documentation for users', () => {
 
   it.each(['fr', 'en'] as const)('gives the names that the interface has: %s', (locale) => {
     const labels = new Set(
-      Object.values(messages[locale]).map((text) => text.replace(/[\s:]+$/, '')),
+      Object.values(messages[locale]).map((text) =>
+        text.replace(/[\s:]+$/, '').replace(/\s+/g, ' '),
+      ),
     );
     const unknown = pages(locale).flatMap((page) =>
       [...prose(read(join(users, locale, page))).matchAll(/\*\*([^*]+)\*\*/g)]
