@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 const MAX_WIDTH: u32 = 1200;
 const MAX_HEIGHT: u32 = 1600;
-const MAX_DECODED_BYTES: u64 = 256 << 20;
+const MAX_DECODED_BYTES: u64 = 512 << 20;
 /// JPEG images up to this size are kept as they are.
 const MAX_KEPT_BYTES: usize = 1 << 20;
 

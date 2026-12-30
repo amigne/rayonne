@@ -12,6 +12,7 @@ use uuid::Uuid;
 use super::books::{book_library, open_format};
 use super::AppState;
 use crate::auth::{self, AuthUser};
+use crate::comic;
 use crate::error::AppError;
 
 pub fn routes() -> Router<AppState> {
@@ -59,7 +60,11 @@ async fn comic_page(
     let key = comic_key(&state, &user, book_id, &format).await?;
     let comic = state.comics.get(user.id, &state.store, &key);
     let (content_type, content) = state.comics.page(user.id, comic, page).await?;
-    Ok(([(header::CONTENT_TYPE, content_type)], content).into_response())
+    let headers = [
+        (header::CONTENT_TYPE, content_type.to_string()),
+        (header::CONTENT_LENGTH, content.len().to_string()),
+    ];
+    Ok((headers, comic::body(content)).into_response())
 }
 
 #[derive(Serialize, Deserialize, sqlx::FromRow)]

@@ -29,7 +29,13 @@
   interface Loaded {
     url: string;
     wide: boolean;
+    bytes: number;
   }
+  /** Above this size, few pages are kept: phones have little memory. */
+  const HEAVY = 32 * 1024 * 1024;
+
+  /** The page came, but it is not an image that the browser can show. */
+  class Unshown extends Error {}
 
   let shown = $state<{ n: number; url: string }[]>([]);
   let error = $state('');
@@ -41,8 +47,10 @@
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a cache, that nothing shows
   const loaded = new Map<number, Promise<Loaded>>();
   // svelte-ignore state_referenced_locally
-  let first = start;
+  let first = $state(start);
   let turn = 0;
+  /** The page on screen is large, and so are the others, most often. */
+  let heavy = false;
   let destroyed = false;
   const leaving = new AbortController();
 
@@ -58,19 +66,20 @@
   }
 
   async function fetchPage(n: number): Promise<Loaded> {
-    const url = URL.createObjectURL(
-      await download(`/books/${bookId}/formats/${format}/pages/${n}`, leaving.signal),
-    );
+    const path = `/books/${bookId}/formats/${format}/pages/${n}`;
+    // A huge page can take minutes to come out of a slow storage.
+    const file = await download(path, leaving.signal, undefined, true);
+    const url = URL.createObjectURL(file);
     const image = new Image();
     image.src = url;
     try {
       await image.decode();
     } catch {
       URL.revokeObjectURL(url);
-      throw new Error($t('page_unreadable'));
+      throw new Unshown($t(file.size > HEAVY ? 'page_too_large' : 'page_unreadable'));
     }
     if (destroyed) URL.revokeObjectURL(url);
-    return { url, wide: image.naturalWidth > image.naturalHeight };
+    return { url, wide: image.naturalWidth > image.naturalHeight, bytes: file.size };
   }
 
   /** Whether two pages go side by side. The cover and wide pages stay alone. */
@@ -90,6 +99,7 @@
     try {
       const page = await load(target);
       const both = target + 1 < end && (await pair(target, target + 1));
+      heavy = page.bytes > HEAVY;
       const second = both ? await load(target + 1) : null;
       if (mine !== turn || destroyed) return;
       shown = [{ n: target, url: page.url }];
@@ -99,7 +109,7 @@
     } catch (e) {
       if (mine !== turn || destroyed) return;
       shown = [];
-      error = e instanceof Error ? $explain(e) : $t('page_unreadable');
+      error = e instanceof Unshown ? e.message : $explain(e);
     }
     onTurn(target, target + Math.max(0, shown.length - 1));
     keepNearby(target);
@@ -108,12 +118,14 @@
   /** Loads the pages around the current one, and frees the others. */
   function keepNearby(n: number): void {
     for (const [other, page] of loaded) {
-      if (other < n - 4 || other > n + 6) {
+      if (heavy ? other < n - 1 || other > n + 2 : other < n - 4 || other > n + 6) {
         loaded.delete(other);
         page.then((p) => URL.revokeObjectURL(p.url)).catch(() => {});
       }
     }
-    for (const near of [n + 1, n + 2, n + 3, n - 1, n - 2]) {
+    // After those on screen, only the next one.
+    const next = heavy ? [n + Math.max(1, shown.length)] : [n + 1, n + 2, n + 3, n - 1, n - 2];
+    for (const near of next) {
       if (near >= 0 && near < count) load(near).catch(() => {});
     }
   }
@@ -154,6 +166,9 @@
   <p class="error" role="alert">
     {error}
     <button onclick={() => show(first)}>{$t('part_retry')}</button>
+    {#if first + 1 < count}
+      <button onclick={() => show(first + 1)}>{$t('page_next')}</button>
+    {/if}
   </p>
 {:else if !shown.length}
   <Waiting text={$t('loading')} />

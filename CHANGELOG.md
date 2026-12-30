@@ -28,12 +28,15 @@ Changes that matter to those who use or run Rayonne. The format follows
 - Comics open at once, whatever their size: only the pages that are read are taken from the storage,
   and a large comic no longer holds up those who open another one. The list of the pages of a CBR is
   kept, encrypted, so that opening it again is as fast.
+- Pages of comics have no limit of size any more, only the whole archive has. When the browser cannot
+  show one, a button goes on to the next page.
 - The actions for the documents chosen are in a menu, in a bar that stays at the bottom.
 - Programs that send two identifiers of the same type for a book are refused, as in the dialog.
 - EPUBs with a document type that 0.0.1 did not clean are looked at again by themselves, once.
 
 ### Fixed
 
+- A page of a comic that is not an image says so, instead of *Something went wrong*.
 - When the system stops a tool that reads a PDF, for want of memory, the file is read again later:
   a cut text, list of chapters, ISBN or cover is no longer kept. Waiting for its turn no longer
   counts as a failed try.

@@ -50,7 +50,7 @@ them in the background has limits, beyond which a file is left as it is and the 
 | --- | --- |
 | Making it smaller | 512 MiB |
 | PDF with text, made from a scan | 512 MiB; the page of the book says so |
-| Reading a comic online | archives of 20,000 files and 4 GiB once unpacked (1 GiB for a solid RAR archive), 64 MiB for a page, and 20 seconds of processor time for a page of a RAR archive older than RAR 5 |
+| Reading a comic online | archives of 20,000 files and 4 GiB once unpacked (1 GiB for a solid RAR archive), a minute to unpack a page, and 20 seconds of processor time for a page of a RAR archive older than RAR 5 |
 | Text, chapters and pages of a PDF | the time that its tools may take |
 
 Each of these steps has one file at a time, in a temporary file if it is larger than 64 MiB. A comic
@@ -59,6 +59,10 @@ from the storage. Three kinds of files take longer. A solid RAR archive is fetch
 asked for. An archive that is not built as they usually are, or a file encrypted by the first versions,
 is fetched whole. The files of a CBR are listed in the background after it is added, and this list is
 kept encrypted in the database.
+
+A page larger than 16 MiB is unpacked in the temporary folder, not in memory, and those larger than
+64 MiB one at a time. One that gives more than its archive says, or that packs 50 times smaller, which
+no image does, is refused.
 When less than 256 MiB would be left in the temporary folder, the step waits and is tried again
 later. See [the room and the memory needed](deployment.md#memory-and-temporary-files).
 

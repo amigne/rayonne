@@ -16,8 +16,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::Semaphore;
 
-use crate::archive::damaged;
+use crate::archive::{damaged, MAX_UNPACKED_BYTES};
 use crate::comic::Comic;
+use crate::content::{Builder, Content};
 use crate::cover::Flaw;
 use crate::error::{AppError, CODES};
 use crate::periodicals::clues;
@@ -48,6 +49,7 @@ const MAX_ANSWER: u64 = 512 << 20;
 const MAX_ANSWER_OF_TEXT: u64 = 160 << 20;
 /// What was decided comes with the file.
 const MAX_CLEANED: u64 = clean::MAX_FILE + (64 << 20);
+const MAX_REFUSAL: usize = 64 << 10;
 /// The process ends with this code after it wrote a [`Refusal`].
 const REFUSED: i32 = 3;
 const SIGKILL: i32 = 9;
@@ -186,9 +188,10 @@ impl Task {
         })
     }
 
-    fn work(self, file: Bytes) -> Result<Vec<u8>, Refusal> {
-        fn json(answer: &impl Serialize) -> Result<Vec<u8>, Refusal> {
-            serde_json::to_vec(answer).map_err(|e| anyhow::Error::from(e).into())
+    fn work(self, file: Bytes) -> Result<Content, Refusal> {
+        fn json(answer: &impl Serialize) -> Result<Content, Refusal> {
+            let answer = serde_json::to_vec(answer).map_err(anyhow::Error::from)?;
+            Ok(answer.into())
         }
         match self {
             Self::Metadata(format) => json(&metadata::of_archive(format, file)?),
@@ -207,13 +210,15 @@ impl Task {
             Self::Pages => json(&pages::of_epub(&file)?),
             Self::Clean(format) => {
                 let (outcome, log) = clean::clean(format, &file);
-                Ok(clean::pack(outcome, log).map_err(anyhow::Error::from)?)
+                Ok(clean::pack(outcome, log)
+                    .map_err(anyhow::Error::from)?
+                    .into())
             }
             Self::Count => json(&Comic::open(file)?.page_count()),
             Self::Entry(entry) => Ok(Comic::open(file)?.entry_here(entry)?),
             Self::Color => json(&cover::color(&file)),
             Self::Flaw => json(&cover::flaw(&file)),
-            Self::Cover => Ok(cover::from_image(&file).unwrap_or_default()),
+            Self::Cover => Ok(cover::from_image(&file).unwrap_or_default().into()),
         }
     }
 }
@@ -226,6 +231,14 @@ pub fn is_here() -> bool {
 /// Reads a file, and gives the answer as it is written.
 pub async fn read(task: Task, file: impl Into<Input<'_>>) -> Result<Vec<u8>, AppError> {
     ask(task, file.into()).await?.map_err(AppError::from)
+}
+
+/// Takes an entry out of a comic, which can be too large for the memory.
+pub async fn entry(entry: usize, file: Input<'_>, max_in_memory: u64) -> Result<Content, AppError> {
+    let mut answer = Builder::with_memory(0, max_in_memory);
+    let asked = ask_into(Task::Entry(entry), file, &mut answer).await?;
+    asked.map_err(AppError::from)?;
+    Ok(answer.finish().map_err(anyhow::Error::from)?)
 }
 
 /// Same, for an answer in JSON.
@@ -296,6 +309,36 @@ pub async fn clean(
 }
 
 async fn ask(task: Task, file: Input<'_>) -> Result<Result<Vec<u8>, Refusal>, AppError> {
+    let mut answer = Vec::new();
+    let asked = ask_into(task, file, &mut answer).await?;
+    Ok(asked.map(|()| answer))
+}
+
+/// Keeps the start of what goes through it: a refusal is short.
+struct Start<'a> {
+    to: &'a mut (dyn Write + Send),
+    start: Vec<u8>,
+}
+
+impl Write for Start<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let size = self.to.write(bytes)?;
+        let kept = MAX_REFUSAL.saturating_sub(self.start.len()).min(size);
+        self.start.extend_from_slice(&bytes[..kept]);
+        Ok(size)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.to.flush()
+    }
+}
+
+/// What is written to `answer` is only the answer if it was not refused.
+async fn ask_into(
+    task: Task,
+    file: Input<'_>,
+    answer: &mut (dyn Write + Send),
+) -> Result<Result<(), Refusal>, AppError> {
     if cfg!(test) {
         // The program of the tests is not the server.
         let file = match file {
@@ -303,7 +346,12 @@ async fn ask(task: Task, file: Input<'_>) -> Result<Result<Vec<u8>, Refusal>, Ap
             Input::File(file) => map(file).map_err(|e| AppError::Internal(e.to_string()))?,
         };
         let work = tokio::task::spawn_blocking(move || task.work(file)).await;
-        return Ok(work.unwrap_or_else(|e| Err(anyhow::Error::from(e).into())));
+        let work = work.unwrap_or_else(|e| Err(anyhow::Error::from(e).into()));
+        let written = work.map(|content| answer.write_all(&content));
+        return Ok(match written {
+            Ok(written) => Ok(written.map_err(anyhow::Error::from)?),
+            Err(refusal) => Err(refusal),
+        });
     }
     let size = match file {
         // The copy of what comes through a pipe grows by doubling.
@@ -311,7 +359,8 @@ async fn ask(task: Task, file: Input<'_>) -> Result<Result<Vec<u8>, Refusal>, Ap
         Input::File(file) => file.metadata().map_or(0, |m| m.len() as usize),
     };
     let (memory, seconds, max, timeout) = match &task {
-        Task::Entry(_) | Task::Count => (MAX_MEMORY, MAX_SECONDS_OF_PAGE, MAX_ANSWER, TIMEOUT),
+        Task::Entry(_) => (MAX_MEMORY, MAX_SECONDS_OF_PAGE, MAX_UNPACKED_BYTES, TIMEOUT),
+        Task::Count => (MAX_MEMORY, MAX_SECONDS_OF_PAGE, MAX_ANSWER, TIMEOUT),
         Task::Clean(_) => (
             MAX_MEMORY_TO_CLEAN,
             MAX_SECONDS_TO_CLEAN,
@@ -336,21 +385,25 @@ async fn ask(task: Task, file: Input<'_>) -> Result<Result<Vec<u8>, Refusal>, Ap
     let arguments = [
         "-c", LIMITS, "sh", &memory, seconds, &server, COMMAND, &name, &detail,
     ];
-    match poppler::execute("sh", &arguments, file, max, timeout).await {
-        Ok((answer, status)) if status.success() => Ok(Ok(answer)),
-        Ok((answer, status)) if status.code() == Some(REFUSED) => {
-            let refusal = serde_json::from_slice(&answer);
+    let mut answer = Start {
+        to: answer,
+        start: Vec::new(),
+    };
+    match poppler::execute_into("sh", &arguments, file, max, timeout, &mut answer).await {
+        Ok(status) if status.success() => Ok(Ok(())),
+        Ok(status) if status.code() == Some(REFUSED) => {
+            let refusal = serde_json::from_slice(&answer.start);
             Ok(Err(refusal.map_err(|_| damaged())?))
         }
         // The system had no memory left, or is being stopped.
-        Ok((_, status)) if status.signal() == Some(SIGKILL) => {
+        Ok(status) if status.signal() == Some(SIGKILL) => {
             Err(AppError::Internal("the process was killed".to_string()))
         }
         // The shell could not start this program.
-        Ok((_, status)) if matches!(status.code(), Some(126 | 127)) => Err(AppError::Internal(
-            format!("the process did not start: {status}"),
-        )),
-        Ok((_, status)) => {
+        Ok(status) if matches!(status.code(), Some(126 | 127)) => Err(AppError::Internal(format!(
+            "the process did not start: {status}"
+        ))),
+        Ok(status) => {
             tracing::warn!(?task, %status, "a file could not be read within the limits");
             Ok(Err(anyhow!(
                 "reading the file takes too long or too much memory"
@@ -421,7 +474,7 @@ pub fn run(arguments: &[String]) -> Result<bool> {
     let _entered = runtime.as_ref().map(|runtime| runtime.enter());
     let (answer, code) = match task.work(content) {
         Ok(answer) => (answer, 0),
-        Err(refusal) => (serde_json::to_vec(&refusal)?, REFUSED),
+        Err(refusal) => (serde_json::to_vec(&refusal)?.into(), REFUSED),
     };
     let mut out = std::io::stdout().lock();
     out.write_all(&answer)?;
