@@ -1,6 +1,7 @@
 //! Reads again with PP-OCR the pages that Tesseract could not read well, once no page
 //! waits for a first reading, and keeps the better text of each page.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -97,17 +98,56 @@ pub async fn start(db: &mut PgConnection, books: &[Uuid]) -> sqlx::Result<u64> {
 
 /// Leaves the pages that wait, until someone asks for them. Returns the number of books.
 pub async fn stop(pool: &PgPool, library: Uuid) -> sqlx::Result<u64> {
-    let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+    let files: Vec<(Uuid, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "WITH left_out AS (UPDATE scan_pages p SET second_asked = false, second_version = e.version \
            FROM books b, ocr_engines e WHERE b.id = p.book_id AND b.library_id = $1 \
-           AND e.name = $2 AND {AWAITED} RETURNING p.book_id) \
-         SELECT count(DISTINCT book_id) FROM left_out"
+           AND e.name = $2 AND {AWAITED} RETURNING p.book_id, p.format) \
+         SELECT DISTINCT book_id, format FROM left_out ORDER BY 1, 2"
     )))
     .bind(library)
     .bind(paddle::NAME)
-    .fetch_one(pool)
+    .fetch_all(pool)
     .await?;
-    Ok(count as u64)
+    // The search gets the pages by groups: those of the last one too.
+    for (book, format) in &files {
+        let mut tx = pool.begin().await?;
+        if has_text(&mut tx, *book, format).await? {
+            give_text(&mut tx, *book, format).await?;
+        }
+        tx.commit().await?;
+    }
+    let books: HashSet<&Uuid> = files.iter().map(|(book, _)| book).collect();
+    Ok(books.len() as u64)
+}
+
+/// Whether the search has the text of this file, which is then locked.
+async fn has_text(db: &mut PgConnection, book: Uuid, format: &str) -> sqlx::Result<bool> {
+    let has_text: Option<bool> = sqlx::query_scalar(
+        "SELECT text_key IS NOT DISTINCT FROM object_key FROM book_formats \
+         WHERE book_id = $1 AND format = $2 AND scan_key = object_key FOR UPDATE",
+    )
+    .bind(book)
+    .bind(format)
+    .fetch_optional(db)
+    .await?;
+    Ok(has_text == Some(true))
+}
+
+/// Gives the search what was read since the last time.
+async fn give_text(db: &mut PgConnection, book: Uuid, format: &str) -> sqlx::Result<()> {
+    let is_behind: Option<bool> = sqlx::query_scalar(
+        "UPDATE scans s SET is_behind = false FROM scans old \
+         WHERE old.book_id = s.book_id AND old.format = s.format \
+         AND s.book_id = $1 AND s.format = $2 RETURNING old.is_behind",
+    )
+    .bind(book)
+    .bind(format)
+    .fetch_optional(&mut *db)
+    .await?;
+    if is_behind == Some(true) {
+        passages::refresh(db, book, format).await?;
+    }
+    Ok(())
 }
 
 impl Reader {
@@ -177,6 +217,9 @@ impl Reader {
                     self.keep(&job, &page, second, words.as_deref()).await?;
                 }
                 Err(e) => {
+                    if e.is_passing() {
+                        self.unavailable.push(job.object_key.clone());
+                    }
                     tracing::warn!(book = %job.book_id, page = page.page, error = ?e, "page not read again");
                 }
             }
@@ -273,14 +316,7 @@ impl Reader {
     /// Gives the new text to the search at the end, and from time to time before.
     async fn finish(&self, job: &Job) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-        let has_text: Option<bool> = sqlx::query_scalar(
-            "SELECT text_key IS NOT DISTINCT FROM object_key FROM book_formats \
-             WHERE book_id = $1 AND format = $2 AND scan_key = object_key FOR UPDATE",
-        )
-        .bind(job.book_id)
-        .bind(&job.format)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let has_text = has_text(&mut tx, job.book_id, &job.format).await?;
         let (waiting, ends): (i64, i64) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT count(*), count(*) FILTER (WHERE is_end) FROM scan_pages p \
              WHERE book_id = $1 AND format = $2 AND {AWAITED}"
@@ -290,19 +326,8 @@ impl Reader {
         .fetch_one(&mut *tx)
         .await?;
         let is_time = ends == 0 && waiting % GROUP < BATCH as i64;
-        if has_text == Some(true) && is_time {
-            let is_behind: Option<bool> = sqlx::query_scalar(
-                "UPDATE scans s SET is_behind = false FROM scans old \
-                 WHERE old.book_id = s.book_id AND old.format = s.format \
-                 AND s.book_id = $1 AND s.format = $2 RETURNING old.is_behind",
-            )
-            .bind(job.book_id)
-            .bind(&job.format)
-            .fetch_optional(&mut *tx)
-            .await?;
-            if is_behind == Some(true) {
-                passages::refresh(&mut tx, job.book_id, &job.format).await?;
-            }
+        if has_text && is_time {
+            give_text(&mut tx, job.book_id, &job.format).await?;
         }
         tx.commit().await?;
         Ok(())

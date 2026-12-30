@@ -22,6 +22,7 @@ use crate::ai::Usage;
 use crate::error::AppError;
 use crate::issues::{IssueEdit, PERIODICAL};
 use crate::metadata::is_date;
+use crate::names;
 use crate::roles;
 use crate::routes::edit::{self, BookEdit, Taken};
 use crate::sources;
@@ -349,22 +350,32 @@ async fn add_source(
     Ok(())
 }
 
-/// Takes the values of books as they are for right. Returns how many were to check.
-pub async fn confirm(db: &mut PgConnection, books: &[Uuid]) -> sqlx::Result<u64> {
+/// Takes the values of books as they are for right, or only those of these fields. Returns how
+/// many books were to check.
+pub async fn confirm(
+    db: &mut PgConnection,
+    books: &[Uuid],
+    fields: Option<&[Field]>,
+) -> sqlx::Result<u64> {
+    let fields = fields.map(|fields| fields.iter().map(|f| f.name()).collect::<Vec<_>>());
     // An empty value was also looked at.
     sqlx::query(
         "INSERT INTO book_origins (book_id, field, origin, confirmed) \
          SELECT book_id, field, 'person', true FROM book_doubts WHERE book_id = ANY($1) \
+         AND ($2::text[] IS NULL OR field = ANY($2)) \
          ON CONFLICT (book_id, field) DO UPDATE SET confirmed = true",
     )
     .bind(books)
+    .bind(&fields)
     .execute(&mut *db)
     .await?;
     let confirmed: i64 = sqlx::query_scalar(
-        "WITH gone AS (DELETE FROM book_doubts WHERE book_id = ANY($1) RETURNING book_id) \
+        "WITH gone AS (DELETE FROM book_doubts WHERE book_id = ANY($1) \
+           AND ($2::text[] IS NULL OR field = ANY($2)) RETURNING book_id) \
          SELECT count(DISTINCT book_id) FROM gone",
     )
     .bind(books)
+    .bind(&fields)
     .fetch_one(db)
     .await?;
     Ok(confirmed as u64)
@@ -480,6 +491,7 @@ async fn write(
     for changed in &decision.changes {
         fill(&mut change, changed.field, &changed.value);
     }
+    number_after(&mut change, &old);
     if let Some(frequency) = decision.frequency {
         let issue = change.issue.get_or_insert_with(IssueEdit::default);
         issue.frequency = Some(frequency.name().to_string());
@@ -597,6 +609,29 @@ async fn write_cover(
     Ok(())
 }
 
+/// A book that goes to another series without a number does not keep that of the former one.
+pub async fn number_series(
+    db: &mut PgConnection,
+    book: Uuid,
+    change: &mut BookEdit,
+) -> sqlx::Result<()> {
+    if change.series.is_some() && change.series_index.is_none() {
+        number_after(change, &current(db, book).await?);
+    }
+    Ok(())
+}
+
+fn number_after(change: &mut BookEdit, old: &Values) {
+    let former = old.get(&Field::Series).and_then(|s| s["name"].as_str());
+    let (Some(former), Some(name)) = (former, change.series.as_deref()) else {
+        return;
+    };
+    let is_other = !name.trim().is_empty() && !names::alike(names::Field::Series, former, name);
+    if is_other && change.series_index.is_none() {
+        change.series_index = Some(1.0);
+    }
+}
+
 /// Puts a value in an edit. Null empties the field.
 fn fill(edit: &mut BookEdit, field: Field, value: &Value) {
     let text = || Some(value.as_str().unwrap_or_default().to_string());
@@ -632,7 +667,7 @@ fn fill(edit: &mut BookEdit, field: Field, value: &Value) {
     }
 }
 
-/// Brings back what the procedure changed in a book, except what someone changed
+/// Brings back what the procedure changed in a book, except what someone changed or confirmed
 /// since. Returns false if there is nothing to bring back.
 pub async fn undo(
     tx: &mut Transaction<'_, Postgres>,
@@ -670,7 +705,8 @@ pub async fn undo(
         .await?;
     let origins = origins(&mut *tx, book).await?;
     let is_ours = |field: &Field| {
-        let origin = origins.get(field).map(|o| o.origin);
+        let origin = origins.get(field).filter(|o| !o.confirmed);
+        let origin = origin.map(|o| o.origin);
         matches!(origin, Some(Origin::Source | Origin::Ai | Origin::File))
     };
     let mut fields: HashSet<Field> = before.values.keys().copied().filter(is_ours).collect();
@@ -729,7 +765,8 @@ pub async fn undo(
             .await?;
         }
     }
-    let is_chosen = origins.get(&Field::Cover).map(|o| o.origin) == Some(Origin::Person);
+    let cover = origins.get(&Field::Cover);
+    let is_chosen = cover.is_some_and(|o| o.confirmed || o.origin == Origin::Person);
     if before.origins.contains_key(&Field::Cover) && !is_chosen {
         covers::undo(&mut *tx, book).await?;
         fields.insert(Field::Cover);

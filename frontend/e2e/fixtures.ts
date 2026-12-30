@@ -176,9 +176,8 @@ async function createAccount(request: APIRequestContext, url: string): Promise<A
     return answer.json();
   };
   const account = { email: newEmail(), password: newPassword() };
-  const { token } = await post('/auth/login', administrator());
   const invitation = { email: account.email, base_url: url };
-  const { accept_url } = await post('/admin/invitations', invitation, token);
+  const { accept_url } = await post('/admin/invitations', invitation, process.env.E2E_TOKEN);
   const invited = new URL(accept_url).searchParams.get('invite');
   const { password } = account;
   await post('/auth/accept-invitation', { token: invited, name: 'Reader', password });
@@ -234,6 +233,8 @@ export async function openRead(person: Person, title: string, entry: string) {
 export async function goThrough(dialog: Locator): Promise<void> {
   const page = dialog.page();
   await expect(dialog.locator(':focus')).toHaveCount(1);
+  // The buttons of the messages over it would be reached too, for as long as they last.
+  await expect(page.locator('.notices button')).toHaveCount(0);
   const at = () =>
     dialog.evaluate((panel) => {
       const all = [...panel.querySelectorAll('button, [href], input, select, textarea')];

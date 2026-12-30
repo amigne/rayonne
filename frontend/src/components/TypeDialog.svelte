@@ -45,7 +45,7 @@
   }
 </script>
 
-<Modal title={$t('change_type')} {onClose}>
+<Modal title={$t('change_type')} {onClose} {busy}>
   <form onsubmit={save}>
     <p>
       {$t(chosen ? 'change_type_chosen' : 'change_type_shown')}
@@ -62,7 +62,7 @@
     </fieldset>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="actions">
-      <button type="button" class="ghost" onclick={onClose}>{$t('cancel')}</button>
+      <button type="button" class="ghost" disabled={busy} onclick={onClose}>{$t('cancel')}</button>
       <button type="submit" disabled={busy || !type}>{$t('save')}</button>
     </div>
   </form>

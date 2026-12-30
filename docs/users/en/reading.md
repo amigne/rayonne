@@ -13,12 +13,18 @@ Under **Contents**, the page of the book lists its chapters, when an EPUB or a P
 table of contents. Choose one to open the book there. **Back to where I was** then takes you back
 to your own place. After you add a file, the list takes a moment to appear.
 
-Rayonne remembers your place, and finds it again on another device.
+A large EPUB takes a moment to come: the reader shows how much of it is there. If the
+connection is lost meanwhile, choose **Try again**.
+
+Rayonne remembers your place, and finds it again on another device. A message tells you when
+it could not be saved.
 
 - Turn the pages with the buttons or the arrow keys.
 - **Double page** shows two pages side by side.
 - **Manga** reads a comic from right to left.
 - In a PDF, the + and − buttons change the size.
+- In an EPUB, a link to a note or a chapter shows it, and **Back to where I was** takes you
+  back. A link to a website opens in another tab.
 
 ## Annotating
 
@@ -35,4 +41,4 @@ Your annotations are yours alone. To show one to the members of the library, tic
 ## Reading status
 
 A book becomes **Reading** when you open it, and **Read** when you reach the
-end. You can also change it on its page. Nobody else sees it.
+end, or at once if it is entirely on screen. You can also change it on its page. Nobody else sees it.

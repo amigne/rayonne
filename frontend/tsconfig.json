@@ -1,6 +1,8 @@
 {
   "compilerOptions": {
     "target": "ESNext",
+    // What the browsers named in `docs/users/en/tutorial.md` have, and no later function.
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "esModuleInterop": true,

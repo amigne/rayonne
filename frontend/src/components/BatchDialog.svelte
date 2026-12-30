@@ -44,6 +44,10 @@
   let discarding = $state('');
   let busy = $state(false);
   let error = $state('');
+  /** Why what is on screen could not be refreshed, the last time. */
+  let stale = $state('');
+  /** Why there is no estimate. */
+  let unknown = $state('');
 
   const shown = $derived(
     info?.batches.filter((b, i) => b.waiting || b.ready || b.failed || (i === 0 && b.books)) ?? [],
@@ -55,8 +59,9 @@
       const first = !info;
       info = await api.batches(libraryId);
       if (first) asked = info.sources.map((s) => s.id);
+      stale = '';
     } catch (e) {
-      error = $explain(e);
+      stale = $explain(e);
     }
   }
   onMount(load);
@@ -75,11 +80,12 @@
   let latest = 0;
   async function look(what: BatchRequest): Promise<void> {
     const number = ++latest;
+    let failed = '';
     const answer = await api.estimateBatch(libraryId, filters, what).catch((e) => {
-      if (number === latest) error = $explain(e);
+      failed = $explain(e);
       return null;
     });
-    if (number === latest) estimate = answer;
+    if (number === latest) [estimate, unknown] = [answer, failed];
   }
   // Books leave the count once they wait for a review.
   const waiting = $derived(shown.map((b) => b.id + b.waiting + b.ready).join());
@@ -162,8 +168,10 @@
   }
 </script>
 
-<Modal title={$t('batch_title')} {onClose} wide>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+<Modal title={$t('batch_title')} {onClose} {busy} wide>
+  {#if error || stale || unknown}
+    <p class="error" role="alert">{error || stale || unknown}</p>
+  {/if}
   {#if info}
     {#if info.ready}
       <button class="primary review" onclick={onReview}>
@@ -285,7 +293,7 @@
     {:else}
       <p class="muted">{$t('batch_no_source')}</p>
     {/if}
-  {:else if !error}
+  {:else if !stale}
     <p class="muted">{$t('loading')}</p>
   {/if}
 </Modal>

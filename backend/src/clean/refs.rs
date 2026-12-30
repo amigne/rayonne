@@ -328,6 +328,30 @@ pub fn in_markup(text: &str) -> Found {
     found
 }
 
+/// `\E9 t\E9` is "été" in a style sheet.
+fn unescape_css(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text.chars().peekable();
+    while let Some(c) = rest.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let mut code = String::new();
+        while let Some(digit) = rest.next_if(|c| code.len() < 6 && c.is_ascii_hexdigit()) {
+            code.push(digit);
+        }
+        if code.is_empty() {
+            out.extend(rest.next());
+        } else {
+            let code = u32::from_str_radix(&code, 16).ok().and_then(char::from_u32);
+            out.push(code.unwrap_or(char::REPLACEMENT_CHARACTER));
+            rest.next_if(|c| c.is_whitespace());
+        }
+    }
+    out
+}
+
 /// What a style sheet refers to.
 pub fn in_css(text: &str) -> Vec<Ref> {
     let bytes = text.as_bytes();
@@ -343,6 +367,15 @@ pub fn in_css(text: &str) -> Vec<Ref> {
                 exact: surely && !value.contains('\\'),
                 typed: false,
             });
+            // Readers follow the standard, or take the character as it is.
+            if value.contains('\\') {
+                refs.push(Ref {
+                    range: from..from + value.len(),
+                    value: unescape_css(value),
+                    exact: false,
+                    typed: false,
+                });
+            }
         }
     };
     let string_end = |from: usize, quote: u8| {
@@ -371,8 +404,13 @@ pub fn in_css(text: &str) -> Vec<Ref> {
             let (from, to) = match bytes.get(i) {
                 Some(quote @ (b'"' | b'\'')) => (i + 1, string_end(i + 1, *quote)),
                 _ => {
-                    let end = text[i..].find(')').map_or(text.len(), |end| i + end);
-                    (i, end)
+                    let mut escaped = false;
+                    let end = text[i..].find(|c| {
+                        let is_end = c == ')' && !escaped;
+                        escaped = c == '\\' && !escaped;
+                        is_end
+                    });
+                    (i, end.map_or(text.len(), |end| i + end))
                 }
             };
             push(from, to, true);
@@ -508,7 +546,9 @@ mod tests {
                    p{content:'d'; background:image-set('e.png' 1x)} q{background:url(f\\ g.png)}";
         let found = in_css(css);
         assert_eq!(exact(&found), ["a.css", "b.css", "c.ttf"]);
-        assert_eq!(doubtful(&found), ["e.png", "f\\ g.png"]);
+        assert_eq!(doubtful(&found), ["e.png", "f\\ g.png", "f g.png"]);
+        let found = in_css("p{background:url(\\E9 t\\0000e9\\).png)} q{background:url('\\')}");
+        assert_eq!(found[1].value, "été).png");
     }
 
     #[test]

@@ -26,6 +26,7 @@ export const writes = (library: Library): boolean =>
 
 let asked = $state.raw<Asked | null>(null);
 let done = $state(0);
+let last = '';
 
 export const moves = {
   /** What the dialog is about, if it is open. */
@@ -35,6 +36,10 @@ export const moves = {
   /** Goes up each time a book has moved. */
   get done(): number {
     return done;
+  },
+  /** The book that moved last. */
+  get last(): string {
+    return last;
   },
   /** Asks where to move a book. */
   choose(book: Moving): void {
@@ -62,6 +67,7 @@ export const moves = {
       return;
     }
     asked = null;
+    last = book.id;
     done += 1;
     const text = get(fill)(get(t)('moved_to'), { title: book.title, name: to.name });
     notices.add({ text, error: false, undo: () => putBack(book) });
@@ -72,6 +78,7 @@ async function putBack(book: Moving): Promise<void> {
   try {
     // Nobody loses anything that they did not have before.
     await api.moveBook(book.id, book.library_id, true);
+    last = book.id;
     done += 1;
     const text = get(fill)(get(t)('moved_back'), { title: book.title });
     notices.add({ text, error: false });

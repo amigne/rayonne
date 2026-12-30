@@ -672,6 +672,21 @@ async fn a_second_reading_can_be_asked_for(pool: PgPool) {
     );
     assert_eq!(passages(&app, book).await, before);
 
+    // What was read again when it is stopped goes to the search.
+    app.post_any(&admin, &path, ask.clone()).await;
+    for sql in [
+        "UPDATE scans SET is_behind = true",
+        "UPDATE scan_pages SET words = replace(words::text, 'phare', 'fanal')::jsonb",
+    ] {
+        sqlx::query(sql).execute(&app.pool).await.unwrap();
+    }
+    assert_eq!(app.post_any(&admin, &stop, json!({})).await.1["books"], 1);
+    let is_behind: bool = sqlx::query_scalar("SELECT is_behind FROM scans")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(!is_behind);
+
     // Without the engine, nothing waits and nothing is wrong.
     sqlx::query("UPDATE scan_pages SET is_doubtful = true, is_poor = true, second_version = NULL")
         .execute(&app.pool)
@@ -745,4 +760,26 @@ async fn measure_pages() {
         std::fs::write(path.with_extension("json"), answer.to_string()).unwrap();
         println!("{name} {angle} {doubt}");
     }
+}
+
+#[sqlx::test]
+async fn a_language_that_was_removed_is_waited_for(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let sheets = [Sheet::Scan(FRENCH), Sheet::Scan(RIGHTS)];
+    let book = app.book(library, "PDF", &mixed_pdf(&sheets)).await;
+    index(&app).await;
+    // It was found in the first pages.
+    sqlx::query("UPDATE scans SET language = 'xyz'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert!(reader(&app).await.next().await.unwrap());
+    let scan: (String, Option<String>) = sqlx::query_as("SELECT state, missing FROM scans")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(scan, ("language".to_string(), Some("xyz".to_string())));
+    let states: Vec<String> = pages(&app, book).await.into_iter().map(|p| p.1).collect();
+    assert_eq!(states, ["waiting", "waiting"]);
 }

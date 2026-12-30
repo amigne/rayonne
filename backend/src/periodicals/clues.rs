@@ -6,11 +6,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use roxmltree::Node;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::reading::{barcodes, issn, issns, read, Reading};
+use crate::apart::{self, Task};
 use crate::kind::Kind;
 use crate::metadata::{self, node_text};
 use crate::poppler;
@@ -37,7 +39,7 @@ pub const METADATA: &str = "metadata";
 pub const FIRST_PAGE: &str = "first_page";
 
 /// What the metadata of a file say of an issue, in the words of their format.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Declared {
     pub kind: Option<Kind>,
     pub publication: Option<String>,
@@ -144,8 +146,10 @@ pub async fn gather(
                 }
             }
         } else {
-            let read = move || of_epub(&bytes);
-            clues.declared = tokio::task::spawn_blocking(read).await?;
+            let declared = apart::read_or_tell(Task::Declared, &bytes).await;
+            clues.declared = declared
+                .map_err(|e| std::io::Error::other(format!("{e:?}")))?
+                .unwrap_or_default();
             let passages: Vec<String> = sqlx::query_scalar(
                 "SELECT content FROM passages WHERE book_id = $1 AND format = 'EPUB' \
                  ORDER BY position LIMIT $2",
@@ -257,7 +261,7 @@ fn of_xmp(xmp: &str) -> Declared {
 }
 
 /// Those of Calibre, whose recipes make EPUBs of the news, or an ISSN.
-fn of_epub(bytes: &[u8]) -> Declared {
+pub fn of_epub(bytes: &[u8]) -> Declared {
     let mut declared = Declared::default();
     let package = metadata::package(bytes).unwrap_or_default();
     let Ok(package) = xml::parse(&package) else {

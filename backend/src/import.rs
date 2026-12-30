@@ -12,10 +12,10 @@ use uuid::Uuid;
 
 use crate::articles;
 use crate::auth::{share, AuthUser};
-use crate::calibre::{CalibreBook, CalibreLibrary, ImportReport};
-use crate::comic::blocking;
+use crate::calibre::{CalibreBook, CalibreCustomColumn, CalibreLibrary, ImportReport};
 use crate::complete::{self, covers};
 use crate::content::Content;
+use crate::db;
 use crate::discarded;
 use crate::error::AppError;
 use crate::isbn;
@@ -44,15 +44,16 @@ pub async fn create_book_from_upload(
     given: &Given,
 ) -> Result<Uuid, AppError> {
     let (file, size, sha) = discarded::store(pool, store, bytes).await?;
-    let covers = (meta.cover.clone(), given.cover.clone());
-    let to = store.clone();
-    let (cover, chosen) = blocking(move || {
-        let put = |image: Option<Vec<u8>>| image.map(|image| to.store(&image)).transpose();
-        Ok((put(covers.0)?, put(covers.1)?))
-    })
-    .await?;
-    let added = async {
-        let _place = share::to_write(person).await?;
+    // Removed later if the book does not get them.
+    let mut images = [None, None];
+    for (key, image) in images.iter_mut().zip([&meta.cover, &given.cover]) {
+        if let Some(image) = image {
+            let image = Content::from(image.clone());
+            *key = Some(discarded::store(pool, store, &image).await?.0);
+        }
+    }
+    let [cover, chosen] = images;
+    let add = async || {
         let mut tx = pool.begin().await?;
         let kind = Kind::of_formats([format]);
         let book_id = insert_upload(&mut tx, library_id, meta, kind, cover.as_deref()).await?;
@@ -66,10 +67,13 @@ pub async fn create_book_from_upload(
         .bind(original_name)
         .bind(size)
         .bind(&file)
-        .bind(sha)
+        .bind(&sha)
         .execute(&mut *tx)
         .await?;
-        discarded::kept(&mut tx, &file).await?;
+        let images = [&cover, &chosen].into_iter().flatten();
+        for key in images.chain([&file]) {
+            discarded::kept(&mut tx, key).await?;
+        }
         complete::from_file(&mut tx, book_id).await?;
         complete::enqueue_new(&mut tx, book_id, None).await?;
         if let Some(record) = &given.record {
@@ -81,17 +85,23 @@ pub async fn create_book_from_upload(
         tx.commit().await?;
         Ok(book_id)
     };
-    let added: Result<Uuid, AppError> = added.await;
+    let place = share::to_write(person).await?;
+    let mut added: Result<Uuid, AppError> = add().await;
+    for _ in 1..db::TRIES {
+        // Two books with the same names, in another order, wait for each other.
+        match &added {
+            Err(AppError::Database(e)) if db::is_deadlock(e) => added = add().await,
+            _ => break,
+        }
+    }
+    drop(place);
     if added.is_err() {
-        // Nothing refers to them.
-        let (store, keys) = (store.clone(), [Some(file), cover, chosen]);
-        let delete = move || {
-            for key in keys.iter().flatten() {
-                store.delete(key).ok();
-            }
-            Ok(())
-        };
-        blocking(delete).await.ok();
+        let keys = [Some(&*file), cover.as_deref(), chosen.as_deref()];
+        let keys: Vec<&str> = keys.into_iter().flatten().collect();
+        // They will be removed later in any case.
+        if discarded::unused(pool, &keys).await.is_ok() {
+            discarded::remove(pool, store).await.ok();
+        }
     }
     added
 }
@@ -110,28 +120,29 @@ pub struct NewFile<'a> {
 /// computed from a file follows, since its key has changed.
 pub async fn put_file(
     pool: &PgPool,
-    book_id: Uuid,
+    (library, book_id): (Uuid, Uuid),
     file: &NewFile<'_>,
     replace: bool,
 ) -> Result<bool, AppError> {
     let mut tx = pool.begin().await?;
     // One change at a time for a book, which may also have been deleted.
     sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM books WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        "SELECT id FROM books WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL FOR UPDATE",
     )
     .bind(book_id)
+    .bind(library)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::rejected("book_not_found", "no such book"))?;
-    let current: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT original_name, object_key FROM book_formats WHERE book_id = $1 AND format = $2",
+    let current: Option<(String, Option<String>, i64)> = sqlx::query_as(
+        "SELECT original_name, object_key, file_size FROM book_formats WHERE book_id = $1 AND format = $2",
     )
     .bind(book_id)
     .bind(file.format)
     .fetch_optional(&mut *tx)
     .await?;
     let replaced = current.is_some();
-    let (name, old) = current.unwrap_or_default();
+    let (name, old, size) = current.unwrap_or_default();
     if replaced && !replace {
         crate::audit::skip();
         return Err(AppError::RejectedWith(
@@ -141,10 +152,15 @@ pub async fn put_file(
         ));
     }
     if let Some(key) = old {
-        sqlx::query("INSERT INTO discarded_files (object_key) VALUES ($1) ON CONFLICT DO NOTHING")
-            .bind(key)
-            .execute(&mut *tx)
-            .await?;
+        // With its size, so that an export that has begun still finds it. Old ones may have none.
+        sqlx::query(
+            "INSERT INTO discarded_files (object_key, size) VALUES ($1, $2) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(key)
+        .bind(size.max(1))
+        .execute(&mut *tx)
+        .await?;
     }
     sqlx::query(
         "INSERT INTO book_formats \
@@ -507,6 +523,40 @@ pub async fn upsert_language(
     .await
 }
 
+/// The label of a column in the library: its own, or another one when a column of another type
+/// has it, whose values would not suit. The same is found again the next time.
+async fn suitable_label(
+    pool: &PgPool,
+    library: Uuid,
+    lib: &CalibreLibrary,
+    column: &CalibreCustomColumn,
+) -> Result<String> {
+    for n in 1.. {
+        let label = match n {
+            1 => column.label.clone(),
+            n => format!("{}_{n}", column.label),
+        };
+        let mut others = lib.custom_columns.iter();
+        if n > 1 && others.any(|other| other.label == label) {
+            continue;
+        }
+        let same: Option<bool> = sqlx::query_scalar(
+            "SELECT datatype = $3 AND is_multiple = $4 FROM custom_columns \
+             WHERE library_id = $1 AND label = $2",
+        )
+        .bind(library)
+        .bind(&label)
+        .bind(&column.datatype)
+        .bind(column.is_multiple)
+        .fetch_optional(pool)
+        .await?;
+        if same != Some(false) {
+            return Ok(label);
+        }
+    }
+    unreachable!("there is always another number")
+}
+
 async fn upsert_custom_columns(
     pool: &PgPool,
     library_id: Uuid,
@@ -514,16 +564,16 @@ async fn upsert_custom_columns(
 ) -> Result<HashMap<String, Uuid>> {
     let mut map = HashMap::new();
     for col in &lib.custom_columns {
+        let label = suitable_label(pool, library_id, lib, col).await?;
         let id: Uuid = sqlx::query_scalar(
             "INSERT INTO custom_columns (library_id, label, name, datatype, is_multiple, display, \
              normalized, editable) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8) \
              ON CONFLICT (library_id, label) DO UPDATE SET name = EXCLUDED.name, \
-             datatype = EXCLUDED.datatype, is_multiple = EXCLUDED.is_multiple, \
              display = EXCLUDED.display, normalized = EXCLUDED.normalized, \
              editable = EXCLUDED.editable RETURNING id",
         )
         .bind(library_id)
-        .bind(&col.label)
+        .bind(label)
         .bind(&col.name)
         .bind(&col.datatype)
         .bind(col.is_multiple)

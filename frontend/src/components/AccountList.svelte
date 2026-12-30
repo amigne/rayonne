@@ -2,6 +2,7 @@
   import { api, type Account, type User } from '../lib/api';
   import { explain, t } from '../lib/i18n';
   import AccountDialog from './AccountDialog.svelte';
+  import WaitingInvitations from './WaitingInvitations.svelte';
 
   let { user }: { user: User } = $props();
 
@@ -57,13 +58,15 @@
   <p class="muted">{$t('loading')}</p>
 {/if}
 
+<WaitingInvitations />
+
 {#if editing}
   <AccountDialog
     account={editing}
     own={editing.id === user.id}
     onClose={() => (editing = null)}
-    onChanged={() => {
-      editing = null;
+    onChanged={(id, now) => {
+      if (editing?.id === id) editing = now ?? null;
       void load();
     }}
   />

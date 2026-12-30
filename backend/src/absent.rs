@@ -227,7 +227,7 @@ fn volume_of(title: &str) -> Option<(String, f64)> {
             next.and_then(number)
         } else {
             // T01
-            word.strip_prefix('t').and_then(|n| n.parse().ok())
+            word.strip_prefix('t').and_then(number)
         };
         if let Some(number) = number {
             let name = title[..*start].trim_end_matches(|c: char| !c.is_alphanumeric());
@@ -291,7 +291,10 @@ impl Names {
             .map(|title| title_key(title))
             .collect();
         let position = match &work.position {
-            Some(position) => Some(position.trim().parse::<f64>().ok()?),
+            Some(position) => {
+                let position = position.trim().parse::<f64>().ok();
+                Some(position.filter(|p| p.is_finite())?)
+            }
             None => None,
         };
         let volume = match (&work.series, position) {
@@ -578,6 +581,15 @@ mod tests {
         assert!(has(&other, alone()));
         // Several volumes in one.
         assert!(Names::of(&work("Dune", "Dune", Some(("Dune", "1-3")))).is_none());
+    }
+
+    #[test]
+    fn a_word_is_not_a_volume() {
+        assert_eq!(volume_of("Saga T02"), Some(("Saga".to_string(), 2.0)));
+        for title in ["Saga Tinf", "Saga Tnan", "Saga T1e3", "Saga Tiv"] {
+            assert_eq!(volume_of(title), None, "{title}");
+        }
+        assert!(Names::of(&work("Dune", "Dune", Some(("Dune", "inf")))).is_none());
     }
 
     #[test]

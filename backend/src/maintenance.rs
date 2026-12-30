@@ -159,12 +159,19 @@ async fn rotate_master_key() -> Result<()> {
          command again before starting the server"
     );
     println!("Now set RAYONNE_MASTER_KEY to the new key, then start the server.");
+    if !report.failed.is_empty() {
+        println!(
+            "Some files could not be converted: keep the former key too, which is the only one \
+             that opens them. Once they can be read, run the same command again, with both keys."
+        );
+    }
     report.print("protected with the new key")
 }
 
 /// Protects everything with a new key. The server can only start again at the end, with it.
 async fn rotate(pool: &PgPool, store: Arc<EncryptedStore>, old: &Key, new: Key) -> Result<Report> {
-    master_key::begin_change(pool, old).await?;
+    crate::migrations::run(pool).await?;
+    master_key::begin_change(pool, old, Some(&new)).await?;
     let settings = rotate_settings(pool, old, &new).await?;
     println!("Secret settings protected with the new key: {settings}");
     let accounts = totp_secret::rotate(pool, old, &new).await?;
@@ -229,10 +236,11 @@ async fn recover(
     new: &Key,
     private: Arc<RecoveryPrivateKey>,
 ) -> Result<Report> {
+    crate::migrations::run(pool).await?;
     let interrupted = master_key::is_changing(pool).await?;
     let is_known = master_key::is_one_of(pool, &[new]).await?;
     if !is_known {
-        master_key::begin_change(pool, new).await?;
+        master_key::begin_change(pool, new, None).await?;
     }
     let mut report = for_each_file(pool, store.clone(), move |store, file| {
         store.recover(&file.name, &private, file.sha256.as_deref())
@@ -600,7 +608,9 @@ mod tests {
         master_key::verify(&pool, &old, &MASTER_KEY, true)
             .await
             .unwrap();
-        master_key::begin_change(&pool, &MASTER_KEY).await.unwrap();
+        master_key::begin_change(&pool, &MASTER_KEY, None)
+            .await
+            .unwrap();
         old.change_master(&files[0], &NEW_KEY).unwrap();
         // With the private key of someone else, whatever the master key.
         for key in [MASTER_KEY, NEW_KEY, [9; 32]] {

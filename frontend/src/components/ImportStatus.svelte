@@ -2,6 +2,7 @@
   import { api, type ImportView } from '../lib/api';
   import { countBooks, explain, fill, locale, t } from '../lib/i18n';
   import { duration, isInProgress, isRead, markRead, percent, size } from '../lib/imports';
+  import { repeat } from '../lib/repeat';
   import Modal from './Modal.svelte';
 
   // The last import of a library, for those who can import: how far it is, then its result.
@@ -47,14 +48,20 @@
   $effect(() => {
     view = null;
     error = '';
-    stopping = false;
-    void load();
+    busy = stopping = false;
     void libraryId;
   });
   $effect(() => {
+    void libraryId;
+    let first = true;
     // Someone else can start one, or this person on another device.
-    const timer = setInterval(() => document.hidden || void load(), going ? 3000 : 30_000);
-    return () => clearInterval(timer);
+    return repeat(
+      async () => {
+        if (first || !document.hidden) await load();
+        first = false;
+      },
+      going ? 3000 : 30_000,
+    );
   });
 
   async function act(action: () => Promise<{ import: ImportView | null }>): Promise<void> {
@@ -64,10 +71,9 @@
     try {
       show((await action()).import, id);
     } catch (e) {
-      error = $explain(e);
+      if (id === libraryId) error = $explain(e);
     }
-    busy = false;
-    stopping = false;
+    if (id === libraryId) busy = stopping = false;
   }
 
   function again(shown: ImportView): void {
@@ -152,7 +158,7 @@
               {$t('import_give_access')}
             </button>
           {/if}
-        {:else if view.problem}
+        {:else if view.problem && view.problem !== 'import_turn'}
           <button disabled={busy} onclick={() => act(() => api.resumeImport(libraryId))}>
             {$t('import_try_now')}
           </button>
@@ -163,16 +169,25 @@
       {#if view.problem}<p class="error">{$t(`import_end_${view.problem}`)}</p>{/if}
       {#if view.state !== 'failed'}
         <ul>
-          <li>{$t('import_imported')} : <strong>{view.outcome.imported}</strong></li>
-          <li>{$t('import_skipped')} : <strong>{view.outcome.skipped_duplicates}</strong></li>
+          <li>{$t('import_imported')}{$t('colon')} <strong>{view.outcome.imported}</strong></li>
+          <li>
+            {$t('import_skipped')}{$t('colon')} <strong>{view.outcome.skipped_duplicates}</strong>
+          </li>
           {#if view.outcome.skipped_trashed}
-            <li>{$t('import_trashed')} : <strong>{view.outcome.skipped_trashed}</strong></li>
+            <li>
+              {$t('import_trashed')}{$t('colon')} <strong>{view.outcome.skipped_trashed}</strong>
+            </li>
           {/if}
-          <li>{$t('import_formats_stored')} : <strong>{view.outcome.formats_stored}</strong></li>
-          <li>{$t('import_covers_stored')} : <strong>{view.outcome.covers_stored}</strong></li>
+          <li>
+            {$t('import_formats_stored')}{$t('colon')}
+            <strong>{view.outcome.formats_stored}</strong>
+          </li>
+          <li>
+            {$t('import_covers_stored')}{$t('colon')} <strong>{view.outcome.covers_stored}</strong>
+          </li>
           {#if view.outcome.unknown_languages?.length}
             <li>
-              {$t('import_unknown_languages')} :
+              {$t('import_unknown_languages')}{$t('colon')}
               <strong>{view.outcome.unknown_languages.join(', ')}</strong>
             </li>
           {/if}
@@ -196,7 +211,8 @@
       {/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="actions">
-        {#if view.files.some((file) => file.reason !== 'not_saved')}
+        <!-- Those of a document that is not here are not asked for again. -->
+        {#if view.files.some((file) => file.book_id)}
           <button disabled={busy} onclick={() => view && again(view)}>
             {$t('import_retry_files')}
           </button>
@@ -215,10 +231,10 @@
 {/if}
 
 {#if stopping && view}
-  <Modal title={$t('import_stop')} onClose={() => (stopping = false)}>
+  <Modal title={$t('import_stop')} onClose={() => (stopping = false)} {busy}>
     <p>{$fill($t('import_stop_sure'), { books: $countBooks(view.books.done) })}</p>
     <div class="actions">
-      <button onclick={() => (stopping = false)}>{$t('cancel')}</button>
+      <button disabled={busy} onclick={() => (stopping = false)}>{$t('cancel')}</button>
       <button class="primary" disabled={busy} onclick={() => act(() => api.stopImport(libraryId))}>
         {$t('import_stop')}
       </button>

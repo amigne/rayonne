@@ -11,6 +11,8 @@ test('a new book is completed, checked and confirmed', async ({ person, page }) 
   await expect(enabled).not.toBeChecked();
   await enabled.click();
   await expect(enabled).toBeChecked();
+  // The dialog stays until the server has answered.
+  await expect(enabled).toBeEnabled();
   await page.keyboard.press('Escape');
 
   await person.addBooks(epub(KNOWN.title, KNOWN.author), epub('Nobody Knows', 'Bob'));
@@ -96,6 +98,7 @@ test('the AI can be left out, and its choices are shown', async ({ person, page 
   await choice.click();
   await expect(choice).not.toBeChecked();
   await expect(settings).not.toContainText(person.t('completion_cost'));
+  await expect(choice).toBeEnabled();
   await page.keyboard.press('Escape');
 
   const record = await person.open('Nobody Knows');
@@ -156,6 +159,8 @@ test('issues of a magazine are recognised', async ({ person, page }) => {
   const enabled = person.dialog(person.t('completion')).getByLabel(person.t('completion_enabled'));
   await enabled.click();
   await expect(enabled).toBeChecked();
+  // The dialog stays until the server has answered.
+  await expect(enabled).toBeEnabled();
   await page.keyboard.press('Escape');
 
   /** Waits for what happens in the background. */

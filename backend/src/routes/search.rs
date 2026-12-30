@@ -1,6 +1,7 @@
 //! Search by words and by meaning, state of the index, and similar books.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use axum::extract::{Path, Query, State};
@@ -21,6 +22,7 @@ use crate::excerpt;
 use crate::filters::Scope;
 use crate::issues::{ISSUE, PERIODICAL};
 use crate::kind::Kind;
+use crate::ratelimit::TokenRate;
 use crate::text::visible_chars;
 use crate::vectors;
 use crate::words::{self, Turn, Words};
@@ -60,6 +62,8 @@ async fn index_state(
            count(*) FILTER (WHERE f.text_key = f.object_key \
              AND (f.vectors_key = f.text_key OR f.text_error IS NOT NULL)) AS vectors_done, \
            count(*) FILTER (WHERE f.text_error IS NOT NULL OR f.vectors_error IS NOT NULL) \
+             + (SELECT count(*) FROM books b JOIN book_embeddings e ON e.book_id = b.id \
+                WHERE b.library_id = $1 AND b.deleted_at IS NULL AND e.error IS NOT NULL) \
              AS failures \
          FROM book_formats f JOIN books b ON b.id = f.book_id \
          WHERE b.library_id = $1 AND b.deleted_at IS NULL AND f.object_key IS NOT NULL \
@@ -68,12 +72,16 @@ async fn index_state(
     .bind(library_id)
     .fetch_one(&state.pool)
     .await?;
-    let failures: Vec<(Uuid, String, String, String)> = sqlx::query_as(
-        "SELECT b.id, b.title, f.format, COALESCE(f.text_error, f.vectors_error) \
+    // Those of the vector of a whole book have no format. The logs have the details.
+    let failures: Vec<(Uuid, String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT b.id, b.title, f.format, f.text_error IS NOT NULL \
          FROM book_formats f JOIN books b ON b.id = f.book_id \
          WHERE b.library_id = $1 AND b.deleted_at IS NULL \
          AND (f.text_error IS NOT NULL OR f.vectors_error IS NOT NULL) \
-         ORDER BY b.title, f.format LIMIT 100",
+         UNION ALL SELECT b.id, b.title, NULL, false \
+         FROM book_embeddings e JOIN books b ON b.id = e.book_id \
+         WHERE b.library_id = $1 AND b.deleted_at IS NULL AND e.error IS NOT NULL \
+         ORDER BY title, format LIMIT 100",
     )
     .bind(library_id)
     .fetch_all(&state.pool)
@@ -85,8 +93,9 @@ async fn index_state(
 
     let failures: Vec<Value> = failures
         .into_iter()
-        .map(|(id, title, format, error)| {
-            json!({ "id": id, "title": title, "format": format, "error": error })
+        .map(|(id, title, format, unread)| {
+            let reason = if unread { "text" } else { "meaning" };
+            json!({ "id": id, "title": title, "format": format, "reason": reason })
         })
         .collect();
     Ok(Json(json!({
@@ -110,7 +119,11 @@ struct IndexRequest {
     all: bool,
 }
 
-/// Queues the files that failed, or the whole library.
+/// Of each library: three at once, then one every eight hours.
+static WHOLE_INDEXINGS: LazyLock<TokenRate> =
+    LazyLock::new(|| TokenRate::of(3.0, Duration::from_secs(24 * 3600)));
+
+/// Queues the books and files that failed, or the whole library.
 async fn index_library(
     State(state): State<AppState>,
     user: AuthUser,
@@ -118,16 +131,20 @@ async fn index_library(
     Json(request): Json<IndexRequest>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
-    let mut tx = state.pool.begin().await?;
     if request.all {
-        sqlx::query(
-            "DELETE FROM book_embeddings e USING books b \
-             WHERE b.id = e.book_id AND b.library_id = $1",
-        )
-        .bind(library_id)
-        .execute(&mut *tx)
-        .await?;
+        // The administrator of the server can pay for each vector.
+        let rate = WHOLE_INDEXINGS.spend(&library_id.to_string());
+        rate.map_err(AppError::TooFast)?;
     }
+    let mut tx = state.pool.begin().await?;
+    sqlx::query(
+        "DELETE FROM book_embeddings e USING books b \
+         WHERE b.id = e.book_id AND b.library_id = $1 AND ($2 OR e.error IS NOT NULL)",
+    )
+    .bind(library_id)
+    .bind(request.all)
+    .execute(&mut *tx)
+    .await?;
     // Locks the files first, like the background work.
     sqlx::query(
         "UPDATE book_formats f SET vectors_key = NULL, vectors_error = NULL, text_error = NULL, \
@@ -411,7 +428,8 @@ async fn by_meaning(
     let mut query = QueryBuilder::new("SELECT e.book_id, e.embedding <=> ");
     query.push_bind(&vector).push(
         "::halfvec AS dist \
-         FROM book_embeddings e JOIN books b ON b.id = e.book_id WHERE ",
+         FROM book_embeddings e JOIN books b ON b.id = e.book_id \
+         WHERE e.embedding IS NOT NULL AND ",
     );
     scope.push(&mut query);
     query.push(" ORDER BY e.embedding <=> ").push_bind(&vector);
@@ -662,7 +680,8 @@ async fn similar(
          FROM book_embeddings ref \
          JOIN book_embeddings e ON e.book_id <> ref.book_id \
          JOIN books b ON b.id = e.book_id \
-         WHERE ref.book_id = $1 AND b.library_id = $2 AND b.deleted_at IS NULL \
+         WHERE ref.book_id = $1 AND ref.embedding IS NOT NULL AND e.embedding IS NOT NULL \
+         AND b.library_id = $2 AND b.deleted_at IS NULL \
          ORDER BY e.embedding <=> ref.embedding LIMIT $3"
     )))
     .bind(book_id)

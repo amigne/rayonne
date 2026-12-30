@@ -10,17 +10,18 @@ use sqlx::QueryBuilder;
 use uuid::Uuid;
 
 use super::batches::MAX_CHOSEN;
-use super::edit::{writable_book, BookEdit};
+use super::edit::{lock_book, writable_book, BookEdit};
 use super::AppState;
 use crate::ai::{self, Model};
 use crate::allowance;
 use crate::audit;
 use crate::auth::{self, AuthUser};
-use crate::complete;
+use crate::complete::{self, decide::Field};
 use crate::error::AppError;
 use crate::filters::Scope;
 use crate::sources::periodicals::Catalogue;
 use crate::sources::Source;
+use crate::words;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -204,7 +205,8 @@ async fn start(
 ) -> Result<Json<Value>, AppError> {
     let library = scope.libraries[0];
     auth::ensure_library_admin(&state.pool, &user, library).await?;
-    if usable(&state).await?.is_empty() {
+    let catalogues = Catalogue::all(&state.settings).await?;
+    if usable(&state).await?.is_empty() && catalogues.is_empty() {
         return Err(AppError::rejected(
             "source_not_configured",
             "no source can be asked",
@@ -212,7 +214,8 @@ async fn start(
     }
     let mut query = chosen.select(&scope)?;
     let mut tx = state.pool.begin().await?;
-    let books: Vec<Uuid> = query.build_query_scalar().fetch_all(&mut *tx).await?;
+    let books = query.build_query_scalar().fetch_all(&mut *tx).await;
+    let books: Vec<Uuid> = books.map_err(words::error)?;
     let run = complete::new_run(&mut *tx, library, "books", Some(user.id)).await?;
     // Those that wait already keep their place.
     let started = sqlx::query(
@@ -300,6 +303,7 @@ async fn undo(
 ) -> Result<Json<Value>, AppError> {
     let library = writable_book(&state, &user, book).await?;
     let mut tx = state.pool.begin().await?;
+    lock_book(&mut tx, library, book).await?;
     if !complete::undo(&mut tx, library, book).await? {
         return Err(AppError::rejected("undo_empty", "nothing to bring back"));
     }
@@ -312,6 +316,9 @@ struct Confirmation {
     /// Corrections to make first, as for `PATCH /books/{id}`.
     #[serde(default)]
     changes: Option<BookEdit>,
+    /// The fields that this person looked at. All of them otherwise.
+    #[serde(default)]
+    fields: Option<Vec<Field>>,
 }
 
 /// Says that a book is right, once corrected if need be.
@@ -319,19 +326,21 @@ async fn confirm(
     State(state): State<AppState>,
     user: AuthUser,
     Path(book): Path<Uuid>,
-    Json(confirmation): Json<Confirmation>,
+    Json(mut confirmation): Json<Confirmation>,
 ) -> Result<Json<Value>, AppError> {
     let library = writable_book(&state, &user, book).await?;
     let mut tx = state.pool.begin().await?;
+    lock_book(&mut tx, library, book).await?;
     sqlx::query("UPDATE books SET last_modified = now() WHERE id = $1")
         .bind(book)
         .execute(&mut *tx)
         .await?;
-    if let Some(changes) = &confirmation.changes {
+    if let Some(changes) = &mut confirmation.changes {
+        complete::number_series(&mut tx, book, changes).await?;
         audit::detail("fields", changes.fields());
         complete::edit_by_person(&mut tx, library, book, changes).await?;
     }
-    complete::confirm(&mut tx, &[book]).await?;
+    complete::confirm(&mut tx, &[book], confirmation.fields.as_deref()).await?;
     tx.commit().await?;
     Ok(Json(json!({ "id": book })))
 }
@@ -349,8 +358,9 @@ async fn confirm_several(
         .push(complete::TO_CHECK)
         .push(" ORDER BY b.id FOR UPDATE");
     let mut tx = state.pool.begin().await?;
-    let books: Vec<Uuid> = query.build_query_scalar().fetch_all(&mut *tx).await?;
-    let confirmed = complete::confirm(&mut tx, &books).await?;
+    let books = query.build_query_scalar().fetch_all(&mut *tx).await;
+    let books: Vec<Uuid> = books.map_err(words::error)?;
+    let confirmed = complete::confirm(&mut tx, &books, None).await?;
     tx.commit().await?;
     if confirmed == 0 {
         audit::skip();

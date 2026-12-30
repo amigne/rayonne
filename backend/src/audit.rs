@@ -14,7 +14,7 @@ use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
 use crate::auth::{rights, AuthUser};
@@ -47,6 +47,7 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("PATCH", "/admin/users/:id") => "account.change",
         ("DELETE", "/admin/users/:id") => "account.delete",
         ("POST", "/admin/invitations") => "account.invite",
+        ("DELETE", "/admin/invitations/:id") => "account.invite_cancel",
         ("PUT", "/admin/settings/registration") => "settings.registration",
         ("PUT", "/admin/settings/ai") => "settings.ai",
         ("PUT", "/admin/settings/sources") => "settings.sources",
@@ -404,7 +405,7 @@ async fn save(pool: &PgPool, action: &str, status: StatusCode) {
 }
 
 async fn insert(
-    pool: &PgPool,
+    db: impl PgExecutor<'_>,
     action: &str,
     outcome: &str,
     entry: Entry,
@@ -424,7 +425,7 @@ async fn insert(
     .bind(entry.target_id)
     .bind(entry.target)
     .bind(sqlx::types::Json(entry.details))
-    .execute(pool)
+    .execute(db)
     .await?;
     Ok(())
 }
@@ -483,7 +484,7 @@ pub async fn automatic(
 
 /// Records the end of what someone started, which goes on without them.
 pub async fn ended(
-    pool: &PgPool,
+    db: &mut PgConnection,
     action: &str,
     outcome: &str,
     library: Option<Uuid>,
@@ -492,7 +493,7 @@ pub async fn ended(
 ) -> Result<(), sqlx::Error> {
     let email: Option<String> = sqlx::query_scalar("SELECT email::text FROM users WHERE id = $1")
         .bind(user)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *db)
         .await?;
     let entry = Entry {
         actor: user.zip(email),
@@ -500,7 +501,7 @@ pub async fn ended(
         details: details.as_object().cloned().unwrap_or_default(),
         ..Entry::default()
     };
-    insert(pool, action, outcome, entry).await
+    insert(db, action, outcome, entry).await
 }
 
 /// Removes old entries, for as long as the server runs.

@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::routes::edit::clean_list;
+use crate::text::without_nul;
 
 const MAX_ARTICLES: usize = 1000;
 const MAX_AUTHORS: usize = 50;
@@ -35,10 +36,17 @@ pub fn check(articles: Vec<Article>) -> Result<Vec<Article>, AppError> {
     let long = |text: &str| text.chars().count() > MAX_CHARS;
     let mut checked = Vec::with_capacity(articles.len());
     for article in articles {
-        let line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let line = |text: &str| {
+            let words: Vec<_> = text.split_whitespace().collect();
+            let mut line = words.join(" ");
+            without_nul(&mut line);
+            line
+        };
+        let mut authors = article.authors;
+        authors.iter_mut().for_each(without_nul);
         let article = Article {
             title: line(&article.title),
-            authors: clean_list(&article.authors),
+            authors: clean_list(&authors),
             section: article.section.map(|s| line(&s)).filter(|s| !s.is_empty()),
             page: article.page,
         };
@@ -130,6 +138,12 @@ mod tests {
         assert_eq!(text.lines().count(), 4);
         assert!(text.contains("\n{\"title\":\"<Bare>\"}\n"), "{text}");
         assert_eq!(from_calibre(&text), articles);
+        // PostgreSQL does not take this character.
+        let text =
+            r#"[{"title": "a\u0000b", "authors": ["\u0000", "c\u0000"], "section": "\u0000"}]"#;
+        let read = &from_calibre(text)[0];
+        assert_eq!((&*read.title, &read.section), ("ab", &None));
+        assert_eq!(read.authors, ["c"]);
         for wrong in [
             "",
             "[",

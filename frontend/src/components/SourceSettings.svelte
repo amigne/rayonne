@@ -38,13 +38,16 @@
       .catch((e) => (error = $explain(e)));
   });
 
-  async function change(what: Record<string, unknown>): Promise<void> {
+  /** Then shows what the server has, or only `keeps` what is typed. */
+  async function change(what: Record<string, unknown>, keeps = false): Promise<void> {
     busy = true;
     saved = false;
     error = '';
     try {
-      show(await api.adminSetSources(what));
-      saved = true;
+      const now = await api.adminSetSources(what);
+      if (keeps) settings = now;
+      else show(now);
+      saved = !keeps;
     } catch (err) {
       error = $explain(err);
     }
@@ -96,7 +99,7 @@
         <button
           type="button"
           class="ghost"
-          onclick={() => change({ grand_comics_token: '' })}
+          onclick={() => change({ grand_comics_token: '' }, true)}
           disabled={busy}
         >
           {$t('src_comics_remove_token')}
@@ -106,7 +109,7 @@
         <button
           type="button"
           class="ghost"
-          onclick={() => change({ google_books_key: '' })}
+          onclick={() => change({ google_books_key: '' }, true)}
           disabled={busy}
         >
           {$t('ai_remove_key')}

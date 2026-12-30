@@ -12,9 +12,11 @@ use crate::poppler::{self, Input, PdfError};
 pub const NAME: &str = "tesseract";
 const TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_OUTPUT: u64 = 16 << 20;
-/// Kilobytes and seconds of processor. A page needs about 100 MB and 2 seconds.
+/// Kilobytes and seconds of processor. A page needs about 100 MB and 2 seconds. The first limit of
+/// time that is met does not end with SIGKILL, which comes from the system.
 const LIMITS: &str =
-    "ulimit -c 0; ulimit -v 2000000 2>/dev/null; ulimit -t 120; exec nice -n 10 \"$@\"";
+    "ulimit -c 0; ulimit -v 2000000 2>/dev/null; ulimit -t 125; ulimit -S -t 120; \
+     exec nice -n 10 \"$@\"";
 
 /// What is installed.
 #[derive(Clone, Debug, PartialEq)]

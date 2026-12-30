@@ -54,7 +54,7 @@ pub trait ObjectStore: Send + Sync {
     fn get_range(&self, key: &str, range: Range<u64>) -> Result<(Box<dyn Read + Send>, u64)>;
     fn delete(&self, key: &str) -> Result<()>;
     /// Removes what transfers left when they were interrupted before a moment.
-    fn clean(&self, before: SystemTime) -> Result<usize>;
+    fn clean(&self, before: SystemTime, is_named: &dyn Fn(&str) -> bool) -> Result<usize>;
     /// Free space in bytes, if it is limited and known.
     fn room(&self) -> Option<u64> {
         None
@@ -112,7 +112,9 @@ impl ObjectStore for LocalStore {
                 }
             }
             file.sync_all()?;
-            fs::rename(&temporary, self.path(key))
+            fs::rename(&temporary, self.path(key))?;
+            // The new name too must survive a power cut.
+            fs::File::open(&self.root)?.sync_all()
         };
         write()
             .inspect_err(|_| drop(fs::remove_file(&temporary)))
@@ -148,7 +150,7 @@ impl ObjectStore for LocalStore {
         }
     }
 
-    fn clean(&self, before: SystemTime) -> Result<usize> {
+    fn clean(&self, before: SystemTime, is_named: &dyn Fn(&str) -> bool) -> Result<usize> {
         let mut removed = 0;
         for entry in fs::read_dir(&self.root).context("reading the objects")? {
             let entry = entry?;
@@ -156,7 +158,13 @@ impl ObjectStore for LocalStore {
             let name = name.to_str().and_then(|name| name.strip_suffix(TEMPORARY));
             // It can be renamed or removed in the meantime.
             let written = entry.metadata().and_then(|data| data.modified());
-            if name.is_some_and(is_name) && written.is_ok_and(|written| written < before) {
+            let name = name.filter(|name| is_name(name));
+            if let Some(name) = name.filter(|_| written.is_ok_and(|written| written < before)) {
+                if !self.path(name).exists() && is_named(name) {
+                    // It may be all that is left of a file of a book.
+                    tracing::warn!(name, "an unfinished file is that of a book: it is kept");
+                    continue;
+                }
                 fs::remove_file(entry.path()).context("removing an unfinished object")?;
                 removed += 1;
             }
@@ -181,6 +189,8 @@ pub struct EncryptedStore {
     backend: Box<dyn ObjectStore>,
     master: Key,
     recovery: Option<RecoveryPublicKey>,
+    /// Held by the one who removes the files that nothing uses any more.
+    pub removing: tokio::sync::Mutex<()>,
 }
 
 /// Far more than an image of a cover.
@@ -197,6 +207,7 @@ impl EncryptedStore {
             backend,
             master,
             recovery,
+            removing: Default::default(),
         }
     }
 
@@ -234,8 +245,8 @@ impl EncryptedStore {
     }
 
     /// Removes what transfers left when they were interrupted before a moment.
-    pub fn clean(&self, before: SystemTime) -> Result<usize> {
-        self.backend.clean(before)
+    pub fn clean(&self, before: SystemTime, is_named: &dyn Fn(&str) -> bool) -> Result<usize> {
+        self.backend.clean(before, is_named)
     }
 
     /// Whether new files can be read again if the master key is lost.
@@ -512,8 +523,17 @@ mod tests {
         fs::write(&left, b"half").unwrap();
         fs::write(dir.join("other.tmp"), b"not ours").unwrap();
         let hour = std::time::Duration::from_secs(3600);
-        assert_eq!(store.clean(SystemTime::now() - hour).unwrap(), 0);
-        assert_eq!(store.clean(SystemTime::now() + hour).unwrap(), 1);
+        assert_eq!(
+            store.clean(SystemTime::now() - hour, &|_| false).unwrap(),
+            0
+        );
+        // The last copy of a file that a book has.
+        assert_eq!(store.clean(SystemTime::now() + hour, &|_| true).unwrap(), 0);
+        assert!(left.exists());
+        assert_eq!(
+            store.clean(SystemTime::now() + hour, &|_| false).unwrap(),
+            1
+        );
         assert!(!left.exists() && dir.join("other.tmp").exists());
         assert_eq!(store.load(&key).unwrap(), b"before");
         fs::remove_dir_all(&dir).ok();

@@ -195,6 +195,21 @@ async fn lost_libraries(db: &mut PgConnection, account: Uuid) -> Result<Vec<Lost
     Ok(lost)
 }
 
+/// The libraries that stay, but that nobody can manage until another account is active again.
+async fn unmanaged_libraries(db: &mut PgConnection, account: Uuid) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT l.name FROM libraries l JOIN library_members m ON m.library_id = l.id \
+         JOIN users me ON me.id = m.user_id \
+         JOIN library_members o ON o.library_id = l.id AND o.user_id <> $1 AND o.role = 'admin' \
+         JOIN users u ON u.id = o.user_id \
+         WHERE m.user_id = $1 AND m.role = 'admin' AND me.deactivated_at IS NULL \
+         GROUP BY l.id, l.name HAVING bool_and(u.deactivated_at IS NOT NULL) ORDER BY l.name, l.id",
+    )
+    .bind(account)
+    .fetch_all(db)
+    .await
+}
+
 /// Stands for a list of libraries and people, to know whether it is still the one
 /// that was shown. The number of books is left out: it can change all the time.
 fn confirmation(lost: &[Lost]) -> String {
@@ -213,9 +228,12 @@ async fn preview_deletion(
     let mut tx = state.pool.begin().await?;
     lock_account(&mut tx, id).await?;
     let lost = lost_libraries(&mut tx, id).await?;
-    Ok(Json(
-        json!({ "libraries": lost, "confirmation": confirmation(&lost) }),
-    ))
+    let unmanaged = unmanaged_libraries(&mut tx, id).await?;
+    Ok(Json(json!({
+        "libraries": lost,
+        "unmanaged": unmanaged,
+        "confirmation": confirmation(&lost),
+    })))
 }
 
 #[derive(Deserialize)]
@@ -486,6 +504,20 @@ mod tests {
 
         let shown = app.get_json(&admin, &path).await;
         assert_eq!(shown["libraries"][0]["people"].as_array().unwrap().len(), 2);
+        assert_eq!(shown["unmanaged"], json!([]));
+        // Those who could manage the other library cannot sign in: it stays, and this is told.
+        let others = |active: bool| {
+            let sql = "UPDATE users u SET deactivated_at = CASE WHEN NOT $3 THEN now() END \
+                       FROM library_members m WHERE m.user_id = u.id AND m.library_id = $1 \
+                       AND u.id <> $2";
+            let sql = sqlx::query(sql).bind(shared).bind(owner_id).bind(active);
+            sql.execute(&app.pool)
+        };
+        others(false).await.unwrap();
+        let told = app.get_json(&admin, &path).await;
+        assert_eq!(told["unmanaged"].as_array().unwrap().len(), 1);
+        assert_eq!(told["libraries"], shown["libraries"]);
+        others(true).await.unwrap();
         let (status, answer) = delete(&app, &admin, owner_id, &shown).await;
         assert_eq!(status, StatusCode::OK, "{answer}");
         assert_eq!(app.stored_objects(), 1);

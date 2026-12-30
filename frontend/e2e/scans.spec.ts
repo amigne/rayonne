@@ -49,6 +49,8 @@ test('a scanned book is read by the server', async ({ person, page }) => {
   await expect(enabled).toBeChecked();
   await enabled.click();
   await expect(enabled).not.toBeChecked();
+  // The dialog stays until the server has answered.
+  await expect(enabled).toBeEnabled();
   await page.keyboard.press('Escape');
   await person.addBooks(scan('Un autre registre'));
   const other = person.books.filter({ hasText: 'Un autre registre' });

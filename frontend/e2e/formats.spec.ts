@@ -74,14 +74,15 @@ test('files are made smaller after they are added', async ({ person }) => {
   await person.createLibrary(unique('Novels'));
   const forgotten: [string, Buffer][] = [['forgotten.bin', Buffer.alloc(300_000, 7)]];
   await person.addBooks(epub('Emma', 'Jane Austen', 4, '', forgotten));
-  const saved = person.t('size_saved').replace('{size}', '').trim();
   await expect(async () => {
     const record = await person.open('Emma');
     const size = record.locator('.files .size');
     const text = (await size.textContent()) ?? '';
     await record.getByRole('button', { name: person.t('close') }).click();
     await expect(record).toBeHidden();
-    expect(text).toContain(saved);
+    // The present size only, without the 300 kB that were left out.
+    expect(text.replace(/\s/g, ' ').trim()).toMatch(/^\d{1,2}([.,]\d+)? \w+$/);
+    expect(text).toContain(person.t('kilobytes'));
   }).toPass({ timeout: 45_000 });
 
   // It is still the same book.

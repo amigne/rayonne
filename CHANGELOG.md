@@ -4,6 +4,145 @@ Changes that matter to those who use or run Rayonne. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.1] - 2026-12-30
+
+The database is updated when the server starts: make a backup first, which is needed to go back to
+0.0.0. Downloading `docker-compose.yml` again is optional.
+
+### Added
+
+- An icon for the tabs and bookmarks of browsers, and for the home screen of phones and tablets.
+- *Administration → Accounts* lists the invitations that wait for an answer. A global
+  administrator can cancel one: its link stops working at once.
+- The price of an AI model and the password of the mail server can be removed.
+- An invitation link opened while someone is signed in says so, and offers to sign out.
+- The members of a library show whose account is deactivated, and deleting an account tells which
+  libraries would be left with only deactivated administrators.
+- The guides name the browsers that work.
+- Joining names tells which of them the library does not have.
+
+### Changed
+
+- The log of the cleaning tells a file that takes too long, too much memory or stops on an error
+  from one that is too large. When the images of a file take more than three hours, the others
+  stay as they are.
+- `docker-compose.yml` names the images of the database and of the vector server with their
+  digest: they only change with a new version of this file.
+- The page of a book only shows the present size of each file, no longer the space saved when
+  the server made it smaller.
+- The OPDS catalogue gives large libraries in pages of 100 books, which reading applications
+  follow by themselves.
+- Clearing a rating asks before it deletes the review, and so does deleting a highlight that has
+  a note, a view or a catalogue.
+- When three imports are in progress, the others say that they wait for their turn.
+- Links of an EPUB to web sites open in another tab, and *Back to where I was* takes you back
+  after a link inside the book.
+- A document that is entirely on screen becomes *Read* by itself, and so does a PDF of one page
+  once you reach its end.
+- Dialogs stay open until their request ends, so that a failure is always told. After 30 seconds
+  without an answer, they can be closed.
+- *Indexing* gives the reasons of failures in the language of the interface.
+- Downloading the recovery codes no longer counts as keeping them: copy them, or tick the box.
+- Invitations are removed 30 days after they ended or were accepted.
+- The passages that assistants get from searches count in their limit of text.
+- `rotate-master-key` and `recover-files` update the database first, as the server does when it
+  starts.
+- Undoing a completion keeps what someone confirmed, and *Confirm* only confirms the values that
+  were on the screen.
+- A move is refused when the other library would have more than 1,000 custom columns.
+
+### Fixed
+
+- Files can be dropped to add books after a book with a cover was dragged. Before, the
+  page had to be loaded again.
+- The reader says that an EPUB or a comic is loading, and how much of an EPUB has come,
+  instead of staying white. When the connection is lost, it says so and offers to try
+  again.
+- The cover of an EPUB is found when the book has one but does not name it, for example when
+  its first page only shows an image. EPUBs that were there before and have no cover are
+  looked at again, in the background.
+- Edits are no longer lost: those of a record when another book finishes moving, those of an
+  account when it is activated or deactivated, and corrections of proposals with Escape.
+- *Back* on a password link that has expired no longer signs you out, and signing out without a
+  network says that it failed.
+- Errors are shown when a record is loaded again after a change, and long lists no longer keep
+  empty places when books are added or removed.
+- With the keyboard, the arrows turn the pages of an EPUB from its text, *Undo* can be reached
+  while a dialog is open, and the closed side menu of small screens is skipped.
+- Numbers, dates and punctuation follow the language of the interface everywhere.
+- EPUBs whose package has a document type or entities get their text, authors and cover, and
+  chapters protected by DRM are recognised whatever their name. *Try failed files again*, in
+  *Indexing*, reads the text of
+  those that failed before.
+- A file whose date is 0101-01-01, which Calibre writes when it knows none, gets no date, and one
+  without a title no longer gets a French one.
+- English titles keep the capital of a letter, as in "Vitamin A".
+- A PDF with text is made later when storage does not answer, and what was read again before a
+  second reading was stopped goes to the search.
+- Settings of the AI that are refused change nothing.
+- When one book of a request about many books fails, the answers for the others are kept.
+- Titles with a control character no longer break the OPDS catalogue, nor an import from Calibre.
+- When the database stops answering while a book is added, its files are never deleted if the book
+  was saved. On a local disk, a file that was just stored survives a power cut.
+- A background job that fails unexpectedly starts again, without stopping the others.
+- The reader says when your place could not be saved, and sends it again. A highlight that could
+  not be saved can be sent again without selecting the passage.
+- In an EPUB, a deleted highlight disappears at once, highlights no longer get darker, one that is
+  no longer in the file does not break the page, links on images work, and pages can be turned from
+  a note.
+- An EPUB with a missing file shows its other images, fonts and styles correctly. An open one
+  follows the theme of the system, and keeps its place when the window is resized.
+- The interface works in older versions of Safari.
+- Closing the tab during an edit or an upload asks for a confirmation, answers typed in *To check*
+  are not lost without a question, and a review being typed is saved when the record closes.
+- Links of passwords and invitations, and a first API token when a second one is made, no longer
+  disappear before they are copied. Removing a key keeps the other edits of the form.
+- Actions on many documents only count those on screen: not a selection hidden by the carousel or by
+  a search, nor a list that could not be loaded.
+- When a cover is refused, the record shows the texts that were saved. The last of two covers or
+  ratings is the one kept.
+- An issue moved to another publication no longer takes the frequency or the ISSN of the former one,
+  and volumes 1.5 and 15 of a series are two different proposals.
+- *Names* no longer leaves out a name that was typed but not accepted.
+- Errors of background works go away once they are over, those of actions stay, and those of an import
+  no longer show under another library.
+- Books that the vector service refuses are counted among the failures, and sent again after a
+  change or *Try again*. One refused or slow text no longer holds the others back.
+- Words written with separate accents are found in files indexed from now on.
+- A page after the last one of a search still tells how many results there are, dates that are not
+  dates no longer give an internal error, and recommendations that take long show what was found.
+- Identifiers and articles that came while a window was open are no longer lost, changing the colour
+  of a note keeps its text, and custom columns of comments no longer show HTML tags.
+- A library can no longer be left with only deactivated administrators when a member leaves or loses
+  this role.
+- A wrong port of the mail server is refused, and spaces around email addresses are ignored.
+- An export link stops working when whoever made it loses their rights, and a token can be reduced
+  after its owner lost a library.
+- Assistants read the right file when they ask for a page or a chapter. Those whose access has ended
+  are no longer listed.
+- API: `HEAD` works wherever `GET` does, `changes` refuses impossible cursors, and parts that are too
+  large have their own error.
+- A wrong master key is refused before the database changes, and an interrupted change of key only
+  goes on with the same new key.
+- A file that cannot be removed no longer stops the removal of the others.
+- After a restart of the database, two processes no longer do the background work at once.
+- Imports from Calibre accept texts with a NUL character and two columns of the same name, no longer
+  change the type of a column, and show their report when two books look the same.
+- An import that waits for an access ends when its person may no longer import.
+- Exports to Calibre no longer fail because of odd ratings, numbers or dates, very long names, an
+  image named `cover`, or a file replaced meanwhile. One whose download stalls frees its place after
+  30 minutes.
+- Very long names can be told to be different, and names have the same limit everywhere.
+- A new series no longer gets the number of the former one, and an edit made during a merge of the
+  same names no longer fails.
+- The numbers of books of requests to the sources are right, and the button to review them no longer
+  disappears for older ones.
+- A source, a cover or a database that fails for a moment no longer spoils a completion or a request.
+- Existing newspapers can be completed with only the catalogues of periodicals.
+- Cleaning an EPUB keeps images whose address is in another encoding or has an escape.
+- Scanned pages are tried again later when the server lacks memory, wait when their language was
+  removed, and those of an EPUB no longer fail when many are read at once.
+
 ## [0.0.0] - 2026-12-29
 
 The first release.
@@ -107,4 +246,5 @@ The first release.
 - Docker images for amd64 and arm64.
 - Licences and copyrights of all that the image contains, from the bottom of each page.
 
+[0.0.1]: https://github.com/amigne/rayonne/releases/tag/v0.0.1
 [0.0.0]: https://github.com/amigne/rayonne/releases/tag/v0.0.0

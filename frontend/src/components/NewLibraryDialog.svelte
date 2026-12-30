@@ -26,15 +26,15 @@
   }
 </script>
 
-<Modal title={$t('new_library')} {onClose} changed={!!name.trim()}>
+<Modal title={$t('new_library')} {onClose} {busy} changed={!!name.trim()}>
   <form class="form" onsubmit={submit}>
     <label class="field">
       <span>{$t('library_name')}</span>
       <input bind:value={name} required maxlength="100" autocomplete="off" />
     </label>
-    {#if error}<p class="error">{error}</p>{/if}
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="actions">
-      <button type="button" onclick={onClose}>{$t('cancel')}</button>
+      <button type="button" disabled={busy} onclick={onClose}>{$t('cancel')}</button>
       <button type="submit" class="primary" disabled={busy || !name.trim()}>
         {busy ? $t('creating') : $t('create')}
       </button>

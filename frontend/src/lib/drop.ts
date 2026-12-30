@@ -2,7 +2,11 @@
 
 // Browsers also announce files when an image of a page is dragged.
 let fromPage = false;
-export const dragStarted = (): void => void (fromPage = true);
+/** To call once the page had its say: a drag that it cancelled never takes place, and no
+ * `dragend` would follow. */
+export const dragStarted = (e: Event): void => void (fromPage = !e.defaultPrevented);
+/** Also to call when the pointer moves or is pressed, which browsers do not tell during a
+ * drag: the `dragend` of what left the page meanwhile never comes. */
 export const dragEnded = (): void => void (fromPage = false);
 
 /** Whether files are dragged, rather than text or something of a page. */

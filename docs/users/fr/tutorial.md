@@ -4,6 +4,9 @@ Ce tutoriel prend une dizaine de minutes. Il vous faut l'adresse de votre Rayonn
 compte, et un livre au format EPUB, par exemple du
 [Projet Gutenberg](https://www.gutenberg.org/browse/languages/fr).
 
+Il faut aussi un navigateur récent : Chrome ou Edge 125 ou plus, Safari 18 ou plus, ou un
+Firefox qui reçoit encore des mises à jour. Les plus anciens peuvent ne pas afficher les PDF.
+
 1. [Se connecter](#1-se-connecter)
 2. [Créer une bibliothèque](#2-créer-une-bibliothèque)
 3. [Ajouter un livre](#3-ajouter-un-livre)

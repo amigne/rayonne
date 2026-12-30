@@ -47,7 +47,7 @@ describe('reading positions', () => {
           : Promise.resolve(answer({ books: [], total: 0 })),
       ),
     );
-    api.putPosition('42', 'EPUB', {}, false);
+    await expect(api.putPosition('42', 'EPUB', {}, false)).rejects.toThrow('offline');
     await expect(api.books(['1'], [])).resolves.toEqual({ books: [], total: 0 });
   });
 });

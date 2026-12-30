@@ -99,6 +99,10 @@ pub async fn is_password_of(password: &str, hash: Option<&str>) -> Result<bool, 
         })
         .await;
     }
+    // As long as the others wait at this moment, but without keeping the place.
+    let turn = PLACES[For::Known as usize].acquire();
+    let turn = tokio::time::timeout(PASSWORD_WAIT, turn).await;
+    drop(turn.map_err(|_| AppError::TooManyRequests)?);
     let Ok(place) = PLACES[For::Strangers as usize].try_acquire() else {
         // The answer is known. Waiting for a place, or refusing for lack of one, would tell
         // that this address has no account.
@@ -336,7 +340,7 @@ async fn valid_token(
     sqlx::query_as(
         "SELECT u.id, u.email::text AS email, u.is_global_admin, t.id AS token, t.name, t.rights, \
          CASE WHEN NOT t.all_libraries THEN ARRAY(SELECT l.library_id \
-           FROM api_token_libraries l WHERE l.token_id = t.id) END AS libraries \
+           FROM api_token_libraries l WHERE l.token_id = t.id ORDER BY 1) END AS libraries \
          FROM api_tokens t JOIN users u ON u.id = t.user_id \
          WHERE (t.token_hash = $1 OR t.id = $2) AND NOT t.revoked AND u.deactivated_at IS NULL \
          AND (t.expires_at IS NULL OR t.expires_at > now())",
@@ -351,6 +355,30 @@ async fn valid_token(
 pub async fn token_owner(pool: &sqlx::PgPool, id: uuid::Uuid) -> sqlx::Result<Option<AuthUser>> {
     let row = valid_token(pool, None, Some(id)).await?;
     Ok(row.map(TokenRow::limited))
+}
+
+/// Refuses someone whose account or token has ended since they asked, or whose token has fewer
+/// rights: a file can take long to come.
+pub async fn still(pool: &sqlx::PgPool, user: &AuthUser) -> Result<(), AppError> {
+    let is_same = match &user.limits {
+        Some(limits) => {
+            let row = valid_token(pool, None, Some(limits.token)).await?;
+            let now = row.and_then(|row| row.limited().limits);
+            now.is_some_and(|now| now.rights == limits.rights && now.libraries == limits.libraries)
+        }
+        None => {
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM users WHERE id = $1 AND deactivated_at IS NULL)",
+            )
+            .bind(user.id)
+            .fetch_one(pool)
+            .await?
+        }
+    };
+    match is_same {
+        true => Ok(()),
+        false => Err(AppError::Unauthorized),
+    }
 }
 
 impl TokenRow {
@@ -399,7 +427,9 @@ impl FromRequestParts<AppState> for AuthUser {
             None => api_token_user(state, &token, parts).await?,
         };
         let user = user.ok_or(AppError::Unauthorized)?;
-        share::take(parts, &user).await?;
+        if share::take(parts, &user).await? {
+            still(&state.pool, &user).await?;
+        }
         Ok(user)
     }
 }
@@ -416,7 +446,11 @@ impl FromRequestParts<AppState> for SessionUser {
         let token = authorization(parts, "Bearer").ok_or(AppError::Unauthorized)?;
         let token = token.to_string();
         if let Some(user) = session_user(&state.pool, &token).await? {
-            share::take(parts, &user).await?;
+            if share::take(parts, &user).await? {
+                session_user(&state.pool, &token)
+                    .await?
+                    .ok_or(AppError::Unauthorized)?;
+            }
             return Ok(Self(user));
         }
         match api_token_user(state, &token, parts).await? {
@@ -445,8 +479,11 @@ impl FromRequestParts<AppState> for ReaderUser {
             };
             let user = user.map_err(IntoResponse::into_response)?;
             let user = user.ok_or_else(ask_password)?;
-            let place = share::take(parts, &user).await;
-            place.map_err(IntoResponse::into_response)?;
+            let waited = share::take(parts, &user).await;
+            if waited.map_err(IntoResponse::into_response)? {
+                let still = still(&state.pool, &user).await;
+                still.map_err(IntoResponse::into_response)?;
+            }
             return Ok(Self(user));
         }
         match AuthUser::from_request_parts(parts, state).await {
@@ -561,6 +598,34 @@ mod tests {
         let length = hash.hash.unwrap().len();
         let (algorithm, version) = (hash.algorithm, hash.version);
         format!("{algorithm} {version:?} {} {length}", hash.params)
+    }
+
+    #[sqlx::test]
+    async fn rights_that_ended_during_a_wait_are_seen(pool: sqlx::PgPool) {
+        let app = crate::test_support::TestApp::new(pool.clone());
+        let libraries = [app.library().await, app.library().await];
+        let owner = app.member(libraries[0], "read_write", true).await;
+        app.join(libraries[1], &owner, "read_write", true).await;
+        app.program(&owner, Some(&["catalogue", "add"]), Some(&libraries))
+            .await;
+        let id = sqlx::query_scalar("SELECT id FROM api_tokens")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let program = token_owner(&pool, id).await.unwrap().unwrap();
+        let mut person = program.clone();
+        person.limits = None;
+        still(&pool, &program).await.unwrap();
+        still(&pool, &person).await.unwrap();
+        for change in [
+            "UPDATE api_tokens SET rights = '{catalogue}'",
+            "UPDATE api_tokens SET rights = '{catalogue,add}', revoked = true",
+            "UPDATE users SET deactivated_at = now()",
+        ] {
+            sqlx::query(change).execute(&pool).await.unwrap();
+            assert!(still(&pool, &program).await.is_err(), "{change}");
+        }
+        assert!(still(&pool, &person).await.is_err());
     }
 
     #[tokio::test]

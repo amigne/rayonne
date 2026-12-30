@@ -14,7 +14,8 @@ Tout se trouve dans le menu du compte, sous **Administration**, dans des onglets
 
 Les invitations partent par votre serveur d'e-mail. Sous **Serveur d’e-mail**, donnez
 l'hôte, le port, l'identifiant, le mot de passe et l'expéditeur. Le mot de passe est
-chiffré, et n'est plus jamais affiché.
+chiffré, et n'est plus jamais affiché. **Supprimer le mot de passe** le retire, pour un
+serveur qui n'en demande pas.
 
 Le port décide du chiffrement : dès le début de la connexion avec 465, par STARTTLS avec les
 autres, dont 587, utilisé si vous n'en donnez pas.
@@ -31,6 +32,10 @@ suite une bibliothèque, avec un rôle, si vous en êtes l'administrateur. Chois
 Le lien sert une fois, pendant sept jours. Une nouvelle invitation à la même adresse
 remplace la précédente. Une personne qui a déjà un compte n'a pas besoin d'invitation :
 [partagez-lui une bibliothèque](libraries.md#la-partager).
+
+Sous **Comptes**, **Invitations en attente** liste celles que personne n'a encore acceptées, avec
+leurs droits, leur auteur et leur fin. Pour en reprendre une, choisissez **Annuler**, puis
+**Annuler l’invitation** : son lien cesse aussitôt de fonctionner.
 
 **Admin global** permet de gérer le serveur : comptes, invitations et réglages. Il ne
 donne aucun droit sur les bibliothèques des autres : seuls leurs administrateurs

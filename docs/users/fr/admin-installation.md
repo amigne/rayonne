@@ -17,14 +17,14 @@
 
    ```bash
    mkdir rayonne && cd rayonne
-   curl -fO https://raw.githubusercontent.com/amigne/rayonne/v0.0.0/docker-compose.yml
+   curl -fO https://raw.githubusercontent.com/amigne/rayonne/v0.0.1/docker-compose.yml
    ```
 
 2. Créez la configuration, avec cette version et une nouvelle clé maîtresse :
 
    ```bash
    (umask 077; set -C; echo "RAYONNE_MASTER_KEY=$(openssl rand -hex 32)" > .env) &&
-     echo "RAYONNE_VERSION=0.0.0" >> .env
+     echo "RAYONNE_VERSION=0.0.1" >> .env
    ```
 
 3. Ajoutez votre compte dans `.env`. Choisissez un mot de passe d'au moins 8
@@ -77,7 +77,8 @@ RAYONNE_PORT=127.0.0.1:8080
 ## Réglages
 
 Ils se trouvent dans `.env`, à côté de `docker-compose.yml`. Après un changement,
-relancez `docker compose up -d`.
+relancez `docker compose up -d`. Écrivez entre apostrophes une valeur qui contient un `$`, comme
+un mot de passe : sinon, Docker Compose en remplacerait une partie.
 
 | Variable | Rôle |
 |---|---|

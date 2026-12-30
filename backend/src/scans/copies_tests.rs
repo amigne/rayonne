@@ -160,6 +160,17 @@ async fn a_scan_gets_a_version_with_text(pool: PgPool) {
     assert_eq!(app.get(&admin, &asked).await.0, StatusCode::BAD_REQUEST);
     let (_, answer) = app.post_any(&admin, &asked, json!({})).await;
     assert_eq!(answer["state"], "waiting");
+    // Storage does not give the file: it is tried again later.
+    let key: String = sqlx::query_scalar("SELECT object_key FROM book_formats")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    app.store.delete(&key).unwrap();
+    for _ in 0..4 {
+        copy(&app).await;
+    }
+    assert_eq!(state(&app, &admin, book).await["state"], "waiting");
+    app.store.store_as(&key, &original).unwrap();
     copy(&app).await;
     let made = state(&app, &admin, book).await;
     assert_eq!(made["state"], "ready", "{made}");
@@ -229,6 +240,7 @@ async fn a_scan_gets_a_version_with_text(pool: PgPool) {
     let new = mixed_pdf(&[Sheet::Scan(RIGHTS)]);
     let files = format!("/books/{book}/formats?replace=true");
     app.send_file(&admin, &files, "new.pdf", &new).await;
+    app.remove_replaced().await;
     assert_eq!(app.get(&admin, &asked).await.0, StatusCode::BAD_REQUEST);
     read(&app).await;
     assert_eq!(state(&app, &admin, book).await["state"], "none");

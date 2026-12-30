@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Context, Result};
 use serde_json::{json, Value};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::archive::{open_zip, MAX_ENTRIES};
 use crate::content::Content;
@@ -46,6 +47,24 @@ fn is_space(c: char) -> bool {
     (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
 }
 
+/// Removes the NUL characters, which PostgreSQL does not take in a text.
+pub fn without_nul(text: &mut String) {
+    text.retain(|c| c != '\0');
+}
+
+/// The same in all the texts of a value, and in its keys.
+pub fn value_without_nul(value: &mut Value) {
+    match value {
+        Value::String(text) => without_nul(text),
+        Value::Array(values) => values.iter_mut().for_each(value_without_nul),
+        Value::Object(values) => {
+            values.retain(|key, _| !key.contains('\0'));
+            values.values_mut().for_each(value_without_nul);
+        }
+        _ => {}
+    }
+}
+
 pub fn visible_chars(text: &str) -> usize {
     text.chars().filter(|c| !is_space(*c)).count()
 }
@@ -82,7 +101,9 @@ fn split(blocks: Vec<Block>, locate: impl Fn(usize) -> Value) -> Vec<Passage> {
         .into_iter()
         .map(|p| Passage {
             location: locate(p.offset),
-            text: p.text,
+            // Accents can be apart from their letters, which would hide words from the search.
+            // The offset of the passage is still that of the file.
+            text: p.text.nfc().collect(),
             recognised: false,
         })
         .collect()
@@ -140,6 +161,8 @@ pub fn epub(bytes: &[u8]) -> Result<Vec<Passage>> {
         .unwrap_or_default();
     let encrypted: HashSet<String> = attribute_values(&encrypted, &[("cipherreference", "uri")])
         .into_iter()
+        // Addresses, although some programs write names there.
+        .flat_map(|uri| [resolve("", &uri), uri])
         .collect();
 
     let mut passages = Vec::new();
@@ -376,7 +399,9 @@ impl Blocks {
 pub async fn pdf(bytes: Content) -> Result<Vec<Passage>, PdfError> {
     let arguments = ["-q", "-enc", "UTF-8", "-", "-"];
     let text = poppler::run("pdftotext", &arguments, &bytes, MAX_TEXT_BYTES, PDF_TIMEOUT).await?;
-    Ok(pdf_passages(&String::from_utf8_lossy(&text)))
+    // Up to 64 MiB of text to cut.
+    let cut = tokio::task::spawn_blocking(move || pdf_passages(&String::from_utf8_lossy(&text)));
+    cut.await.map_err(|e| PdfError::File(e.into()))
 }
 
 /// Far more than any book has.
@@ -525,6 +550,14 @@ mod tests {
         ));
         let error = epub(&zip(&files)).unwrap_err().to_string();
         assert!(error.contains("DRM"), "{error}");
+        // As the format wants it: an address.
+        files.pop();
+        files.push((
+            "META-INF/encryption.xml",
+            b"<CipherReference URI=\"OPS/text/chapitre%201.xhtml\"/>",
+        ));
+        let error = epub(&zip(&files)).unwrap_err().to_string();
+        assert!(error.contains("DRM"), "{error}");
     }
 
     #[test]
@@ -548,6 +581,18 @@ mod tests {
             "Titre\nUne ligne coupée en morceaux, Jean- Pierre"
         );
         assert_eq!(passages[1].location, json!({ "page": 3 }));
+    }
+
+    #[test]
+    fn accents_are_joined_to_their_letters() {
+        assert_eq!(pdf_passages("e\u{301}te\u{301}\u{c}")[0].text, "été");
+        let package = package("<itemref idref='b'/>");
+        let book = zip(&[
+            ("META-INF/container.xml", CONTAINER),
+            ("OPS/p.opf", package.as_bytes()),
+            ("b.html", "<body><p>e\u{301}te\u{301}</p></body>".as_bytes()),
+        ]);
+        assert_eq!(epub(&book).unwrap()[0].text, "été");
     }
 
     #[test]

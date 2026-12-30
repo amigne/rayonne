@@ -2,6 +2,7 @@
   import { api, type ImportView } from '../lib/api';
   import { fill, t } from '../lib/i18n';
   import { percent } from '../lib/imports';
+  import { repeat } from '../lib/repeat';
 
   // Tells, away from the library, that an import goes on.
   let { except = '', onShow }: { except?: string; onShow: (libraryId: string) => void } = $props();
@@ -16,9 +17,7 @@
   }
   $effect(() => {
     void except;
-    void load();
-    const timer = setInterval(load, 20_000);
-    return () => clearInterval(timer);
+    return repeat(load, 20_000);
   });
 
   const text = $derived(

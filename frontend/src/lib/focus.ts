@@ -9,21 +9,27 @@ export function focusables(panel: HTMLElement | undefined): HTMLElement[] {
   );
 }
 
-/** On Tab, goes round the panel instead of leaving it. */
+/**
+ * On Tab, goes round the panel instead of leaving it. The messages over it, which can have a
+ * button to undo, come after its last element.
+ */
 export function keepFocus(e: KeyboardEvent, panel: HTMLElement | undefined): void {
   if (e.key !== 'Tab' || !panel) return;
-  const items = focusables(panel);
+  const inside = focusables(panel);
+  const over = document.querySelector<HTMLElement>('.notices');
+  const items = [...inside, ...(panel.contains(over) ? [] : focusables(over ?? undefined))];
   if (!items.length) return;
-  const now = document.activeElement;
+  const now = document.activeElement as HTMLElement;
+  const at = items.indexOf(now);
   // The panel itself has the focus when it opens.
-  const outside = now === panel || !panel.contains(now);
-  if (e.shiftKey && (outside || now === items[0])) {
-    e.preventDefault();
-    items[items.length - 1].focus();
-  } else if (!e.shiftKey && (!panel.contains(now) || now === items[items.length - 1])) {
-    e.preventDefault();
-    items[0].focus();
-  }
+  if (at < 0 && panel.contains(now) && !(e.shiftKey && now === panel)) return;
+  const last = items.length - 1;
+  const to = at < 0 ? (e.shiftKey ? last : 0) : (at + (e.shiftKey ? last : 1)) % items.length;
+  // Between two elements of the same place, the browser does it.
+  const near = to - at === (e.shiftKey ? -1 : 1) && to < inside.length === at < inside.length;
+  if (at >= 0 && near) return;
+  e.preventDefault();
+  items[to].focus();
 }
 
 /** Keeps the page from scrolling behind a panel; the result lets it scroll again. */

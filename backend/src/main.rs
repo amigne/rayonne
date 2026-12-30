@@ -45,6 +45,7 @@ mod metadata;
 mod migrations;
 mod names;
 mod nextcloud;
+mod outside;
 mod passages;
 mod periodicals;
 mod poppler;
@@ -112,12 +113,13 @@ async fn serve(args: Vec<String>) -> anyhow::Result<()> {
         .await
         .context("connecting to the database")?;
     running::announce(&pool).await?;
+    // Without a key of its own, this run must not decide for the next ones.
+    let is_set = std::env::var("RAYONNE_MASTER_KEY").is_ok();
+    master_key::verify_known(&pool, &config.master_key).await?;
     migrations::run(&pool)
         .await
         .context("applying the migrations")?;
     let store = std::sync::Arc::new(open_store(&config)?);
-    // Without a key of its own, this run must not decide for the next ones.
-    let is_set = std::env::var("RAYONNE_MASTER_KEY").is_ok();
     master_key::verify(&pool, &store, &config.master_key, is_set).await?;
     let protected = auth::totp_secret::protect(&pool, &config.master_key).await?;
     if protected > 0 {
@@ -170,6 +172,7 @@ async fn serve(args: Vec<String>) -> anyhow::Result<()> {
     tokio::spawn(audit::keep_retention(pool.clone(), days));
     tokio::spawn(discarded::keep_removing(pool.clone(), store.clone()));
     tokio::spawn(changes::keep_forgetting(pool.clone()));
+    tokio::spawn(routes::keep_removing_invitations(pool.clone()));
 
     match &config.calibre_dir {
         Some(dir) => {
