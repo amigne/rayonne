@@ -6,6 +6,12 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- When the page is reloaded, the same libraries, filters, search and books are on screen. Opening
+  Rayonne again on the same device shows the last libraries that were chosen. Signing out forgets
+  all of it.
+
 ## [0.0.1] - 2026-12-30
 
 The database is updated when the server starts: make a backup first, which is needed to go back to

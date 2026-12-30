@@ -2,7 +2,8 @@
   import { untrack } from 'svelte';
   import { api, ApiError, getToken, setToken, TOKEN_KEY, type User } from './lib/api';
   import { explain, fill, t } from './lib/i18n';
-  import { browse, forgetBrowsing } from './lib/browse.svelte';
+  import { browse, forgetBrowsing, place } from './lib/browse.svelte';
+  import { choiceShown, forgetKept, forgetTab, recall } from './lib/kept';
   import { isAdminAddress } from './lib/admin';
   import { dragEnded, dragStarted, ignoreDrop } from './lib/drop';
   import { moves } from './lib/moves.svelte';
@@ -106,6 +107,7 @@
   });
 
   function onLogin(u: User): void {
+    recall(u.id);
     user = u;
     view = firstView(u);
     const reading = takeReading();
@@ -143,6 +145,7 @@
     user = null;
     drawerBook = null;
     forgetBrowsing();
+    forgetKept();
     notices.clear();
     moves.cancel();
     // What is still in progress must not go on with the account of the next person.
@@ -151,7 +154,10 @@
 
   /** Someone signed in or out in another tab: this one would act with their account. */
   function onStorage(e: StorageEvent): void {
-    if ((e.key === TOKEN_KEY || e.key === null) && e.oldValue !== e.newValue) startAgain();
+    if ((e.key === TOKEN_KEY || e.key === null) && e.oldValue !== e.newValue) {
+      forgetTab();
+      startAgain();
+    }
   }
 </script>
 
@@ -210,6 +216,9 @@
           onShow={(library) =>
             unsaved.leave(() => {
               browse.catalogue = browse.query = '';
+              // Not what was on screen before the page was loaded again.
+              choiceShown();
+              place.current = null;
               browse.libraries = [library];
               view = { name: 'browse' };
             })}

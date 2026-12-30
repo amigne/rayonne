@@ -17,10 +17,10 @@ export default defineConfig<Options>({
   projects: [
     { name: 'french', use: { ...desktop, language: 'fr', locale: 'fr' } },
     { name: 'english', use: { ...desktop, language: 'en', locale: 'en' } },
-    // Movements and drags are not played the same way by all browsers.
+    // Movements, drags and scrolling are not played the same way by all browsers.
     {
       name: 'firefox',
-      testMatch: ['shelves.spec.ts', 'drag.spec.ts'],
+      testMatch: ['shelves.spec.ts', 'drag.spec.ts', 'reload.spec.ts'],
       use: { ...devices['Desktop Firefox'], language: 'en', locale: 'en' },
     },
     { name: 'mobile', use: { ...devices['Pixel 7'], language: 'fr', locale: 'fr' } },
