@@ -908,19 +908,25 @@ mod tests {
         let wrong = "UPDATE batch_books SET answers = '{\"open_library\": 5}' WHERE position = \
              (SELECT min(position) FROM batch_books)";
         sqlx::query(wrong).execute(&s.app.pool).await.unwrap();
-        assert!(s.worker.next().await.is_err());
-        let waiting = "SELECT count(*) FROM batch_books WHERE state = 'waiting'";
-        let left: i64 = sqlx::query_scalar(waiting)
-            .fetch_one(&s.app.pool)
-            .await
-            .unwrap();
-        assert_eq!(left, 1);
+        s.work().await;
+        let batch = s.batch().await;
+        assert_eq!(
+            (&batch["waiting"], &batch["failed"]),
+            (&json!(1), &json!(0))
+        );
         // It is not tried for ever.
-        for _ in 0..4 {
-            assert!(s.worker.next().await.is_err());
+        for _ in 0..5 {
+            sqlx::query("UPDATE batches SET resume_at = NULL")
+                .execute(&s.app.pool)
+                .await
+                .unwrap();
+            s.work().await;
         }
-        assert!(!s.worker.next().await.unwrap());
-        assert_eq!(s.batch().await["failed"], 1);
+        let batch = s.batch().await;
+        assert_eq!(
+            (&batch["waiting"], &batch["failed"]),
+            (&json!(0), &json!(1))
+        );
     }
 
     #[sqlx::test]
