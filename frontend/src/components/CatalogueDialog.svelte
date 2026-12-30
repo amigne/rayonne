@@ -27,6 +27,8 @@
 
   let name = $state(untrack(() => catalogue?.name ?? ''));
   let chosen = $state(untrack(() => [...(catalogue?.libraries ?? browse.libraries)]));
+  // Once the dialog is closed, nothing says any more which catalogue it was about.
+  const title = untrack(() => (catalogue ? 'edit_catalogue' : 'new_catalogue'));
   const edited = draft(() => [name, chosen]);
   let deleting = $state(false);
   const here = presence();
@@ -42,7 +44,7 @@
       onSaved(id, !here.gone);
     } catch (e) {
       error = $explain(e);
-      if (here.gone) tellLate($t(catalogue ? 'edit_catalogue' : 'new_catalogue'), error);
+      if (here.gone) tellLate($t(title), error);
       busy = false;
     }
   }
@@ -54,12 +56,7 @@
   }
 </script>
 
-<Modal
-  title={$t(catalogue ? 'edit_catalogue' : 'new_catalogue')}
-  {onClose}
-  {busy}
-  changed={edited.changed}
->
+<Modal title={$t(title)} {onClose} {busy} changed={edited.changed}>
   <form onsubmit={submit}>
     <fieldset>
       <legend>{$t('libraries')}</legend>

@@ -29,9 +29,10 @@ const TIMEOUT: Duration = Duration::from_secs(900);
 const MAX_TRIES: i16 = 3;
 /// Largest original.
 const MAX_BYTES: usize = 512 << 20;
-/// Kilobytes and seconds of processor.
-const LIMITS: &str =
-    "ulimit -c 0; ulimit -v 4000000 2>/dev/null; ulimit -t 600; exec nice -n 10 \"$@\"";
+/// Kilobytes and seconds of processor. The soft limit tells a file that takes too long from a
+/// process that the system stops.
+const LIMITS: &str = "ulimit -c 0; ulimit -v 4000000 2>/dev/null; \
+     ulimit -t 605; ulimit -S -t 600; exec nice -n 10 \"$@\"";
 /// Pages that are compared, and the longest side of their images.
 const COMPARED: usize = 4;
 const SIDE: i32 = 800;
@@ -548,5 +549,17 @@ mod tests {
         assert!(matches!(problem, Problem::Stopped(_)));
         let problem = Problem::from(PdfError::File(anyhow!("damaged")));
         assert!(matches!(problem, Problem::Failed(_)));
+    }
+
+    #[test]
+    fn too_much_processor_time_is_not_told_as_a_stop_by_the_system() {
+        let limit = |kind: &str| {
+            let ask = format!("ulimit -{kind} -t");
+            let mut sh = std::process::Command::new("sh");
+            let output = sh.args(["-c", LIMITS, "sh", "sh", "-c", &ask]).output();
+            let output = String::from_utf8(output.unwrap().stdout).unwrap();
+            output.trim().parse::<u32>().unwrap()
+        };
+        assert!(limit("S") < limit("H"));
     }
 }

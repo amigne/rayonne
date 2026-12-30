@@ -636,6 +636,25 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn a_server_that_restarts_behind_a_proxy_puts_no_book_aside(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let _server = embeddings_server(&app).await;
+        let library = app.library().await;
+        let admin = app.member(library, "admin", false).await;
+        let book = app.book(library, "CBZ", b"a").await;
+        let title = json!({ "title": "restart" });
+        app.patch(&admin, &format!("/books/{book}"), title).await;
+        let mut indexer = indexer(&app);
+        assert!(indexer.next().await.is_err());
+        assert!(indexer.next().await.unwrap());
+        let done: i64 = sqlx::query_scalar("SELECT count(embedding) FROM book_embeddings")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        assert_eq!(done, 1);
+    }
+
+    #[sqlx::test]
     async fn a_refused_book_is_told_and_sent_again(pool: PgPool) {
         let app = TestApp::new(pool);
         let _server = embeddings_server(&app).await;
