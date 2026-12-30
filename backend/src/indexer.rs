@@ -750,7 +750,8 @@ mod tests {
         let damaged = app.book(library, "PDF", b"x").await;
         sqlx::query(
             "UPDATE book_formats SET text_key = object_key, contents_key = object_key, \
-             isbn_key = object_key, scan_key = object_key, text_error = 'former'",
+             isbn_key = object_key, scan_key = object_key, pages_key = object_key, \
+             cover_key = object_key, text_error = 'former'",
         )
         .execute(&app.pool)
         .await
@@ -761,8 +762,24 @@ mod tests {
             .execute(&app.pool)
             .await
             .unwrap();
+        let again: Vec<bool> = sqlx::query_scalar(
+            "SELECT num_nonnulls(isbn_key, scan_key, pages_key, cover_key) = 0 \
+             FROM book_formats ORDER BY format",
+        )
+        .fetch_all(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(again, [true, false]);
         index(&app).await;
         assert_eq!(state(&app, book).await, (true, 0, None));
+        let looked: bool = sqlx::query_scalar(
+            "SELECT isbn_key = object_key AND scan_key = object_key FROM book_formats \
+             WHERE format = 'EPUB'",
+        )
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        assert!(looked);
         assert_eq!(state(&app, damaged).await.2.as_deref(), Some("former"));
     }
 }

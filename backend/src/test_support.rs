@@ -635,12 +635,14 @@ pub async fn index(app: &TestApp) -> anyhow::Result<()> {
 /// Starts a stand-in for the local embeddings server, and uses it in `app`.
 /// Texts that share words get close vectors. It refuses texts with the word
 /// "refused", and those of more than 1000 characters as being too long. It never
-/// answers those with "endless", and a proxy gives up those with "proxied".
+/// answers those with "endless", and a proxy gives up those with "proxied", or finds no server
+/// while the first one with "restart" comes.
 pub async fn embeddings_server(app: &TestApp) -> tokio::task::JoinHandle<()> {
     use axum::http::HeaderMap;
     use axum::Json;
     use serde_json::json;
 
+    static RESTARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     async fn embed(headers: HeaderMap, Json(body): Json<Value>) -> (StatusCode, Json<Value>) {
         assert!(!headers.contains_key(header::AUTHORIZATION));
         let texts = body["input"].as_array().unwrap();
@@ -652,6 +654,9 @@ pub async fn embeddings_server(app: &TestApp) -> tokio::task::JoinHandle<()> {
         }
         if text.contains("proxied") {
             return (StatusCode::GATEWAY_TIMEOUT, Json(Value::Null));
+        }
+        if text.contains("restart") && !RESTARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return (StatusCode::BAD_GATEWAY, Json(Value::Null));
         }
         if text.contains("refused") {
             return (StatusCode::BAD_REQUEST, Json(json!({ "error": "no" })));

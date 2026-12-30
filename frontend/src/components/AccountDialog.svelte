@@ -22,8 +22,8 @@
     onChanged: (id: string, now?: Account) => void;
   } = $props();
 
-  // An answer can come once the dialog of another account is open.
-  const { id } = untrack(() => account);
+  // An answer can come once this dialog is closed, or that of another account is open.
+  const { id, email: address } = untrack(() => account);
 
   let email = $state(untrack(() => account.email));
   let name = $state(untrack(() => account.name ?? ''));
@@ -48,7 +48,7 @@
       await action();
     } catch (e) {
       error = $explain(e);
-      if (here.gone) tellLate(account.email, error);
+      if (here.gone) tellLate(address, error);
     }
     busy = false;
   }
@@ -72,7 +72,7 @@
 
   async function activate(active: boolean): Promise<void> {
     await run(async () => {
-      await api.changeAccount(account.id, { active });
+      await api.changeAccount(id, { active });
       onChanged(id, edited.changed || isShown ? { ...account, active } : undefined);
     });
   }

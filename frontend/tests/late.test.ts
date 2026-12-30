@@ -2,6 +2,7 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import AccountList from '../src/components/AccountList.svelte';
 import ArticlesDialog from '../src/components/ArticlesDialog.svelte';
 import CatalogueDialog from '../src/components/CatalogueDialog.svelte';
 import CompletionDialog from '../src/components/CompletionDialog.svelte';
@@ -161,6 +162,25 @@ it('an invitation that cannot be cancelled is told, even once its question is cl
   await vi.advanceTimersByTimeAsync(30_000);
   await user.keyboard('{Escape}');
   expect(screen.queryByRole('dialog')).toBeNull();
+  refuse(down);
+  await waitFor(() => expect(notices.list).toHaveLength(1));
+  expect(notices.list[0].text).toContain('a@example.org');
+});
+
+it('an account that cannot be changed is named once its dialog is closed', async () => {
+  const one = { id: 'a', email: 'a@example.org', name: null, is_global_admin: false, active: true };
+  vi.spyOn(api, 'adminUsers').mockResolvedValue({ users: [one] } as never);
+  vi.spyOn(api, 'waitingInvitations').mockResolvedValue({ invitations: [] } as never);
+  vi.spyOn(api, 'changeAccount').mockImplementation(late);
+  render(AccountList, { user: { id: 'me' } as never });
+  await user.click(await screen.findByRole('button', { name: /a@example/ }));
+  await user.type(screen.getByLabelText(fr.account_name), 'Ann');
+  await user.click(button(fr.save));
+  await vi.advanceTimersByTimeAsync(30_000);
+  await user.keyboard('{Escape}');
+  // The form has changes, which the request may not have saved.
+  await user.click(button(fr.unsaved_discard));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   refuse(down);
   await waitFor(() => expect(notices.list).toHaveLength(1));
   expect(notices.list[0].text).toContain('a@example.org');

@@ -6,6 +6,9 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ## [Unreleased]
 
+The database is updated when the server starts: make a backup first, which is needed to go back to
+0.0.1. Downloading `docker-compose.yml` again is optional.
+
 ### Changed
 
 - When the page is reloaded, the same libraries, filters, search and books are on screen. Opening
@@ -13,7 +16,8 @@ Changes that matter to those who use or run Rayonne. The format follows
   all of it.
 - Deactivating an account first tells which libraries nobody could manage any more.
 - Links and tokens can be copied with their button without HTTPS too.
-- EPUBs that 0.0.0 could not read are read again by themselves, once.
+- EPUBs that 0.0.0 could not read are read again by themselves, once, with their length, ISBN and
+  cover.
 
 ### Fixed
 
@@ -25,7 +29,8 @@ Changes that matter to those who use or run Rayonne. The format follows
 - A wrong date in the filters is told when suggestions are asked for many documents.
 - An export to Calibre has a number for each new book, even if one had the largest number.
 - Files can be stored on network disks that refuse to flush a folder.
-- A second identifier of the same type is refused, rather than dropped without a word.
+- The dialog of a book refuses a second identifier of the same type, rather than drop it without a
+  word.
 - When an answer takes more than 30 seconds, it no longer closes a dialog that was opened since, and
   its failure is told.
 - A password link that was not copied stays when the account is saved or deactivated.
