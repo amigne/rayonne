@@ -18,11 +18,12 @@
     /** The account of the person who is here: they cannot shut themselves out. */
     own: boolean;
     onClose: () => void;
-    /** With the account as it is now if its form still has changes to save. */
-    onChanged: (id: string, now?: Account) => void;
+    /** Whether this dialog is still there, with the account as it is now if its form still has
+     * changes to save. */
+    onChanged: (isHere: boolean, now?: Account) => void;
   } = $props();
 
-  // An answer can come once this dialog is closed, or that of another account is open.
+  // An answer can come once this dialog is closed, or another one is open.
   const { id, email: address } = untrack(() => account);
 
   let email = $state(untrack(() => account.email));
@@ -57,7 +58,7 @@
     await run(async () => {
       await api.changeAccount(id, changes);
       edited.saved();
-      onChanged(id, isShown ? { ...account, ...changes } : undefined);
+      onChanged(!here.gone, isShown ? { ...account, ...changes } : undefined);
     });
   }
 
@@ -73,7 +74,7 @@
   async function activate(active: boolean): Promise<void> {
     await run(async () => {
       await api.changeAccount(id, { active });
-      onChanged(id, edited.changed || isShown ? { ...account, active } : undefined);
+      onChanged(!here.gone, edited.changed || isShown ? { ...account, active } : undefined);
     });
   }
 
@@ -97,7 +98,7 @@
         if (e instanceof ApiError && e.code === 'deletion_changed') await show();
         throw e;
       }
-      onChanged(id);
+      onChanged(!here.gone);
     });
   }
 </script>

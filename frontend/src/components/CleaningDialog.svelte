@@ -2,6 +2,7 @@
   import { api, saveBlob, type CleanedFile, type CleaningState } from '../lib/api';
   import { decisionText, logText, merged, resultText } from '../lib/cleaning';
   import { explain, fileSize, fill, locale, shownTitle, t } from '../lib/i18n';
+  import { presence, tellLate } from '../lib/late';
   import { repeat } from '../lib/repeat';
   import Modal from './Modal.svelte';
 
@@ -31,6 +32,7 @@
   let busy = $state(false);
   let saving = $state(false);
   let error = $state('');
+  const here = presence();
   /** Why what is on screen could not be refreshed, the last time. */
   let stale = $state('');
 
@@ -77,6 +79,7 @@
       cleaning = await api.cleaning(libraryId);
     } catch (e) {
       error = $explain(e);
+      if (here.gone) tellLate($t('cleaning'), error);
     }
     busy = false;
   }

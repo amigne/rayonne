@@ -14,8 +14,8 @@ const TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_OUTPUT: u64 = 16 << 20;
 /// Kilobytes and seconds of processor. A page needs about 100 MB and 2 seconds. The first limit of
 /// time that is met does not end with SIGKILL, which comes from the system.
-const LIMITS: &str =
-    "ulimit -c 0; ulimit -v 2000000 2>/dev/null; ulimit -t 125; ulimit -S -t 120; \
+pub(super) const LIMITS: &str = "{ echo 1000 >/proc/self/oom_score_adj; } 2>/dev/null; \
+     ulimit -c 0; ulimit -v 2000000 2>/dev/null; ulimit -t 125; ulimit -S -t 120; \
      exec nice -n 10 \"$@\"";
 
 /// What is installed.

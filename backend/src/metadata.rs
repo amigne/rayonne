@@ -126,7 +126,7 @@ async fn inspect_now(
         }
     };
     let mut meta = match format {
-        "PDF" => pdf(&data).await,
+        "PDF" => pdf(&data).await?,
         _ => apart::read_json(Task::Metadata(format), &data).await?,
     };
     if meta.title.is_empty() {
@@ -603,21 +603,9 @@ fn number(text: &str) -> Option<f64> {
 // ----- PDF --------------------------------------------------------------
 
 /// Reads a PDF with Poppler. A file it cannot open, for instance because it asks
-/// for a password, has no metadata.
-async fn pdf(data: &Content) -> ExtractedMeta {
-    let run = |tool, arguments, max| async move {
-        match poppler::run(tool, arguments, data, max, PDF_TIMEOUT).await {
-            Ok(output) => output,
-            Err(PdfError::NoTool) => {
-                tracing::warn!("{tool} (poppler-utils) is not installed: no metadata from PDFs");
-                Vec::new()
-            }
-            Err(PdfError::File(e)) => {
-                tracing::debug!(error = %e, "{tool}");
-                Vec::new()
-            }
-        }
-    };
+/// for a password, has no metadata. Fails if the system stopped what reads them.
+async fn pdf(data: &Content) -> Result<ExtractedMeta, AppError> {
+    let run = |tool, arguments, max| told(tool, arguments, data, max);
     let first_page = "-q -jpeg -singlefile -f 1 -l 1 -scale-to 1600 -";
     let first_page: Vec<&str> = first_page.split(' ').collect();
     let (info, xmp, page) = tokio::join!(
@@ -625,6 +613,14 @@ async fn pdf(data: &Content) -> ExtractedMeta {
         run("pdfinfo", &["-meta", "-"], 4 << 20),
         run("pdftoppm", &first_page, MAX_ENTRY_BYTES),
     );
+    let (info, xmp) = (info?, xmp?);
+    let page = match page {
+        Ok(page) => page,
+        // The others have ended since. The book can do without a cover, not with a part of it.
+        Err(_) => run("pdftoppm", &first_page, MAX_ENTRY_BYTES)
+            .await
+            .unwrap_or_default(),
+    };
     let read = blocking(move || {
         let xmp = String::from_utf8_lossy(&xmp);
         let (title, authors) = pdf_info(&String::from_utf8_lossy(&info), &xmp);
@@ -636,20 +632,47 @@ async fn pdf(data: &Content) -> ExtractedMeta {
             ..ExtractedMeta::default()
         })
     });
-    read.await.unwrap_or_default()
+    Ok(read.await.unwrap_or_default())
+}
+
+/// What a tool says of a PDF, or nothing if it cannot read it. Fails if the system stopped it.
+async fn told(
+    tool: &str,
+    arguments: &[&str],
+    data: &Content,
+    max: u64,
+) -> Result<Vec<u8>, AppError> {
+    match poppler::run(tool, arguments, data, max, PDF_TIMEOUT).await {
+        Ok(output) => Ok(output),
+        Err(PdfError::NoTool) => {
+            tracing::warn!("{tool} (poppler-utils) is not installed: no metadata from PDFs");
+            Ok(Vec::new())
+        }
+        Err(PdfError::File(e)) if e.is::<std::io::Error>() => {
+            Err(AppError::Internal(format!("{tool}: {e:#}")))
+        }
+        Err(PdfError::File(e)) => {
+            tracing::debug!(error = %e, "{tool}");
+            Ok(Vec::new())
+        }
+    }
 }
 
 /// The ISBNs in the properties of a PDF.
-pub async fn pdf_isbns(data: &Content) -> Vec<String> {
-    let run = |arguments: &'static [&'static str]| async move {
-        let output = poppler::run("pdfinfo", arguments, data, 4 << 20, PDF_TIMEOUT).await;
-        String::from_utf8_lossy(&output.unwrap_or_default()).into_owned()
-    };
-    let (info, xmp) = tokio::join!(run(&["-enc", "UTF-8", "-"]), run(&["-meta", "-"]));
+pub async fn pdf_isbns(data: &Content) -> Result<Vec<String>, AppError> {
+    let (info, xmp) = tokio::join!(
+        told("pdfinfo", &["-enc", "UTF-8", "-"], data, 4 << 20),
+        told("pdfinfo", &["-meta", "-"], data, 4 << 20),
+    );
+    let (info, xmp) = (info?, xmp?);
+    let (info, xmp) = (
+        String::from_utf8_lossy(&info),
+        String::from_utf8_lossy(&xmp),
+    );
     let mut found = xmp_isbns(&xmp);
     let lines = info.lines().filter(|line| is_isbn("", line));
     found.extend(lines.map(str::to_string));
-    found
+    Ok(found)
 }
 
 fn xmp_isbns(xmp: &str) -> Vec<String> {

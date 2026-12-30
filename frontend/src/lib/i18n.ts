@@ -1034,6 +1034,7 @@ export const messages: Record<Locale, Dict> = {
     recovery_codes_renew_hint: 'Les codes précédents ne fonctionneront plus.',
     copy: 'Copier',
     copied: 'Copié',
+    copy_refused: 'Le navigateur refuse. Sélectionnez le texte et copiez-le vous-même.',
     tokens: 'Jetons d’API',
     tokens_hint:
       'Un jeton permet à une application de se connecter à votre place, dans les limites que vous choisissez. Créez-en un par application.',
@@ -1477,6 +1478,7 @@ export const messages: Record<Locale, Dict> = {
     rejected_text_missing: 'Ce fichier n’a pas de texte à lire.',
     rejected_text_waiting: 'Le texte de ce fichier n’est pas encore prêt. Réessayez plus tard.',
     rejected_changes_expired: 'Ces changements sont trop anciens : relisez tous les documents.',
+    rejected_identifier_twice: 'Un document n’a qu’un identifiant de chaque type.',
     rejected_import_access_needed: 'Donnez un accès à la source de cet import.',
     rejected_import_failed:
       'Le fichier metadata.db de cette bibliothèque Calibre est illisible. L’administrateur du serveur en trouve la raison dans les journaux.',
@@ -2541,6 +2543,7 @@ export const messages: Record<Locale, Dict> = {
     recovery_codes_renew_hint: 'The former codes will no longer work.',
     copy: 'Copy',
     copied: 'Copied',
+    copy_refused: 'The browser refuses. Select the text and copy it yourself.',
     tokens: 'API tokens',
     tokens_hint:
       'A token lets an app connect in your place, within the limits that you choose. Create one for each app.',
@@ -2972,6 +2975,7 @@ export const messages: Record<Locale, Dict> = {
     rejected_text_missing: 'This file has no text to read.',
     rejected_text_waiting: 'The text of this file is not ready yet. Try again later.',
     rejected_changes_expired: 'These changes are too old: read all the documents again.',
+    rejected_identifier_twice: 'A document has one identifier of each type.',
     rejected_import_access_needed: 'Give an access to the source of this import.',
     rejected_import_failed:
       'The metadata.db file of this Calibre library cannot be read. The administrator of the server finds the reason in the logs.',

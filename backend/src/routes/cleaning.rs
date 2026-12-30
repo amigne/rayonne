@@ -425,6 +425,25 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn epubs_left_as_damaged_by_the_first_versions_are_looked_at_again(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        for (format, content) in [("EPUB", "a"), ("CBZ", "b")] {
+            app.book(library, format, content.as_bytes()).await;
+        }
+        let left = "UPDATE book_formats SET clean_key = object_key, clean_result = 'damaged'";
+        sqlx::query(left).execute(&app.pool).await.unwrap();
+        let again = include_str!("../../migrations/0004_clean_damaged_again.sql");
+        sqlx::raw_sql(again).execute(&app.pool).await.unwrap();
+        let waiting: Vec<String> =
+            sqlx::query_scalar("SELECT format FROM book_formats WHERE clean_key IS NULL")
+                .fetch_all(&app.pool)
+                .await
+                .unwrap();
+        assert_eq!(waiting, ["EPUB"]);
+    }
+
+    #[sqlx::test]
     async fn a_cleaning_can_be_stopped_and_libraries_take_turns(pool: PgPool) {
         let app = TestApp::new(pool);
         let (large, small) = (app.library().await, app.library().await);

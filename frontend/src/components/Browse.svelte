@@ -111,6 +111,8 @@
   let showReview = $state(false);
   let showNames = $state(false);
   let showMembers = $state(false);
+  /** A change of the members is under way. */
+  let sharing = $state(false);
   let bookFilters = $state<BookFilters>();
   let recommendations = $state<Recommendations>();
   let periods = $state<Periods>();
@@ -179,7 +181,9 @@
     if (!selected?.delete(id)) selected?.add(id);
   }
 
-  async function onLibraryCreated(lib: { id: string }): Promise<void> {
+  async function onLibraryCreated(lib: { id: string }, isHere: boolean): Promise<void> {
+    // Later, only the list changes, and not what is on screen.
+    if (!isHere) return void loadLibraries();
     showNewLibrary = false;
     await loadLibraries();
     if (lib?.id) pick([lib.id], '');
@@ -1098,9 +1102,10 @@
 {/if}
 
 {#if showMembers && currentRole === 'admin'}
-  <Modal title={$t('share_library')} onClose={() => (showMembers = false)} wide>
+  <Modal title={$t('share_library')} onClose={() => (showMembers = false)} busy={sharing} wide>
     <LibraryMembers
       libraryId={library}
+      bind:busy={sharing}
       onChanged={() => {
         void loadLibraries();
         void recommendations?.load();

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from '../lib/api';
   import { countBooks, explain, fileSize, fill, t } from '../lib/i18n';
+  import { presence, tellLate } from '../lib/late';
   import { languageName } from '../lib/languages';
   import type { ScansState } from '../lib/scans';
   import { repeat } from '../lib/repeat';
@@ -30,6 +31,7 @@
   let second = $state(false);
   let busy = $state(false);
   let error = $state('');
+  const here = presence();
   /** Why what is on screen could not be refreshed, the last time. */
   let stale = $state('');
 
@@ -54,6 +56,7 @@
       await what();
     } catch (e) {
       error = $explain(e);
+      if (here.gone) tellLate($t('scans'), error);
     }
     await load();
     busy = false;
