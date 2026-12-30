@@ -270,6 +270,31 @@ test('a large EPUB opens from a part of its file, and goes on after a cut', asyn
   await expect(told).toBeHidden();
 });
 
+/** A file of the tests of the server, made with another program. */
+test('a book for Kindle is read once it is ready, with its links and its images', async ({
+  page,
+  person,
+}) => {
+  await person.createLibrary(unique('Kindle'));
+  await person.addBooks({
+    name: 'newer.azw3',
+    mimeType: 'application/octet-stream',
+    buffer: readFileSync('../backend/testdata/kindle/newer.azw3'),
+  });
+  const record = await person.open('Écueils & albatros');
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  const inside = page.frameLocator('.reader__epub iframe');
+  const first = inside.getByText('Un écueil fuyant', { exact: true });
+  // The server makes what it sends in the background.
+  await expect(first).toBeInViewport({ timeout: 45_000 });
+  const map = inside.locator('img');
+  await expect.poll(() => map.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(200);
+  await inside.getByRole('link', { name: 'l’albatros' }).click();
+  await expect(inside.getByText('Souvent, pour s’amuser')).toBeInViewport();
+  await person.button('resume_reading').click();
+  await expect(first).toBeInViewport();
+});
+
 test('the links of an EPUB are followed, with a way back', async ({ page, person }) => {
   await person.createLibrary(unique('Reading'));
   await person.addBooks(linked('Adam Bede'));

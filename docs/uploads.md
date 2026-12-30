@@ -1,9 +1,9 @@
 # Adding books
 
-Rayonne accepts EPUB, PDF, CBZ and CBR files. The format comes from the file
+Rayonne accepts EPUB, PDF, CBZ, CBR, AZW3 and AZW files. The format comes from the file
 name, or from the `format` field of the API, and the content must match it. Only
 CBZ and CBR may be mistaken for each other: this is common, and the book gets its
-real format.
+real format. The two formats for Kindle keep the one of their name.
 
 ## Files of an existing book
 
@@ -19,7 +19,7 @@ The API answers with a message and a code, which the interface translates.
 
 | Code | Reason |
 | --- | --- |
-| `unsupported_format` | not one of the four formats |
+| `unsupported_format` | not one of these formats, or an AZW file of the older format for Kindle |
 | `wrong_content` | the content is something else, such as a renamed program |
 | `damaged` | the archive cannot be read, or an EPUB has no package document |
 | `no_images` | a comic without images |
@@ -66,6 +66,25 @@ no image does, is refused.
 When less than 256 MiB would be left in the temporary folder, the step waits and is tried again
 later. See [the room and the memory needed](deployment.md#memory-and-temporary-files).
 
+## Files for Kindle
+
+Browsers cannot show AZW3 and AZW files. In the background, soon after such a file is added, the server
+makes an EPUB from it, the *version for reading*. The reader, the search, the table of contents and the
+ISBN use this version. It is encrypted like the other files. It is not a format of the book: lists,
+exports, OPDS and the API do not have it, and downloads give the file that was added, byte for byte.
+
+- The files that libraries already had from Calibre are treated too, after those that were just added.
+- The version is made again when an update of Rayonne reads these files better. The former one
+  serves until then, and reading places stay.
+- It is deleted with its file. Its size is not counted in that of the book: administrators see
+  the total for a library under **Indexing**.
+- **A protection is never removed.** A protected file is kept, with the metadata that it still shows, and
+  can only be downloaded. The page of the book says so.
+- The conversion has a process of its own, with the limits given below for EPUB files, and is tried three
+  times. A file that cannot be read can be tried again under **Indexing**.
+
+The most recent format of Amazon, KFX, is not accepted.
+
 ## Making files smaller
 
 After a file is added, in any way, the server looks for what it can leave out of it. So
@@ -88,7 +107,7 @@ Nothing of this loses quality. Before it replaces the original, the new file is 
 with it: same text, chapters, table of contents, metadata and order of the pages, same
 pixels in each image, and references that lead to the same places. If anything differs, or
 if the new file is not smaller, the original stays. So do files that are signed,
-protected, damaged or larger than 512 MiB, those whose files share their content, and PDF and CBR files. In doubt about a part of a file, it is kept.
+protected, damaged or larger than 512 MiB, those whose files share their content, and PDF, CBR, AZW3 and AZW files. In doubt about a part of a file, it is kept.
 
 Each file is cleaned in a process of its own, with 4 GB of addresses beyond its size and six
 hours at most. A file that needs more is left as it is, with the result `failed`. Its images take three
@@ -125,11 +144,12 @@ names.
 | --- | --- |
 | EPUB | package document: title, authors, language, publisher, description, subjects, date, identifiers, Calibre series, cover |
 | PDF | document information and XMP: title, authors. Cover: first page |
+| AZW3, AZW | its own records: title, authors, language, publisher, description, subjects, date, ISBN, cover |
 | CBZ, CBR | `ComicInfo.xml`: title, series and number, writers and pencillers, language, publisher, summary, genres and tags, date. Cover: first page |
 
 A language that is not [one that Calibre knows](calibre.md#languages) is left out.
 
-EPUB and comics are read in a process of their own, with 2 GB of addresses beyond the size of the file and 2 minutes of processor time at most. A file that needs more is refused.
+EPUB, comics and files for Kindle are read in a process of their own, with 2 GB of addresses beyond the size of the file and 2 minutes of processor time at most. A file that needs more is refused.
 
 Without a title, the file name is used. That is also the case when a PDF only has
 the name of its source file, such as `Microsoft Word - report.doc`.

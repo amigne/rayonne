@@ -12,7 +12,7 @@ Rayonne looks for:
 
 1. Part of a **title, author or series**, even misspelt. For a newspaper or a magazine: its name, number, edition and date, written `2026-03-12`, `12.03.2026`, `12 mars 2026` or `12 March 2026`, and the titles and authors of its articles. Those that match are shown with the result, up to three.
 2. Words of the whole **description**, tags included.
-3. Words **inside the book**, for EPUB and PDF files. They must all be in the same passage, except small ones such as "the".
+3. Words **inside the book**, for EPUB, PDF, AZW3 and AZW files. They must all be in the same passage, except small ones such as "the".
 
 The search by words ranks them in that order. Quotes search for an exact phrase, and a minus sign excludes a word: `"nom de la rose" -film`. With quotes, only the words are searched, not the meaning.
 
@@ -21,6 +21,7 @@ The search by words ranks them in that order. Quotes search for an exact phrase,
 The server extracts the text of new and replaced files in the background, one at a time. The first start after an upgrade goes through all existing books. Progress can be read in the database: `book_formats.text_key` equals `object_key` once a file is done, and `text_error` tells why a file has no text.
 
 - **EPUB** files are read by Rayonne, in a separate process with [limits](uploads.md), like the pictures of those that are scanned. Files protected by DRM cannot be read.
+- **AZW3** and **AZW** files are read from their [version for reading](uploads.md#files-for-kindle), an EPUB: what is said of EPUBs here applies to them.
 - **PDF** files are read by `pdftotext`, from the `poppler-utils` package, in a separate process. The Docker image includes it. Elsewhere, install it; until then PDFs wait and the rest works. The pages that are only images are [read apart](#scanned-pages).
 - **Comics** and other formats are left out.
 

@@ -6,9 +6,13 @@
 
 ## Lire
 
-**Lire**, sur la fiche d'un livre, l'ouvre dans le navigateur. Les EPUB, les PDF et les
-bandes dessinées CBZ et CBR sont pris en charge. Les autres formats peuvent être
-téléchargés, si vous en avez le droit.
+**Lire**, sur la fiche d'un livre, l'ouvre dans le navigateur. Les EPUB, les PDF, les
+livres Kindle AZW3 et AZW, et les bandes dessinées CBZ et CBR sont pris en charge. Les autres
+formats peuvent être téléchargés, si vous en avez le droit.
+
+Rayonne prépare les livres Kindle peu après leur ajout : si vous en ouvrez un avant, il s'affiche
+dès qu'il est prêt. Un livre protégé par son vendeur ne peut pas être lu ici, et sa fiche
+l'indique : il peut seulement être téléchargé.
 
 Quand un livre a plusieurs de ces formats, le bouton nomme celui qu'il ouvre, comme
 **Lire** · EPUB. Le triangle à côté, **Choisir le format**, donne les autres. La fois suivante,

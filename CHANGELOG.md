@@ -17,6 +17,9 @@ Changes that matter to those who use or run Rayonne. The format follows
 - The metadata of several books can be changed together: a value for all, names to add or to remove,
   numbers in a series. A summary comes first, all the books change or none, and *Undo* gives them
   their former values back.
+- AZW3 and AZW files, for Kindle, can be added, read in the browser and searched like the others. So
+  can those that libraries already had from Calibre. The file that was added is the one that people
+  download. A protected one is kept, but cannot be read here.
 - The page of a book has links to look for it on Amazon, on Kobo and on the other sites that the
   global administrator chose, first on those in its language. They lead to its own page when Calibre
   gave its Amazon identifier, or else search for its ISBN, or its title. The sites are now under

@@ -113,7 +113,7 @@ Une vue retient le mode d'affichage, les filtres et le tri. Ouvrez **Vues**, pui
 ## Chercher
 
 Le champ de recherche regarde les titres, les auteurs et les séries, même mal
-orthographiés, les descriptions, et le texte des livres EPUB et PDF.
+orthographiés, les descriptions, et le texte des livres EPUB, PDF et Kindle.
 
 | Vous saisissez | Rayonne trouve |
 |---|---|

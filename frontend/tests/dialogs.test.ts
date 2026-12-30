@@ -142,6 +142,7 @@ describe('a dialog that follows a work', () => {
       books: all,
       texts: all,
       vectors: all,
+      copies: { files: 0, size: 0 },
       failure_count: 2,
       failures: [
         { ...failure, reason: 'text' },

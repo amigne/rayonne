@@ -5,6 +5,7 @@
   import { coverVersions } from '../lib/books.svelte';
   import { dialogs } from '../lib/dialogs.svelte';
   import { draggedFormat, dropped, hasFiles } from '../lib/drop';
+  import { readerOf } from '../lib/formats';
   import type { Status } from '../lib/browse.svelte';
   import { holdPage, keepFocus } from '../lib/focus';
   import {
@@ -122,8 +123,6 @@
   const BIN = 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5';
   const MOVE = 'M4 5h7v14H4zM14 12h7M18 8l4 4-4 4';
   const DOWNLOAD = 'M12 3v11M8 10l4 4 4-4M5 20h14';
-
-  const readable = new Set(['EPUB', 'PDF', 'CBZ', 'CBR']);
 
   /** The book on screen, still known while the drawer closes. */
   let latest = '';
@@ -325,7 +324,7 @@
 
   /** The formats the reader can open, in the order the server gives them. */
   const openable = $derived(
-    (book?.formats ?? []).filter((f) => readable.has(f.format.toUpperCase())),
+    (book?.formats ?? []).filter((f) => readerOf(f.format) && !f.unreadable),
   );
   /** The one chosen in the menu of the button that reads. */
   let picked = $state('');
@@ -659,6 +658,9 @@
                 {/if}
                 {#if book.can_download}
                   {@render icon(`${$t('download')} ${f.format}`, DOWNLOAD, () => download(f))}
+                {/if}
+                {#if f.unreadable}
+                  <p class="muted unreadable">{$t(`file_${f.unreadable}`)}</p>
                 {/if}
               </li>
             {/each}
@@ -1083,6 +1085,7 @@
   }
   .files li {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-4);
     min-height: 2.6rem;
@@ -1092,6 +1095,10 @@
   .file {
     flex: 1;
     font-weight: var(--weight-medium);
+  }
+  .unreadable {
+    flex: 1 0 100%;
+    margin: 0 0 var(--space-3);
   }
   .size {
     color: var(--muted);

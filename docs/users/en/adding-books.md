@@ -16,7 +16,7 @@
 ## Adding files
 
 1. Open a library that you can write to, then choose **Add**.
-2. Drop your EPUB, PDF, CBZ or CBR files, or choose **Choose files**.
+2. Drop your EPUB, PDF, CBZ, CBR, AZW3 or AZW files, or choose **Choose files**.
 
 It is quicker still to drop the files on a library in the bar on the left, or anywhere
 among the books on screen. While you drag them, Rayonne tells where they would go. With
@@ -43,7 +43,7 @@ stays the same, with your reading positions, highlights and notes. Books that we
 update of Rayonne are made smaller too, little by little.
 
 Under **Formats**, the record of the book shows the present size of the file. A file that is
-protected, signed or damaged stays as it is, and so do PDF and CBR files. The original of a file
+protected, signed or damaged stays as it is, and so do PDF, CBR and Kindle files. The original of a file
 that was made smaller is not kept.
 
 Administrators of a library can do it again, for example after an update, and see what was

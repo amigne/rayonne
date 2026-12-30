@@ -100,3 +100,14 @@ it('forgets the choice when another book is shown', async () => {
   await rerender({ ...props, bookId: 'b' });
   await vi.waitFor(async () => expect((await main()).textContent?.trim()).toBe('Lire · EPUB'));
 });
+
+it('does not open a protected book for Kindle, and says why', async () => {
+  const book = record(['AZW3', 'PDF']);
+  book.formats[0].unreadable = 'protected';
+  vi.spyOn(api, 'book').mockResolvedValue(book);
+  render(Detail, props);
+  expect((await main()).textContent?.trim()).toBe('Lire');
+  await userEvent.setup().click(await main());
+  expect(onRead).toHaveBeenCalledWith('a', 'PDF', undefined);
+  screen.getByText(/^Protégé par son vendeur/);
+});

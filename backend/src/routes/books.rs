@@ -32,6 +32,8 @@ use crate::filters::{self, Order, Scope, Sort, Status};
 use crate::form::Form;
 use crate::issues::{ISSUE, PERIODICAL};
 use crate::kind::Kind;
+use crate::kindle;
+use crate::reading_copies;
 use crate::roles::{self, Roles};
 use crate::scans;
 use crate::sealed::Plain;
@@ -961,9 +963,12 @@ async fn book_detail(
     let row = row.ok_or_else(|| AppError::rejected("book_not_found", "no such book"))?;
     let (role, can_download) = auth::library_access(&state.pool, &user, row.library_id).await?;
 
-    let formats: Vec<(String, i64, String, Option<i64>)> = sqlx::query_as(
-        "SELECT format, file_size, original_name, original_size FROM book_formats \
-         WHERE book_id = $1 ORDER BY format",
+    type Format = (String, i64, String, Option<i64>, Option<String>);
+    let formats: Vec<Format> = sqlx::query_as(
+        "SELECT f.format, f.file_size, f.original_name, f.original_size, r.reason \
+         FROM book_formats f LEFT JOIN reading_copies r ON r.book_id = f.book_id \
+           AND r.format = f.format AND r.source_key = f.object_key \
+         WHERE f.book_id = $1 ORDER BY f.format",
     )
     .bind(book_id)
     .fetch_all(&state.pool)
@@ -1043,12 +1048,14 @@ async fn book_detail(
         "status": user.has(Right::Personal).then_some(row.status),
         // The one read last, which the book may no longer have.
         "last_format": row.last_format.filter(|_| user.has(Right::Personal)),
-        "formats": formats.iter().map(|(format, size, name, original)| json!({
+        "formats": formats.iter().map(|(format, size, name, original, unreadable)| json!({
             "format": format,
             "size": size,
             "name": name,
             // Before the file was made smaller, if it was.
             "original_size": original,
+            // Why it cannot be read online: `protected`, `failed`, or null.
+            "unreadable": unreadable,
         })).collect::<Vec<_>>(),
         "identifiers": identifiers.iter().map(|(t, v)| json!({"type": t, "val": v})).collect::<Vec<_>>(),
         "custom": customs.iter().map(|(l, v)| json!({"label": l, "value": v})).collect::<Vec<_>>(),
@@ -1084,7 +1091,7 @@ fn content_type(format: &str) -> &'static str {
         "CBZ" => "application/vnd.comicbook+zip",
         "CBR" => "application/vnd.comicbook-rar",
         "MOBI" => "application/x-mobipocket-ebook",
-        "AZW3" => "application/vnd.amazon.ebook",
+        "AZW3" | "AZW" => "application/vnd.amazon.ebook",
         "TXT" => "text/plain",
         _ => "application/octet-stream",
     }
@@ -1180,7 +1187,13 @@ async fn read_format(
     Path((book_id, format)): Path<(Uuid, String)>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let file = open_format(&state, &user, book_id, &format).await?;
+    let mut file = open_format(&state, &user, book_id, &format).await?;
+    if kindle::is_format(&file.format) {
+        // Tells first that the original is missing.
+        file.stored_key()?;
+        file.object_key = Some(reading_copies::stored(&state.pool, book_id, &file.format).await?);
+        file.format = "EPUB".to_string();
+    }
     file.serve(&state, Disposition::Inline, &headers).await
 }
 

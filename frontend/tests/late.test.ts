@@ -129,7 +129,8 @@ const quiet = {
     const all = { done: 1, total: 1 };
     const state = { model: 'm', dimensions: 8, passages: true, error: null, failures: [] };
     const counts = { books: all, texts: all, vectors: all, failure_count: 1 };
-    vi.spyOn(api, 'indexState').mockResolvedValue({ ...state, ...counts } as never);
+    const copies = { files: 0, size: 0 };
+    vi.spyOn(api, 'indexState').mockResolvedValue({ ...state, ...counts, copies } as never);
     vi.spyOn(api, 'indexLibrary').mockReturnValue(late());
     const shown = render(IndexDialog, many);
     await user.click(await screen.findByRole('button', { name: fr.index_retry }));

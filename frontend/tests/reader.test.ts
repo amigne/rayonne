@@ -196,3 +196,28 @@ it('a note being typed holds the page, and is saved when the book is closed', as
   expect(update).toHaveBeenLastCalledWith('n', { note: 'First more', color: 'blue' });
   expect(update).toHaveBeenCalledTimes(2);
 });
+
+it('a book for Kindle opens once the server has prepared it', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let asked = 0;
+  vi.stubGlobal('fetch', async () => {
+    asked++;
+    if (asked > 2) return new Response('file');
+    const refusal = { code: 'reading_waiting', error: 'wait' };
+    return new Response(JSON.stringify(refusal), { status: 400 });
+  });
+  render(Reader, { bookId: 'a', format: 'AZW3', onBack: vi.fn() });
+  await screen.findAllByText('Préparation du document pour la lecture…');
+  await vi.advanceTimersByTimeAsync(4500);
+  await waitFor(() => expect(button(/Suivant/)).toHaveProperty('disabled', false));
+  expect(asked).toBe(3);
+  expect(screen.queryByRole('alert')).toBeNull();
+  vi.useRealTimers();
+});
+
+it('a protected book says why it cannot be read', async () => {
+  const refusal = { code: 'file_protected', error: 'no' };
+  vi.stubGlobal('fetch', async () => new Response(JSON.stringify(refusal), { status: 400 }));
+  render(Reader, { bookId: 'a', format: 'AZW3', onBack: vi.fn() });
+  await screen.findByText(/^Ce fichier est protégé par son vendeur/);
+});

@@ -19,6 +19,7 @@ use crate::apart;
 use crate::content::Content;
 use crate::passages;
 use crate::poppler::PdfError;
+use crate::reading_copies::{JOIN, KEY};
 
 /// Whether the page `p` waits for a second reading, in SQL. Not without the engine.
 pub const AWAITED: &str = "(p.state = 'read' AND (p.is_doubtful OR p.second_asked) \
@@ -31,6 +32,7 @@ struct Job {
     book_id: Uuid,
     format: String,
     object_key: String,
+    read_key: String,
 }
 
 #[derive(sqlx::FromRow)]
@@ -173,8 +175,8 @@ impl Reader {
         };
         // First what someone waits for.
         let job: Option<Job> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT s.book_id, s.format, f.object_key \
-             FROM scans s JOIN book_formats f ON f.book_id = s.book_id AND f.format = s.format \
+            "SELECT s.book_id, s.format, f.object_key, {KEY} AS read_key \
+             FROM scans s JOIN book_formats f ON f.book_id = s.book_id AND f.format = s.format {JOIN} \
              JOIN books b ON b.id = s.book_id, \
              LATERAL (SELECT bool_or(p.second_asked) AS asked FROM scan_pages p \
                WHERE p.book_id = s.book_id AND p.format = s.format AND {AWAITED}) p \
@@ -201,7 +203,7 @@ impl Reader {
         let numbers: Vec<i32> = pages.iter().map(|p| p.page).collect();
         // Before they are read, in case the process does not survive them.
         self.count_second(&job, &numbers, 1).await?;
-        let file = match self.file(&job.object_key).await? {
+        let file = match self.file(&job.read_key).await? {
             Ok(file) => file,
             Err(e) => {
                 tracing::warn!(book = %job.book_id, error = %format!("{e:#}"), "file unavailable");
@@ -340,7 +342,7 @@ async fn read(
     file: &Content,
     page: &Page,
 ) -> Result<Reading, PdfError> {
-    let image = if job.format == "EPUB" {
+    let image = if job.format != "PDF" {
         let wanted = vec![(page.page, page.side)];
         let mut images = apart::pictures(file, wanted)
             .await

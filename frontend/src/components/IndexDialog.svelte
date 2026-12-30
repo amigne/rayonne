@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type IndexState, type Progress } from '../lib/api';
-  import { explain, t, locale } from '../lib/i18n';
+  import { explain, fileSize, fill, t, locale } from '../lib/i18n';
   import { presence, tellLate } from '../lib/late';
   import { repeat } from '../lib/repeat';
   import Modal from './Modal.svelte';
@@ -66,6 +66,14 @@
       {/if}
     {:else}
       <p class="muted">{$t('index_not_set_up')}</p>
+    {/if}
+    {#if index.copies.files}
+      <p class="muted">
+        {$fill($t('index_copies'), {
+          count: index.copies.files.toLocaleString($locale),
+          size: $fileSize(index.copies.size),
+        })}
+      </p>
     {/if}
     {#if index.error}
       <p class="error">{$t('index_stopped')}</p>

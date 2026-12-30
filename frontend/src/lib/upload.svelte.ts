@@ -12,7 +12,7 @@ export interface Item {
   error?: unknown;
 }
 
-export const FORMATS = ['epub', 'pdf', 'cbz', 'cbr'];
+export const FORMATS = ['epub', 'pdf', 'cbz', 'cbr', 'azw3', 'azw'];
 
 /** The format that the name of a file tells. */
 export const formatOf = (file: File): string => file.name.split('.').pop()!.toLowerCase();

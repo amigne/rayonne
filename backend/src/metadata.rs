@@ -17,6 +17,7 @@ use crate::content::Content;
 use crate::cover;
 use crate::error::AppError;
 use crate::isbn;
+use crate::kindle::{self, Kindle};
 use crate::poppler::{self, PdfError};
 use crate::roles::{self, Role, Roles};
 use crate::style;
@@ -25,7 +26,7 @@ use crate::xml;
 
 const OPF_NS: &str = "http://www.idpf.org/2007/opf";
 const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
-const FORMATS: [&str; 4] = ["EPUB", "PDF", "CBZ", "CBR"];
+const FORMATS: [&str; 6] = ["EPUB", "PDF", "CBZ", "CBR", "AZW3", "AZW"];
 const PDF_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_NAME_CHARS: usize = 500;
 const MAX_TAGS: usize = 50;
@@ -115,6 +116,13 @@ async fn inspect_now(
 ) -> Result<(&'static str, ExtractedMeta), AppError> {
     let content = data.clone();
     let format = blocking(move || content_format(&content)).await?;
+    // Their names say little of which one it is.
+    let format = format.map(
+        |format| match format == KINDLE && kindle::is_format(claimed) {
+            true => claimed,
+            false => format,
+        },
+    );
     let is_comic = |format: &str| matches!(format, "CBZ" | "CBR");
     let format = match format {
         Some(format) if format == claimed || (is_comic(format) && is_comic(claimed)) => format,
@@ -142,10 +150,11 @@ async fn inspect_now(
     Ok((format, meta.await?))
 }
 
-/// The metadata of an EPUB or of a comic, before they have limits.
+/// The metadata of any file but a PDF, before they have limits.
 pub fn of_archive(format: &str, data: Bytes) -> Result<ExtractedMeta, AppError> {
     match format {
         "EPUB" => of_epub(&data),
+        format if kindle::is_format(format) => of_kindle(&data),
         _ => comic(data),
     }
 }
@@ -153,6 +162,9 @@ pub fn of_archive(format: &str, data: Bytes) -> Result<ExtractedMeta, AppError> 
 fn content_format(data: &[u8]) -> Result<Option<&'static str>, AppError> {
     if data.starts_with(b"Rar!\x1a\x07") {
         return Ok(Some("CBR"));
+    }
+    if kindle::is_kindle(data) {
+        return Ok(Some(KINDLE));
     }
     if data.starts_with(b"PK\x03\x04") {
         let is_epub = open_zip(data)?.index_for_name(CONTAINER).is_some();
@@ -167,6 +179,9 @@ fn content_format(data: &[u8]) -> Result<Option<&'static str>, AppError> {
     let is_pdf = !is_program && start.windows(5).any(|w| w == b"%PDF-");
     Ok(is_pdf.then_some("PDF"))
 }
+
+/// What a file for Kindle is, before its name says which one.
+const KINDLE: &str = "KINDLE";
 
 fn title_from_filename(filename: &str) -> String {
     let stem = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
@@ -225,6 +240,39 @@ fn description(text: &str) -> Option<String> {
     let text = text.replace(|c: char| c.is_control() && c != '\n', " ");
     let text: String = text.trim().chars().take(MAX_DESCRIPTION_CHARS).collect();
     (!text.is_empty()).then_some(text)
+}
+
+// ----- Kindle -----------------------------------------------------------
+
+/// What a file for Kindle says about itself, protected or not. Its fields have numbers.
+fn of_kindle(data: &[u8]) -> Result<ExtractedMeta, AppError> {
+    let book = Kindle::open(data)?;
+    book.check()?;
+    let first = |field| book.texts(field).into_iter().next();
+    // A name can hold several, such as "Dumas, Alexandre; Maquet, Auguste".
+    let split = |field| {
+        let texts = book.texts(field).into_iter();
+        let texts = texts.flat_map(|text| text.split(';').map(str::to_string).collect::<Vec<_>>());
+        texts.collect::<Vec<String>>()
+    };
+    let isbns: Vec<String> = book
+        .texts(104)
+        .iter()
+        .map(|n| format!("ISBN {n}"))
+        .collect();
+    let tags = names(split(105).iter().map(String::as_str));
+    Ok(ExtractedMeta {
+        title: book.title().as_deref().and_then(clean).unwrap_or_default(),
+        authors: names(split(100).iter().map(String::as_str)),
+        language: book.language().as_deref().and_then(clean),
+        publisher: first(101).as_deref().and_then(clean),
+        description: first(103).as_deref().and_then(description),
+        isbn: isbn::find("AZW3", &isbns, &isbn::Texts::default()).sure,
+        pubdate: first(106).as_deref().and_then(date),
+        tags: tags.into_iter().take(MAX_TAGS).collect(),
+        cover: book.cover().and_then(cover::from_image),
+        ..Default::default()
+    })
 }
 
 // ----- EPUB -------------------------------------------------------------
