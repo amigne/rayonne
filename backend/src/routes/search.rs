@@ -146,11 +146,17 @@ async fn index_library(
     .bind(request.all)
     .execute(&mut *tx)
     .await?;
-    // Locks the files first, like the background work.
+    // Locks the files first, like the background work. What was looked for in a file whose text
+    // could not be read was not found either, except the pages of a scan that were read since.
     sqlx::query(
         "UPDATE book_formats f SET vectors_key = NULL, vectors_error = NULL, text_error = NULL, \
          contents_key = CASE WHEN $2 THEN NULL ELSE f.contents_key END, \
-         text_key = CASE WHEN $2 OR f.text_error IS NOT NULL THEN NULL ELSE f.text_key END \
+         text_key = CASE WHEN $2 OR f.text_error IS NOT NULL THEN NULL ELSE f.text_key END, \
+         isbn_key = CASE WHEN f.text_error IS NOT NULL THEN NULL ELSE f.isbn_key END, \
+         pages_key = CASE WHEN f.text_error IS NOT NULL THEN NULL ELSE f.pages_key END, \
+         scan_key = CASE WHEN f.text_error IS NOT NULL AND NOT EXISTS ( \
+           SELECT FROM scans s WHERE s.book_id = f.book_id AND s.format = f.format) \
+           THEN NULL ELSE f.scan_key END \
          FROM books b WHERE b.id = f.book_id AND b.library_id = $1 \
          AND ($2 OR f.text_error IS NOT NULL OR f.vectors_error IS NOT NULL)",
     )

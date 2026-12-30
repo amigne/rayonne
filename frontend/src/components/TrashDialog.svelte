@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type TrashedBook } from '../lib/api';
   import { explain, shownTitle, t, locale } from '../lib/i18n';
+  import { presence, tellLate } from '../lib/late';
   import Modal from './Modal.svelte';
 
   let {
@@ -19,6 +20,7 @@
   let confirming = $state('');
   let busy = $state(false);
   let error = $state('');
+  const here = presence();
 
   $effect(() => {
     api
@@ -42,6 +44,7 @@
       done = true;
     } catch (e) {
       fail(e);
+      if (here.gone) tellLate($t('trash'), error);
     }
     busy = false;
     return done;

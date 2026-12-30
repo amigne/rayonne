@@ -1,13 +1,17 @@
 <script lang="ts">
   import { api, type Role } from '../lib/api';
   import { explain, t } from '../lib/i18n';
+  import { presence, tellLate } from '../lib/late';
   import { follow } from '../lib/unsaved.svelte';
 
   let {
     libraryId,
+    busy = $bindable(false),
     onChanged = () => {},
   }: {
     libraryId: string;
+    /** A change is under way: what is around stays, to tell how that ends. */
+    busy?: boolean;
     onChanged?: () => void;
   } = $props();
 
@@ -15,8 +19,8 @@
 
   let members = $state<Member[] | null>(null);
   let confirming = $state('');
-  let busy = $state(false);
   let error = $state('');
+  const here = presence();
 
   let email = $state('');
   let role = $state<Role>('read');
@@ -55,6 +59,7 @@
       onChanged();
     } catch (e) {
       fail(e);
+      if (here.gone) tellLate($t('share_library'), error);
       // Show again what the server kept.
       await load(libraryId);
     }

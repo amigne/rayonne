@@ -28,7 +28,8 @@ Open the account menu, the circle with your initial at the top right, then
 - **Language**: French or English. At first, it is that of your browser. Your choice is kept
   in this browser.
 - **Display name**: the other members of a library see it next to the reviews that you
-  share. Only administrators see your email address.
+  share. Only the administrators of the server, and those of the
+  libraries that you have access to, see your email address.
 
 The button to the left of the menu changes the theme: light, dark, or that of your
 system.

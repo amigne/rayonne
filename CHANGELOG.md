@@ -6,6 +6,25 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Programs that send two identifiers of the same type for a book are refused, as in the dialog.
+- EPUBs with a document type that 0.0.1 did not clean are looked at again by themselves, once.
+
+### Fixed
+
+- When the system stops a tool that reads a PDF, for want of memory, the file is read again later:
+  a cut text, list of chapters, ISBN or cover is no longer kept. Waiting for its turn no longer
+  counts as a failed try.
+- *Try failed files again* also looks for the ISBN, the length and the scanned pages of these files.
+- When memory is short, the system stops the reading of scans before the server.
+- After the embeddings server was off behind a proxy, books that were put aside come back at once.
+- A failure that comes once a dialog is closed is told, whatever the dialog, and a late answer no
+  longer closes another one. The window of the members of a library stays until a change ends.
+- A note that could not be saved is sent again when the book is closed, and given back if it still
+  cannot be. Deleting its passage forgets it.
+- A button that copies says when the browser refuses.
+
 ## [0.0.2] - 2026-12-30
 
 The database is updated when the server starts: make a backup first, which is needed to go back to

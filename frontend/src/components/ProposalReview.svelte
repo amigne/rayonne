@@ -13,6 +13,7 @@
   import { LICENSES, takenFrom } from '../lib/completion';
   import { keepNewIdentifiers } from '../lib/identifiers';
   import { explain, t, tFor } from '../lib/i18n';
+  import { presence, tellLate } from '../lib/late';
   import { languageName } from '../lib/languages';
   import { roles, type Roles } from '../lib/people';
   import { holdDialog } from '../lib/unsaved.svelte';
@@ -90,6 +91,7 @@
     isbn: '',
   });
   let error = $state('');
+  const here = presence();
   let tagInput = $state<ListInput>();
   let authorInput = $state<ListInput>();
   let languageInput = $state<LanguagesInput>();
@@ -282,6 +284,7 @@
       onSaved();
     } catch (err) {
       error = $explain(err);
+      if (here.gone) tellLate(original.title, error);
       if (isEdited) onEdited?.();
     }
     saving = false;

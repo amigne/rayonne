@@ -80,7 +80,7 @@ impl PdfError {
 }
 
 /// Gives a PDF to a tool and returns up to `max` bytes of what it writes, even if the
-/// tool then complains.
+/// tool then complains. What it wrote before the system stopped it is cut: it is not kept.
 pub async fn run(
     tool: &str,
     arguments: &[&str],
@@ -89,9 +89,12 @@ pub async fn run(
     timeout: Duration,
 ) -> Result<Vec<u8>, PdfError> {
     let (output, status) = execute(tool, arguments, pdf, max, timeout).await?;
-    if !status.success() && output.is_empty() {
+    if !status.success() {
         let problem = format!("the PDF is damaged or protected ({status})");
-        return Err(PdfError::from_status(status, problem));
+        let error = PdfError::from_status(status, problem);
+        if output.is_empty() || error.is_passing() {
+            return Err(error);
+        }
     }
     Ok(output)
 }
@@ -203,6 +206,19 @@ mod tests {
             let time = Duration::from_secs(60);
             let run = run_whole("sh", &["-c", script], &[][..], 1 << 20, time).await;
             assert_eq!(run.unwrap_err().is_passing(), is_passing, "{script}");
+        }
+    }
+
+    #[tokio::test]
+    async fn what_was_written_before_the_system_stopped_a_tool_is_not_kept() {
+        let time = Duration::from_secs(60);
+        for (end, is_kept) in [("kill -KILL $$", false), ("exit 1", true)] {
+            let script = format!("echo start; {end}");
+            let run = run("sh", &["-c", &script], &[][..], 1 << 20, time).await;
+            match run {
+                Ok(output) => assert!(is_kept && output == b"start\n"),
+                Err(error) => assert!(!is_kept && error.is_passing()),
+            }
         }
     }
 

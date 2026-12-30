@@ -143,12 +143,12 @@ it('a password link that was not copied stays when the account is saved', async 
   await user.click(button(/Créer un lien|mot de passe/));
   await screen.findByText(link.link);
   await user.click(button('Enregistrer'));
-  expect(onChanged).toHaveBeenLastCalledWith('u', expect.objectContaining({ id: 'u' }));
+  expect(onChanged).toHaveBeenLastCalledWith(true, expect.objectContaining({ id: 'u' }));
   await user.click(button('Désactiver'));
-  expect(onChanged).toHaveBeenLastCalledWith('u', { ...account, active: false });
+  expect(onChanged).toHaveBeenLastCalledWith(true, { ...account, active: false });
   await user.click(button('Copier'));
   await user.click(button('Enregistrer'));
-  expect(onChanged).toHaveBeenLastCalledWith('u', undefined);
+  expect(onChanged).toHaveBeenLastCalledWith(true, undefined);
 });
 
 it('activating an account keeps what is typed about it', async () => {
@@ -158,10 +158,10 @@ it('activating an account keeps what is typed about it', async () => {
   const onChanged = vi.fn();
   render(AccountDialog, { account, own: false, onClose: vi.fn(), onChanged });
   await user.click(button('Désactiver'));
-  expect(onChanged).toHaveBeenLastCalledWith(account.id, undefined);
+  expect(onChanged).toHaveBeenLastCalledWith(true, undefined);
   await user.type(screen.getByLabelText('Nom'), ' Lovelace');
   await user.click(button('Désactiver'));
-  expect(onChanged).toHaveBeenLastCalledWith(account.id, { ...account, active: false });
+  expect(onChanged).toHaveBeenLastCalledWith(true, { ...account, active: false });
   expect(screen.getByLabelText<HTMLInputElement>('Nom').value).toBe('Ada Lovelace');
 });
 

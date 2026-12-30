@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::job::Reader;
 use super::tesseract::{self, Engine, Reading};
-use super::{judge, paddle, straight};
+use super::{copies, judge, paddle, straight};
 use crate::clean::job::Cleaner;
 use crate::indexer::Indexer;
 use crate::test_support::{mixed_pdf, zip, Sheet, TestApp, Token};
@@ -28,6 +28,15 @@ async fn index(app: &TestApp) {
     while cleaner.next().await.unwrap() {}
     let mut indexer = Indexer::new(app.pool.clone(), app.store.clone());
     while indexer.next().await.unwrap() {}
+}
+
+#[test]
+fn the_system_stops_these_processes_before_the_server() {
+    for limits in [tesseract::LIMITS, copies::LIMITS, paddle::LIMITS] {
+        let ask = ["-c", limits, "sh", "cat", "/proc/self/oom_score_adj"];
+        let output = std::process::Command::new("sh").args(ask).output();
+        assert_eq!(output.unwrap().stdout, b"1000\n", "{limits}");
+    }
 }
 
 async fn reader(app: &TestApp) -> Reader {

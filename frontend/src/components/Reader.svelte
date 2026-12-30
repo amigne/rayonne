@@ -73,6 +73,11 @@
   holdPage(() => (isTyped || drafts.size > 0) && 'changes');
   onDestroy(() => {
     if (typed && isTyped) void saveNote(typed.of, typed.note);
+    // Those that could not be saved are sent once more, and told if they still cannot be.
+    for (const [id, { note, error }] of [...drafts]) {
+      const of = annotations.find((a) => a.id === id);
+      if (of && error) void saveNote(of, note);
+    }
   });
   interface Passage {
     location: Place;
@@ -381,6 +386,9 @@
     try {
       await api.deleteAnnotation(a.id);
       annotations = annotations.filter((x) => x.id !== a.id);
+      // Its note goes with it.
+      drafts.delete(a.id);
+      if (typed?.of.id === a.id) typed = null;
       showHighlights();
     } catch (e) {
       error = $explain(e);

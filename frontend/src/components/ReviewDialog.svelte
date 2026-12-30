@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api, type BookRecord } from '../lib/api';
   import { explain, t } from '../lib/i18n';
+  import { tellLate } from '../lib/late';
   import Modal from './Modal.svelte';
   import ProposalReview, { type AskedSource, type State } from './ProposalReview.svelte';
 
@@ -93,6 +94,7 @@
       done += 1;
     } catch (e) {
       error = $explain(e);
+      if (gone) tellLate($t('review_title'), error);
       busy = false;
       return;
     }

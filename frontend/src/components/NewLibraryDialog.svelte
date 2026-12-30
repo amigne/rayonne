@@ -2,13 +2,21 @@
   import { api } from '../lib/api';
   import type { Library } from '../lib/browse.svelte';
   import { explain, t } from '../lib/i18n';
+  import { presence, tellLate } from '../lib/late';
   import Modal from './Modal.svelte';
 
-  let { onClose, onCreated }: { onClose: () => void; onCreated: (lib: Library) => void } = $props();
+  let {
+    onClose,
+    onCreated,
+  }: {
+    onClose: () => void; /** The dialog may have been closed before the answer. */
+    onCreated: (lib: Library, isHere: boolean) => void;
+  } = $props();
 
   let name = $state('');
   let busy = $state(false);
   let error = $state('');
+  const here = presence();
 
   async function submit(e: Event): Promise<void> {
     e.preventDefault();
@@ -18,9 +26,10 @@
     error = '';
     try {
       const lib = await api.createLibrary(value);
-      onCreated(lib);
+      onCreated(lib, !here.gone);
     } catch (err) {
       error = $explain(err);
+      if (here.gone) tellLate($t('new_library'), error);
       busy = false;
     }
   }

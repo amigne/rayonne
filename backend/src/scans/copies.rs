@@ -31,7 +31,8 @@ const MAX_TRIES: i16 = 3;
 const MAX_BYTES: usize = 512 << 20;
 /// Kilobytes and seconds of processor. The soft limit tells a file that takes too long from a
 /// process that the system stops.
-const LIMITS: &str = "ulimit -c 0; ulimit -v 4000000 2>/dev/null; \
+pub(super) const LIMITS: &str = "{ echo 1000 >/proc/self/oom_score_adj; } 2>/dev/null; \
+     ulimit -c 0; ulimit -v 4000000 2>/dev/null; \
      ulimit -t 605; ulimit -S -t 600; exec nice -n 10 \"$@\"";
 /// Pages that are compared, and the longest side of their images.
 const COMPARED: usize = 4;

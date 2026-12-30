@@ -275,6 +275,16 @@ impl Looks {
                 Ok(pages) => pages.ok(),
                 Err(error) => {
                     tracing::warn!(%book, ?error, "the file cannot be read for now");
+                    if matches!(error, AppError::TooFast(_)) {
+                        // It only waited for a place.
+                        sqlx::query(
+                            "UPDATE book_formats SET pages_tries = pages_tries - 1 \
+                             WHERE object_key = $1 AND pages_tries > 0",
+                        )
+                        .bind(&key)
+                        .execute(&self.pool)
+                        .await?;
+                    }
                     self.unavailable.push(key);
                     return Ok(true);
                 }

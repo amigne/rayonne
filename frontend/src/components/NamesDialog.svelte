@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api, type NameField, type SameNames } from '../lib/api';
   import { countBooks, explain, fill, t } from '../lib/i18n';
+  import { presence, tellLate } from '../lib/late';
   import ListInput from './ListInput.svelte';
   import Modal from './Modal.svelte';
 
@@ -25,6 +26,7 @@
   });
   let busy = $state(false);
   let error = $state('');
+  const here = presence();
   let result = $state('');
 
   // Any names, chosen by hand.
@@ -67,6 +69,7 @@
       done = true;
     } catch (e) {
       error = $explain(e);
+      if (here.gone) tellLate($t('names_title'), error);
     }
     busy = false;
     return done;

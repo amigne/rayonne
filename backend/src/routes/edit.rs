@@ -300,6 +300,17 @@ impl BookEdit {
                 "too many names or values",
             ));
         }
+        let mut values_of = BTreeMap::new();
+        for id in ids.clone().filter(|id| !id.val.trim().is_empty()) {
+            let (kind, value) = (id.kind.trim().to_lowercase(), id.val.trim());
+            if values_of
+                .insert(kind.clone(), value)
+                .is_some_and(|other| other != value)
+            {
+                let message = format!("two identifiers have the type {kind}");
+                return Err(AppError::Rejected("identifier_twice", message));
+            }
+        }
         let ids = ids.flat_map(|id| [&id.kind, &id.val]);
         let named = people.clone().chain(tags.clone()).chain(ids.clone());
         let mut texts = self.comments.iter().chain(values());
@@ -500,7 +511,7 @@ pub async fn apply(
     }
 
     if let Some(identifiers) = &edit.identifiers {
-        // One value per type; the last one wins.
+        // One value per type: `check_size` refused a second one.
         let identifiers: BTreeMap<_, _> = identifiers
             .iter()
             .map(|i| (i.kind.trim().to_lowercase(), i.val.trim()))
@@ -992,6 +1003,13 @@ mod tests {
                 "names_invalid",
             ),
             (json!({ "identifiers": ids }), "names_invalid"),
+            (
+                json!({ "identifiers": [
+                    { "type": "ISBN", "val": "9780000000002" },
+                    { "type": "isbn ", "val": "9780000000019" },
+                ] }),
+                "identifier_twice",
+            ),
             (json!({ "tags": [long] }), "name_too_long"),
             (json!({ "series": long }), "name_too_long"),
             // Together.

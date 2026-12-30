@@ -28,7 +28,8 @@ Ouvrez le menu du compte, le rond avec votre initiale en haut à droite, puis
 - **Langue** : français ou anglais. Au départ, c'est celle de votre navigateur. Votre choix
   est conservé dans ce navigateur.
 - **Nom affiché** : les autres membres d'une bibliothèque le voient à côté des avis
-  que vous partagez. Seuls les administrateurs voient votre adresse e-mail.
+  que vous partagez. Seuls les administrateurs du serveur, et ceux des
+  bibliothèques auxquelles vous avez accès, voient votre adresse e-mail.
 
 Le bouton à gauche du menu change de thème : clair, sombre, ou celui de votre système.
 

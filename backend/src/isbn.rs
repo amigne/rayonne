@@ -393,7 +393,7 @@ fn is_separator(c: char) -> bool {
 /// Fails if the file cannot be read for now.
 pub async fn declared(format: &str, bytes: Content) -> Result<Vec<String>, AppError> {
     if format == "PDF" {
-        return Ok(metadata::pdf_isbns(&bytes).await);
+        return metadata::pdf_isbns(&bytes).await;
     }
     let is_epub = format == "EPUB";
     let isbns = apart::read_or_tell(Task::Isbns { is_epub }, &bytes).await?;

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type IndexState, type Progress } from '../lib/api';
   import { explain, t, locale } from '../lib/i18n';
+  import { presence, tellLate } from '../lib/late';
   import { repeat } from '../lib/repeat';
   import Modal from './Modal.svelte';
 
@@ -10,6 +11,7 @@
   let confirming = $state(false);
   let busy = $state(false);
   let error = $state('');
+  const here = presence();
   /** Why what is on screen could not be refreshed, the last time. */
   let stale = $state('');
 
@@ -35,6 +37,7 @@
       await load();
     } catch (e) {
       error = $explain(e);
+      if (here.gone) tellLate($t('index'), error);
     }
     busy = false;
   }
