@@ -483,4 +483,47 @@ mod tests {
         make(&app).await;
         assert_eq!(copy(&app).await, None);
     }
+
+    #[sqlx::test]
+    async fn older_books_for_kindle_are_read_too(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", true).await;
+        let older = include_bytes!("../testdata/kindle/older.mobi");
+        let both = include_bytes!("../testdata/kindle/both.mobi");
+        let plain = include_bytes!("../testdata/kindle/plain.mobi");
+        for (name, content) in [
+            ("older.mobi", &older[..]),
+            ("both.azw", &both[..]),
+            ("plain.prc", &plain[..]),
+        ] {
+            let sent = app.upload(&writer, library, name, content).await;
+            assert_eq!(sent, StatusCode::OK, "{name}");
+        }
+        // As a program for Palm.
+        let mut program = vec![0; 200];
+        program[60..68].copy_from_slice(b"applTEST");
+        let refused = app.upload(&writer, library, "game.prc", &program).await;
+        assert_eq!(refused, StatusCode::BAD_REQUEST);
+        make(&app).await;
+        index(&app).await.unwrap();
+        let books: Vec<(Uuid, String)> = sqlx::query_as("SELECT book_id, format FROM book_formats")
+            .fetch_all(&app.pool)
+            .await
+            .unwrap();
+        assert_eq!(books.len(), 3);
+        for (book, format) in books {
+            let read = format!("/books/{book}/formats/{format}/read");
+            let (status, epub) = app.get(&writer, &read).await;
+            assert_eq!(status, StatusCode::OK, "{format}");
+            assert!(epub.starts_with(b"PK"));
+            let contents = app
+                .get_json(&writer, &format!("/books/{book}/contents"))
+                .await;
+            let chapters = contents["chapters"][0]["entries"].as_array().unwrap();
+            assert_eq!(chapters.last().unwrap()["title"], "L’albatros", "{format}");
+        }
+        let list = format!("/libraries/{library}/books?q=skippers");
+        assert_eq!(app.get_json(&writer, &list).await["total"], 3);
+    }
 }

@@ -51,7 +51,7 @@ afterEach(() => {
 });
 
 it('chooses the format to read with the keyboard only', async () => {
-  vi.spyOn(api, 'book').mockResolvedValue(record(['EPUB', 'MOBI', 'PDF']));
+  vi.spyOn(api, 'book').mockResolvedValue(record(['EPUB', 'DJVU', 'PDF']));
   render(Detail, props);
   const user = userEvent.setup();
   const read = await main();
@@ -83,7 +83,7 @@ it.each([
 });
 
 it('has nothing to choose with a single format to read', async () => {
-  vi.spyOn(api, 'book').mockResolvedValue(record(['EPUB', 'MOBI'], 'EPUB'));
+  vi.spyOn(api, 'book').mockResolvedValue(record(['EPUB', 'DJVU'], 'EPUB'));
   render(Detail, props);
   expect((await main()).textContent?.trim()).toBe('Lire');
   expect(triangle()).toBeNull();

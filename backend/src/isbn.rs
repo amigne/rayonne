@@ -261,7 +261,7 @@ fn edition(text: &str, format: &str) -> Edition {
     const FORMATS: &[(&str, &[&str])] = &[
         ("EPUB", &["epub", "epub2", "epub3"]),
         ("PDF", &["pdf", "epdf", "webpdf"]),
-        ("", &["mobi", "kindle", "azw", "azw3", "kf8"]),
+        ("", &["mobi", "prc", "kindle", "azw", "azw3", "kf8"]),
     ];
     let mut words = words(text);
     // "e-book", "e-ISBN", "e-Pub"

@@ -16,7 +16,7 @@
 ## Ajouter des fichiers
 
 1. Ouvrez une bibliothèque où vous pouvez écrire, puis choisissez **Ajouter**.
-2. Glissez vos fichiers EPUB, PDF, CBZ, CBR, AZW3 ou AZW, ou choisissez **Choisir des fichiers**.
+2. Glissez vos fichiers EPUB, PDF, CBZ, CBR, AZW3, AZW, MOBI ou PRC, ou choisissez **Choisir des fichiers**.
 
 Plus rapide encore : déposez les fichiers sur une bibliothèque de la barre de gauche, ou
 n'importe où parmi les livres affichés. Pendant que vous les glissez, Rayonne indique où ils

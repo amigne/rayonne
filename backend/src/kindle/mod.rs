@@ -5,22 +5,22 @@ mod container;
 mod epub;
 mod index;
 mod kf8;
+mod mobi;
 mod packing;
 mod tidy;
 
 pub use container::is_kindle;
 use container::{Header, Records};
 
-use crate::archive::damaged;
 use crate::error::AppError;
 
 /// Images and fonts of a book, once unpacked.
 const MAX_FILES: usize = 1 << 30;
 /// Goes up when the same file gives another EPUB: those that were made are made again.
-pub const VERSION: i32 = 1;
+pub const VERSION: i32 = 2;
 
 /// The formats of these files, whose names say little of what is inside.
-pub const FORMATS: [&str; 2] = ["AZW3", "AZW"];
+pub const FORMATS: [&str; 4] = ["AZW3", "AZW", "MOBI", "PRC"];
 
 pub fn is_format(format: &str) -> bool {
     FORMATS.contains(&format)
@@ -55,7 +55,7 @@ impl<'a> Kindle<'a> {
     pub fn to_epub(&self) -> Result<Vec<u8>, AppError> {
         let mut book = match self.is_newer() {
             true => kf8::read(&self.records, &self.header)?,
-            false => return Err(damaged()),
+            false => mobi::read(&self.records, &self.header)?,
         };
         book.isbns = self.texts(104);
         book.write()
@@ -63,10 +63,6 @@ impl<'a> Kindle<'a> {
 
     /// Fails for a file that is damaged or cut. One that is protected may be either.
     pub fn check(&self) -> Result<(), AppError> {
-        if !self.is_newer() {
-            let message = "the older format for Kindle is not accepted";
-            return Err(AppError::rejected("unsupported_format", message));
-        }
         if self.check_protection().is_ok() {
             self.header.read_text(&self.records)?;
         }

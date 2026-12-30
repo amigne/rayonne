@@ -6,8 +6,8 @@
 
 ## Reading
 
-**Read**, on the page of a book, opens it in the browser. EPUB, PDF, Kindle books in
-AZW3 or AZW, and CBZ or CBR comics are supported. Other formats can be downloaded, if you have
+**Read**, on the page of a book, opens it in the browser. EPUB, PDF, Kindle books
+(AZW3, AZW, MOBI and PRC), and CBZ or CBR comics are supported. Other formats can be downloaded, if you have
 the right to.
 
 Rayonne prepares Kindle books soon after they are added: if you open one before, it appears as

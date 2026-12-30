@@ -159,7 +159,7 @@ impl Completer {
              AND (c.queued_at < now() - interval '1 day' OR NOT EXISTS ( \
                SELECT FROM book_formats f WHERE f.book_id = b.id AND f.object_key IS NOT NULL \
                AND (f.format IN ('EPUB', 'CBZ') AND f.clean_key IS DISTINCT FROM f.object_key \
-                 OR f.format IN ('EPUB', 'PDF', 'CBZ', 'CBR', 'AZW3', 'AZW') \
+                 OR f.format IN ('EPUB', 'PDF', 'CBZ', 'CBR', 'AZW3', 'AZW', 'MOBI', 'PRC') \
                  AND f.isbn_key IS DISTINCT FROM f.object_key))) \
              ORDER BY c.run_id IS NOT NULL, c.queued_at, c.book_id LIMIT $1",
         )

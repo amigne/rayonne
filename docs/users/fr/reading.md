@@ -7,7 +7,7 @@
 ## Lire
 
 **Lire**, sur la fiche d'un livre, l'ouvre dans le navigateur. Les EPUB, les PDF, les
-livres Kindle AZW3 et AZW, et les bandes dessinées CBZ et CBR sont pris en charge. Les autres
+livres Kindle (AZW3, AZW, MOBI et PRC), et les bandes dessinées CBZ et CBR sont pris en charge. Les autres
 formats peuvent être téléchargés, si vous en avez le droit.
 
 Rayonne prépare les livres Kindle peu après leur ajout : si vous en ouvrez un avant, il s'affiche
