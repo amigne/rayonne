@@ -1,7 +1,7 @@
 /** The tabs of the administration page, by section. Only global administrators see it. */
 export const sections = [
   { name: 'section_users', tabs: ['accounts', 'invitations', 'registration'] },
-  { name: 'section_books', tabs: ['sources', 'absent', 'ai', 'assistants'] },
+  { name: 'section_books', tabs: ['sources', 'shops', 'absent', 'ai', 'assistants'] },
   { name: 'section_system', tabs: ['email', 'audit'] },
 ] as const;
 

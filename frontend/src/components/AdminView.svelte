@@ -12,6 +12,7 @@
   import InvitationForm from './InvitationForm.svelte';
   import MailSettings from './MailSettings.svelte';
   import RegistrationSettings from './RegistrationSettings.svelte';
+  import ShopSettings from './ShopSettings.svelte';
   import SourceSettings from './SourceSettings.svelte';
   import VoyageSettings from './VoyageSettings.svelte';
 
@@ -128,6 +129,8 @@
         <RegistrationSettings />
       {:else if tab === 'sources'}
         <SourceSettings />
+      {:else if tab === 'shops'}
+        <ShopSettings />
       {:else if tab === 'absent'}
         <AbsentSettings />
       {:else if tab === 'ai'}

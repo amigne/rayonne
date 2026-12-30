@@ -10,6 +10,11 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 - The button that reads a book chooses the format, when the browser can read several of them. It
   starts with the one that you read last.
+- The page of a book has links to look for it on Amazon, on Kobo and on the other sites that the
+  global administrator chose, first on those in its language. They lead to its own page when Calibre
+  gave its Amazon identifier, or else search for its ISBN, or its title. The sites are now under
+  *Bookshops* in the administration, where those of Amazon are added without typing an address.
+  Those that you had chosen stay as they were.
 
 ### Changed
 

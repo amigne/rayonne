@@ -18,7 +18,7 @@
     values = $bindable(),
   }: {
     /** Its languages are suggested first. */
-    library: string;
+    library?: string;
     label: string;
     values: string[];
   } = $props();
@@ -29,6 +29,7 @@
   let error = $state('');
   loadLanguages().catch((e) => (error = $explain(e)));
   $effect(() => {
+    if (!library) return;
     api.suggestions([library], 'languages', '').then(
       (r) => (used = r.values),
       () => {}, // All languages can still be chosen.

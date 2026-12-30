@@ -509,7 +509,7 @@ pub fn spec() -> Value {
             "/books/{id}": {
                 "get": { "summary": "Details of a book", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("All its metadata. authors has the main people; roles has the names by role: writer, artist, inker, colorist, letterer, cover_artist, translator. issue tells an issue of a newspaper or a magazine: {publication,frequency,issn,number,date,edition,title_built}. completion: {state, can_undo, doubts: [{field,reason,choices}], origins, pages}, see docs/metadata.md. scan tells its pages that are only images, or null: {format,state,missing,pages,read,failed,has_text,languages}, where state is waiting, done, left, language or unavailable. last_format is the format that the user read last, or null: the book may no longer have it"), "403": obj("No access") } },
+                    "responses": { "200": obj("All its metadata. authors has the main people; roles has the names by role: writer, artist, inker, colorist, letterer, cover_artist, translator. issue tells an issue of a newspaper or a magazine: {publication,frequency,issn,number,date,edition,title_built}. completion: {state, can_undo, doubts: [{field,reason,choices}], origins, pages}, see docs/metadata.md. scan tells its pages that are only images, or null: {format,state,missing,pages,read,failed,has_text,languages}, where state is waiting, done, left, language or unavailable. last_format is the format that the user read last, or null: the book may no longer have it. offers are links to sites where it can be looked for: [{name,url}]"), "403": obj("No access") } },
                 "delete": { "summary": "Permanently delete a trashed book and its files (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Deleted"), "400": obj("Not in the trash"), "403": obj("Library admin required") } },
@@ -1318,8 +1318,8 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("As above"), "403": obj("Global admin only, and not with an API token") } }
             },
             "/admin/settings/absent": {
-                "get": { "summary": "Recommendations of books that no library has: most of them, as a percentage, and where to find them (global admin)", "security": secured(),
-                    "responses": { "200": obj("{ share, shops: [{name,url,enabled}], source }"), "403": obj("Global admin only") } },
+                "get": { "summary": "Recommendations of books that no library has: most of them, as a percentage; and the sites where any book can be looked for (global admin)", "security": secured(),
+                    "responses": { "200": obj("{ share, shops: [{name,url,enabled,languages}], known: [the same, for sites that can be added], source }"), "403": obj("Global admin only") } },
                 "put": { "summary": "Choose how many absent books are recommended, and the shops (global admin)", "security": secured(),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
@@ -1327,11 +1327,12 @@ pub fn spec() -> Value {
                             "share": { "type": "integer", "minimum": 0, "maximum": 100, "description": "0 for none: sources are then not asked" },
                             "shops": { "type": "array", "items": { "type": "object", "properties": {
                                 "name": { "type": "string" },
-                                "url": { "type": "string", "description": "Address of a search, with {query}, {title}, {author} or {isbn}" },
-                                "enabled": { "type": "boolean" } } } }
+                                "url": { "type": "string", "description": "Address of a search, with {query}, {title}, {author} or {isbn}. {query} is the ISBN when it is known, or else the title and the author" },
+                                "enabled": { "type": "boolean" },
+                                "languages": { "type": "array", "items": { "type": "string" }, "description": "The site goes first for the books in these languages. When missing, those of a known site" } } } }
                         }
                     }}}},
-                    "responses": { "200": obj("{ share, shops, source }"), "403": obj("Global admin only, and not with an API token") } }
+                    "responses": { "200": obj("As above"), "403": obj("Global admin only, and not with an API token") } }
             },
             "/recommendations/absent": {
                 "post": { "summary": "Ask public sources for books that the libraries of the user lack, for the next recommendations. Takes up to a minute", "security": secured(),

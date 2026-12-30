@@ -5,6 +5,7 @@
 - [Going through the issues of a newspaper](#going-through-the-issues-of-a-newspaper)
 - [Saving a view](#saving-a-view)
 - [Searching](#searching)
+- [Looking for a book elsewhere](#looking-for-a-book-elsewhere)
 
 ## Display modes
 
@@ -76,3 +77,9 @@ shows those that match.
 
 Choose an excerpt or an article to open the book at that place. Your own place in the book is kept:
 **Back to where I was** takes you back to it.
+
+## Looking for a book elsewhere
+
+**Find on…**, on the page of a book, opens this book on the site of a bookshop, in another tab. The
+sites in the language of the book come first. Rayonne looks for its ISBN, or for its title and its
+author. A site learns nothing until you choose it. The global administrator chooses the sites.
