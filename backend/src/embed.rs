@@ -22,7 +22,7 @@ const DEFAULT_DIMENSIONS: usize = 1024;
 const DIMENSIONS: [usize; 4] = [256, 512, 1024, 2048];
 
 const QUERY_TIMEOUT: Duration = Duration::from_secs(20);
-const DOCUMENT_TIMEOUT: Duration = Duration::from_secs(600);
+const DOCUMENT_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 600 });
 /// Tries of a text on which the server fails.
 const TRIES: usize = 3;
 
@@ -41,13 +41,15 @@ pub struct Embedder {
     pub dimensions: usize,
 }
 
-enum Provider {
+#[derive(Clone, PartialEq)]
+pub enum Provider {
     /// `parallel` is the number of texts sent at the same time.
     Local {
         url: String,
         parallel: usize,
     },
     Voyage {
+        url: String,
         key: String,
     },
 }
@@ -62,13 +64,23 @@ pub enum Input {
 /// A vector, or why the model refused the text.
 pub type Vector = Result<Vec<f32>, String>;
 
-/// No text can be processed at the moment.
+/// Why no vector came.
 #[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct Unavailable(String);
+pub enum Stopped {
+    /// No text can be processed at the moment.
+    #[error("{0}")]
+    Unavailable(String),
+    /// No answer in time. It may be because of these texts.
+    #[error("{0}")]
+    TooSlow(String),
+    /// The model refused these texts together: one of them may be the cause.
+    #[error("{0}")]
+    Group(String),
+}
 
 enum Failure {
     Unavailable(String),
+    TooSlow(String),
     TooLong,
     /// The server failed; it may be because of this text.
     Failed(String),
@@ -95,7 +107,8 @@ impl Embedder {
             let model = s
                 .text_or_env(settings::VOYAGE_MODEL, "RAYONNE_VOYAGE_MODEL")
                 .await?;
-            (Provider::Voyage { key }, model)
+            let url = VOYAGE_URL.to_string();
+            (Provider::Voyage { url, key }, model)
         } else {
             return Ok(None);
         };
@@ -112,9 +125,26 @@ impl Embedder {
         }))
     }
 
+    /// Changes with the settings of the server that gives the vectors.
+    pub fn provider(&self) -> &Provider {
+        &self.provider
+    }
+
     /// Whether texts stay on servers chosen by the administrator.
     pub fn is_local(&self) -> bool {
         matches!(self.provider, Provider::Local { .. })
+    }
+
+    #[cfg(test)]
+    pub fn voyage(url: String) -> Self {
+        Self {
+            provider: Provider::Voyage {
+                url,
+                key: "key".to_string(),
+            },
+            model: DEFAULT_MODEL.to_string(),
+            dimensions: DEFAULT_DIMENSIONS,
+        }
     }
 
     /// Computes the vector of a search query.
@@ -127,7 +157,7 @@ impl Embedder {
     }
 
     /// Computes one vector per text, in the same order.
-    pub async fn embed(&self, texts: &[String], input: Input) -> Result<Vec<Vector>, Unavailable> {
+    pub async fn embed(&self, texts: &[String], input: Input) -> Result<Vec<Vector>, Stopped> {
         // Accents may be stored as separate characters, which the model does
         // not know.
         let texts: Vec<String> = texts.iter().map(|t| t.nfc().collect()).collect();
@@ -141,7 +171,7 @@ impl Embedder {
                     .try_collect()
                     .await
             }
-            Provider::Voyage { key } => {
+            Provider::Voyage { url, key } => {
                 let kind = match input {
                     Input::Query => "query",
                     Input::Document => "document",
@@ -150,14 +180,27 @@ impl Embedder {
                     "input": texts, "model": self.model, "input_type": kind,
                     "output_dimension": self.dimensions,
                 });
-                match self.send(VOYAGE_URL, Some(key), &body, input).await {
+                match self.send(url, Some(key), &body, input).await {
                     Ok(vectors) if vectors.len() == texts.len() => {
                         Ok(vectors.into_iter().map(|v| self.fit(v)).collect())
                     }
-                    Ok(_) => Err(Unavailable("incomplete answer from Voyage".to_string())),
-                    Err(Failure::Unavailable(e) | Failure::Failed(e)) => Err(Unavailable(e)),
-                    Err(Failure::Refused(e)) => Ok(vec![Err(e); texts.len()]),
-                    Err(Failure::TooLong) => Ok(vec![Err("too long".to_string()); texts.len()]),
+                    Ok(_) => Err(Stopped::Unavailable(
+                        "incomplete answer from Voyage".to_string(),
+                    )),
+                    Err(Failure::Unavailable(e) | Failure::Failed(e)) => {
+                        Err(Stopped::Unavailable(e))
+                    }
+                    Err(Failure::TooSlow(e)) => Err(Stopped::TooSlow(e)),
+                    Err(failure) => {
+                        let error = match failure {
+                            Failure::Refused(e) => e,
+                            _ => "too long".to_string(),
+                        };
+                        match texts.len() {
+                            1 => Ok(vec![Err(error)]),
+                            _ => Err(Stopped::Group(error)),
+                        }
+                    }
                 }
             }
         }
@@ -168,7 +211,7 @@ impl Embedder {
         url: &str,
         mut text: String,
         input: Input,
-    ) -> Result<Vector, Unavailable> {
+    ) -> Result<Vector, Stopped> {
         // These models were trained with these words before each text.
         let prompt = match input {
             _ if !self.model.starts_with("voyage-4") => "",
@@ -185,7 +228,8 @@ impl Embedder {
                         .ok_or_else(|| "no vector".to_string())
                         .and_then(|v| self.fit(v)));
                 }
-                Err(Failure::Unavailable(e)) => return Err(Unavailable(e)),
+                Err(Failure::Unavailable(e)) => return Err(Stopped::Unavailable(e)),
+                Err(Failure::TooSlow(e)) => return Err(Stopped::TooSlow(e)),
                 // The number of tokens depends on the writing system. The start
                 // of the text stands for the rest.
                 Err(Failure::TooLong) if text.chars().count() > 50 => {
@@ -218,7 +262,10 @@ impl Embedder {
             embedding: Vec<f32>,
         }
 
-        let unavailable = |e: reqwest::Error| Failure::Unavailable(describe(&e));
+        let unavailable = |e: reqwest::Error| match e.is_timeout() && !e.is_connect() {
+            true => Failure::TooSlow(describe(&e)),
+            false => Failure::Unavailable(describe(&e)),
+        };
         let mut request = CLIENT.post(url).json(body).timeout(match input {
             Input::Query => QUERY_TIMEOUT,
             Input::Document => DOCUMENT_TIMEOUT,

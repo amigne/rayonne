@@ -4,6 +4,7 @@
   import { explain, fill, t } from '../lib/i18n';
   import { notices } from '../lib/notices.svelte';
   import { formatOf, FORMATS } from '../lib/upload.svelte';
+  import { holdDuring } from '../lib/unsaved.svelte';
   import Modal from './Modal.svelte';
 
   let {
@@ -110,7 +111,9 @@
     elsewhere: boolean,
   ): Promise<void> {
     try {
-      const { status, format } = await api.addFormat(to.id, file, { replace, elsewhere });
+      const { status, format } = await holdDuring(
+        api.addFormat(to.id, file, { replace, elsewhere }),
+      );
       const text = $fill($t(`format_${status}`), { format, title: to.title });
       notices.add({ text, error: false });
       if (status !== 'unchanged') onChanged();

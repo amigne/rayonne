@@ -220,14 +220,15 @@ pub async fn read_or_tell<T: DeserializeOwned>(
 /// An image in hexadecimal digits, or why there is none.
 type Drawn = Result<String, String>;
 
-/// The pictures of an EPUB, as [`pages::draw_epub`] gives them.
+/// The pictures of an EPUB, as [`pages::draw_epub`] gives them. The error is one of the system
+/// when it does not come from the file.
 pub async fn pictures(
     file: impl Into<Input<'_>>,
     wanted: Vec<(i32, i32)>,
 ) -> Result<Vec<Result<Vec<u8>>>> {
     let drawn: Result<Vec<Drawn>> = read_or_tell(Task::Pictures(wanted), file)
         .await
-        .map_err(|e| anyhow!("{e:?}"))?;
+        .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
     let read = |image: Drawn| Ok(hex::decode(image.map_err(anyhow::Error::msg)?)?);
     Ok(drawn?.into_iter().map(read).collect())
 }

@@ -23,10 +23,11 @@
   let reducing = $state('');
   let kept = $state<Right[]>([]);
   let keptLibraries = $state<string[] | null>(null);
-  let created = $state<{ id: string; name: string; token: string } | null>(null);
-  /** The token on screen, once it is copied. */
-  let copied = $state('');
-  holdDialog(() => (created && copied !== created.id ? 'secret' : !!name.trim() && 'changes'));
+  /** They are only shown once: those that were not copied stay when another is made. */
+  let created = $state<{ id: string; name: string; token: string; copied: boolean }[]>([]);
+  holdDialog(() =>
+    created.some((token) => !token.copied) ? 'secret' : !!name.trim() && 'changes',
+  );
   let revoking = $state('');
   let busy = $state(false);
   let error = $state('');
@@ -85,7 +86,8 @@
     e.preventDefault();
     act(async () => {
       const expires_at = endOf(end, lastDay);
-      created = await api.createToken({ name, rights, libraries: chosen, expires_at });
+      const token = await api.createToken({ name, rights, libraries: chosen, expires_at });
+      created = [...created.filter((former) => !former.copied), { ...token, copied: false }];
       name = '';
     });
   }
@@ -93,7 +95,7 @@
   function revoke(id: string): void {
     act(async () => {
       await api.revokeToken(id);
-      if (created?.id === id) created = null;
+      created = created.filter((token) => token.id !== id);
       revoking = '';
     });
   }
@@ -182,15 +184,13 @@
     {@render list(tokens.filter((token) => !token.assistant))}
   {/if}
 
-  {#if created}
+  {#each created as token (token.id)}
     <div class="new" role="status">
-      <p>{$t('token_once')} <strong>{created.name}</strong></p>
-      <code>{created.token}</code>
-      {#key created.id}
-        <CopyButton text={created.token} onCopied={() => (copied = created?.id ?? '')} />
-      {/key}
+      <p>{$t('token_once')} <strong>{token.name}</strong></p>
+      <code>{token.token}</code>
+      <CopyButton text={token.token} onCopied={() => (token.copied = true)} />
     </div>
-  {/if}
+  {/each}
 
   <form onsubmit={create}>
     <label for="token-name">{$t('token_name')}</label>

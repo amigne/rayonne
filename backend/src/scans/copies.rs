@@ -1,6 +1,7 @@
 //! Makes the version of a scanned PDF whose text can be selected, when someone asks for it:
 //! the same file, with the recognised words, invisible, over its pages. The original stays.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::sync::{Arc, Mutex};
@@ -379,7 +380,8 @@ async fn check(
         .map(|i| read[i * (read.len() - 1) / (COMPARED - 1)])
         .collect();
     // And one that has nothing new.
-    compared.extend((1..=pages.len() as i32).find(|page| !read.contains(page)));
+    let known: HashSet<i32> = read.iter().copied().collect();
+    compared.extend((1..=pages.len() as i32).find(|page| !known.contains(page)));
     compared.dedup();
     for page in compared {
         let before = super::pages::draw(original, page, SIDE).await?;

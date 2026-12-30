@@ -2,7 +2,8 @@
   import { api, type Role } from '../lib/api';
   import type { Library } from '../lib/browse.svelte';
   import { explain, t } from '../lib/i18n';
-  import { follow } from '../lib/unsaved.svelte';
+  import { follow, holdView } from '../lib/unsaved.svelte';
+  import CopyButton from './CopyButton.svelte';
 
   const empty = () => ({
     email: '',
@@ -15,11 +16,12 @@
   let libraries = $state<Library[]>([]);
   let form = $state(empty());
   let busy = $state(false);
-  let link = $state('');
-  let told = $state('');
+  /** Links are only shown here. Those that were not copied stay. */
+  let sent = $state<{ email: string; link: string; told: string; copied: boolean }[]>([]);
   let error = $state('');
   const draft = follow(() => form);
   draft.saved();
+  holdView(() => sent.some((one) => one.told !== 'invite_sent' && !one.copied) && 'secret');
 
   $effect(() => {
     api
@@ -33,21 +35,25 @@
     if (busy || !form.email.trim()) return;
     busy = true;
     error = '';
-    link = '';
     try {
-      const sent = await api.createInvitation({
-        email: form.email.trim(),
+      const email = form.email.trim();
+      const made = await api.createInvitation({
+        email,
         is_global_admin: form.admin,
         library_id: form.library || undefined,
         role: form.library ? form.role : undefined,
         can_download: form.download,
       });
-      link = sent.accept_url ?? '';
-      told = sent.email_failed
+      const told = made.email_failed
         ? 'invite_failed'
-        : sent.email_sent
+        : made.email_sent
           ? 'invite_sent'
           : 'invite_not_sent';
+      // A new invitation replaces the former one of the same address.
+      const kept = sent.filter(
+        (one) => one.told !== 'invite_sent' && !one.copied && one.email !== email,
+      );
+      sent = [...kept, { email, link: made.accept_url, told, copied: false }];
       form = empty();
       draft.saved();
     } catch (err) {
@@ -94,11 +100,15 @@
 </form>
 <p class="muted">{$t('invite_libraries_hint')}</p>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
-{#if link}
-  <p class="muted" role="status">
-    {$t(told)} <code>{link}</code>
-  </p>
-{/if}
+<div role="status">
+  {#each sent as one (one.link)}
+    <p class="muted">
+      <strong>{one.email}</strong><br />
+      {$t(one.told)} <code>{one.link}</code>
+      <CopyButton text={one.link} onCopied={() => (one.copied = true)} />
+    </p>
+  {/each}
+</div>
 
 <style>
   form {

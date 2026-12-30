@@ -67,6 +67,35 @@ once, and the others wait for their turn.
 The import stops if the user who started it can no longer import into the library, or if their
 account is deactivated.
 
+### Limits of a catalogue
+
+A `metadata.db` beyond one of these limits cannot be read, and the import fails:
+
+| What | At most |
+|---|---|
+| Size of `metadata.db` | 1 GiB |
+| Time to read it | 10 minutes |
+| Texts read from it | 512 MiB |
+| Memory to sort | 256 MiB |
+| One value | 32 MiB |
+| Tables, indexes and views | 20,000 |
+
+What a book has beyond these is cut or left out, and the book is imported:
+
+| What | At most |
+|---|---|
+| Title, and its form for sorting | 2,000 characters each |
+| Authors, tags and identifiers | 500 of each |
+| Their names, all together | 64 KiB |
+| Its texts, all together | 1 MiB |
+| Values in columns of one's own | 5,000 |
+| Files | 50 |
+| Name of a file | 1,000 bytes |
+
+Only the first 500 columns of one's own are read. When two have the same label, or when the
+library already has a column with this label for another kind of values, the new one gets a number:
+`shelf_2`. Dates and numbers that do not exist are left out.
+
 ### When something fails
 
 | What happens | What the import does |

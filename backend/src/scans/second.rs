@@ -217,6 +217,9 @@ impl Reader {
                     self.keep(&job, &page, second, words.as_deref()).await?;
                 }
                 Err(e) => {
+                    if e.is_passing() {
+                        self.unavailable.push(job.object_key.clone());
+                    }
                     tracing::warn!(book = %job.book_id, page = page.page, error = ?e, "page not read again");
                 }
             }

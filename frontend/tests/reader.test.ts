@@ -1,0 +1,172 @@
+// What the reader says and keeps, around the pages themselves.
+import { render, screen, waitFor } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import Reader from '../src/components/Reader.svelte';
+import { api, ApiError } from '../src/lib/api';
+import type { EpubEvents } from '../src/lib/epub';
+import { notices } from '../src/lib/notices.svelte';
+
+/** Stands for the pages of an EPUB. */
+const pages = vi.hoisted(() => ({
+  events: null as unknown,
+  place: 'start',
+  ends: [] as string[],
+  asked: [] as string[],
+  drawn: [] as string[][],
+}));
+vi.mock('epubjs', () => ({ default: () => ({}) }));
+vi.mock('../src/lib/epub', () => ({
+  EpubView: class {
+    isWhole = false;
+    constructor(_book: unknown, _el: unknown, _double: boolean, events: unknown) {
+      pages.events = events;
+    }
+    get place() {
+      return pages.place;
+    }
+    async open() {}
+    async start([place]: string[]) {
+      return { place };
+    }
+    async go(place: string) {
+      pages.asked.push(place);
+      const end = pages.ends.shift() ?? 'shown';
+      if (end === 'shown') pages.place = place;
+      return end;
+    }
+    takeSelection() {
+      return { cfi: 'passage', excerpt: 'Some words' };
+    }
+    highlight(cfis: string[]) {
+      pages.drawn.push(cfis);
+    }
+    turn() {}
+    close() {}
+  },
+}));
+
+const down = new ApiError(502, 'bad_gateway', 'Bad gateway');
+const events = () => pages.events as EpubEvents;
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const back = () => screen.queryByRole('button', { name: /Reprendre ma lecture/ });
+let put: MockInstance<typeof api.putPosition>;
+
+beforeEach(() => {
+  Object.assign(pages, { place: 'start', ends: [], asked: [], drawn: [] });
+  vi.spyOn(api, 'getPosition').mockResolvedValue({ position: null } as never);
+  vi.spyOn(api, 'readerSettings').mockResolvedValue({ settings: null } as never);
+  vi.spyOn(api, 'annotations').mockResolvedValue({ annotations: [], shared: [] });
+  put = vi.spyOn(api, 'putPosition').mockResolvedValue(undefined);
+  vi.stubGlobal('fetch', async () => new Response('file'));
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  notices.clear();
+});
+
+async function open() {
+  const shown = render(Reader, { bookId: 'a', format: 'EPUB', onBack: vi.fn() });
+  await waitFor(() => expect(button(/Suivant/)).toHaveProperty('disabled', false));
+  return shown;
+}
+
+describe('the place in a book', () => {
+  it('is said not to be saved, then sent again', async () => {
+    await open();
+    await waitFor(() => expect(put).toHaveBeenCalledOnce(), { timeout: 2000 });
+    put.mockRejectedValueOnce(down);
+    events().moved('second', true);
+    await screen.findByText(/Votre place dans le document n’est pas enregistrée/, undefined, {
+      timeout: 2000,
+    });
+    await userEvent.click(button('Réessayer'));
+    await waitFor(() => expect(screen.queryByText(/n’est pas enregistrée/)).toBeNull());
+    expect(put).toHaveBeenLastCalledWith('a', 'EPUB', { cfi: 'second' }, true);
+  });
+
+  it('is said not to be saved once the reader is closed', async () => {
+    const { unmount } = await open();
+    put.mockRejectedValue(down);
+    events().moved('second', false);
+    unmount();
+    await waitFor(() => expect(notices.list).toHaveLength(1));
+    expect(notices.list[0].text).toContain('Votre place dans le document');
+  });
+
+  it('can be found again after a link was followed', async () => {
+    await open();
+    events().followed('notes.xhtml#n1');
+    await waitFor(() => expect(back()).not.toBeNull());
+    events().moved('note', false);
+    // Another link does not change where to go back to.
+    events().followed('notes.xhtml#n2');
+    await waitFor(() => expect(pages.asked).toHaveLength(2));
+    await userEvent.click(back()!);
+    expect(pages.asked.at(-1)).toBe('start');
+    await waitFor(() => expect(back()).toBeNull());
+    expect(put.mock.calls.map(([, , place]) => place)).not.toContainEqual({ cfi: 'note' });
+  });
+
+  it('stays when a link leads nowhere', async () => {
+    await open();
+    pages.ends = ['lost'];
+    events().followed('gone.xhtml');
+    await screen.findByText(/Ce passage n’est plus dans le fichier/);
+    expect(back()).toBeNull();
+    events().followed(null);
+    expect(pages.asked).toEqual(['gone.xhtml']);
+    // Pages that are turned are saved.
+    events().moved('second', false);
+    await waitFor(
+      () => expect(put).toHaveBeenLastCalledWith('a', 'EPUB', { cfi: 'second' }, false),
+      { timeout: 2000 },
+    );
+  });
+});
+
+it('a passage that was refused can be sent again without selecting it', async () => {
+  const create = vi.spyOn(api, 'createAnnotation').mockRejectedValueOnce(down);
+  await open();
+  events().selected(true);
+  await waitFor(() => expect(button(/Surligner/)).toHaveProperty('disabled', false));
+  await userEvent.click(button(/Surligner/));
+  await screen.findByText(/Ce passage n’est pas surligné/);
+  create.mockResolvedValue({ id: 'n' });
+  await userEvent.click(button('Réessayer'));
+  await screen.findByRole('button', { name: /Annotations.*\(1\)/ });
+  expect(screen.queryByText(/n’est pas surligné/)).toBeNull();
+  expect(create).toHaveBeenLastCalledWith(
+    'a',
+    expect.objectContaining({ location: { cfi: 'passage' }, excerpt: 'Some words' }),
+  );
+  expect(pages.drawn.at(-1)).toEqual(['passage']);
+});
+
+it('the button of annotations tells whether they are shown', async () => {
+  await open();
+  const list = button(/Annotations/);
+  expect(list.getAttribute('aria-expanded')).toBe('false');
+  await userEvent.click(list);
+  expect(list.getAttribute('aria-expanded')).toBe('true');
+});
+
+describe('a comic whose pages are all on screen', () => {
+  const read = async (count: number, decode: () => Promise<void>) => {
+    vi.spyOn(api, 'comicPages').mockResolvedValue({ pages: count } as never);
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, { createObjectURL: () => 'blob:', revokeObjectURL() {} }),
+    );
+    HTMLImageElement.prototype.decode = decode;
+    render(Reader, { bookId: 'a', format: 'CBZ', onBack: vi.fn() });
+    await waitFor(() => expect(put).toHaveBeenCalled(), { timeout: 2000 });
+    return put.mock.calls.at(-1)![3];
+  };
+  it('is read', async () => expect(await read(1, async () => {})).toBe(true));
+  it('is not read when there are more', async () =>
+    expect(await read(3, async () => {})).toBe(false));
+  it('is not read when its page did not come', async () =>
+    expect(await read(1, () => Promise.reject(new Error('damaged')))).toBe(false));
+});

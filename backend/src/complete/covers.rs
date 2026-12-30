@@ -63,19 +63,10 @@ pub async fn poor(
     let store = store.clone();
     let image = tokio::task::spawn_blocking(move || store.load(&name));
     let image = image.await.map_err(|e| AppError::Internal(e.to_string()))?;
-    let flaw = match image {
-        Ok(image) => apart::flaw(&image).await,
-        Err(e) => Err(e.into()),
-    };
-    // The rest of the record does not wait for it.
-    let flaw = flaw.unwrap_or_else(|e| {
-        tracing::warn!(%book, "a cover cannot be read: {e:?}");
-        None
-    });
-    Ok(flaw.map(|_| Poor { key }))
+    Ok(apart::flaw(&image?).await?.map(|_| Poor { key }))
 }
 
-/// The first good cover among those proposed.
+/// The first good cover among those proposed. It is removed later, unless a book gets it.
 pub async fn better(
     pool: &PgPool,
     store: &Arc<EncryptedStore>,

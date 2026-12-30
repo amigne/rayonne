@@ -19,3 +19,17 @@ test('waits for the end of a work before the next one', async () => {
   await vi.advanceTimersByTimeAsync(5000);
   expect(work).toHaveBeenCalledTimes(2);
 });
+
+test('goes on after a work that never ends, or that fails', async () => {
+  vi.useFakeTimers();
+  const work = vi.fn<() => Promise<void>>(() => new Promise(() => {}));
+  const stop = repeat(work, 1000);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(work).toHaveBeenCalledTimes(1);
+  work.mockRejectedValue(new Error('offline'));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(work).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(work).toHaveBeenCalledTimes(3);
+  stop();
+});

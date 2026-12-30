@@ -26,6 +26,7 @@
   import { notices } from '../lib/notices.svelte';
   import { roles, withoutRole } from '../lib/people';
   import type { Destination } from '../lib/search';
+  import { holdView, losses, unsaved } from '../lib/unsaved.svelte';
   import { currentValue } from '../lib/completion';
   import { paragraphs } from '../lib/text';
   import AddFormats from './AddFormats.svelte';
@@ -75,6 +76,13 @@
     ]);
   });
   let error = $state('');
+  // Its parts tell what they would lose if another book took their place, or none.
+  const held = losses();
+  holdView(() => held.size > 0 && 'changes');
+  const close = (): void => unsaved.leave(onClose);
+  const open = (id: string): void => unsaved.leave(() => onOpen(id));
+  const read = (format: string, at?: Destination): void =>
+    unsaved.leave(() => onRead(bookId, format, at));
   let editing = $state(false);
   let completing = $state(false);
   /** The articles are being edited. */
@@ -142,7 +150,7 @@
   function onKeydown(e: KeyboardEvent): void {
     // The dialog above the drawer comes first, and handles its own keys.
     if (e.defaultPrevented || dialogs.any) return;
-    if (e.key === 'Escape') onClose();
+    if (e.key === 'Escape') close();
     else keepFocus(e, panel);
   }
 
@@ -200,6 +208,11 @@
     }
   }
 
+  function onEdited(id: string): void {
+    coverVersions.set(id, (coverVersions.get(id) ?? 0) + 1);
+    void onFilesChanged(id);
+  }
+
   async function previousCover(): Promise<void> {
     const [id, name] = [bookId, title];
     error = '';
@@ -212,8 +225,7 @@
     }
   }
 
-  async function onFilesChanged(): Promise<void> {
-    const id = bookId;
+  async function onFilesChanged(id = bookId): Promise<void> {
     onChanged();
     await reload(id);
   }
@@ -279,6 +291,7 @@
             if (c.datatype === 'bool') return value === '1' ? $t('yes') : $t('no');
             if (c.datatype === 'rating') return `${Number(value) / 2}/5`;
             if (c.datatype === 'datetime') return value.slice(0, 10);
+            if (c.datatype === 'comments') return paragraphs(value).join('\n');
             return value;
           });
         return { label: c.label, name: c.name, text: values.join(', ') };
@@ -336,7 +349,7 @@
   class="scrim"
   tabindex="-1"
   aria-label={$t('close')}
-  onclick={onClose}
+  onclick={close}
   transition:fade={{ duration: 220 }}
 ></button>
 
@@ -356,7 +369,7 @@
 >
   <div class="drawer__top">
     <span class="drawer__eyebrow">{book?.library ?? ''}</span>
-    <button class="icon-btn" onclick={onClose} aria-label={$t('close')} title={$t('close')}>
+    <button class="icon-btn" onclick={close} aria-label={$t('close')} title={$t('close')}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
     </button>
   </div>
@@ -366,7 +379,7 @@
   {/if}
 
   <div class="drawer__body">
-    {#if error}<p class="error">{error}</p>{/if}
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
     {#if !book}
       <p class="muted">{$t('loading')}</p>
     {:else}
@@ -409,7 +422,7 @@
 
       <div class="actions">
         {#if openable.length}
-          <button class="action action--read" onclick={() => onRead(bookId, openable[0].format)}>
+          <button class="action action--read" onclick={() => read(openable[0].format)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" /></svg>
             {$t('read')}{openable.length > 1 ? ` · ${openable[0].format}` : ''}
           </button>
@@ -428,7 +441,7 @@
         {#if book.completion.state === 'waiting'}
           <p class="muted waiting">{$t('completion_book_waiting')}</p>
         {:else if book.completion.doubts.length}
-          {#key checked}<CheckBook {book} onDone={onFilesChanged} {onOpen} />{/key}
+          {#key checked}<CheckBook {book} onDone={onFilesChanged} onOpen={open} />{/key}
         {/if}
       {/if}
 
@@ -446,7 +459,7 @@
                 <button
                   class="link"
                   title={$t('show_issues')}
-                  onclick={() => onPublication(publication!)}
+                  onclick={() => unsaved.leave(() => onPublication(publication!))}
                 >
                   {publication}
                 </button>
@@ -527,7 +540,7 @@
         {#each customFields(book) as f (f.label)}
           <div>
             <dt>{f.name}</dt>
-            <dd>{f.text}</dd>
+            <dd class="text">{f.text}</dd>
           </div>
         {/each}
         {#if (book.identifiers ?? []).length}
@@ -576,7 +589,7 @@
         {book}
         readable={openable.map((f) => f.format)}
         bind:editing={listing}
-        onRead={(format, at) => onRead(bookId, format, at)}
+        onRead={read}
         {onChanged}
       />
 
@@ -591,7 +604,7 @@
                   <span class="size">{$fileSize(f.size)}</span>
                 {/if}
                 {#if openable.includes(f) && f !== openable[0]}
-                  <button class="link" onclick={() => onRead(bookId, f.format)}>
+                  <button class="link" onclick={() => read(f.format)}>
                     {$t('read')}<span class="sr"> {f.format}</span>
                   </button>
                 {/if}
@@ -623,13 +636,13 @@
       />
       <PersonalExport {book} />
 
-      <SimilarBooks bookId={book.id} {onOpen} />
+      <SimilarBooks bookId={book.id} onOpen={open} />
     {/if}
   </div>
 </div>
 
 {#if book && editing}
-  <EditBookDialog {book} onClose={() => (editing = false)} {onSaved} />
+  <EditBookDialog {book} onClose={() => (editing = false)} {onSaved} {onEdited} />
 {/if}
 {#if book && cleaning}
   <CleaningDialog
@@ -643,7 +656,7 @@
   />
 {/if}
 {#if book && completing}
-  <ProposalsDialog {book} onClose={() => (completing = false)} {onSaved} />
+  <ProposalsDialog {book} onClose={() => (completing = false)} {onSaved} {onEdited} />
 {/if}
 
 <style>
@@ -869,6 +882,9 @@
     margin: 0;
     text-align: right;
     overflow-wrap: anywhere;
+  }
+  .facts .text {
+    white-space: pre-line;
   }
   .identifier {
     display: block;

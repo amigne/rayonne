@@ -80,7 +80,7 @@
 </ChipSelect>
 
 {#if managing}
-  <Modal title={$t('views')} onClose={() => (managing = false)}>
+  <Modal title={$t('views')} onClose={() => (managing = false)} {busy}>
     <form onsubmit={save}>
       <label for="view-name">{$t('view_name')}</label>
       <div class="row">

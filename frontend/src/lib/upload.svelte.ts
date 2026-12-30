@@ -1,5 +1,6 @@
 import { api, ApiError } from './api';
 import type { Dropped } from './drop';
+import { holdDuring } from './unsaved.svelte';
 
 export type ItemState = 'waiting' | 'uploading' | 'imported' | 'restored' | 'duplicate' | 'error';
 
@@ -37,7 +38,7 @@ export class Upload {
       ...files.map((file): Item => ({ name: file.name, state: 'waiting' })),
       ...folders.map((name): Item => ({ name, state: 'error', error: reject('folder') })),
     );
-    const sent = this.before.then(() => this.sendAll(library, files, first));
+    const sent = holdDuring(this.before.then(() => this.sendAll(library, files, first)));
     this.before = sent;
     return sent;
   }

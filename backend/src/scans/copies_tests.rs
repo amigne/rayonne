@@ -240,6 +240,7 @@ async fn a_scan_gets_a_version_with_text(pool: PgPool) {
     let new = mixed_pdf(&[Sheet::Scan(RIGHTS)]);
     let files = format!("/books/{book}/formats?replace=true");
     app.send_file(&admin, &files, "new.pdf", &new).await;
+    app.remove_replaced().await;
     assert_eq!(app.get(&admin, &asked).await.0, StatusCode::BAD_REQUEST);
     read(&app).await;
     assert_eq!(state(&app, &admin, book).await["state"], "none");

@@ -14,7 +14,14 @@
     book,
     onClose,
     onSaved,
-  }: { book: BookRecord; onClose: () => void; onSaved: (id: string) => void } = $props();
+    onEdited,
+  }: {
+    book: BookRecord;
+    onClose: () => void;
+    onSaved: (id: string) => void;
+    /** The book has changed, but its cover was refused. */
+    onEdited: (id: string) => void;
+  } = $props();
 
   // The dialog works on the book as it was when it opened.
   // svelte-ignore state_referenced_locally
@@ -53,7 +60,7 @@
   }
 </script>
 
-<Modal title={$t('src_complete')} onClose={() => saving || onClose()} wide>
+<Modal title={$t('src_complete')} {onClose} busy={saving} wide>
   <form class="ask" onsubmit={ask}>
     <SourceChoice
       sources={original.sources}
@@ -77,6 +84,7 @@
       {states}
       bind:saving
       onSaved={() => onSaved(original.id)}
+      onEdited={() => onEdited(original.id)}
     >
       {#snippet actions()}
         <button type="button" class="ghost" disabled={saving} onclick={onClose}>

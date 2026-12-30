@@ -142,29 +142,38 @@ async fn open(state: &AppState) -> Result<&str, AppError> {
         .ok_or_else(|| AppError::rejected("sign_in_off", "assistants cannot connect by signing in"))
 }
 
+/// The same. None if they cannot, which is not a failure of the server.
+async fn if_open(state: &AppState) -> Result<Option<&str>, AppError> {
+    match open(state).await {
+        Ok(address) => Ok(Some(address)),
+        Err(AppError::Rejected(..)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 fn names(rights: &[Right]) -> Vec<&'static str> {
     rights.iter().map(|right| right.name()).collect()
 }
 
-async fn resource(State(state): State<AppState>) -> Response {
-    let Ok(address) = open(&state).await else {
-        return StatusCode::NOT_FOUND.into_response();
+async fn resource(State(state): State<AppState>) -> Result<Response, AppError> {
+    let Some(address) = if_open(&state).await? else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
     };
-    Json(json!({
+    Ok(Json(json!({
         "resource": format!("{address}{RESOURCE}"),
         "authorization_servers": [address],
         "scopes_supported": names(&USUAL),
         "bearer_methods_supported": ["header"],
         "resource_name": "Rayonne",
     }))
-    .into_response()
+    .into_response())
 }
 
-async fn server(State(state): State<AppState>) -> Response {
-    let Ok(address) = open(&state).await else {
-        return StatusCode::NOT_FOUND.into_response();
+async fn server(State(state): State<AppState>) -> Result<Response, AppError> {
+    let Some(address) = if_open(&state).await? else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
     };
-    Json(json!({
+    Ok(Json(json!({
         "issuer": address,
         "authorization_endpoint": format!("{address}/oauth/authorize"),
         "token_endpoint": format!("{address}/api/oauth/token"),
@@ -177,7 +186,7 @@ async fn server(State(state): State<AppState>) -> Response {
         "client_id_metadata_document_supported": true,
         "authorization_response_iss_parameter_supported": true,
     }))
-    .into_response()
+    .into_response())
 }
 
 /// What tells an assistant how to connect, for the header `WWW-Authenticate`. None when it
@@ -186,7 +195,10 @@ pub async fn challenge_header(
     state: &AppState,
     missing: Option<(&AuthUser, &str)>,
 ) -> Option<HeaderValue> {
-    let address = open(state).await.ok()?;
+    let address = if_open(state).await.unwrap_or_else(|e| {
+        tracing::error!(error = ?e, "whether assistants can sign in is not known");
+        None
+    })?;
     let mut scope = names(&USUAL).join(" ");
     let mut error = "";
     if let Some((user, right)) = missing {
@@ -439,7 +451,7 @@ async fn token(
     let Ok(Form(asked)) = form else {
         return Ok(wrong("invalid_request", "a form is expected"));
     };
-    let Ok(issuer) = open(&state).await else {
+    let Some(issuer) = if_open(&state).await? else {
         // The connections stay: they work again once this is on.
         let status = StatusCode::SERVICE_UNAVAILABLE;
         let reason = "assistants cannot connect at the moment";

@@ -551,7 +551,7 @@ pub fn spec() -> Value {
                         } } } } },
                     "responses": {
                         "200": obj("{ id, library }"),
-                        "400": obj("Nothing moved. `move_access_lost`: `params.count` people would lose access, ask again with `confirm`. `move_duplicate` or `move_in_trash`: the library has the book `params.id`. `move_column`: the custom column `params.column` has another type there. `move_download`: you cannot download from the first library, but could from the other. `move_same_library`: it is already there"),
+                        "400": obj("Nothing moved. `move_access_lost`: `params.count` people would lose access, ask again with `confirm`. `move_duplicate` or `move_in_trash`: the library has the book `params.id`. `move_column`: the custom column `params.column` has another type there. `move_columns_full`: the library would have more than `params.max` custom columns. `move_download`: you cannot download from the first library, but could from the other. `move_same_library`: it is already there"),
                         "403": obj("Write access to both libraries required") } }
             },
             "/books/{id}/trash": {
@@ -580,7 +580,7 @@ pub fn spec() -> Value {
                             "into": { "type": "string", "description": "One of these names, or any other" }
                         }
                     }}}},
-                    "responses": { "200": obj("{ books }: number of books changed"), "403": obj("Write access required") } }
+                    "responses": { "200": obj("{ books, unknown }: number of books changed, and names that the library does not have"), "403": obj("Write access required") } }
             },
             "/libraries/{id}/names/distinct": {
                 "post": { "summary": "Tell that names which look alike are not the same (write access)", "security": secured(),
@@ -665,7 +665,7 @@ pub fn spec() -> Value {
                     "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object", "required": ["articles"],
-                        "properties": { "articles": { "type": "array", "maxItems": 1000, "items": {
+                        "properties": { "known": { "type": "array", "description": "The articles that were shown: nothing changes if others have taken their place (record_changed)" }, "articles": { "type": "array", "maxItems": 1000, "items": {
                             "type": "object", "required": ["title"], "additionalProperties": false,
                             "properties": {
                                 "title": { "type": "string" },
@@ -951,7 +951,7 @@ pub fn spec() -> Value {
                 "get": {
                     "summary": "What deleting an account would delete, and who would lose access",
                     "security": secured(), "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ libraries: [{ id, name, books, people }], confirmation }") }
+                    "responses": { "200": obj("{ libraries: [{ id, name, books, people }], unmanaged, confirmation }. `unmanaged` names the libraries that stay, but whose other administrators are all deactivated") }
                 }
             },
             "/admin/invitations/{id}": {
@@ -1062,7 +1062,7 @@ pub fn spec() -> Value {
                             "openai_url": { "type": "string", "description": "https://api.openai.com/v1 if empty" },
                             "openai_api_key": { "type": "string", "description": "Empty to delete it, absent to leave it" },
                             "openai_model": { "type": "string" },
-                            "price": { "type": "object", "description": "Of the model in use, in US dollars for a million tokens", "properties": { "input": { "type": "number" }, "output": { "type": "number" } } },
+                            "price": { "type": ["object", "null"], "description": "Of the model in use, in US dollars for a million tokens. Null to remove it", "properties": { "input": { "type": "number" }, "output": { "type": "number" } } },
                             "limits": { "type": "object", "description": "In tokens for a calendar month (UTC). Null is no limit", "properties": { "user": { "type": ["integer", "null"] }, "server": { "type": ["integer", "null"] } } }
                         }
                     }}}},
@@ -1072,7 +1072,7 @@ pub fn spec() -> Value {
             "/libraries/{id}/members": {
                 "get": { "summary": "Members of a library (its administrators)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ members }"), "403": obj("Only for the administrators of the library") } },
+                    "responses": { "200": obj("{ members: [{ id, email, role, can_download, active }] }"), "403": obj("Only for the administrators of the library") } },
                 "post": { "summary": "Give someone access, or change it (read, read_write or admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
@@ -1201,7 +1201,7 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("{ books }"), "403": obj("Library admin required") } }
             },
             "/libraries/{id}/completion/undo": {
-                "post": { "summary": "Bring back the values from before in all the books of a run, except what someone changed since. In the background (library admin)", "security": secured(),
+                "post": { "summary": "Bring back the values from before in all the books of a run, except what someone changed or confirmed since. In the background (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["run"], "properties": { "run": { "type": "string", "format": "uuid" } } } } } },
                     "responses": { "200": obj("{ books }"), "400": obj("Code undo_empty"), "403": obj("Library admin required") } }
@@ -1217,11 +1217,11 @@ pub fn spec() -> Value {
             "/books/{id}/confirm": {
                 "post": { "summary": "Take the values of a book for right, once `changes` are made, as for PATCH /books/{id} (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "changes": { "type": "object" } } } } } },
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "changes": { "type": "object" }, "fields": { "type": "array", "items": { "type": "string" }, "description": "Only confirms these fields. All of them otherwise" } } } } } },
                     "responses": { "200": obj("Confirmed"), "400": obj("Invalid value"), "403": obj("Write access required") } }
             },
             "/books/{id}/completion/undo": {
-                "post": { "summary": "Bring back the values from before the completion, except what someone changed since (write access)", "security": secured(),
+                "post": { "summary": "Bring back the values from before the completion, except what someone changed or confirmed since (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Undone"), "400": obj("Code undo_empty"), "403": obj("Write access required") } }
             },
@@ -1255,7 +1255,7 @@ pub fn spec() -> Value {
             "/libraries/{id}/index": {
                 "get": { "summary": "Progress and failures of the search index (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ model, dimensions, passages, error, books: {done,total}, texts: {done,total}, vectors: {done,total}, failure_count, failures: [{id,title,format,error}] }") } },
+                    "responses": { "200": obj("{ model, dimensions, passages, error, books: {done,total}, texts: {done,total}, vectors: {done,total}, failure_count, failures: [{id,title,format,reason}] }. reason is text if it cannot be read, or meaning if the model refused a part of it") } },
                 "post": { "summary": "Index again the files that failed, or everything with { all: true } (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("{ ok }") } }
@@ -1440,7 +1440,8 @@ pub fn spec() -> Value {
                 "put": { "summary": "Change one's own annotation", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
-                        "properties": { "note": { "type": "string" }, "color": { "type": "string" }, "shared": { "type": "boolean" } } } } } },
+                        "properties": { "note": { "type": ["string", "null"] }, "color": { "type": "string" }, "shared": { "type": "boolean" } },
+                        "description": "What is missing does not change. Null removes the note" } } } },
                     "responses": { "200": obj("Changed") } },
                 "delete": { "summary": "Delete one's own annotation", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],

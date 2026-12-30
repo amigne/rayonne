@@ -44,7 +44,7 @@ le nom de ses fichiers et leurs métadonnées.
    avec OpenAI, y compris un serveur chez vous.
 2. Donnez la clé, et le modèle si celui proposé ne convient pas.
 3. Pour un modèle dont Rayonne ne connaît pas le prix, indiquez-le : il sert à estimer le
-   coût avant chaque demande groupée.
+   coût avant chaque demande groupée. Videz les deux champs pour le retirer.
 
 Des limites mensuelles, en jetons, plafonnent l'usage de l'IA par utilisateur et pour tout
 le serveur. Une fois une limite atteinte, les demandes s'arrêtent jusqu'au mois suivant.

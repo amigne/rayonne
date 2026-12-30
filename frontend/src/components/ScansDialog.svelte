@@ -30,14 +30,17 @@
   let second = $state(false);
   let busy = $state(false);
   let error = $state('');
+  /** Why what is on screen could not be refreshed, the last time. */
+  let stale = $state('');
 
   const count = $derived(chosen?.length ?? total);
 
   async function load(): Promise<void> {
     try {
       scans = await api.scans(libraryId);
+      stale = '';
     } catch (e) {
-      error = $explain(e);
+      stale = $explain(e);
     }
   }
   $effect(() => {
@@ -57,9 +60,9 @@
   }
 </script>
 
-<Modal title={$t('scans')} {onClose} wide>
+<Modal title={$t('scans')} {onClose} {busy} wide>
   <p class="muted">{$t('scans_about')}</p>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if error || stale}<p class="error" role="alert">{error || stale}</p>{/if}
   {#if scans}
     {#if scans.engine}
       <p class="muted">
@@ -150,7 +153,7 @@
         {/each}
       </ul>
     {/if}
-  {:else if !error}
+  {:else if !stale}
     <p class="muted">{$t('loading')}</p>
   {/if}
 </Modal>

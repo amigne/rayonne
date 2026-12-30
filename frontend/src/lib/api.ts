@@ -241,7 +241,11 @@ export interface IndexState {
   texts: Progress;
   vectors: Progress;
   failure_count: number;
-  failures: { id: string; title: string; format: string; error: string }[];
+  /**
+   * Its text cannot be read, or the model refused a part of it. Without a format when the
+   * vector of the whole book failed.
+   */
+  failures: { id: string; title: string; format: string | null; reason: 'text' | 'meaning' }[];
 }
 
 /** Parameters of a request about these libraries. There must be some: without
@@ -391,6 +395,7 @@ export interface Member {
   email: string;
   role: Role;
   can_download: boolean;
+  active: boolean;
 }
 
 /** An account, as administrators see it. */
@@ -422,6 +427,8 @@ export interface Invitation {
 export interface Deletion {
   /** `people` are the addresses of the others who have access. */
   libraries: { id: string; name: string; books: number; people: string[] }[];
+  /** Names of those that stay, but whose other administrators are all deactivated. */
+  unmanaged: string[];
   /** To send back, so that nothing else is deleted than what was shown. */
   confirmation: string;
 }
@@ -1105,11 +1112,11 @@ export const api = {
   undoCompletion(id: string): Promise<unknown> {
     return request(`/books/${id}/completion/undo`, { method: 'POST' });
   },
-  /** Says that a book is right, once these changes are made. */
-  confirmBook(id: string, changes: Record<string, unknown>): Promise<unknown> {
+  /** Says that these fields of a book are right, once these changes are made. */
+  confirmBook(id: string, fields: string[], changes: Record<string, unknown>): Promise<unknown> {
     return request(`/books/${id}/confirm`, {
       method: 'POST',
-      body: JSON.stringify(Object.keys(changes).length ? { changes } : {}),
+      body: JSON.stringify(Object.keys(changes).length ? { fields, changes } : { fields }),
     });
   },
   confirmBooks(
@@ -1202,13 +1209,15 @@ export const api = {
     return request(`/books/${id}/position?format=${encodeURIComponent(format)}`);
   },
   /** `finished` tells that the reader has just reached the end. */
-  putPosition(id: string, format: string, position: unknown, finished: boolean): void {
-    positionSaved = request(`/books/${id}/position`, {
+  putPosition(id: string, format: string, position: unknown, finished: boolean): Promise<unknown> {
+    const saving = request(`/books/${id}/position`, {
       method: 'PUT',
       body: JSON.stringify({ format, position, finished }),
       // Lets the request finish when the page is being closed.
       keepalive: true,
-    }).catch(() => {});
+    });
+    positionSaved = saving.catch(() => {});
+    return saving;
   },
   setStatus(id: string, status: Status): Promise<unknown> {
     return request(`/books/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) });
@@ -1232,10 +1241,11 @@ export const api = {
   contents(id: string): Promise<BookContents> {
     return request(`/books/${id}/contents`);
   },
-  saveArticles(id: string, articles: Article[]): Promise<void> {
+  /** Refused if others have taken the place of those that were `known`. */
+  saveArticles(id: string, articles: Article[], known: Article[]): Promise<void> {
     return request(`/books/${id}/articles`, {
       method: 'PUT',
-      body: JSON.stringify({ articles }),
+      body: JSON.stringify({ articles, known }),
     });
   },
   myAppreciations(id: string): Promise<{ appreciations: MyRating[] }> {
@@ -1388,7 +1398,11 @@ export const api = {
     field: NameField,
     names: string[],
     into: string,
-  ): Promise<{ books: number }> {
+  ): Promise<{
+    books: number;
+    /** Those that the library does not have. */
+    unknown: string[];
+  }> {
     return request(`/libraries/${library}/names/merge`, {
       method: 'POST',
       body: JSON.stringify({ field, names, into }),

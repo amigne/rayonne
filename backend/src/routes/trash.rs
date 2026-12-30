@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::books::book_library;
 use super::AppState;
 use crate::auth::{self, AuthUser};
+use crate::batches;
 use crate::discarded;
 use crate::error::AppError;
 use crate::issues::{ISSUE, PERIODICAL};
@@ -104,11 +105,16 @@ pub async fn restore_book(
 
 /// Takes a book out of the trash. The caller checks the rights.
 pub async fn restore(pool: &sqlx::PgPool, book_id: Uuid) -> Result<(), AppError> {
-    sqlx::query("UPDATE books SET deleted_at = NULL WHERE id = $1")
-        .bind(book_id)
-        .execute(pool)
-        .await?;
-    Ok(())
+    let done =
+        sqlx::query("UPDATE books SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL")
+            .bind(book_id)
+            .execute(pool)
+            .await?;
+    // It was restored or deleted for good in the meantime.
+    match done.rows_affected() {
+        0 => Err(not_in_trash()),
+        _ => Ok(()),
+    }
 }
 
 /// Permanently deletes a trashed book, its files and everything attached to it.
@@ -146,6 +152,7 @@ pub async fn purge_book(
     .bind(keys.collect::<Vec<_>>())
     .execute(&mut *tx)
     .await?;
+    batches::forget(&mut tx, book_id).await?;
     sqlx::query("DELETE FROM books WHERE id = $1")
         .bind(book_id)
         .execute(&mut *tx)
@@ -166,6 +173,17 @@ mod tests {
     use crate::test_support::{TestApp, Token};
 
     const EMPTY: Value = Value::Null;
+
+    #[sqlx::test]
+    async fn restoring_tells_when_nothing_was(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", b"content").await;
+        for id in [book, Uuid::new_v4()] {
+            let refused = restore(&app.pool, id).await.unwrap_err();
+            assert_eq!(refused.describe()["code"], "not_in_trash");
+        }
+    }
 
     /// Titles or sizes seen through every endpoint that lists books.
     async fn visible(app: &TestApp, who: &Token, library: Uuid, other: Uuid) -> [usize; 6] {

@@ -15,6 +15,7 @@ use crate::auth::{self, AuthUser};
 use crate::error::AppError;
 use crate::filters::Scope;
 use crate::scans::{self, second::AWAITED};
+use crate::words;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -196,7 +197,8 @@ async fn start(
     }
     let mut query = request.chosen.select(&scope)?;
     let mut tx = state.pool.begin().await?;
-    let books: Vec<Uuid> = query.build_query_scalar().fetch_all(&mut *tx).await?;
+    let books = query.build_query_scalar().fetch_all(&mut *tx).await;
+    let books: Vec<Uuid> = books.map_err(words::error)?;
     let started = match request.second {
         true => scans::second::start(&mut tx, &books).await?,
         false => scans::start(&mut tx, &books, request.again).await?,

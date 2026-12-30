@@ -57,14 +57,7 @@ pub async fn of(state: &AppState, user: &AuthUser, book_id: Uuid) -> Result<Insi
     .bind(book_id)
     .fetch_all(&state.pool)
     .await?;
-    let articles = sqlx::query_as(
-        "SELECT a.title, a.authors, a.section, a.page FROM articles a \
-         JOIN books b ON b.id = a.book_id \
-         WHERE a.book_id = $1 AND b.kind IN ('newspaper', 'magazine') ORDER BY a.position",
-    )
-    .bind(book_id)
-    .fetch_all(&state.pool)
-    .await?;
+    let articles = articles_of(&state.pool, book_id).await?;
     Ok(Inside { chapters, articles })
 }
 
@@ -72,6 +65,24 @@ pub async fn of(state: &AppState, user: &AuthUser, book_id: Uuid) -> Result<Insi
 #[serde(deny_unknown_fields)]
 struct Articles {
     articles: Vec<Article>,
+    /// Those that the person saw. If they have changed since, nothing is lost.
+    #[serde(default)]
+    known: Option<Vec<Article>>,
+}
+
+/// The articles of an issue, in their order. None for other documents.
+async fn articles_of(
+    db: impl sqlx::PgExecutor<'_>,
+    book_id: Uuid,
+) -> Result<Vec<Article>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT a.title, a.authors, a.section, a.page FROM articles a \
+         JOIN books b ON b.id = a.book_id \
+         WHERE a.book_id = $1 AND b.kind IN ('newspaper', 'magazine') ORDER BY a.position",
+    )
+    .bind(book_id)
+    .fetch_all(db)
+    .await
 }
 
 /// Replaces all the articles of an issue, in their order.
@@ -94,6 +105,12 @@ async fn replace_articles(
     if !kind.is_periodical() {
         let why = "only newspapers and magazines have articles";
         return Err(AppError::rejected("articles_unsuitable", why));
+    }
+    if let Some(known) = edit.known {
+        if articles_of(&mut *tx, book_id).await? != known {
+            let why = "the articles have changed since they were shown";
+            return Err(AppError::rejected("record_changed", why));
+        }
     }
     articles::store(&mut tx, book_id, &articles).await?;
     tx.commit().await?;
@@ -258,6 +275,23 @@ mod tests {
         let expected = json!([{ "title": "Budget vote", "authors": ["Zoé Dupont", "Ada, B"],
             "section": "Politics", "page": 3, "format": "PDF" }]);
         assert_eq!(found["results"][0]["articles"], expected);
+
+        // Nothing is lost when someone else changed them.
+        let old = json!({ "articles": [], "known": [] });
+        let (status, answer) = app.any(&writer, "PUT", &path, old).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(answer["code"], "record_changed");
+        let many: Vec<Value> = (0..9)
+            .map(|n| json!({ "title": format!("Vote {n}"), "authors": [], "section": null, "page": n + 1 }))
+            .collect();
+        let new = json!({ "articles": many, "known": articles() });
+        assert_eq!(app.put_json(&writer, &path, new).await, StatusCode::OK);
+        // A few of them are enough.
+        let search = format!("/libraries/{library}/search?q=vote");
+        let found = app.get_json(&reader, &search).await;
+        assert_eq!(found["results"][0]["articles"].as_array().unwrap().len(), 3);
+        let back = json!({ "articles": articles() });
+        assert_eq!(app.put_json(&writer, &path, back).await, StatusCode::OK);
 
         // A book has none, but they are there again if it was a mistake.
         let record = format!("/books/{book}");

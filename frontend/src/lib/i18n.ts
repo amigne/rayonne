@@ -128,7 +128,6 @@ export const messages: Record<Locale, Dict> = {
     back: 'Retour',
     no_books: 'Aucun document.',
     loading: 'Chargement…',
-    no_cover: 'Sans couverture',
     series: 'Série',
     tags: 'Étiquettes',
     languages: 'Langues',
@@ -155,6 +154,7 @@ export const messages: Record<Locale, Dict> = {
     rejected_move_in_trash:
       'Cette bibliothèque a déjà ce document dans sa corbeille : « {title} ».',
     rejected_move_access_lost: 'Des personnes ne verraient plus ce document : {count}.',
+    rejected_move_columns_full: 'L’autre bibliothèque aurait trop de colonnes : {max} au plus.',
     rejected_move_column:
       'La colonne « {column} » n’a pas le même type dans les deux bibliothèques.',
     'audit_book.move': 'Déplacement de document',
@@ -328,8 +328,11 @@ export const messages: Record<Locale, Dict> = {
     names_none: 'Aucun doublon trouvé.',
     names_more: 'D’autres groupes apparaîtront quand ceux-ci seront traités.',
     names_merged: ' :',
+    names_not_here: 'Inconnus dans cette bibliothèque : {names}.',
     names_by_hand: 'Remplacer d’autres noms',
     names_replace: 'Noms à remplacer',
+    names_unknown:
+      'Ce nom n’est pas dans la bibliothèque. Choisissez-en un parmi ceux qui sont proposés.',
     names_with: 'Par',
     ai_price: 'Prix du modèle, en dollars par million de jetons (pour estimer les coûts)',
     ai_price_input: 'Entrée',
@@ -472,7 +475,6 @@ export const messages: Record<Locale, Dict> = {
     formats: 'Formats',
     prev: 'Précédent',
     next: 'Suivant',
-    saving: 'Position enregistrée',
     cannot_read: 'Ce format n’est pas lisible en ligne ; téléchargez-le.',
     page: 'Page',
     double_page: 'Double page',
@@ -520,6 +522,8 @@ export const messages: Record<Locale, Dict> = {
     catalogue_delete: 'Supprimer ce catalogue',
     catalogue_delete_hint: 'Ses bibliothèques et leurs livres restent :',
     note_not_saved: 'Cette note n’est pas enregistrée.',
+    highlight_not_saved: 'Ce passage n’est pas surligné.',
+    place_not_saved: 'Votre place dans le document n’est pas enregistrée.',
     contents_missing: 'Le contenu n’a pas pu être chargé.',
     server_missing: 'Le serveur ne répond pas comme prévu.',
     bookmark_page: 'Marquer cette planche',
@@ -622,6 +626,8 @@ export const messages: Record<Locale, Dict> = {
     account_delete_nobody: 'Personne d’autre n’y a accès.',
     account_delete_tip:
       'Pour garder une bibliothèque, son propriétaire doit d’abord lui donner un autre administrateur.',
+    account_delete_unmanaged:
+      'Les autres administrateurs de ces bibliothèques sont désactivés. Elles restent, mais personne ne pourra les gérer avant la réactivation de l’un d’eux :',
     audit_no_active: 'compte désactivé',
     audit_no_global_admin: 'sans être admin global',
     audit_detail_ai: 'IA :',
@@ -744,9 +750,13 @@ export const messages: Record<Locale, Dict> = {
     index_not_set_up: "La recherche par le sens n'est pas configurée sur ce serveur.",
     index_metadata_only:
       'Avec Voyage, seules les fiches sont envoyées, jamais le texte des documents.',
-    index_stopped: 'Le calcul est interrompu et reprendra tout seul :',
+    index_stopped:
+      'Le calcul est interrompu : le modèle ne répond pas comme prévu. Il reprendra tout seul. Les journaux du serveur en disent plus.',
     index_failures: 'Fichiers en échec',
     index_first_failures: 'Les 100 premiers sont affichés.',
+    index_failed_text:
+      'Son texte ne peut pas être lu : le fichier est peut-être abîmé, protégé ou trop long à lire.',
+    index_failed_meaning: 'Le modèle a refusé une partie de son texte.',
     index_retry: 'Réessayer les échecs',
     index_all: 'Tout réindexer',
     index_all_warning:
@@ -885,9 +895,9 @@ export const messages: Record<Locale, Dict> = {
     completion_run_counts: '{done} / {all} traités, {changed} modifiés',
     completion_undo: 'Annuler la complétion',
     completion_undo_hint:
-      'L’annulation remet les valeurs d’avant, sauf ce que quelqu’un a modifié depuis.',
+      'L’annulation remet les valeurs d’avant, sauf ce que quelqu’un a modifié ou confirmé depuis.',
     completion_undo_warning:
-      'Les valeurs d’avant reviennent dans {count} documents, sauf ce que quelqu’un a modifié depuis.',
+      'Les valeurs d’avant reviennent dans {count} documents, sauf ce que quelqu’un a modifié ou confirmé depuis.',
     completion_undoing: 'Annulation en cours…',
     completion_book_waiting: 'Rayonne cherche encore des informations sur ce document.',
     rejected_completion_empty: 'Aucun document à compléter, ou ils attendent déjà.',
@@ -1226,6 +1236,7 @@ export const messages: Record<Locale, Dict> = {
     import_wait_import_turn: 'D’autres imports sont en cours : celui-ci attend son tour.',
     import_wait_webdav_unreachable: 'La source ne répond pas.',
     import_wait_webdav_refused: 'La source refuse l’accès.',
+    import_wait_webdav_address: 'Le serveur n’accepte plus l’adresse de la source.',
     import_wait_webdav_no_library: 'La bibliothèque Calibre n’est plus à sa place.',
     import_wait_source_limit: 'La source demande d’attendre.',
     import_wait_folder_not_found: 'Le dossier de la bibliothèque est introuvable sur le serveur.',
@@ -1311,13 +1322,15 @@ export const messages: Record<Locale, Dict> = {
     tab_ai: 'IA',
     tab_email: 'Serveur d’e-mail',
     tab_audit: 'Journal d’audit',
+    dialog_late:
+      'Le serveur n’a pas encore répondu. Vous pouvez attendre, ou fermer : ce que vous avez demandé se fera peut-être quand même.',
     unsaved: 'Modifications non enregistrées',
     unsaved_hint: 'Vos modifications seront perdues si vous continuez.',
     unsaved_stay: 'Rester ici',
     unsaved_discard: 'Abandonner les modifications',
     secret_shown: 'Avant de fermer',
     secret_shown_hint:
-      'Un jeton ou des codes de secours sont affichés, et ne le seront plus jamais. Copiez-les d’abord.',
+      'Un jeton, un lien ou des codes de secours sont affichés, et ne le seront plus jamais. Copiez-les d’abord.',
     secret_shown_close: 'Fermer quand même',
     admin_accounts: 'Comptes',
     account_email: 'Adresse e-mail',
@@ -1372,6 +1385,7 @@ export const messages: Record<Locale, Dict> = {
     smtp_username: 'Identifiant',
     smtp_from: 'Expéditeur',
     smtp_password: 'Mot de passe',
+    smtp_remove_password: 'Supprimer le mot de passe',
     smtp_hint:
       'Sans hôte, aucun e-mail n’est envoyé : transmettez vous-même les liens d’invitation.',
     secret_saved: 'Une valeur est enregistrée. Ce que vous saisissez la remplace.',
@@ -1403,6 +1417,8 @@ export const messages: Record<Locale, Dict> = {
     audit_detail_sessions: 'sessions fermées :',
     audit_value_command: 'commande du serveur',
     account_ready: 'Compte créé. Vous pouvez vous connecter.',
+    invitation_signed_in:
+      'Vous êtes connecté avec le compte {email}. Cette invitation crée un autre compte : déconnectez-vous pour l’ouvrir.',
     invitation_invalid: 'Invitation invalide ou expirée.',
     accept_intro: 'Finalisez votre compte pour',
     no_account: 'Pas encore de compte ?',
@@ -1480,6 +1496,7 @@ export const messages: Record<Locale, Dict> = {
     rejected_not_in_trash: 'Ce document n’est pas dans la corbeille.',
     rejected_page_not_found: 'Cette page n’existe pas.',
     rejected_password_too_short: 'Le mot de passe doit avoir au moins {min} caractères.',
+    rejected_port_invalid: 'Le port est un nombre de 1 à 65535.',
     rejected_price_invalid: 'Ce prix n’est pas valable.',
     rejected_provider_unknown: 'Fournisseur inconnu.',
     rejected_rating_invalid: 'La note va de 1 à 5.',
@@ -1629,7 +1646,6 @@ export const messages: Record<Locale, Dict> = {
     back: 'Back',
     no_books: 'No documents.',
     loading: 'Loading…',
-    no_cover: 'No cover',
     series: 'Series',
     tags: 'Tags',
     languages: 'Languages',
@@ -1655,6 +1671,7 @@ export const messages: Record<Locale, Dict> = {
     rejected_move_duplicate: 'This library already has this document: “{title}”.',
     rejected_move_in_trash: 'This library already has this document in its trash: “{title}”.',
     rejected_move_access_lost: 'Some people would no longer see this document: {count}.',
+    rejected_move_columns_full: 'The other library would have too many columns: {max} at most.',
     rejected_move_column: 'The column “{column}” does not have the same type in both libraries.',
     'audit_book.move': 'Document moved',
     audit_detail_move: 'move',
@@ -1826,8 +1843,10 @@ export const messages: Record<Locale, Dict> = {
     names_none: 'No duplicates found.',
     names_more: 'Others will appear once these are dealt with.',
     names_merged: ':',
+    names_not_here: 'Unknown in this library: {names}.',
     names_by_hand: 'Replace other names',
     names_replace: 'Names to replace',
+    names_unknown: 'This name is not in the library. Choose one of those that are suggested.',
     names_with: 'With',
     ai_price: 'Price of the model, in dollars per million tokens (to estimate costs)',
     ai_price_input: 'Input',
@@ -1968,7 +1987,6 @@ export const messages: Record<Locale, Dict> = {
     formats: 'Formats',
     prev: 'Previous',
     next: 'Next',
-    saving: 'Position saved',
     cannot_read: 'This format cannot be read online; download it.',
     page: 'Page',
     double_page: 'Double page',
@@ -2015,6 +2033,8 @@ export const messages: Record<Locale, Dict> = {
     catalogue_delete: 'Delete this catalogue',
     catalogue_delete_hint: 'Its libraries and their books stay:',
     note_not_saved: 'This note is not saved.',
+    highlight_not_saved: 'This passage is not highlighted.',
+    place_not_saved: 'Your place in the document is not saved.',
     contents_missing: 'The contents could not be loaded.',
     server_missing: 'The server does not answer as expected.',
     bookmark_page: 'Bookmark this page',
@@ -2115,6 +2135,8 @@ export const messages: Record<Locale, Dict> = {
     account_delete_people: 'Will lose access:',
     account_delete_nobody: 'Nobody else has access to it.',
     account_delete_tip: 'To keep a library, its owner must first give it another administrator.',
+    account_delete_unmanaged:
+      'The other administrators of these libraries are deactivated. They stay, but nobody can manage them until one of these accounts is activated again:',
     audit_no_active: 'account deactivated',
     audit_no_global_admin: 'not a global admin',
     audit_detail_ai: 'AI:',
@@ -2237,9 +2259,13 @@ export const messages: Record<Locale, Dict> = {
     index_not_set_up: 'Search by meaning is not set up on this server.',
     index_metadata_only:
       'With Voyage, only descriptions are sent, never the text of the documents.',
-    index_stopped: 'Work is interrupted and will resume by itself:',
+    index_stopped:
+      'Work is interrupted: the model does not answer as expected. It will resume by itself. The logs of the server tell more.',
     index_failures: 'Failed files',
     index_first_failures: 'The first 100 are shown.',
+    index_failed_text:
+      'Its text cannot be read: the file may be damaged, protected or too long to read.',
+    index_failed_meaning: 'The model refused a part of its text.',
     index_retry: 'Try failed files again',
     index_all: 'Index everything again',
     index_all_warning:
@@ -2371,9 +2397,9 @@ export const messages: Record<Locale, Dict> = {
     completion_run_counts: '{done} / {all} processed, {changed} changed',
     completion_undo: 'Undo the completion',
     completion_undo_hint:
-      'This brings back the values from before, except what someone changed since.',
+      'This brings back the values from before, except what someone changed or confirmed since.',
     completion_undo_warning:
-      'The values from before come back in {count} documents, except what someone changed since.',
+      'The values from before come back in {count} documents, except what someone changed or confirmed since.',
     completion_undoing: 'Being undone…',
     completion_book_waiting: 'Rayonne is still looking for information about this document.',
     rejected_completion_empty: 'No document to complete, or they already wait.',
@@ -2707,6 +2733,7 @@ export const messages: Record<Locale, Dict> = {
     import_wait_import_turn: 'Other imports are in progress: this one waits for its turn.',
     import_wait_webdav_unreachable: 'The source does not answer.',
     import_wait_webdav_refused: 'The source refuses the access.',
+    import_wait_webdav_address: 'The server no longer accepts the address of the source.',
     import_wait_webdav_no_library: 'The Calibre library is no longer in its place.',
     import_wait_source_limit: 'The source asks to wait.',
     import_wait_folder_not_found: 'The folder of the library cannot be found on the server.',
@@ -2788,13 +2815,15 @@ export const messages: Record<Locale, Dict> = {
     tab_ai: 'AI',
     tab_email: 'Email server',
     tab_audit: 'Audit log',
+    dialog_late:
+      'The server has not answered yet. You can wait, or close: what you asked for may still happen.',
     unsaved: 'Unsaved changes',
     unsaved_hint: 'Your changes will be lost if you go on.',
     unsaved_stay: 'Stay here',
     unsaved_discard: 'Discard the changes',
     secret_shown: 'Before you close',
     secret_shown_hint:
-      'A token or recovery codes are on screen, and will never be shown again. Copy them first.',
+      'A token, a link or recovery codes are on screen, and will never be shown again. Copy them first.',
     secret_shown_close: 'Close anyway',
     admin_accounts: 'Accounts',
     account_email: 'Email address',
@@ -2848,6 +2877,7 @@ export const messages: Record<Locale, Dict> = {
     smtp_username: 'Username',
     smtp_from: 'From',
     smtp_password: 'Password',
+    smtp_remove_password: 'Delete the password',
     smtp_hint: 'Without a host, no email is sent: pass the invitation links on yourself.',
     secret_saved: 'A value is saved. What you type replaces it.',
     your_name: 'Your name',
@@ -2877,6 +2907,8 @@ export const messages: Record<Locale, Dict> = {
     audit_detail_sessions: 'sessions ended:',
     audit_value_command: 'command of the server',
     account_ready: 'Account created. You can sign in.',
+    invitation_signed_in:
+      'You are signed in as {email}. This invitation creates another account: sign out to open it.',
     invitation_invalid: 'Invalid or expired invitation.',
     accept_intro: 'Complete your account for',
     no_account: 'No account yet?',
@@ -2952,6 +2984,7 @@ export const messages: Record<Locale, Dict> = {
     rejected_not_in_trash: 'This document is not in the trash.',
     rejected_page_not_found: 'This page does not exist.',
     rejected_password_too_short: 'The password must have at least {min} characters.',
+    rejected_port_invalid: 'The port is a number from 1 to 65535.',
     rejected_price_invalid: 'This price is not valid.',
     rejected_provider_unknown: 'Unknown provider.',
     rejected_rating_invalid: 'A rating goes from 1 to 5.',
@@ -2984,7 +3017,8 @@ export const messages: Record<Locale, Dict> = {
 };
 
 const LOCALE_KEY = 'language';
-const isLocale = (text: string | null): text is Locale => !!text && Object.hasOwn(messages, text);
+const isLocale = (text: string | null): text is Locale =>
+  !!text && Object.keys(messages).includes(text);
 
 /** The language chosen in this browser, or else the first of its own that exists here. */
 export function firstLocale(): Locale {

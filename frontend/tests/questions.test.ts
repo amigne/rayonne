@@ -119,10 +119,10 @@ it('activating an account keeps what is typed about it', async () => {
   const onChanged = vi.fn();
   render(AccountDialog, { account, own: false, onClose: vi.fn(), onChanged });
   await user.click(button('Désactiver'));
-  expect(onChanged).toHaveBeenLastCalledWith(undefined);
+  expect(onChanged).toHaveBeenLastCalledWith(account.id, undefined);
   await user.type(screen.getByLabelText('Nom'), ' Lovelace');
   await user.click(button('Désactiver'));
-  expect(onChanged).toHaveBeenLastCalledWith({ ...account, active: false });
+  expect(onChanged).toHaveBeenLastCalledWith(account.id, { ...account, active: false });
   expect(screen.getByLabelText<HTMLInputElement>('Nom').value).toBe('Ada Lovelace');
 });
 

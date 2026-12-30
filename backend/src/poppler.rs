@@ -2,6 +2,7 @@
 //! Tesseract, each in a process of its own: a damaged file cannot take the server down.
 
 use std::fs::File;
+use std::os::unix::process::ExitStatusExt;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
@@ -16,8 +17,10 @@ const KEPT: [&str; 3] = ["PATH", "LD_LIBRARY_PATH", "TESSDATA_PREFIX"];
 /// Kilobytes. A few images of a small file can ask for much more. When no memory is left, the
 /// system stops these tools before the server.
 const LIMITS: &str = "{ echo 1000 >/proc/self/oom_score_adj; } 2>/dev/null; ulimit -c 0; ulimit -v 2000000 2>/dev/null; exec \"$@\"";
-/// What the shell answers when it does not find a program.
+/// What the shell answers when it does not find a program, and when it cannot start it.
 const NOT_FOUND: i32 = 127;
+const NOT_STARTED: i32 = 126;
+const SIGKILL: i32 = 9;
 
 /// A file given to a tool.
 #[derive(Clone, Copy)]
@@ -51,7 +54,29 @@ impl<'a> From<&'a Vec<u8>> for Input<'a> {
 pub enum PdfError {
     /// The tool is not installed: not the fault of the file.
     NoTool,
+    /// Also when the system is the cause: see [`PdfError::is_passing`].
     File(anyhow::Error),
+}
+
+impl PdfError {
+    /// Whether it may well work later: the fault is that of the system, not of the file.
+    pub fn is_passing(&self) -> bool {
+        match self {
+            Self::NoTool => true,
+            Self::File(e) => e.is::<std::io::Error>(),
+        }
+    }
+
+    /// Why a tool failed, from how it ended.
+    fn from_status(status: ExitStatus, problem: String) -> Self {
+        // Without memory, the system stops it.
+        let is_system = matches!(status.code(), Some(NOT_FOUND | NOT_STARTED))
+            || status.signal() == Some(SIGKILL);
+        Self::File(match is_system {
+            true => std::io::Error::other(problem).into(),
+            false => anyhow!(problem),
+        })
+    }
 }
 
 /// Gives a PDF to a tool and returns up to `max` bytes of what it writes, even if the
@@ -65,8 +90,8 @@ pub async fn run(
 ) -> Result<Vec<u8>, PdfError> {
     let (output, status) = execute(tool, arguments, pdf, max, timeout).await?;
     if !status.success() && output.is_empty() {
-        let problem = anyhow!("the PDF is damaged or protected ({status})");
-        return Err(PdfError::File(problem));
+        let problem = format!("the PDF is damaged or protected ({status})");
+        return Err(PdfError::from_status(status, problem));
     }
     Ok(output)
 }
@@ -81,9 +106,8 @@ pub async fn run_whole(
 ) -> Result<Vec<u8>, PdfError> {
     let (output, status) = execute(tool, arguments, file, max, timeout).await?;
     if !status.success() || output.is_empty() {
-        return Err(PdfError::File(anyhow!(
-            "{tool} refused the file ({status})"
-        )));
+        let problem = format!("{tool} refused the file ({status})");
+        return Err(PdfError::from_status(status, problem));
     }
     Ok(output)
 }
@@ -165,6 +189,21 @@ mod tests {
         let time = Duration::from_secs(60);
         let found = run("rayonne-no-such-tool", &["-"], &[][..], 1 << 20, time).await;
         assert!(matches!(found, Err(PdfError::NoTool)), "{found:?}");
+    }
+
+    #[tokio::test]
+    async fn what_the_system_does_is_not_the_fault_of_the_file() {
+        for (script, is_passing) in [
+            ("kill -KILL $$", true),
+            ("exec /no/such/tool", true),
+            ("exec /", true),
+            ("ulimit -c 0; kill -XCPU $$", false),
+            ("exit 1", false),
+        ] {
+            let time = Duration::from_secs(60);
+            let run = run_whole("sh", &["-c", script], &[][..], 1 << 20, time).await;
+            assert_eq!(run.unwrap_err().is_passing(), is_passing, "{script}");
+        }
     }
 
     #[tokio::test]

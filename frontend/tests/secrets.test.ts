@@ -136,3 +136,65 @@ it('follows the provider of the AI, and goes away with the key', async () => {
   await user.click(screen.getByRole('button', { name: messages.fr.ai_remove_key }));
   expect(await placeholder()).toBe('');
 });
+
+it('keeps what is typed when a key is removed', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api, 'adminGetAi').mockResolvedValue({ ...ai(true), voyage_model: 'small' } as never);
+  const set = vi.spyOn(api, 'adminSetAi').mockResolvedValue(ai(false) as never);
+  render(VoyageSettings);
+  const model = await screen.findByLabelText<HTMLInputElement>(messages.fr.voyage_model);
+  await user.clear(model);
+  await user.type(model, 'large');
+  await user.click(screen.getByRole('button', { name: messages.fr.ai_remove_key }));
+  expect(set).toHaveBeenCalledWith({ voyage_api_key: '' });
+  expect(screen.queryByRole('button', { name: messages.fr.ai_remove_key })).toBeNull();
+  expect(model.value).toBe('large');
+  expect(unsaved.any).toBe(true);
+  cleanup();
+
+  const sources = (saved: boolean) => ({ bnf: true, google_books_key_set: saved });
+  vi.spyOn(api, 'adminGetSources').mockResolvedValue(sources(true) as never);
+  vi.spyOn(api, 'adminSetSources').mockResolvedValue(sources(false) as never);
+  render(SourceSettings);
+  const bnf = await screen.findByLabelText<HTMLInputElement>('Bibliothèque nationale de France');
+  await user.click(bnf);
+  await user.click(screen.getByRole('button', { name: messages.fr.ai_remove_key }));
+  expect(bnf.checked).toBe(false);
+});
+
+it('removes the password of the mail server, and keeps what is typed', async () => {
+  const user = userEvent.setup();
+  const smtp = { smtp_host: 'mail', smtp_password_set: true };
+  vi.spyOn(api, 'adminGetSmtp').mockResolvedValue(smtp as never);
+  const set = vi
+    .spyOn(api, 'adminSetSmtp')
+    .mockResolvedValue({ ...smtp, smtp_password_set: false } as never);
+  render(MailSettings);
+  const host = await screen.findByLabelText<HTMLInputElement>(messages.fr.smtp_host);
+  await user.type(host, '2');
+  await user.click(screen.getByRole('button', { name: messages.fr.smtp_remove_password }));
+  expect(set).toHaveBeenCalledWith({ smtp_password: '' });
+  expect(host.value).toBe('mail2');
+  expect(screen.queryByRole('button', { name: messages.fr.smtp_remove_password })).toBeNull();
+});
+
+it('removes the price of a model once both parts are empty', async () => {
+  const user = userEvent.setup();
+  const settings = { ...ai(true), anthropic_model: 'mine', price: { input: 1, output: 2 } };
+  vi.spyOn(api, 'adminGetAi').mockResolvedValue(settings as never);
+  const set = vi.spyOn(api, 'adminSetAi').mockResolvedValue({ ...settings, price: null } as never);
+  render(AiSettings);
+  const field = (key: string) => screen.findByLabelText<HTMLInputElement>(messages.fr[key]);
+  const [input, output] = [await field('ai_price_input'), await field('ai_price_output')];
+  await user.clear(input);
+  // Half of a price is not one.
+  expect(input.validity.valueMissing).toBe(true);
+  await user.clear(output);
+  expect(input.validity.valueMissing).toBe(false);
+  const save = screen.getByRole('button', { name: messages.fr.save });
+  await user.click(save);
+  expect(set).toHaveBeenLastCalledWith(expect.objectContaining({ price: null }));
+  // There is none to remove any more.
+  await user.click(save);
+  expect(set).toHaveBeenLastCalledWith(expect.not.objectContaining({ price: null }));
+});

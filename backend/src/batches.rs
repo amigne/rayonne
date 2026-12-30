@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use serde_json::{json, Map, Value};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::ai::Usage;
@@ -16,6 +16,7 @@ use crate::error::AppError;
 use crate::proposals::{self, Extent, Proposals};
 use crate::settings::Settings;
 use crate::sources::{Found, Lookup, Pace, Record, Source};
+use crate::text::value_without_nul;
 
 const POLL: Duration = Duration::from_secs(5);
 /// Books that are asked about at the same time.
@@ -105,31 +106,25 @@ impl Batches {
         .bind(AT_ONCE)
         .fetch_all(&self.pool)
         .await?;
-        let asked: Vec<Uuid> = books.iter().map(|(book, _)| *book).collect();
         let books = books.into_iter().map(|(book, answers)| Gathered {
             book,
             answers: serde_json::from_str(&answers).unwrap_or_default(),
         });
-        let outcomes = join_all(books.map(|book| self.ask(&batch, &sources, book))).await;
+        let outcomes = join_all(books.map(|book| self.try_to_ask(&batch, &sources, book))).await;
 
-        let (mut problem, mut error) = (None, None);
-        for (book, outcome) in asked.into_iter().zip(outcomes) {
-            // The others have their answers, which can be paid for.
-            let saved = match outcome {
-                Ok(outcome) => {
-                    problem = problem.or(outcome.problem);
-                    self.save(&batch, outcome).await
-                }
-                Err(e) => Err(e),
+        let mut problem = None;
+        for outcome in outcomes {
+            // A limit holds back fewer books than the other problems.
+            problem = match problem {
+                None | Some("source_limit") => outcome.problem.or(problem),
+                other => other,
             };
-            if let Err(e) = saved {
-                tracing::warn!(%book, error = ?e, "asking about a book");
-                self.failed(&batch, book).await?;
-                error = Some(e);
+            let book = outcome.gathered.book;
+            if let Err(e) = self.save(&batch, outcome).await {
+                tracing::warn!(%book, error = ?e, "keeping what was found about a book");
+                self.count_try(&batch, book).await?;
+                problem = Some("source_busy");
             }
-        }
-        if let Some(e) = error {
-            return Err(e);
         }
         match problem {
             // The others are asked about the next books in the meantime.
@@ -146,22 +141,6 @@ impl Batches {
             }
         }
         Ok(true)
-    }
-
-    /// A book that could not be asked about for a reason of the server. It does not hold
-    /// the others back forever.
-    async fn failed(&self, batch: &Batch, book: Uuid) -> Result<(), AppError> {
-        sqlx::query(
-            "UPDATE batch_books SET tries = tries + 1, \
-             state = CASE WHEN tries + 1 >= $3 THEN 'failed' ELSE state END \
-             WHERE book_id = $1 AND batch_id = $2 AND state = 'waiting'",
-        )
-        .bind(book)
-        .bind(batch.id)
-        .bind(MAX_TRIES)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
     }
 
     /// Whether some of its books do not wait for a source with a limit.
@@ -191,13 +170,51 @@ impl Batches {
         Ok(())
     }
 
-    /// Asks the sources that have not answered yet about a book.
-    async fn ask(
+    /// Asks about a book. A failure of the server counts as one of a source: it is tried again
+    /// later, and not for ever.
+    async fn try_to_ask(
         &self,
         batch: &Batch,
         sources: &[Source],
         mut gathered: Gathered,
-    ) -> Result<Outcome, AppError> {
+    ) -> Outcome {
+        let (usage, problem) = match self.ask(batch, sources, &mut gathered).await {
+            Ok(asked) => asked,
+            Err(e) => {
+                tracing::warn!(book = %gathered.book, error = ?e, "asking about a book");
+                (Vec::new(), Some("source_busy"))
+            }
+        };
+        Outcome {
+            gathered,
+            usage,
+            problem,
+        }
+    }
+
+    /// Counts a try that nothing could be kept of.
+    async fn count_try(&self, batch: &Batch, book: Uuid) -> sqlx::Result<()> {
+        sqlx::query(
+            "UPDATE batch_books SET tries = tries + 1, \
+             state = CASE WHEN tries + 1 >= $3 THEN 'failed' ELSE state END \
+             WHERE book_id = $1 AND batch_id = $2 AND state = 'waiting'",
+        )
+        .bind(book)
+        .bind(batch.id)
+        .bind(MAX_TRIES)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Asks the sources that have not answered yet about a book. Returns what was used, and why
+    /// a source has to be asked again later.
+    async fn ask(
+        &self,
+        batch: &Batch,
+        sources: &[Source],
+        gathered: &mut Gathered,
+    ) -> Result<(Vec<Usage>, Option<&'static str>), AppError> {
         let record = proposals::record(&self.pool, gathered.book).await?;
         let lookup = Lookup {
             pool: &self.pool,
@@ -208,12 +225,7 @@ impl Batches {
             language: &batch.language,
             extent: Extent::Missing,
         };
-        let (usage, problem) = ask_all(sources, &lookup, &mut gathered.answers).await?;
-        Ok(Outcome {
-            gathered,
-            usage,
-            problem,
-        })
+        ask_all(sources, &lookup, &mut gathered.answers).await
     }
 
     async fn save(&self, batch: &Batch, outcome: Outcome) -> Result<(), AppError> {
@@ -320,6 +332,18 @@ impl Batches {
     }
 }
 
+/// Takes a book out of its batch, which then no longer counts it.
+pub async fn forget(db: &mut PgConnection, book: Uuid) -> sqlx::Result<()> {
+    sqlx::query(
+        "WITH gone AS (DELETE FROM batch_books WHERE book_id = $1 RETURNING batch_id) \
+         UPDATE batches b SET books = b.books - 1 FROM gone WHERE b.id = gone.batch_id",
+    )
+    .bind(book)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Asks the sources that have not answered yet, and adds what they say to `answers`.
 /// Returns what was used, and why a source has to be asked again later.
 pub async fn ask_all(
@@ -417,7 +441,9 @@ pub async fn review(
         let answer = if answer["error"].is_string() {
             answer.clone()
         } else {
-            let found: Option<Found> = serde_json::from_value(answer.clone())
+            let mut answer = answer.clone();
+            value_without_nul(&mut answer);
+            let found: Option<Found> = serde_json::from_value(answer)
                 .map_err(|e| AppError::Internal(format!("kept answer: {e}")))?;
             let found = found.map(|found| Found {
                 cover: found.cover.filter(|_| !has_cover),

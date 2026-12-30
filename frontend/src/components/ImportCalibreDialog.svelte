@@ -2,6 +2,7 @@
   import { onDestroy, untrack } from 'svelte';
   import { api, ApiError, type ImportAnswer, type ImportReport, type ImportView } from '../lib/api';
   import { explain, t } from '../lib/i18n';
+  import { inTime } from '../lib/wait';
   import Modal from './Modal.svelte';
 
   let {
@@ -49,6 +50,8 @@
   let wdRemotePath = $state(before?.folder ?? '');
 
   let busy = $state(false);
+  /** The import itself is asked for, and not only its report. */
+  let starting = $state(false);
   let error = $state('');
   let report = $state<ImportReport | null>(null);
 
@@ -133,7 +136,7 @@
       await new Promise((resolve) => setTimeout(resolve, 2000));
       if (access?.ticket !== ticket) return;
       try {
-        const { granted } = await api.nextcloudState(libraryId, ticket);
+        const { granted } = await inTime(api.nextcloudState(libraryId, ticket), 30_000);
         if (access?.ticket !== ticket) return;
         if (granted) {
           access.granted = true;
@@ -184,7 +187,7 @@
 
   async function confirm(): Promise<void> {
     if (busy || !canSubmit) return;
-    busy = true;
+    busy = starting = true;
     error = '';
     try {
       await runImport(true);
@@ -198,7 +201,7 @@
       error = $explain(err);
       if (isOver(err)) await leaveNextcloud();
     }
-    busy = false;
+    busy = starting = false;
     if (closed) await leaveNextcloud();
   }
 </script>
@@ -209,7 +212,7 @@
   {/if}
 {/snippet}
 
-<Modal title={$t('import_calibre')} {onClose}>
+<Modal title={$t('import_calibre')} {onClose} busy={starting}>
   {#if accessLeft}<p class="error" role="alert">{$t('nextcloud_access_left')}</p>{/if}
   <form class="form" onsubmit={analyze}>
     {#if resume}
@@ -315,7 +318,7 @@
       </label>
     {/if}
 
-    {#if error}<p class="error">{error}</p>{/if}
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
 
     {#if report}
       <div class="report">
@@ -337,7 +340,7 @@
           <details>
             <summary>{$t('import_duplicate_list')} ({report.duplicates.length})</summary>
             <ul class="dups">
-              {#each report.duplicates as d (d)}<li>{d}</li>{/each}
+              {#each report.duplicates as d, i (i)}<li>{d}</li>{/each}
             </ul>
           </details>
         {/if}
@@ -345,7 +348,7 @@
     {/if}
 
     <div class="actions">
-      <button type="button" onclick={onClose}>{$t('cancel')}</button>
+      <button type="button" disabled={starting} onclick={onClose}>{$t('cancel')}</button>
       {#if waiting}
         <button type="button" class="primary" onclick={leaveNextcloud}>
           {$t('nextcloud_give_up')}

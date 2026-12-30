@@ -2,6 +2,7 @@
   import { api, type ImportView } from '../lib/api';
   import { countBooks, explain, fill, locale, t } from '../lib/i18n';
   import { duration, isInProgress, isRead, markRead, percent, size } from '../lib/imports';
+  import { repeat } from '../lib/repeat';
   import Modal from './Modal.svelte';
 
   // The last import of a library, for those who can import: how far it is, then its result.
@@ -47,14 +48,20 @@
   $effect(() => {
     view = null;
     error = '';
-    stopping = false;
-    void load();
+    busy = stopping = false;
     void libraryId;
   });
   $effect(() => {
+    void libraryId;
+    let first = true;
     // Someone else can start one, or this person on another device.
-    const timer = setInterval(() => document.hidden || void load(), going ? 3000 : 30_000);
-    return () => clearInterval(timer);
+    return repeat(
+      async () => {
+        if (first || !document.hidden) await load();
+        first = false;
+      },
+      going ? 3000 : 30_000,
+    );
   });
 
   async function act(action: () => Promise<{ import: ImportView | null }>): Promise<void> {
@@ -64,10 +71,9 @@
     try {
       show((await action()).import, id);
     } catch (e) {
-      error = $explain(e);
+      if (id === libraryId) error = $explain(e);
     }
-    busy = false;
-    stopping = false;
+    if (id === libraryId) busy = stopping = false;
   }
 
   function again(shown: ImportView): void {
@@ -205,7 +211,8 @@
       {/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="actions">
-        {#if view.files.some((file) => file.reason !== 'not_saved')}
+        <!-- Those of a document that is not here are not asked for again. -->
+        {#if view.files.some((file) => file.book_id)}
           <button disabled={busy} onclick={() => view && again(view)}>
             {$t('import_retry_files')}
           </button>
@@ -224,10 +231,10 @@
 {/if}
 
 {#if stopping && view}
-  <Modal title={$t('import_stop')} onClose={() => (stopping = false)}>
+  <Modal title={$t('import_stop')} onClose={() => (stopping = false)} {busy}>
     <p>{$fill($t('import_stop_sure'), { books: $countBooks(view.books.done) })}</p>
     <div class="actions">
-      <button onclick={() => (stopping = false)}>{$t('cancel')}</button>
+      <button disabled={busy} onclick={() => (stopping = false)}>{$t('cancel')}</button>
       <button class="primary" disabled={busy} onclick={() => act(() => api.stopImport(libraryId))}>
         {$t('import_stop')}
       </button>

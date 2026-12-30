@@ -4,6 +4,9 @@ This tutorial takes about ten minutes. You need the address of your Rayonne, an 
 and a book in the EPUB format, for example from
 [Project Gutenberg](https://www.gutenberg.org/ebooks/).
 
+You also need a recent browser: Chrome or Edge 125 or later, Safari 18 or later, or a Firefox
+that still receives updates. Older ones may not show PDFs.
+
 1. [Sign in](#1-sign-in)
 2. [Create a library](#2-create-a-library)
 3. [Add a book](#3-add-a-book)

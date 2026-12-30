@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::types::Json as Jsonb;
 use sqlx::QueryBuilder;
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use super::edit::{self, BookEdit};
@@ -110,24 +111,37 @@ async fn receive(
                 if let Some(fname) = field.file_name() {
                     // Its end has the format.
                     let start = fname.char_indices().nth_back(MAX_FILE_NAME_CHARS - 1);
-                    filename = fname[start.map_or(0, |(at, _)| at)..].to_string();
+                    // Some systems write accents apart from their letters.
+                    filename = fname[start.map_or(0, |(at, _)| at)..].nfc().collect();
                     name_known(&filename);
                 }
                 data = Some(content_of(field, map_mp).await?);
             }
             Some("format") => {
-                let text = small(field, MAX_FORMAT_BYTES, map_mp).await?;
+                let text = small(field, MAX_FORMAT_BYTES, "`format` is too long", map_mp).await?;
                 fmt_hint = Some(String::from_utf8(text).map_err(AppError::malformed)?);
             }
             Some("record") => {
-                let text = small(field, MAX_RECORD_BYTES, map_mp).await?;
+                let text = small(
+                    field,
+                    MAX_RECORD_BYTES,
+                    "`record` has 1 MiB at most",
+                    map_mp,
+                )
+                .await?;
                 let record: BookEdit = serde_json::from_slice(&text)
                     .map_err(|e| AppError::malformed(format!("record: {e}")))?;
                 edit::check_plain(&record)?;
                 given.record = Some(record);
             }
             Some("cover") => {
-                let image = small(field, edit::MAX_COVER_BYTES, map_mp).await?;
+                let image = small(
+                    field,
+                    edit::MAX_COVER_BYTES,
+                    "`cover` has 10 MiB at most",
+                    map_mp,
+                )
+                .await?;
                 edit::check_cover(&image)?;
                 given.cover = Some(image);
             }
@@ -156,12 +170,13 @@ const MAX_FORMAT_BYTES: usize = 100;
 async fn small(
     mut field: Field<'_>,
     max: usize,
+    too_large: &'static str,
     refused: impl Fn(MultipartError) -> AppError,
 ) -> Result<Vec<u8>, AppError> {
     let mut content = Vec::new();
     while let Some(chunk) = field.chunk().await.map_err(&refused)? {
         if content.len() + chunk.len() > max {
-            return Err(AppError::FileTooLarge(max));
+            return Err(AppError::TooLarge(too_large));
         }
         content.extend_from_slice(&chunk);
     }
@@ -419,6 +434,9 @@ pub async fn put_format(
     Ok(Json(json!({ "status": "replaced", "format": format })))
 }
 
+/// Custom columns of a library that are shown.
+pub const MAX_COLUMNS: i64 = 1000;
+
 /// Library of a book, unless the book is in the trash.
 pub async fn book_library(pool: &sqlx::PgPool, book_id: Uuid) -> Result<Uuid, AppError> {
     sqlx::query_scalar("SELECT library_id FROM books WHERE id = $1 AND deleted_at IS NULL")
@@ -673,6 +691,7 @@ pub async fn find(state: &AppState, scope: &Scope, q: &ListQuery) -> Result<Page
 
     // Books are counted apart, so that the index of a sort can be read just as
     // far as needed. Searches find all their books anyway.
+    let mut found = None;
     let (mut query, count) = match search {
         Some(text) => {
             words::check(text)?;
@@ -682,6 +701,15 @@ pub async fn find(state: &AppState, scope: &Scope, q: &ListQuery) -> Result<Page
                 "SELECT b.id, count(*) OVER () FROM matches m \
                  JOIN books b ON b.id = m.book_id WHERE ",
             )?;
+            // A page after the last one has no book to tell how many there are.
+            if offset > 0 {
+                let mut count = words.select(
+                    &scope.libraries,
+                    "SELECT count(*) FROM matches m JOIN books b ON b.id = m.book_id WHERE ",
+                )?;
+                scope.push(&mut count);
+                found = Some(count);
+            }
             (query, None)
         }
         None => {
@@ -715,7 +743,14 @@ pub async fn find(state: &AppState, scope: &Scope, q: &ListQuery) -> Result<Page
                 let count = count.build_query_scalar().fetch_one(&mut *tx).await;
                 count.map_err(words::error)?
             }
-            None => page.first().map_or(0, |(_, total)| *total),
+            None => match (page.first(), found) {
+                (Some((_, total)), _) => *total,
+                (None, Some(mut count)) => {
+                    let count = count.build_query_scalar().fetch_one(&mut *tx).await;
+                    count.map_err(words::error)?
+                }
+                (None, None) => 0,
+            },
         };
         tx.commit().await?;
         Ok((page, total))
@@ -885,9 +920,10 @@ async fn book_detail(
         "SELECT label, name, datatype, is_multiple, CASE WHEN datatype = 'enumeration' \
            AND sum(octet_length(display::text)) OVER (ORDER BY name, id) < 2000000 \
            THEN display::text ELSE '{}' END \
-         FROM custom_columns WHERE library_id = $1 ORDER BY name, id LIMIT 1000",
+         FROM custom_columns WHERE library_id = $1 ORDER BY name, id LIMIT $2",
     )
     .bind(row.library_id)
+    .bind(MAX_COLUMNS)
     .fetch_all(&state.pool)
     .await?;
     let columns: Vec<Value> = columns
@@ -1349,6 +1385,26 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn an_export_keeps_a_file_that_someone_replaces(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", true).await;
+        let book = app.book(library, "PDF", &pdf(&["Old"])).await;
+        let key: String = sqlx::query_scalar("SELECT object_key FROM book_formats")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        let export = crate::discarded::Keep::new();
+        let path = format!("/books/{book}/formats?replace=true");
+        let (_, body) = app.send_file(&writer, &path, "a.pdf", &pdf(&["New"])).await;
+        assert_eq!(body["status"], "replaced");
+        assert!(app.store.load(&key).is_ok());
+        drop(export);
+        app.remove_replaced().await;
+        assert!(app.store.load(&key).is_err());
+    }
+
+    #[sqlx::test]
     async fn a_file_is_added_then_replaced_only_when_asked(pool: PgPool) {
         let app = TestApp::new(pool);
         let library = app.library().await;
@@ -1389,6 +1445,7 @@ mod tests {
         assert_eq!(body, json!({ "status": "replaced", "format": "EPUB" }));
         assert!(app.get(&writer, &file).await.1 == new);
         // The old one is gone.
+        app.remove_replaced().await;
         assert_eq!(app.stored_objects(), 2);
 
         // What the text gives follows. The rest of the book stays.

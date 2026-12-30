@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use futures_util::{stream, StreamExt};
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool};
@@ -68,6 +68,8 @@ enum Outcome {
     /// An illustration.
     Picture,
     Failed,
+    /// Because of the system: it may work later.
+    NotNow,
 }
 
 /// Which language to read a book in.
@@ -257,6 +259,10 @@ impl Reader {
             .clone()
             .unwrap_or_else(|| usual(&engine).to_string());
         let outcomes = self.read(&engine, &job, file, &pages, &used).await?;
+        if outcomes.iter().any(|o| matches!(o, Outcome::NotNow)) {
+            // Its tries would be used up at once.
+            self.unavailable.push(job.object_key.clone());
+        }
 
         let mut known = language;
         if known.is_none() {
@@ -334,17 +340,25 @@ impl Reader {
     ) -> Result<Vec<Outcome>> {
         let mut drawn: Vec<Option<Result<Vec<u8>, PdfError>>> = Vec::new();
         if job.format == "EPUB" {
-            let wanted: Vec<(i32, i32)> = pages.iter().map(|p| (p.page, p.side)).collect();
-            // The archive cannot always be read.
-            match apart::pictures(&file, wanted).await {
-                Ok(images) => drawn.extend(
-                    images
-                        .into_iter()
-                        .map(|image| Some(image.map_err(PdfError::File))),
-                ),
-                Err(e) => {
-                    tracing::warn!(book = %job.book_id, error = %format!("{e:#}"), "no pictures");
-                    return Ok(pages.iter().map(|_| Outcome::Failed).collect());
+            // An answer cannot hold many of them.
+            for pages in pages.chunks(BATCH) {
+                let wanted: Vec<(i32, i32)> = pages.iter().map(|p| (p.page, p.side)).collect();
+                // The archive cannot always be read.
+                match apart::pictures(&file, wanted).await {
+                    Ok(images) => drawn.extend(
+                        images
+                            .into_iter()
+                            .map(|image| Some(image.map_err(PdfError::File))),
+                    ),
+                    Err(e) => {
+                        let is_passing = e.is::<std::io::Error>();
+                        let failed = || match is_passing {
+                            true => std::io::Error::other("no pictures").into(),
+                            false => anyhow!("no pictures"),
+                        };
+                        tracing::warn!(book = %job.book_id, error = %format!("{e:#}"), "no pictures");
+                        drawn.extend(pages.iter().map(|_| Some(Err(PdfError::File(failed())))));
+                    }
                 }
             }
         } else {
@@ -379,7 +393,10 @@ impl Reader {
         let outcomes = outcomes.into_iter().zip(pages).map(|(outcome, page)| {
             outcome.unwrap_or_else(|e| {
                 tracing::warn!(book = %job.book_id, page = page.page, error = ?e, "page not read");
-                Outcome::Failed
+                match e.is_passing() {
+                    true => Outcome::NotNow,
+                    false => Outcome::Failed,
+                }
             })
         });
         Ok(outcomes.collect())
@@ -418,7 +435,7 @@ impl Reader {
             let (state, reading, is_doubtful) = match outcome {
                 Outcome::Read(reading, is_doubtful) => ("read", Some(reading), is_doubtful),
                 Outcome::Picture => ("picture", None, false),
-                Outcome::Failed => continue,
+                Outcome::Failed | Outcome::NotNow => continue,
             };
             let share = words.as_ref().zip(reading.as_ref());
             let share = share.map(|(words, reading)| words.share(reading));
@@ -514,8 +531,15 @@ struct Done {
 /// The languages of the record win over what the pages told.
 fn choose(engine: &Engine, codes: &[String], told: Option<&str>) -> Choice {
     let Some(first) = codes.first() else {
-        let told = told.map(str::to_string);
-        return told.map_or(Choice::Unknown, Choice::Known);
+        let Some(told) = told else {
+            return Choice::Unknown;
+        };
+        // One of them may have been removed since.
+        let gone = told.split('+').find(|name| !engine.has(name));
+        return match gone {
+            Some(gone) => Choice::Missing(gone.to_string()),
+            None => Choice::Known(told.to_string()),
+        };
     };
     let mut names: Vec<&str> = Vec::new();
     for name in codes.iter().map(|code| tesseract::names(code)) {

@@ -8,16 +8,19 @@
 //! then tries again.
 
 use std::collections::{HashMap, HashSet};
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use futures_util::FutureExt;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool};
+use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use super::place::{Got, Place, Trouble};
@@ -146,6 +149,11 @@ enum Halt {
     End(&'static str, Option<&'static str>),
 }
 
+/// Whether the person of the import `i` can still import there, in SQL.
+const ALLOWED: &str = "EXISTS (SELECT FROM library_members m JOIN users u ON u.id = m.user_id \
+     WHERE m.library_id = i.library_id AND m.user_id = i.user_id \
+     AND m.role = 'admin' AND u.deactivated_at IS NULL)";
+
 /// Bytes that a file can have. Covers are loaded in memory, unlike the others.
 fn most(file: &CalibreFile) -> u64 {
     match file.format {
@@ -221,7 +229,10 @@ impl Importer {
 
     async fn start_all(self: &Arc<Self>, working: Arc<Mutex<HashSet<Uuid>>>) {
         let importer = self;
+        // They stop with this: another process may go on with the imports.
+        let mut works = JoinSet::new();
         loop {
+            while works.try_join_next().is_some() {}
             let busy: Vec<Uuid> = working.lock().unwrap().iter().copied().collect();
             match importer.due(&busy).await {
                 Ok(mut due) => {
@@ -233,11 +244,11 @@ impl Importer {
                     for id in due {
                         working.lock().unwrap().insert(id);
                         let (importer, working) = (importer.clone(), working.clone());
-                        tokio::spawn(async move {
-                            // In a task of its own: a panic does not stop the others.
-                            let work = tokio::spawn(async move { importer.work(id).await });
-                            if let Err(e) = work.await {
-                                tracing::error!(error = %e, "an import was interrupted");
+                        works.spawn(async move {
+                            // A panic does not stop the others.
+                            let work = AssertUnwindSafe(importer.work(id)).catch_unwind();
+                            if work.await.is_err() {
+                                tracing::error!(import = %id, "an import was interrupted");
                                 tokio::time::sleep(Duration::from_secs(60)).await;
                             }
                             working.lock().unwrap().remove(&id);
@@ -251,6 +262,13 @@ impl Importer {
     }
 
     async fn due(&self, busy: &[Uuid]) -> sqlx::Result<Vec<Uuid>> {
+        // Those that wait for an access that nobody may give any more end too.
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE imports i SET state = 'running', resume_at = now() \
+             WHERE state = 'needs_access' AND NOT {ALLOWED}"
+        )))
+        .execute(&self.pool)
+        .await?;
         sqlx::query_scalar(
             "SELECT id FROM imports WHERE state = 'running' AND resume_at <= now() \
              AND id <> ALL($1) ORDER BY stop DESC, resume_at",
@@ -495,13 +513,10 @@ impl Run<'_> {
         .bind(problem)
         .execute(&mut *tx)
         .await?;
-        tx.commit().await?;
-        std::fs::remove_dir_all(&self.folder).ok();
-
         let problems: i64 =
             sqlx::query_scalar("SELECT count(*) FROM import_problems WHERE import_id = $1")
                 .bind(self.import.id)
-                .fetch_one(self.pool())
+                .fetch_one(&mut *tx)
                 .await?;
         let mut details = json!({ "source": self.import.source,
             "books": self.import.outcome.imported, "result": state });
@@ -509,7 +524,7 @@ impl Run<'_> {
             details["missing_files"] = problems.into();
         }
         audit::ended(
-            self.pool(),
+            &mut tx,
             "library.import_end",
             if state == "failed" {
                 "failed"
@@ -520,7 +535,10 @@ impl Run<'_> {
             self.import.user_id,
             details,
         )
-        .await
+        .await?;
+        tx.commit().await?;
+        std::fs::remove_dir_all(&self.folder).ok();
+        Ok(())
     }
 
     /// Adds the time that was spent since the last time.
@@ -537,12 +555,9 @@ impl Run<'_> {
 
     /// Whether the person can still import there, and wants to.
     async fn check(&self) -> Result<Uuid, Halt> {
-        let (stop, allowed): (bool, bool) = sqlx::query_as(
-            "SELECT i.stop, EXISTS (SELECT FROM library_members m JOIN users u ON u.id = m.user_id \
-               WHERE m.library_id = i.library_id AND m.user_id = i.user_id \
-               AND m.role = 'admin' AND u.deactivated_at IS NULL) \
-             FROM imports i WHERE id = $1",
-        )
+        let (stop, allowed): (bool, bool) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT i.stop, {ALLOWED} FROM imports i WHERE id = $1"
+        )))
         .bind(self.import.id)
         .fetch_one(self.pool())
         .await?;
@@ -706,6 +721,8 @@ impl Run<'_> {
                 continue;
             }
             if let Some(trashed) = existing.get(&book.uuid) {
+                // It can have come another way while its files were being stored.
+                self.forget_current().await?;
                 self.import.outcome.skip(*trashed);
                 self.import.done_id = book.id;
                 continue;
@@ -720,6 +737,24 @@ impl Run<'_> {
             .bind(&self.import.outcome)
             .execute(self.pool())
             .await?;
+        Ok(())
+    }
+
+    /// Removes what is stored of a book that is not to be saved.
+    async fn forget_current(&mut self) -> sqlx::Result<()> {
+        let Some(Json(current)) = &self.import.current else {
+            return Ok(());
+        };
+        let mut tx = self.pool().begin().await?;
+        for file in &current.files {
+            discard(&mut tx, &file.file.key).await?;
+        }
+        sqlx::query("UPDATE imports SET current = NULL, bytes_current = 0 WHERE id = $1")
+            .bind(self.import.id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        self.import.current = None;
         Ok(())
     }
 
@@ -918,17 +953,8 @@ impl Run<'_> {
             .get(&path, file.size.max(0) as u64, most(&file), &to)
             .await?
         {
-            if let Some(key) = &known {
-                // At once: a later try would give a book this file, which will be deleted.
-                let mut tx = self.pool().begin().await?;
-                discard(&mut tx, key).await?;
-                sqlx::query("UPDATE imports SET current = NULL, bytes_current = 0 WHERE id = $1")
-                    .bind(self.import.id)
-                    .execute(&mut *tx)
-                    .await?;
-                tx.commit().await?;
-                self.import.current = None;
-            }
+            // At once: a later try would give a book this file, which will be deleted.
+            self.forget_current().await?;
             sqlx::query("UPDATE import_problems SET final = true, reason = $2 WHERE id = $1")
                 .bind(missing.id)
                 .bind(reason)
@@ -954,12 +980,24 @@ impl Run<'_> {
 
         let mut tx = self.pool().begin().await?;
         let mut outcome = self.import.outcome.clone();
+        // Locked, so that it does not move to another library now.
+        let is_there: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM books WHERE id = $1 AND library_id = $2 FOR UPDATE")
+                .bind(missing.book_id)
+                .bind(self.import.library_id)
+                .fetch_optional(&mut *tx)
+                .await?;
         // Someone may have given it one in the meantime.
-        match import::add_file(&mut tx, missing.book_id, &stored).await? {
+        let added = match is_there {
+            Some(book) => import::add_file(&mut tx, book, &stored).await?,
+            None => false,
+        };
+        match added {
             true => outcome.add_file(&stored),
             false => discard(&mut tx, &stored.key).await?,
         }
-        sqlx::query("DELETE FROM import_problems WHERE id = $1")
+        // The report still names the file that a book lacks after it moved.
+        sqlx::query("DELETE FROM import_problems WHERE id = $1 AND book_id IS NOT NULL")
             .bind(missing.id)
             .execute(&mut *tx)
             .await?;

@@ -21,6 +21,7 @@ use crate::error::AppError;
 use crate::filters::Scope;
 use crate::proposals;
 use crate::sources::Source;
+use crate::words;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -148,7 +149,8 @@ async fn estimate(
     let all: i64 = count("")
         .build_query_scalar()
         .fetch_one(&state.pool)
-        .await?;
+        .await
+        .map_err(words::error)?;
     let books: i64 = count(NOT_QUEUED)
         .build_query_scalar()
         .fetch_one(&state.pool)
@@ -249,6 +251,19 @@ async fn start(
     .fetch_one(&mut *tx)
     .await?;
 
+    // The books that failed leave their former batch.
+    let mut query = QueryBuilder::new(
+        "WITH taken AS (SELECT q.batch_id FROM batch_books q JOIN books b ON b.id = q.book_id \
+         WHERE q.state = 'failed' AND ",
+    );
+    request.push(&scope, &mut query);
+    query.push(
+        " FOR UPDATE OF q) UPDATE batches SET books = batches.books - t.books FROM \
+         (SELECT batch_id, count(*)::int AS books FROM taken GROUP BY batch_id) t \
+         WHERE id = t.batch_id",
+    );
+    query.build().execute(&mut *tx).await?;
+
     // Books of the same author and series are reviewed one after the other.
     let mut query =
         QueryBuilder::new("INSERT INTO batch_books (book_id, batch_id, position) SELECT b.id, ");
@@ -264,7 +279,8 @@ async fn start(
          limited = false \
          WHERE batch_books.state = 'failed'",
     );
-    let books = query.build().execute(&mut *tx).await?.rows_affected() as i64;
+    let books = query.build().execute(&mut *tx).await;
+    let books = books.map_err(words::error)?.rows_affected() as i64;
     if books == 0 || books > MAX_BOOKS {
         return Err(match books {
             0 => AppError::Rejected("batch_empty", "no book to ask about".to_string()),
@@ -319,13 +335,15 @@ async fn list(
     let mut batches: Vec<Batch> = sqlx::query_as(
         "SELECT b.id, u.name AS started_by, \
          to_char(b.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at, \
-         b.sources, b.model, b.books, b.nothing, b.stopped, b.problem, \
+         b.sources, b.model, b.books - q.trashed AS books, b.nothing, b.stopped, b.problem, \
          b.input_tokens, b.output_tokens, q.waiting, q.ready, q.failed \
          FROM batches b LEFT JOIN users u ON u.id = b.started_by \
          CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE q.state = 'waiting') AS waiting, \
            count(*) FILTER (WHERE q.state = 'ready') AS ready, \
-           count(*) FILTER (WHERE q.state = 'failed') AS failed \
-           FROM batch_books q JOIN books k ON k.id = q.book_id AND k.deleted_at IS NULL \
+           count(*) FILTER (WHERE q.state = 'failed') AS failed, \
+           count(*) FILTER (WHERE q.state IS NULL)::int AS trashed \
+           FROM (SELECT q.batch_id, CASE WHEN k.deleted_at IS NULL THEN q.state END AS state \
+             FROM batch_books q JOIN books k ON k.id = q.book_id) q \
            WHERE q.batch_id = b.id) q \
          WHERE b.library_id = $1 ORDER BY b.created_at DESC LIMIT 20",
     )
@@ -343,7 +361,15 @@ async fn list(
             batch.dollars = price.map(|price| price.of(usage));
         }
     }
-    let ready: i64 = batches.iter().map(|batch| batch.ready).sum();
+    // Those of older batches too.
+    let ready: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM batch_books q JOIN batches b ON b.id = q.batch_id \
+         JOIN books k ON k.id = q.book_id \
+         WHERE b.library_id = $1 AND q.state = 'ready' AND k.deleted_at IS NULL",
+    )
+    .bind(library)
+    .fetch_one(&state.pool)
+    .await?;
     let sources = Source::all(&state.settings).await?;
     let sources: Vec<Value> = sources
         .iter()
@@ -882,19 +908,25 @@ mod tests {
         let wrong = "UPDATE batch_books SET answers = '{\"open_library\": 5}' WHERE position = \
              (SELECT min(position) FROM batch_books)";
         sqlx::query(wrong).execute(&s.app.pool).await.unwrap();
-        assert!(s.worker.next().await.is_err());
-        let waiting = "SELECT count(*) FROM batch_books WHERE state = 'waiting'";
-        let left: i64 = sqlx::query_scalar(waiting)
-            .fetch_one(&s.app.pool)
-            .await
-            .unwrap();
-        assert_eq!(left, 1);
+        s.work().await;
+        let batch = s.batch().await;
+        assert_eq!(
+            (&batch["waiting"], &batch["failed"]),
+            (&json!(1), &json!(0))
+        );
         // It is not tried for ever.
-        for _ in 0..4 {
-            assert!(s.worker.next().await.is_err());
+        for _ in 0..5 {
+            sqlx::query("UPDATE batches SET resume_at = NULL")
+                .execute(&s.app.pool)
+                .await
+                .unwrap();
+            s.work().await;
         }
-        assert!(!s.worker.next().await.unwrap());
-        assert_eq!(s.batch().await["failed"], 1);
+        let batch = s.batch().await;
+        assert_eq!(
+            (&batch["waiting"], &batch["failed"]),
+            (&json!(0), &json!(1))
+        );
     }
 
     #[sqlx::test]
@@ -1005,5 +1037,90 @@ mod tests {
             (&batch["problem"], &batch["waiting"]),
             (&Value::Null, &json!(0))
         );
+    }
+
+    #[sqlx::test]
+    async fn batches_count_the_books_that_they_have(pool: PgPool) {
+        let s = Setting::new(pool).await;
+        let (app, writer) = (&s.app, &s.writer);
+        let admin = app.member(s.library, "admin", false).await;
+        let mut books = Vec::new();
+        for title in ["Broken", "A", "B", "C"] {
+            books.push(s.book(json!({ "title": title, "comments": "x" })).await);
+        }
+        let start = |books: &[Uuid]| {
+            let request = json!({ "sources": ["ai"], "language": "fr", "books": books });
+            let path = s.path("batches");
+            async move { app.post_json(writer, &path, request).await }
+        };
+        start(&books).await;
+        s.work().await;
+        let batch = s.batch().await;
+        assert_eq!(
+            (&batch["books"], &batch["ready"], &batch["failed"]),
+            (&json!(4), &json!(3), &json!(1))
+        );
+
+        // A book that failed goes to the next one.
+        assert_eq!(start(&books[..1]).await["books"], 1);
+        s.work().await;
+        let list = app.get_json(writer, &s.path("batches")).await;
+        assert_eq!(list["batches"][1]["books"], 3);
+
+        // So do those that leave for the trash, for good or not.
+        for (book, books_left) in [(books[1], 2), (books[2], 1)] {
+            let path = format!("/books/{book}");
+            app.post(writer, &format!("{path}/trash"), json!({})).await;
+            let list = app.get_json(writer, &s.path("batches")).await;
+            assert_eq!(list["batches"][1]["books"], books_left);
+            assert_eq!(app.delete(&admin, &path).await, StatusCode::OK);
+            let list = app.get_json(writer, &s.path("batches")).await;
+            assert_eq!(list["batches"][1]["books"], books_left);
+        }
+
+        // Those of old requests, which are not shown, are still to review.
+        sqlx::query(
+            "INSERT INTO batches (library_id, sources, language, books, created_at) \
+             SELECT library_id, sources, language, 0, now() + n * interval '1 second' \
+             FROM batches, generate_series(1, 20) n",
+        )
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let list = app.get_json(writer, &s.path("batches")).await;
+        assert_eq!(list["batches"].as_array().unwrap().len(), 20);
+        assert_eq!(list["ready"], 1);
+    }
+
+    #[sqlx::test]
+    async fn what_cannot_be_kept_does_not_hold_the_others(pool: PgPool) {
+        let s = Setting::new(pool).await;
+        let (app, writer) = (&s.app, &s.writer);
+        for title in ["A", "Bad", "C"] {
+            s.book(json!({ "title": title, "comments": "x" })).await;
+        }
+        // Nothing can be saved about this one.
+        let bad: Uuid = sqlx::query_scalar("SELECT id FROM books WHERE title = 'Bad'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        let check =
+            format!("ALTER TABLE batch_books ADD CHECK (book_id <> '{bad}' OR state <> 'ready')");
+        sqlx::query(sqlx::AssertSqlSafe(check))
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let request = json!({ "sources": ["ai"], "language": "fr" });
+        app.post_json(writer, &s.path("batches"), request).await;
+        for _ in 0..10 {
+            s.work().await;
+            sqlx::query("UPDATE batches SET resume_at = NULL")
+                .execute(&app.pool)
+                .await
+                .unwrap();
+        }
+        let batch = s.batch().await;
+        let counts = ["ready", "failed", "waiting"].map(|name| batch[name].clone());
+        assert_eq!(counts, [json!(2), json!(1), json!(0)]);
     }
 }

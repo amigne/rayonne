@@ -52,7 +52,7 @@
   }
 </script>
 
-<Modal title={$t('trash')} {onClose} wide>
+<Modal title={$t('trash')} {onClose} {busy} wide>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if books?.length === 0}
     <p class="muted">{$t('trash_empty')}</p>

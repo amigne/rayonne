@@ -704,7 +704,7 @@
         "operationId": "find_books",
         "parameters": [
           {
-            "description": "Words of the title, of the names, of the summary or of the tags",
+            "description": "Words of the title, of the names, of the summary, of the tags, or of the text of the files",
             "in": "query",
             "name": "q",
             "schema": {
@@ -1592,6 +1592,20 @@
               }
             },
             "description": "`forbidden`, `token_right_missing`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "too_large",
+                  "error": "Why, in English"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`too_large`"
           },
           "429": {
             "content": {
@@ -2790,7 +2804,7 @@
                 }
               }
             },
-            "description": "`file_too_large`"
+            "description": "`file_too_large`, `too_large`"
           },
           "415": {
             "content": {
@@ -4552,7 +4566,7 @@
                 }
               }
             },
-            "description": "`file_too_large`"
+            "description": "`file_too_large`, `too_large`"
           },
           "415": {
             "content": {

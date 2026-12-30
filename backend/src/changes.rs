@@ -27,13 +27,17 @@ struct Cursor {
     book: Uuid,
 }
 
+/// The year 10000: the database cannot count much further.
+const LAST: i64 = 253_402_300_800_000_000;
+
 impl Cursor {
     fn read(text: &str) -> Option<Self> {
         let mut parts = text.splitn(3, '.');
         let mut next = || parts.next();
+        let time = |text: &str| text.parse().ok().filter(|time| (0..LAST).contains(time));
         Some(Self {
-            from: next()?.parse().ok()?,
-            at: next()?.parse().ok()?,
+            from: time(next()?)?,
+            at: time(next()?)?,
             book: next()?.parse().ok()?,
         })
     }
@@ -193,7 +197,7 @@ async fn moment(pool: &PgPool, text: &str) -> Result<i64, AppError> {
         .fetch_one(pool)
         .await;
     match read {
-        Ok(at) if is_time => Ok(at),
+        Ok(at) if is_time && at < LAST => Ok(at),
         Err(e) if e.as_database_error().is_none() => Err(e.into()),
         _ => Err(AppError::malformed(
             "since: neither a time in ISO 8601 nor the `next` of an answer",
