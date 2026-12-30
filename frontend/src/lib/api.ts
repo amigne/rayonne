@@ -602,6 +602,8 @@ export interface BookRecord {
   /** From 0 to 5, by halves. */
   calibre_rating: number | null;
   status: Status;
+  /** The one that this person read last, which the book may no longer have. */
+  last_format: string | null;
   can_write: boolean;
   /** Has the role of administrator in its library. */
   can_manage: boolean;

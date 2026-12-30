@@ -866,6 +866,7 @@ struct BookDetailRow {
     languages: Vec<String>,
     calibre_rating: Option<i16>,
     status: String,
+    last_format: Option<String>,
 }
 
 async fn book_detail(
@@ -883,6 +884,8 @@ async fn book_detail(
          NULLIF(b.calibre_rating, 0) AS calibre_rating, \
          COALESCE((SELECT r.status FROM reading_status r \
            WHERE r.book_id = b.id AND r.user_id = $2), 'unread') AS status, \
+         (SELECT format FROM reading_positions p WHERE p.book_id = b.id AND p.user_id = $2 \
+           ORDER BY updated_at DESC LIMIT 1) AS last_format, \
          (SELECT name FROM series s WHERE s.id = b.series_id) AS series, \
          (SELECT name FROM publishers p WHERE p.id = b.publisher_id) AS publisher, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
@@ -995,6 +998,8 @@ async fn book_detail(
         // From 0 to 5, by halves.
         "calibre_rating": row.calibre_rating.map(|rating| f64::from(rating) / 2.0),
         "status": user.has(Right::Personal).then_some(row.status),
+        // The one read last, which the book may no longer have.
+        "last_format": row.last_format.filter(|_| user.has(Right::Personal)),
         "formats": formats.iter().map(|(format, size, name, original)| json!({
             "format": format,
             "size": size,
@@ -1472,7 +1477,7 @@ mod tests {
         assert_eq!(kept["position"], json!({ "cfi": "x" }));
         let mut now = app.get_json(&writer, &format!("/books/{book}")).await;
         assert_eq!(now["formats"][0]["name"], "Other");
-        for field in ["formats", "status"] {
+        for field in ["formats", "status", "last_format"] {
             now[field] = record[field].clone();
         }
         assert_eq!(now, record);
@@ -1485,6 +1490,29 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(actions, ["book.format", "book.format_replace"]);
+    }
+
+    #[sqlx::test]
+    async fn the_format_read_last_is_told_to_its_reader(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let ada = app.member(library, "read", true).await;
+        let bob = app.member(library, "read", true).await;
+        let book = app.book(library, "EPUB", &epub(&["One"])).await;
+        let other = app.book(library, "EPUB", &epub(&["Two"])).await;
+        let last = async |who: &Token, book: Uuid| {
+            let record = app.get_json(who, &format!("/books/{book}")).await;
+            record["last_format"].clone()
+        };
+        assert_eq!(last(&ada, book).await, Value::Null);
+        let at = format!("/books/{book}/position");
+        for format in ["epub", "PDF", "EPUB", "PDF"] {
+            let place = json!({ "format": format, "position": { "page": 1 } });
+            assert_eq!(app.put_json(&ada, &at, place).await, StatusCode::OK);
+            assert_eq!(last(&ada, book).await, format.to_uppercase());
+        }
+        assert_eq!(last(&bob, book).await, Value::Null);
+        assert_eq!(last(&ada, other).await, Value::Null);
     }
 
     #[sqlx::test]

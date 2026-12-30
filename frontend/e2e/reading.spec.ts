@@ -63,6 +63,66 @@ for (const { title, book, shown } of readers) {
   });
 }
 
+test('choosing the format to read, found again later', async ({ newPerson, newAccount }) => {
+  const [atlas, ulysses] = [readers[1], readers[0]];
+  const account = await newAccount();
+  const reader = await newPerson();
+  await reader.signIn(account);
+  await reader.createLibrary(unique('Reading'));
+  await reader.addBooks(epub('Ulysses', 'James Joyce'), epub('Emma', 'Jane Austen'));
+  let record = await reader.open('Ulysses');
+  await expect(reader.button('read_choose')).toHaveCount(0);
+  await record.locator('input[type=file]').setInputFiles(pdf('Ulysses'));
+
+  const read = (format: string) =>
+    record.getByRole('button', { name: `${reader.t('read')}, ${format}`, exact: true });
+  await expect(read('EPUB')).toHaveText(`${reader.t('read')} · EPUB`);
+  const triangle = reader.button('read_choose');
+  const { width, height } = (await triangle.boundingBox())!;
+  expect(Math.min(width, height)).toBeGreaterThanOrEqual(40);
+
+  // With the keyboard only.
+  await read('EPUB').focus();
+  await reader.page.keyboard.press('Tab');
+  await expect(triangle).toBeFocused();
+  await reader.page.keyboard.press('Enter');
+  await expect(record.getByRole('menuitemradio', { name: 'EPUB' })).toBeFocused();
+  await expect(record.getByRole('menu')).toBeInViewport({ ratio: 1 });
+  await reader.page.keyboard.press('Escape');
+  await expect(record).toBeVisible();
+  await reader.page.keyboard.press('Enter');
+  await reader.page.keyboard.press('ArrowDown');
+  await reader.page.keyboard.press('Enter');
+  await expect(read('PDF')).toBeVisible();
+  await read('PDF').click();
+  await atlas.shown(reader.page, 1);
+  await reader.button('next').click();
+  await atlas.shown(reader.page, 2);
+  await reader.button('back').click();
+  await expect(read('PDF')).toBeVisible();
+
+  // The other format has its own place.
+  await triangle.click();
+  await record.getByRole('menuitemradio', { name: 'EPUB' }).click();
+  await read('EPUB').click();
+  await ulysses.shown(reader.page, 1);
+  await reader.button('back').click();
+  await expect(read('EPUB')).toBeVisible();
+  await triangle.click();
+  await record.getByRole('menuitemradio', { name: 'PDF' }).click();
+  await read('PDF').click();
+  await atlas.shown(reader.page, 2);
+  await reader.button('next').click();
+  await atlas.shown(reader.page, 3);
+  await reader.button('back').click();
+  await expect(read('PDF')).toBeVisible();
+
+  const later = await newPerson();
+  await later.signIn(account);
+  record = await later.open('Ulysses');
+  await expect(read('PDF')).toBeVisible();
+});
+
 for (const [what, chapters] of [
   ['with fewer chapters', 1],
   ['whose last chapter is shorter', 4],

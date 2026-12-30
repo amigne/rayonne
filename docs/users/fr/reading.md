@@ -10,6 +10,11 @@
 bandes dessinées CBZ et CBR sont pris en charge. Les autres formats peuvent être
 téléchargés, si vous en avez le droit.
 
+Quand un livre a plusieurs de ces formats, le bouton nomme celui qu'il ouvre, comme
+**Lire** · EPUB. Le triangle à côté, **Choisir le format**, donne les autres. La fois suivante,
+sur tous vos appareils, le bouton propose d'abord le dernier format lu. Chaque format garde sa
+propre place.
+
 Sous **Sommaire**, la fiche du livre donne ses chapitres, quand un EPUB ou un PDF a une table
 des matières. Choisissez-en un pour ouvrir le livre à cet endroit. **Reprendre ma lecture** vous
 ramène ensuite à votre place. Après l'ajout d'un fichier, la liste met un moment à apparaître.
