@@ -4,7 +4,10 @@ Changes that matter to those who use or run Rayonne. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.0.1] - 2026-12-30
+
+The database is updated when the server starts: make a backup first, which is needed to go back to
+0.0.0. Downloading `docker-compose.yml` again is optional.
 
 ### Added
 
@@ -68,7 +71,9 @@ Changes that matter to those who use or run Rayonne. The format follows
   while a dialog is open, and the closed side menu of small screens is skipped.
 - Numbers, dates and punctuation follow the language of the interface everywhere.
 - EPUBs whose package has a document type or entities get their text, authors and cover, and
-  chapters protected by DRM are recognised whatever their name.
+  chapters protected by DRM are recognised whatever their name. *Try failed files again*, in
+  *Indexing*, reads the text of
+  those that failed before.
 - A file whose date is 0101-01-01, which Calibre writes when it knows none, gets no date, and one
   without a title no longer gets a French one.
 - English titles keep the capital of a letter, as in "Vitamin A".
@@ -241,5 +246,5 @@ The first release.
 - Docker images for amd64 and arm64.
 - Licences and copyrights of all that the image contains, from the bottom of each page.
 
-[Unreleased]: https://github.com/amigne/rayonne/compare/v0.0.0...dev-0.0.1
+[0.0.1]: https://github.com/amigne/rayonne/releases/tag/v0.0.1
 [0.0.0]: https://github.com/amigne/rayonne/releases/tag/v0.0.0

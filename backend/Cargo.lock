@@ -2131,7 +2131,7 @@ dependencies = [
 
 [[package]]
 name = "rayonne"
-version = "0.0.1-dev"
+version = "0.0.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
