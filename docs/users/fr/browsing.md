@@ -3,6 +3,7 @@
 - [Modes d'affichage](#modes-daffichage)
 - [Trier et filtrer](#trier-et-filtrer)
 - [Choisir plusieurs livres](#choisir-plusieurs-livres)
+- [Modifier plusieurs livres ensemble](#modifier-plusieurs-livres-ensemble)
 - [Parcourir les numéros d'un journal](#parcourir-les-numéros-dun-journal)
 - [Enregistrer une vue](#enregistrer-une-vue)
 - [Chercher](#chercher)
@@ -65,11 +66,32 @@ Une barre indique combien de livres sont choisis :
 - **Mettre à la corbeille**, ou la touche Suppr, les retire tous de la bibliothèque ;
 - **Déplacer vers…** les met dans une autre bibliothèque. Vous pouvez aussi faire glisser l'un d'eux
   vers la barre de gauche : tous le suivent ;
-- **Actions** a aussi de quoi les compléter, changer leur type ou les marquer comme vérifiés. La
+- **Actions** a aussi de quoi [modifier leurs métadonnées](#modifier-plusieurs-livres-ensemble), les compléter, changer leur type ou les marquer comme vérifiés. La
   touche Menu, ou Maj et F10, l'ouvre.
 
 **Annuler**, dans le message qui suit, remet tous les livres où ils étaient. Vous pouvez en choisir
 5 000 à la fois.
+
+## Modifier plusieurs livres ensemble
+
+Choisissez les livres, puis **Modifier les métadonnées** dans **Actions**. La fenêtre montre ce qu'ils
+ont en commun, et **Plusieurs valeurs** là où ils diffèrent. Pour chaque propriété, choisissez ce
+qu'elle devient :
+
+- **Ne pas changer** : rien ne bouge. C'est le choix de départ, pour qu'un champ vide n'efface
+  jamais rien ;
+- **Donner une valeur** : la même pour tous les livres ;
+- **Ajouter ou retirer**, pour les auteurs, les étiquettes et les langues : les autres noms de chaque
+  livre restent ;
+- **Tout remplacer** : seuls les nouveaux noms restent ;
+- **Vider** : la propriété perd sa valeur dans tous les livres.
+
+**Numéroter dans la série** numérote les livres à partir du numéro donné, dans l'ordre où ils sont
+affichés : triez d'abord la liste.
+
+**Vérifier** montre un résumé avant tout changement. Tous les livres changent, ou aucun : si l'un
+d'eux ne le peut pas, le message le nomme. **Annuler**, dans le message de la fin, rend aux livres leurs
+anciennes valeurs, sauf celles que quelqu'un a changées depuis.
 
 ## Parcourir les numéros d'un journal
 

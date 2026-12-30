@@ -14,6 +14,9 @@ Changes that matter to those who use or run Rayonne. The format follows
   Ctrl or Shift and a click, or with the keyboard alone. All of them can go to the trash or to
   another library at once, 5,000 at most, and *Undo* brings them back. Those that cannot be moved are
   named.
+- The metadata of several books can be changed together: a value for all, names to add or to remove,
+  numbers in a series. A summary comes first, all the books change or none, and *Undo* gives them
+  their former values back.
 - The page of a book has links to look for it on Amazon, on Kobo and on the other sites that the
   global administrator chose, first on those in its language. They lead to its own page when Calibre
   gave its Amazon identifier, or else search for its ISBN, or its title. The sites are now under
@@ -38,6 +41,8 @@ Changes that matter to those who use or run Rayonne. The format follows
   longer closes another one. The window of the members of a library stays until a change ends.
 - A note that could not be saved is sent again when the book is closed, and given back if it still
   cannot be. Deleting its passage forgets it.
+- A click on a button right after a name was typed in a list, such as an author or a tag, is no longer
+  lost.
 - A button that copies says when the browser refuses.
 
 ## [0.0.2] - 2026-12-30

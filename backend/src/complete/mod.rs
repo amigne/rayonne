@@ -9,6 +9,7 @@ pub mod job;
 pub mod judge;
 #[cfg(test)]
 pub(crate) mod tests;
+pub mod together;
 
 use std::collections::{BTreeMap, HashSet};
 

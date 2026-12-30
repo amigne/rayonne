@@ -16,7 +16,7 @@ import type {
   ViewSettings,
 } from './browse.svelte';
 import type { Frequency, Issue } from './issues';
-import type { Roles } from './people';
+import type { Role as Work, Roles } from './people';
 import type { Destination, SearchResult } from './search';
 
 export const TOKEN_KEY = 'rayonne_token';
@@ -111,6 +111,49 @@ export interface ManyMoved {
   stayed_count: number;
   /** Why the others were not tried. */
   error: Refused | null;
+}
+
+/** What becomes of a list of names. */
+export interface ListChange {
+  add?: string[];
+  remove?: string[];
+  /** These ones, whatever there was. */
+  replace?: string[];
+}
+/** The same for many books. What is absent does not change. */
+export interface Together {
+  type?: DocumentType;
+  authors?: ListChange;
+  roles?: Partial<Record<Work, ListChange>>;
+  series?: string;
+  /** The number of the first book. */
+  number_from?: number;
+  publisher?: string;
+  pubdate?: string;
+  languages?: ListChange;
+  tags?: ListChange;
+  /** By label. */
+  custom?: Record<string, ListChange>;
+  /** What loses its value: a property, a role, or a column as `#label`. */
+  empty?: string[];
+}
+/** What several books have in common, by property. Columns are named `#label`. */
+export interface SharedValues {
+  total: number;
+  /** Names in use, the most frequent ones first. */
+  names: Record<string, { name: string; books: number }[]>;
+  values: Record<string, { value?: string | null; several?: boolean }>;
+  columns: CustomColumn[];
+}
+export interface ManyEdited {
+  total: number;
+  done: number;
+  over: boolean;
+  changed: number;
+  interrupted: boolean;
+  /** Why no book changed, and the one that prevented it. */
+  error: Refused | null;
+  error_book: string | null;
 }
 
 /** The error in an answer. A proxy may have written something else than JSON. */
@@ -1219,6 +1262,25 @@ export const api = {
       body: JSON.stringify({ books }),
     });
   },
+  sharedValues(library: string, books: string[]): Promise<SharedValues> {
+    return request(`/libraries/${library}/books/shared`, {
+      method: 'POST',
+      body: JSON.stringify({ books }),
+    });
+  },
+  /** `books` in the order of their numbers. The answer comes before the end: see `edited`. */
+  editTogether(library: string, books: string[], change: Together) {
+    return request<{ id: string; total: number }>(`/libraries/${library}/books/edit`, {
+      method: 'POST',
+      body: JSON.stringify({ books, change }),
+    });
+  },
+  edited(id: string): Promise<ManyEdited> {
+    return request(`/edits/${id}`);
+  },
+  undoTogether(id: string): Promise<{ id: string; total: number }> {
+    return request(`/edits/${id}/undo`, { method: 'POST' });
+  },
   /** The identifiers of books, from one place of the list to another. */
   bookIds(
     library: string,
@@ -1229,7 +1291,7 @@ export const api = {
     const part = [...query, ['offset', `${offset}`], ['limit', `${limit}`]];
     return request(`/libraries/${library}/books/ids?${new URLSearchParams(part)}`);
   },
-  /** Those of these books that the filters keep. */
+  /** Those of these books that the filters keep, in the order asked with them. */
   keptBooks(library: string, filters: [string, string][], books: string[]) {
     const path = `/libraries/${library}/books/ids?${new URLSearchParams(filters)}`;
     return request<{ books: string[] }>(path, { method: 'POST', body: JSON.stringify({ books }) });

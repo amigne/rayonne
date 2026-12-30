@@ -3,6 +3,7 @@
 - [Display modes](#display-modes)
 - [Sorting and filtering](#sorting-and-filtering)
 - [Choosing several books](#choosing-several-books)
+- [Changing several books together](#changing-several-books-together)
 - [Going through the issues of a newspaper](#going-through-the-issues-of-a-newspaper)
 - [Saving a view](#saving-a-view)
 - [Searching](#searching)
@@ -64,11 +65,30 @@ A bar tells how many books are chosen:
 - **Move to trash**, or the Delete key, takes all of them out of the library;
 - **Move to…** puts them in another library. You can also drag one of them to the bar on the left:
   all of them follow;
-- **Actions** can also complete them, change their type or mark them as checked. The Menu key, or
+- **Actions** can also [change their metadata](#changing-several-books-together), complete them, change their type or mark them as checked. The Menu key, or
   Shift and F10, opens it.
 
 **Undo**, in the message that follows, puts all the books back where they were. You can choose 5,000
 of them at a time.
+
+## Changing several books together
+
+Choose the books, then **Edit metadata** in **Actions**. The window shows what they have in common, and
+**Several values** where they differ. For each property, choose what becomes of it:
+
+- **Leave as it is**: nothing changes. It is the choice at first, so that an empty field never
+  erases anything;
+- **Set a value**: the same one for all the books;
+- **Add or remove**, for authors, tags and languages: the other names of each book stay;
+- **Replace all**: only the new names stay;
+- **Empty**: the property loses its value in all the books.
+
+**Number in the series** numbers the books from the number that you give, in the order in which they
+are shown: sort the list first.
+
+**Review** shows a summary before anything changes. Either all the books change, or none: if one of
+them cannot, the message names it. **Undo**, in the message at the end, gives the books their former
+values back, except those that someone changed since.
 
 ## Going through the issues of a newspaper
 

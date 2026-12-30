@@ -57,16 +57,18 @@ async fn list(
     Ok(Json(json!({ "books": page.books, "total": page.total })))
 }
 
-/// Those of these books that the filters keep.
+/// Those of these books that the filters keep, in the order asked.
 async fn among(
     State(state): State<AppState>,
     scope: Scope,
+    Query(order): Query<ListQuery>,
     Json(Chosen { books }): Json<Chosen>,
 ) -> Result<Json<Value>, AppError> {
     check(&books)?;
     let mut query = QueryBuilder::new("SELECT b.id FROM books b WHERE ");
     scope.push(&mut query);
     query.push(" AND b.id = ANY(").push_bind(books).push(")");
+    order.push_order(&mut query, &scope)?;
     let mut tx = state.pool.begin().await?;
     words::set_limits(&mut tx).await?;
     let kept = query.build_query_scalar().fetch_all(&mut *tx).await;
@@ -392,6 +394,10 @@ mod tests {
             .post_json(&reader, &format!("{path}?type=comic"), asked.clone())
             .await;
         assert_eq!(kept, json!({ "books": [all[1]] }));
+        let asked = json!({ "books": [all[1], all[30], all[9]] });
+        let ordered = format!("{path}?sort=title&order=desc");
+        let kept = app.post_json(&reader, &ordered, asked.clone()).await;
+        assert_eq!(kept, json!({ "books": [all[30], all[9], all[1]] }));
 
         let stranger = app.user().await;
         assert_eq!(app.get(&stranger, &path).await.0, StatusCode::FORBIDDEN);
