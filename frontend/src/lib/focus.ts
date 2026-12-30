@@ -26,7 +26,7 @@ export function keepFocus(e: KeyboardEvent, panel: HTMLElement | undefined): voi
   const last = items.length - 1;
   const to = at < 0 ? (e.shiftKey ? last : 0) : (at + (e.shiftKey ? last : 1)) % items.length;
   // Between two elements of the same place, the browser does it.
-  const near = Math.abs(to - at) === 1 && to < inside.length === at < inside.length;
+  const near = to - at === (e.shiftKey ? -1 : 1) && to < inside.length === at < inside.length;
   if (at >= 0 && near) return;
   e.preventDefault();
   items[to].focus();
