@@ -25,6 +25,9 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ### Changed
 
+- Comics open at once, whatever their size: only the pages that are read are taken from the storage,
+  and a large comic no longer holds up those who open another one. The list of the pages of a CBR is
+  kept, encrypted, so that opening it again is as fast.
 - The actions for the documents chosen are in a menu, in a bar that stays at the bottom.
 - Programs that send two identifiers of the same type for a book are refused, as in the dialog.
 - EPUBs with a document type that 0.0.1 did not clean are looked at again by themselves, once.

@@ -74,7 +74,7 @@ alone, without the database or the models for the search and the scans:
 | Receiving the file from a browser | 108 MiB |
 
 Files up to 64 MiB can be held whole in memory, by each of the tasks that work in the
-background, by each person who reads a comic, and for each file that someone sends, six at once for
+background, and for each file that someone sends, six at once for
 one person and four for their programs: count 1 GiB for the server, and more if many people do so at once. Making a file smaller, or adding text to a scanned PDF, can
 take more than twice the size of the file, up to 512 MiB, and more for very large images. This is
 done in processes of their own: when no memory is left, the system stops them before the server.
@@ -85,7 +85,8 @@ send. Each needs little for usual files, and stops at 2 GB beyond the size of th
 Beyond 64 MiB, files are in the temporary folder while they are used: `/tmp`, or that of
 `TMPDIR`. With Docker, it is in the container, on the disk of Docker: mount a folder on `/tmp`
 of `app` and `worker` to use another one, that the user 10001 can write in. **Give it room for several times your largest file**: an import, each task in the
-background, each upload and each comic that is open can have one. It should be on a disk: when it
+background and each upload can have one. The parts that were read of the comics that are open are
+there too: 1 GiB at most for all of them, or one comic if it is larger. It should be on a disk: when it
 is in memory (`tmpfs`), files are too. They are not encrypted there, see
 [encryption.md](encryption.md#limits).
 

@@ -13,6 +13,7 @@ use sqlx::PgPool;
 use crate::auth::totp_secret;
 use crate::config::Config;
 use crate::master_key;
+use crate::outlines;
 use crate::routes::passwords;
 use crate::running;
 use crate::sealed::{Key, RecoveryPrivateKey};
@@ -179,6 +180,7 @@ async fn rotate(pool: &PgPool, store: Arc<EncryptedStore>, old: &Key, new: Key) 
     let imports = crate::imports::change_master(pool, old, &new).await?;
     println!("Imports in progress protected with the new key: {imports}");
     print_lost(pool, &new).await?;
+    outlines::forget(pool).await?;
     let mut report = for_each_file(pool, store.clone(), move |store, file| {
         store.change_master(&file.name, &new)
     })
@@ -242,6 +244,7 @@ async fn recover(
     if !is_known {
         master_key::begin_change(pool, new, None).await?;
     }
+    outlines::forget(pool).await?;
     let mut report = for_each_file(pool, store.clone(), move |store, file| {
         store.recover(&file.name, &private, file.sha256.as_deref())
     })

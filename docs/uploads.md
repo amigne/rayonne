@@ -53,7 +53,12 @@ them in the background has limits, beyond which a file is left as it is and the 
 | Reading a comic online | archives of 20,000 files and 4 GiB once unpacked (1 GiB for a solid RAR archive), 64 MiB for a page, and 20 seconds of processor time for a page of a RAR archive older than RAR 5 |
 | Text, chapters and pages of a PDF | the time that its tools may take |
 
-Each of these steps has one file at a time, in a temporary file if it is larger than 64 MiB.
+Each of these steps has one file at a time, in a temporary file if it is larger than 64 MiB. A comic
+is not taken whole to be read online: only its list of files, then the pages asked for, are fetched
+from the storage. Three kinds of files take longer. A solid RAR archive is fetched up to the page
+asked for. An archive that is not built as they usually are, or a file encrypted by the first versions,
+is fetched whole. The files of a CBR are listed in the background after it is added, and this list is
+kept encrypted in the database.
 When less than 256 MiB would be left in the temporary folder, the step waits and is tried again
 later. See [the room and the memory needed](deployment.md#memory-and-temporary-files).
 

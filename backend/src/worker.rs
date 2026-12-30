@@ -18,6 +18,7 @@ use crate::complete::job::Completer;
 use crate::imports::job::{Importer, Setup};
 use crate::indexer::Indexer;
 use crate::looks::Looks;
+use crate::outlines::Outliner;
 use crate::scans::copies::Copier;
 use crate::scans::job::Reader;
 use crate::settings::Settings;
@@ -98,6 +99,9 @@ async fn work(
         }),
         keep("colours and lengths", || {
             Looks::new(pool.clone(), store.clone()).run()
+        }),
+        keep("lists of comics", || {
+            Outliner::new(pool.clone(), store.clone()).run()
         }),
         keep("scans", || Reader::new(pool.clone(), store.clone()).run()),
         keep("PDFs with text", || {
