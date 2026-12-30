@@ -63,6 +63,19 @@ export class BookPages {
     return [...this.pages.values()].flat().find((book) => book.id === id);
   }
 
+  /** Where a book is now, if it is still near this place; otherwise the same place. */
+  async locate(id: string, index: number): Promise<number> {
+    await this.load(index, index);
+    const near = Math.max(0, Math.min(index, this.total - 1));
+    if (!this.total || this.get(near)?.id === id) return near;
+    await this.load(near - PAGE, Math.min(near + PAGE, this.total - 1));
+    for (const [page, books] of this.pages) {
+      const at = books.findIndex((book) => book.id === id);
+      if (at >= 0) return page * PAGE + at;
+    }
+    return near;
+  }
+
   private seen: [number, number] = [0, 0];
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** Loads the books between two places, on screen, and as many before and after.

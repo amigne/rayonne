@@ -23,6 +23,10 @@ can also throw the covers with the mouse: **Inertia** sets how long they keep mo
 
 Your choice is found again on all your devices.
 
+When you reload the page, the same books are on screen, with the same filters and the same search.
+When you open Rayonne again on this device, it shows the last libraries you chose. Signing out
+forgets all of it.
+
 ## Sorting and filtering
 
 Choose the order with the sort button. The one next to it reverses it.

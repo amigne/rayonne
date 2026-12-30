@@ -5,6 +5,7 @@
   import { browse, place } from '../lib/browse.svelte';
   import { glide, position, speedAt, Tracker, type Glide } from '../lib/glide';
   import { byline, cardTitle, locale, shownTitle, t } from '../lib/i18n';
+  import { onResize } from '../lib/steady';
   import CheckBadge from './CheckBadge.svelte';
   import Cover from './Cover.svelte';
   import TypeBadge from './TypeBadge.svelte';
@@ -154,9 +155,24 @@
       placed = { books, step };
       root.scrollLeft = inside(place.current?.index ?? 0) * step;
       left = root.scrollLeft;
+      lookUp();
       remember();
     });
   });
+
+  /** Where the covers were in the window. */
+  let top = 0;
+  function lookUp(): void {
+    top = root?.getBoundingClientRect().top ?? 0;
+  }
+  /** Suggestions that come above must not push away the covers that one is going through. */
+  function hold(): void {
+    if (!root) return;
+    const by = root.getBoundingClientRect().top - top;
+    if (placed && current > 0) window.scrollBy({ top: by, behavior: 'instant' });
+    lookUp();
+  }
+  $effect(() => (root ? onResize(root, hold) : undefined));
 
   const keys: Record<string, (index: number) => number> = {
     ArrowLeft: (index) => index - 1,
@@ -222,6 +238,8 @@
 
   const number = $derived(new Intl.NumberFormat($locale));
 </script>
+
+<svelte:window onscroll={lookUp} onresize={hold} />
 
 <div class="booklist carousel">
   <div
