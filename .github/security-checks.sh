@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # The image of a tool, in the version that this file gives.
-image() { sed -n "s/^FROM \(.*\) AS $1$/\1/p" .github/images/Dockerfile; }
+image() { sed -n "s/^FROM \(.*\) AS $1$/\1/p" docker/Dockerfile; }
 tool() { docker run --rm --volume "$PWD:/repo:ro" --workdir /repo "$@"; }
 
 # Known advisories, of medium severity or above for JavaScript, and any for Rust.
@@ -44,7 +44,7 @@ secrets() {
 images() {
   local found
   found=$(sed -nE 's/^(FROM (--platform=[^ ]+ )?| *image: |# syntax=)([^ ]+[:@][^ ]+).*/\3/p' \
-    Dockerfile docker-compose.yml .github/images/Dockerfile .github/workflows/*.yml |
+    Dockerfile docker-compose.yml docker/Dockerfile .github/workflows/*.yml |
     grep -v '^ghcr.io/amigne/rayonne:' | sort -u)
   if grep -vE '^[^@]+:[^@]+@sha256:[0-9a-f]{64}$' <<<"$found"; then
     echo "these images have no digest" && return 1
