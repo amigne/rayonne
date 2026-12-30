@@ -434,7 +434,7 @@ pub async fn restore_book(
                 e => e,
             })?;
             auth::ensure_library_write(&state.pool, &user, library).await?;
-            match trash::restore(&state.pool, book).await {
+            match trash::restore(&state.pool, library, book).await {
                 // Someone else has just done it.
                 Err(AppError::Rejected("not_in_trash", _)) => audit::skip(),
                 done => done?,

@@ -629,6 +629,7 @@ impl Book<'_> {
             }
         }
         let mut used = self.entries.iter().map(|e| e.name.to_lowercase()).collect();
+        let time = images::Time::start();
         for (i, entry) in self.entries.iter().enumerate() {
             if entry.folder || plan.changes.contains_key(&i) {
                 continue;
@@ -651,7 +652,7 @@ impl Book<'_> {
                 && all.iter().all(|i| self.fixed(*i, scripts).is_none())
                 && items.clone().all(|item| item.media_type.is_some());
             let data = read(zip, i)?;
-            match images::smaller(&data, entry.packed, movable) {
+            match time.smaller(&data, entry.packed, movable) {
                 images::Smaller::Same(content) => {
                     let sizes = (entry.packed, images::packed(&content));
                     log.add(Code::Compressed, &entry.name, None, Some(sizes));

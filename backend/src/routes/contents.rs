@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::books::book_library;
-use super::edit::writable_book;
+use super::edit::{lock_book, writable_book};
 use super::AppState;
 use crate::articles::{self, Article};
 use crate::audit;
@@ -93,10 +93,11 @@ async fn replace_articles(
     Json(edit): Json<Articles>,
 ) -> Result<Json<Value>, AppError> {
     audit::detail("fields", vec!["articles"]);
-    writable_book(&state, &user, book_id).await?;
+    let library = writable_book(&state, &user, book_id).await?;
     let articles = articles::check(edit.articles)?;
     let mut tx = state.pool.begin().await?;
-    // Locks the book, so that two edits cannot interleave.
+    // Two edits cannot interleave.
+    lock_book(&mut tx, library, book_id).await?;
     let kind: Kind =
         sqlx::query_scalar("UPDATE books SET last_modified = now() WHERE id = $1 RETURNING kind")
             .bind(book_id)

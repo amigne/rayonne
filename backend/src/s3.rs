@@ -27,6 +27,7 @@ use reqwest::{Method, Response, StatusCode};
 use sha2::{Digest, Sha256};
 use tokio::runtime::Runtime;
 
+use crate::outside;
 use crate::storage::{self, Object, ObjectStore};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -108,7 +109,12 @@ impl S3Store {
             endpoint.clone()
         };
         // No limit on the whole time: a large file takes long on a slow line.
-        let client = || reqwest::Client::builder().connect_timeout(Duration::from_secs(10));
+        let client = || {
+            // A signature is only right for one address.
+            let none = reqwest::redirect::Policy::none();
+            let client = reqwest::Client::builder().redirect(none);
+            client.connect_timeout(Duration::from_secs(10))
+        };
         // This one also counts the time that a content takes to leave.
         let sender = client().timeout(SENDING).build();
         let client = client().read_timeout(wait).build();
@@ -279,7 +285,7 @@ impl S3Store {
             let status = response.status();
             Ok::<_, reqwest::Error>(match status.is_success() {
                 true => Ok(response),
-                false => Err((status, response.text().await.unwrap_or_default())),
+                false => Err((status, outside::reason(response).await)),
             })
         })?;
         match answer.with_context(|| format!("{method} S3 {key}"))? {

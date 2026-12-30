@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 use crate::allowance::{Limits, Payer};
 use crate::error::AppError;
+use crate::outside::{self, Unread};
 use crate::settings::{self, Settings};
 
 const ANTHROPIC_URL: &str = "https://api.anthropic.com";
@@ -19,6 +20,8 @@ const ANTHROPIC_VERSION: &str = "2023-06-01";
 const ANTHROPIC_MODEL: &str = "claude-haiku-5-5";
 /// What the model may write, including what it thinks before answering.
 const MAX_TOKENS: u32 = 16_000;
+/// Far more than what a model can write.
+const MAX_ANSWER_BYTES: usize = 8 << 20;
 pub const OPENAI_URL: &str = "https://api.openai.com/v1";
 
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -360,7 +363,7 @@ impl Model {
         let response = request.send().await?;
         let status = response.status();
         if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
+            let body = outside::reason(response).await;
             let body: String = body.chars().take(500).collect();
             let reason = format!("{} {status}: {body}", self.recipient());
             let failure = match status {
@@ -376,7 +379,14 @@ impl Model {
             let paid = matches!(status.as_u16(), 502 | 504 | 524);
             return Err(Unanswered { failure, paid });
         }
-        Ok(response.json().await?)
+        match outside::json(response, MAX_ANSWER_BYTES).await {
+            Ok(answer) => Ok(answer),
+            Err(Unread::Cut(e)) => Err(e.into()),
+            Err(e) => Err(Unanswered {
+                failure: Failure::Other(format!("the answer cannot be read: {e:?}")),
+                paid: true,
+            }),
+        }
     }
 }
 

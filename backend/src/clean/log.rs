@@ -44,6 +44,8 @@ pub enum Code {
     /// The pages would come in another order.
     ImageOrder,
     ImageNoTool,
+    /// Those before it took all the time that a file may take.
+    ImageNoTime,
 }
 
 impl Code {
@@ -88,6 +90,7 @@ impl Kind {
                 ImageName,
                 ImageOrder,
                 ImageNoTool,
+                ImageNoTime,
             ],
         }
     }

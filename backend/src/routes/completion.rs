@@ -10,7 +10,7 @@ use sqlx::QueryBuilder;
 use uuid::Uuid;
 
 use super::batches::MAX_CHOSEN;
-use super::edit::{writable_book, BookEdit};
+use super::edit::{lock_book, writable_book, BookEdit};
 use super::AppState;
 use crate::ai::{self, Model};
 use crate::allowance;
@@ -303,6 +303,7 @@ async fn undo(
 ) -> Result<Json<Value>, AppError> {
     let library = writable_book(&state, &user, book).await?;
     let mut tx = state.pool.begin().await?;
+    lock_book(&mut tx, library, book).await?;
     if !complete::undo(&mut tx, library, book).await? {
         return Err(AppError::rejected("undo_empty", "nothing to bring back"));
     }
@@ -329,6 +330,7 @@ async fn confirm(
 ) -> Result<Json<Value>, AppError> {
     let library = writable_book(&state, &user, book).await?;
     let mut tx = state.pool.begin().await?;
+    lock_book(&mut tx, library, book).await?;
     sqlx::query("UPDATE books SET last_modified = now() WHERE id = $1")
         .bind(book)
         .execute(&mut *tx)

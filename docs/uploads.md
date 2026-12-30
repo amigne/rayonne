@@ -82,7 +82,8 @@ if the new file is not smaller, the original stays. So do files that are signed,
 protected, damaged or larger than 512 MiB, those whose files share their content, and PDF and CBR files. In doubt about a part of a file, it is kept.
 
 Each file is cleaned in a process of its own, with 4 GB of addresses beyond its size and six
-hours at most. A file that needs more is left as it is: the log says that it is too large.
+hours at most. A file that needs more is left as it is, with the result `failed`. Its images take three
+hours at most: those that are left then stay as they are.
 
 The original is removed from the storage about an hour later. The SHA-256 of both files are
 kept, so that either is recognised when it is added again.
@@ -100,7 +101,8 @@ or those of chosen books:
   asked for or not. A decision has a `code`, such as `removed_unused` or
   `image_not_smaller`, which the interface translates, the name of a file in the archive,
   and sizes. A file that was left alone has a `result` that says why: `format`,
-  `protected`, `signed`, `damaged`, `too_large`, `refused` with what the last check found,
+  `protected`, `signed`, `damaged`, `too_large`, `failed` when it took too long or too much
+  memory or stopped on an error, `refused` with what the last check found,
   `unavailable` when storage failed, or `interrupted` when its cleaning was
   stopped three times, by a restart or for want of memory.
 

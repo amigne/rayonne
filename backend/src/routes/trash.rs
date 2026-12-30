@@ -85,10 +85,15 @@ async fn trash_book(
 pub async fn trash(state: &AppState, user: &AuthUser, book_id: Uuid) -> Result<(), AppError> {
     let library_id = book_library(&state.pool, book_id).await?;
     auth::ensure_library_write(&state.pool, user, library_id).await?;
-    sqlx::query("UPDATE books SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL")
-        .bind(book_id)
-        .execute(&state.pool)
-        .await?;
+    // It can have moved to another library since.
+    sqlx::query(
+        "UPDATE books SET deleted_at = now() \
+         WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL",
+    )
+    .bind(book_id)
+    .bind(library_id)
+    .execute(&state.pool)
+    .await?;
     Ok(())
 }
 
@@ -99,17 +104,20 @@ pub async fn restore_book(
 ) -> Result<Json<Value>, AppError> {
     let library_id = trashed_book_library(&state.pool, book_id).await?;
     auth::ensure_library_write(&state.pool, &user, library_id).await?;
-    restore(&state.pool, book_id).await?;
+    restore(&state.pool, library_id, book_id).await?;
     Ok(Json(json!({ "id": book_id })))
 }
 
-/// Takes a book out of the trash. The caller checks the rights.
-pub async fn restore(pool: &sqlx::PgPool, book_id: Uuid) -> Result<(), AppError> {
-    let done =
-        sqlx::query("UPDATE books SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL")
-            .bind(book_id)
-            .execute(pool)
-            .await?;
+/// Takes a book out of the trash of a library. The caller checks the rights.
+pub async fn restore(pool: &sqlx::PgPool, library: Uuid, book: Uuid) -> Result<(), AppError> {
+    let done = sqlx::query(
+        "UPDATE books SET deleted_at = NULL \
+         WHERE id = $1 AND library_id = $2 AND deleted_at IS NOT NULL",
+    )
+    .bind(book)
+    .bind(library)
+    .execute(pool)
+    .await?;
     // It was restored or deleted for good in the meantime.
     match done.rows_affected() {
         0 => Err(not_in_trash()),
@@ -129,9 +137,11 @@ pub async fn purge_book(
     let mut tx = state.pool.begin().await?;
     // Locks the book, so that it cannot be restored or get a new cover meanwhile.
     let covers: (Option<String>, Option<String>) = sqlx::query_as(
-        "SELECT cover_object_key, previous_cover_key FROM books WHERE id = $1 AND deleted_at IS NOT NULL FOR UPDATE",
+        "SELECT cover_object_key, previous_cover_key FROM books \
+         WHERE id = $1 AND library_id = $2 AND deleted_at IS NOT NULL FOR UPDATE",
     )
     .bind(book_id)
+    .bind(library_id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(not_in_trash)?;
@@ -179,10 +189,19 @@ mod tests {
         let app = TestApp::new(pool);
         let library = app.library().await;
         let book = app.book(library, "EPUB", b"content").await;
-        for id in [book, Uuid::new_v4()] {
-            let refused = restore(&app.pool, id).await.unwrap_err();
+        let refused = async |library, id| {
+            let refused = restore(&app.pool, library, id).await.unwrap_err();
             assert_eq!(refused.describe()["code"], "not_in_trash");
-        }
+        };
+        refused(library, book).await;
+        refused(library, Uuid::new_v4()).await;
+        // Another library than the one whose rights were checked.
+        sqlx::query("UPDATE books SET deleted_at = now()")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        refused(app.library().await, book).await;
+        restore(&app.pool, library, book).await.unwrap();
     }
 
     /// Titles or sizes seen through every endpoint that lists books.
@@ -345,6 +364,13 @@ mod tests {
         let id = before["books"][0]["id"].as_str().unwrap().to_string();
         app.post(&writer, &format!("/books/{id}/trash"), EMPTY)
             .await;
+        assert_eq!(app.get_json(&writer, &list).await["total"], 0);
+        // A program that can only add does not bring it back.
+        let adding = app
+            .program(&writer, Some(&["catalogue", "add"]), None)
+            .await;
+        let status = app.upload(&adding, library, "a.pdf", b"%PDF-same").await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(app.get_json(&writer, &list).await["total"], 0);
         app.upload(&writer, library, "a.pdf", b"%PDF-same").await;
         assert_eq!(app.get_json(&writer, &list).await, before);

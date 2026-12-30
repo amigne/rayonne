@@ -1,7 +1,7 @@
 //! Makes images smaller without changing a pixel.
 
 use std::io::Cursor;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use image::metadata::Orientation;
 use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageFormat, ImageReader, Limits};
@@ -154,6 +154,26 @@ impl<'a> Pixels<'a> {
                 }
                 spread(&large[..*n])
             }
+        }
+    }
+}
+
+/// For the images of one file, all together: many can each take as long as they may.
+const MAX_TIME: Duration = Duration::from_secs(3 * 3600);
+
+/// The time that is left for the images of a file.
+pub struct Time(Instant);
+
+impl Time {
+    pub fn start() -> Self {
+        Self(Instant::now() + MAX_TIME)
+    }
+
+    /// Same as [`smaller`], but leaves the images as they are once the time has passed.
+    pub fn smaller(&self, data: &[u8], stored: u64, convert: bool) -> Smaller {
+        match kind(data) {
+            Some(_) if Instant::now() >= self.0 => Smaller::No(Code::ImageNoTime),
+            _ => smaller(data, stored, convert),
         }
     }
 }
@@ -372,4 +392,22 @@ fn jpeg(data: &[u8], progressive: bool) -> Result<Vec<u8>, Code> {
         poppler::PdfError::NoTool => Code::ImageNoTool,
         poppler::PdfError::File(_) => Code::ImageUnreadable,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn images_stay_as_they_are_once_the_time_has_passed() {
+        let mut image = Cursor::new(Vec::new());
+        let pixels = DynamicImage::new_rgb8(64, 64);
+        pixels.write_to(&mut image, ImageFormat::Bmp).unwrap();
+        let image = image.into_inner();
+        let size = image.len() as u64;
+        let done = Time::start().smaller(&image, size, true);
+        assert!(matches!(done, Smaller::Png(_)));
+        let late = Time(Instant::now()).smaller(&image, size, true);
+        assert!(matches!(late, Smaller::No(Code::ImageNoTime)));
+    }
 }

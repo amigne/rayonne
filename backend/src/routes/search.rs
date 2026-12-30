@@ -1,6 +1,7 @@
 //! Search by words and by meaning, state of the index, and similar books.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use axum::extract::{Path, Query, State};
@@ -21,6 +22,7 @@ use crate::excerpt;
 use crate::filters::Scope;
 use crate::issues::{ISSUE, PERIODICAL};
 use crate::kind::Kind;
+use crate::ratelimit::TokenRate;
 use crate::text::visible_chars;
 use crate::vectors;
 use crate::words::{self, Turn, Words};
@@ -117,6 +119,10 @@ struct IndexRequest {
     all: bool,
 }
 
+/// Of each library: three at once, then one every eight hours.
+static WHOLE_INDEXINGS: LazyLock<TokenRate> =
+    LazyLock::new(|| TokenRate::of(3.0, Duration::from_secs(24 * 3600)));
+
 /// Queues the books and files that failed, or the whole library.
 async fn index_library(
     State(state): State<AppState>,
@@ -125,6 +131,11 @@ async fn index_library(
     Json(request): Json<IndexRequest>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    if request.all {
+        // The administrator of the server can pay for each vector.
+        let rate = WHOLE_INDEXINGS.spend(&library_id.to_string());
+        rate.map_err(AppError::TooFast)?;
+    }
     let mut tx = state.pool.begin().await?;
     sqlx::query(
         "DELETE FROM book_embeddings e USING books b \
