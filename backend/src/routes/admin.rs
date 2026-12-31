@@ -343,6 +343,8 @@ async fn get_absent(
     Ok(Json(json!({
         "share": absent::share(s).await?,
         "shops": shops::all(s).await?,
+        // Those that can be added without typing their address.
+        "known": shops::known(),
         // Without one, no such book is found.
         "source": source.as_ref().map(Source::name),
     })))

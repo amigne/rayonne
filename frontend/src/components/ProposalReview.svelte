@@ -419,7 +419,17 @@
       </li>
     {/if}
   {/each}
-  {#if nothing}<li>{$t('src_nothing')}</li>{/if}
+  {#if nothing}
+    <li>
+      {$t('src_nothing')}
+      {#if book.offers?.length}
+        {$t('find_on')}
+        {#each book.offers as { name, url }, i (i)}
+          {i ? ' · ' : ''}<a href={url} target="_blank" rel="noopener noreferrer">{name} ↗</a>
+        {/each}
+      {/if}
+    </li>
+  {/if}
 </ul>
 
 {#if Object.values(found).some((list) => list.length)}

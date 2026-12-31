@@ -3,6 +3,7 @@
 - [Sources publiques](#sources-publiques)
 - [IA](#ia)
 - [Recherche par le sens](#recherche-par-le-sens)
+- [Liens vers les librairies](#liens-vers-les-librairies)
 - [Suggestions de livres absents](#suggestions-de-livres-absents)
 
 Ces réglages sont dans le menu du compte, sous **Administration**, dans des onglets. Tous sont facultatifs. Les clés
@@ -64,10 +65,24 @@ Sans ce serveur local, une clé sous **Recherche par le sens** confie le calcul 
 fiches et le texte des recherches lui sont envoyés, et la recherche porte alors sur les seules
 fiches.
 
+## Liens vers les librairies
+
+Sous **Librairies**, choisissez les sites que **Trouver sur…** propose sur la fiche d'un livre.
+Kobo et les sites d'Amazon en français, en allemand et en anglais y sont au départ.
+
+1. Sous **Site d’Amazon à ajouter**, choisissez un autre pays, puis **Ajouter**. Pour tout autre
+   site, choisissez **Ajouter un autre site** et donnez l'adresse de sa recherche.
+2. **En premier pour les livres en** donne les langues d'un site : il passe alors en premier pour
+   ces livres. Les autres gardent l'ordre de la liste.
+3. Désactivez ou retirez les sites inutiles, puis **Enregistrer**. Sans aucun site, les livres
+   n'ont pas ces liens.
+
+Un site n'est contacté que si quelqu'un suit un lien. Rayonne n'y lit rien.
+
 ## Suggestions de livres absents
 
 Sous **Livres absents**, choisissez la part maximale de livres absents parmi les
-suggestions, et les sites où les chercher. Avec 0, ces suggestions sont désactivées.
+suggestions. Leurs liens mènent aux sites choisis sous **Librairies**. Avec 0, ces suggestions sont désactivées.
 
 [Plus de détails sur les sources et l'IA](../../metadata.md) et
 [sur la recherche](../../search.md) (en anglais).

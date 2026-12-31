@@ -1,7 +1,9 @@
 <script lang="ts" module>
   export interface MenuItem {
     label: string;
-    run: () => void;
+    run?: () => void;
+    /** Opens this address in another tab, which does not learn that of Rayonne. */
+    href?: string;
     /** For a choice between the items: whether this one is chosen. */
     chosen?: boolean;
   }
@@ -45,7 +47,7 @@
   function run(item: MenuItem): void {
     // A dialog gives the focus back to what had it when it opened: the button.
     close();
-    item.run();
+    item.run?.();
   }
 
   const entries = () =>
@@ -106,7 +108,17 @@
         onkeydown={onKeydown}
       >
         {#each items as item (item.label)}
-          {#if item.chosen === undefined}
+          {#if item.href}
+            <a
+              role="menuitem"
+              href={item.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              onclick={() => run(item)}
+            >
+              {item.label}
+            </a>
+          {:else if item.chosen === undefined}
             <button type="button" role="menuitem" onclick={() => run(item)}>{item.label}</button>
           {:else}
             <button

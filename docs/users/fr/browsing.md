@@ -5,6 +5,7 @@
 - [Parcourir les numéros d'un journal](#parcourir-les-numéros-dun-journal)
 - [Enregistrer une vue](#enregistrer-une-vue)
 - [Chercher](#chercher)
+- [Chercher un livre ailleurs](#chercher-un-livre-ailleurs)
 
 ## Modes d'affichage
 
@@ -77,3 +78,10 @@ montre ceux qui correspondent.
 
 Choisissez un extrait ou un article pour ouvrir le livre à cet endroit. Votre place dans le livre est
 gardée : **Reprendre ma lecture** vous y ramène.
+
+## Chercher un livre ailleurs
+
+**Trouver sur…**, sur la fiche d'un livre, ouvre ce livre sur le site d'une librairie, dans un autre
+onglet. Les sites dans la langue du livre viennent en premier. Rayonne y cherche son ISBN, ou son
+titre et son auteur. Un site n'apprend rien tant que vous ne l'avez pas choisi. L'administrateur
+global choisit les sites.

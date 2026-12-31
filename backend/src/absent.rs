@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::error::AppError;
 use crate::names::Field;
 use crate::settings::{self, Settings};
-use crate::shops::{Offer, Shop};
+use crate::shops::{self, Offer, Shop, Wanted};
 use crate::sources::{main_title, plain, Pace, Question, Source, Topic, Work};
 use crate::taste::About;
 
@@ -63,9 +63,15 @@ impl AsRef<About> for Absent {
 
 impl Absent {
     pub fn offer(&mut self, shops: &[Shop]) {
-        let author = self.about.authors.first().map(String::as_str);
-        let offer = |shop: &Shop| shop.offer(&self.about.title, author, self.isbn.as_deref());
-        self.offers = shops.iter().filter_map(offer).collect();
+        let book = Wanted {
+            title: &self.about.title,
+            author: self.about.authors.first().map(String::as_str),
+            isbn: self.isbn.as_deref(),
+            identifiers: &[],
+            // Its source knows many editions.
+            languages: &[],
+        };
+        self.offers = shops::offers(shops, &book);
     }
 }
 

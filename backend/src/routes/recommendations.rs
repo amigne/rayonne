@@ -565,7 +565,9 @@ mod tests {
         assert_eq!(saga["because"]["id"], json!(first));
         let offers = json!([
             { "name": "Kobo", "url": "https://www.kobo.com/search?query=Le%20Milieu%20Ann%20Lee" },
-            { "name": "Amazon", "url": "https://www.amazon.com/s?k=Le%20Milieu%20Ann%20Lee" } ]);
+            { "name": "Amazon.fr", "url": "https://www.amazon.fr/s?k=Le%20Milieu%20Ann%20Lee" },
+            { "name": "Amazon.de", "url": "https://www.amazon.de/s?k=Le%20Milieu%20Ann%20Lee" },
+            { "name": "Amazon.com", "url": "https://www.amazon.com/s?k=Le%20Milieu%20Ann%20Lee" } ]);
         assert_eq!(saga["offers"], offers);
         let cover = format!(
             "/recommendations/covers/open_library/{}",

@@ -35,6 +35,7 @@ use crate::kind::Kind;
 use crate::roles::{self, Roles};
 use crate::scans;
 use crate::sealed::Plain;
+use crate::shops;
 use crate::sources::Source;
 use crate::words::{self, Turn, Words};
 use crate::{import, metadata};
@@ -960,6 +961,15 @@ async fn book_detail(
     let sources = sources.iter().filter(|source| source.knows(row.kind));
     let sources: Vec<Value> = sources.map(Source::describe).collect();
 
+    let wanted = shops::Wanted {
+        title: &row.title,
+        author: row.authors.first().map(String::as_str),
+        isbn: row.isbn.as_deref(),
+        identifiers: &identifiers,
+        languages: &row.languages,
+    };
+    let offers = shops::offers(&shops::all(&state.settings).await?, &wanted);
+
     let scan = scans::describe(&state.pool, book_id).await?;
     let completion = complete::describe(&mut *state.pool.acquire().await?, book_id).await?;
 
@@ -970,6 +980,8 @@ async fn book_detail(
         // Its pages that are only images, or null.
         "scan": scan,
         "sources": sources,
+        // Links to sites where it can be looked for.
+        "offers": offers,
         "can_write": role != "read",
         "can_manage": role == "admin",
         "custom_columns": columns,
@@ -1490,6 +1502,83 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(actions, ["book.format", "book.format_replace"]);
+    }
+
+    #[sqlx::test]
+    async fn a_book_can_be_looked_for_in_the_shops(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", true).await;
+        let reader = app.member(library, "read", false).await;
+        let admin = app.member(library, "admin", false).await;
+        sqlx::query(
+            "UPDATE users SET is_global_admin = TRUE WHERE id = (SELECT user_id \
+             FROM library_members WHERE library_id = $1 AND role = 'admin')",
+        )
+        .bind(library)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let settings = "/admin/settings/absent";
+        let book = app.book(library, "EPUB", &epub(&["One"])).await;
+        let path = format!("/books/{book}");
+        let offers = async || -> Vec<(String, String)> {
+            let record = app.get_json(&reader, &path).await;
+            let offers = record["offers"].as_array().unwrap().iter();
+            let text = |value: &Value| value.as_str().unwrap().to_string();
+            offers
+                .map(|o| (text(&o["name"]), text(&o["url"])))
+                .collect()
+        };
+        assert_eq!(offers().await.len(), 4);
+        let edit = json!({ "title": "Été", "authors": ["Zoé", "Ann"], "languages": ["fr"],
+            "identifiers": [{ "type": "isbn", "val": "9782070360024" },
+                { "type": "amazon_de", "val": "B00DEUTSCH" }] });
+        assert_eq!(app.patch(&writer, &path, edit).await, StatusCode::OK);
+        let found = offers().await;
+        let first = "https://www.amazon.fr/s?k=9782070360024";
+        assert_eq!(found[0], ("Amazon.fr".into(), first.into()));
+        let page = "https://www.amazon.de/dp/B00DEUTSCH";
+        assert!(found.contains(&("Amazon.de".into(), page.into())));
+
+        // Those chosen before sites had languages. What was removed does not come back.
+        let before = r#"[{"name":"Mine","url":"https://x.org/?q={query}","enabled":true},
+            {"name":"A","url":"https://www.amazon.fr/s?k={query}","enabled":true},
+            {"name":"Off","url":"https://y.org/?q={query}","enabled":false}]"#;
+        sqlx::query("INSERT INTO app_settings (key, value) VALUES ('shops', $1)")
+            .bind(before)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let names = |found: Vec<(String, String)>| -> Vec<String> {
+            found.into_iter().map(|(name, _)| name).collect()
+        };
+        assert_eq!(names(offers().await), ["A", "Mine"]);
+        let shops = app.get_json(&admin, settings).await;
+        assert_eq!(shops["shops"][1]["languages"], json!(["fra"]));
+        assert_eq!(shops["known"].as_array().unwrap().len(), 9);
+
+        // The administrator chooses the languages, whatever the share of absent books.
+        let change = json!({ "share": 0, "shops": [
+            { "name": "A", "url": "https://www.amazon.fr/s?k={query}", "enabled": true, "languages": [] },
+            { "name": "Mine", "url": "https://x.org/?q={query}", "enabled": true, "languages": ["French"] } ] });
+        assert_eq!(
+            app.put_json(&reader, settings, change.clone()).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(app.put_json(&admin, settings, change).await, StatusCode::OK);
+        assert_eq!(names(offers().await), ["Mine", "A"]);
+        let wrong = json!({ "shops": [{ "name": "A", "url": "https://x.org/?q={query}",
+            "enabled": true, "languages": ["blabla"] }] });
+        assert_eq!(
+            app.put_json(&admin, settings, wrong).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            app.put_json(&admin, settings, json!({ "shops": [] })).await,
+            StatusCode::OK
+        );
+        assert_eq!(offers().await, []);
     }
 
     #[sqlx::test]

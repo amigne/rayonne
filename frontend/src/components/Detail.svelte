@@ -473,6 +473,19 @@
         {/if}
       </div>
 
+      {#if book.offers?.length}
+        <div class="find">
+          <Menu
+            label={$t('find_on')}
+            class="ghost small"
+            start
+            items={book.offers.map(({ name, url }) => ({ label: name, href: url }))}
+          >
+            {#snippet trigger()}{$t('find_on')}{/snippet}
+          </Menu>
+        </div>
+      {/if}
+
       {#if book.can_write}
         {#if book.completion.state === 'waiting'}
           <p class="muted waiting">{$t('completion_book_waiting')}</p>
@@ -939,6 +952,11 @@
     width: 1rem;
     height: 1rem;
     fill: currentColor;
+  }
+
+  .find {
+    display: flex;
+    margin-top: var(--space-3);
   }
 
   .waiting {

@@ -361,20 +361,31 @@ export interface AbsentBook extends Reasoned {
   cover: string | null;
   /** Its page in the source. */
   url: string | null;
-  offers: { name: string; url: string }[];
+  offers: Offer[];
 }
 
-/** Where a book can be found: an address with blanks. */
+/** A link to a site where a book can be looked for. */
+export interface Offer {
+  name: string;
+  url: string;
+}
+
+/** Such a site: an address with blanks. */
 export interface Shop {
   name: string;
   url: string;
   enabled: boolean;
+  /** Codes. It goes first for the books in these languages. */
+  languages: string[];
 }
 
 export interface AbsentSettings {
   /** Most absent books among those recommended, as a percentage. */
   share: number;
+  /** For all books, those of the libraries too. */
   shops: Shop[];
+  /** Those that can be added without typing their address. */
+  known: Shop[];
   /** Who finds them, if anyone. */
   source: string | null;
 }
@@ -620,6 +631,8 @@ export interface BookRecord {
   custom: { label: string; value: string }[];
   /** Those that can be asked about it. */
   sources: Source[];
+  /** Sites where it can be looked for, the best one first. */
+  offers: Offer[];
   /** Where its values come from, and those to check. */
   completion: Completion;
   /** Its pages that are only images, if it has some. */
