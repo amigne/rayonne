@@ -64,6 +64,7 @@
   const passwordToken = new URLSearchParams(window.location.search).get('password');
   function passwordChosen(): void {
     setToken(null);
+    forgetKept();
     leavePassword();
   }
   const leavePassword = (): void => window.location.assign('/');
@@ -96,8 +97,11 @@
       if (token) onLogin(await api.me());
     } catch (e) {
       if (!(e instanceof ApiError) || e.status !== 401) unreachable = $explain(e);
-      // Someone else may have signed in since.
-      else if (getToken() === token) setToken(null);
+      // The session is over, unless someone signed in since: the next person may be another one.
+      else if (!getToken() || getToken() === token) {
+        setToken(null);
+        forgetKept();
+      }
     }
     ready = true;
   }

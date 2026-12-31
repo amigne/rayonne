@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::edit::writable_book;
 use super::AppState;
 use crate::apart;
-use crate::auth::AuthUser;
+use crate::auth::{share, AuthUser};
 use crate::error::AppError;
 use crate::proposals::{answer, record, Extent};
 use crate::sources::{Lookup, Source};
@@ -70,7 +70,7 @@ async fn propose(
     // It goes through the names of the whole library.
     let pool = state.pool.clone();
     let compare = async move { answer(&pool, library_id, &record, found, Extent::Changes).await };
-    let turn = Turn::take_patiently(user.id).await?;
+    let turn = Turn::take_patiently(user.who()).await?;
     turn.run(compare).await.map(Json)
 }
 
@@ -98,12 +98,20 @@ async fn cover(
 ) -> Result<Response, AppError> {
     writable_book(&state, &user, book_id).await?;
     let source = source(&state, &source_id).await?;
-    image(&state, &source, &cover_id).await
+    image(&state, &user, &source, &cover_id).await
 }
 
-pub async fn image(state: &AppState, source: &Source, id: &str) -> Result<Response, AppError> {
+pub async fn image(
+    state: &AppState,
+    user: &AuthUser,
+    source: &Source,
+    id: &str,
+) -> Result<Response, AppError> {
     let image = match source.cover(&state.pace, id).await {
-        Some(image) => apart::cover(&image).await?,
+        Some(image) => {
+            let _reading = share::to_read(user).await?;
+            apart::cover(&image).await?
+        }
         None => None,
     };
     let Some(image) = image else {

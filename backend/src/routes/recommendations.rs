@@ -80,7 +80,7 @@ async fn look_outside(
 /// does not see who looks at it.
 async fn cover(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     Path((source, cover)): Path<(String, String)>,
 ) -> Result<Response, AppError> {
     let outside = Outside::new(&state.settings).await?;
@@ -91,7 +91,7 @@ async fn cover(
             format!("{source} is not used"),
         ));
     };
-    proposals::image(&state, &source, &cover).await
+    proposals::image(&state, &user, &source, &cover).await
 }
 
 /// Absent books that one person refused.

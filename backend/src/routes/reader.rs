@@ -48,7 +48,7 @@ async fn comic_pages(
     Path((book_id, format)): Path<(Uuid, String)>,
 ) -> Result<Json<Value>, AppError> {
     let key = comic_key(&state, &user, book_id, &format).await?;
-    let comic = state.comics.get(user.id, &state.store, &key).await?;
+    let comic = state.comics.get(user.who(), &state.store, &key).await?;
     Ok(Json(json!({ "pages": comic.page_count() })))
 }
 
@@ -58,8 +58,8 @@ async fn comic_page(
     Path((book_id, format, page)): Path<(Uuid, String, usize)>,
 ) -> Result<Response, AppError> {
     let key = comic_key(&state, &user, book_id, &format).await?;
-    let comic = state.comics.get(user.id, &state.store, &key);
-    let (content_type, content) = state.comics.page(user.id, comic, page).await?;
+    let comic = state.comics.get(user.who(), &state.store, &key);
+    let (content_type, content) = state.comics.page(user.who(), comic, page).await?;
     let headers = [
         (header::CONTENT_TYPE, content_type.to_string()),
         (header::CONTENT_LENGTH, content.len().to_string()),

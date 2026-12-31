@@ -32,13 +32,15 @@ const MAX_SENDING: Duration = Duration::from_secs(60);
 const SHORT_WAIT: Duration = Duration::from_secs(1);
 const PATIENCE: Duration = Duration::from_secs(30);
 
-/// Of a person, or of their programs.
-type Shares = HashMap<(Uuid, bool), Arc<Semaphore>>;
+/// A person, or all their programs: whether it is these.
+pub type Who = (Uuid, bool);
+type Shares = HashMap<Who, Arc<Semaphore>>;
 static SHARES: Mutex<Option<Shares>> = Mutex::new(None);
 /// Files and covers of one person that are written in the database at the same time, once
 /// they are received and read.
 const MAX_WRITTEN: usize = 2;
 static WRITERS: Mutex<Option<Shares>> = Mutex::new(None);
+static READERS: Mutex<Option<Shares>> = Mutex::new(None);
 /// Requests that send a file or a cover, which the server keeps until their end, in memory or
 /// in a temporary file. They can last, so each person has other places for them, as many.
 static SENDERS: Mutex<Option<Shares>> = Mutex::new(None);
@@ -170,7 +172,7 @@ fn without_silence(body: Body, time: Duration) -> Body {
     Body::from_stream(body.fuse())
 }
 
-fn share_of(shares: &Mutex<Option<Shares>>, who: (Uuid, bool), most: usize) -> Arc<Semaphore> {
+fn share_of(shares: &Mutex<Option<Shares>>, who: Who, most: usize) -> Arc<Semaphore> {
     let mut shares = shares.lock().unwrap();
     let shares = shares.get_or_insert_default();
     // Those that nobody uses.
@@ -182,8 +184,16 @@ fn share_of(shares: &Mutex<Option<Shares>>, who: (Uuid, bool), most: usize) -> A
 /// Waits for the right to write a file or a cover that this person sent, without a connection
 /// to the database. It lasts until what is returned is dropped.
 pub async fn to_write(person: &AuthUser) -> Result<OwnedSemaphorePermit, AppError> {
-    let who = (person.id, person.limits.is_some());
-    let place = share_of(&WRITERS, who, MAX_WRITTEN).acquire_owned().await;
+    let place = share_of(&WRITERS, person.who(), MAX_WRITTEN)
+        .acquire_owned()
+        .await;
+    Ok(place.map_err(anyhow::Error::from)?)
+}
+
+/// Waits for the right to have one file or image of this person read in a process of its own:
+/// a small computer only has a few places for that. It lasts until what is returned is dropped.
+pub async fn to_read(person: &AuthUser) -> Result<OwnedSemaphorePermit, AppError> {
+    let place = share_of(&READERS, person.who(), 1).acquire_owned().await;
     Ok(place.map_err(anyhow::Error::from)?)
 }
 
@@ -200,7 +210,7 @@ pub async fn take(parts: &Parts, person: &AuthUser) -> Result<bool, AppError> {
 impl Place {
     /// Same, for a route that finds by itself who the person is.
     pub async fn take(&self, person: &AuthUser) -> Result<(), AppError> {
-        let who = (person.id, person.limits.is_some());
+        let who = person.who();
         // Several parts of a request ask who sent it.
         if self.kept.lock().unwrap().is_some() {
             return Ok(());
@@ -246,6 +256,20 @@ pub mod tests {
             hidden: Vec::new(),
             reached: None,
         }
+    }
+
+    #[tokio::test]
+    async fn one_file_of_a_person_is_read_at_a_time() {
+        let soon = |who| tokio::time::timeout(Duration::from_millis(100), to_read(who));
+        let (one, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let (someone, program) = (person(one, false), person(one, true));
+        let another = person(other, false);
+        let reading = soon(&someone).await.unwrap().unwrap();
+        assert!(soon(&someone).await.is_err());
+        assert!(soon(&program).await.is_ok());
+        assert!(soon(&another).await.is_ok());
+        drop(reading);
+        assert!(soon(&someone).await.is_ok());
     }
 
     #[tokio::test]

@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::books::book_library;
 use super::AppState;
-use crate::auth::{self, AuthUser};
+use crate::auth::{self, share::Who, AuthUser};
 use crate::embed::{self, Embedder};
 use crate::error::AppError;
 use crate::excerpt;
@@ -533,7 +533,7 @@ fn best_passages(book: Uuid, rankings: [&Ranking; 2]) -> Vec<&Hit> {
 
 async fn present(
     state: &AppState,
-    person: Uuid,
+    person: Who,
     books: &[Uuid],
     query: &str,
     words: &Ranking,

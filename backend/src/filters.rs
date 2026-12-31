@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
 
-use crate::auth::{self, rights::Right, AuthUser};
+use crate::auth::{self, rights::Right, share::Who, AuthUser};
 use crate::complete::TO_CHECK;
 use crate::error::AppError;
 use crate::issues::{Frequency, PERIODICAL};
@@ -80,7 +80,7 @@ pub struct Scope {
     pub libraries: Vec<Uuid>,
     pub user: Uuid,
     /// The same, for the limits, even without this right.
-    pub person: Uuid,
+    pub person: Who,
     /// Libraries of this person that are not to be told about.
     pub hidden: Vec<Uuid>,
     /// Whether what this person reads and thinks can be told.
@@ -156,7 +156,7 @@ impl Scope {
             libraries,
             // Nobody has this identifier: nothing personal is found.
             user: if is_personal { user.id } else { Uuid::nil() },
-            person: user.id,
+            person: user.who(),
             hidden: user.hidden.clone(),
             is_personal,
             filters,

@@ -54,16 +54,15 @@ const MAX_ANSWER_BYTES: usize = 4 << 20;
 const MAX_COVER_BYTES: usize = 10 << 20;
 
 // Connections are not kept, since tests share this client between runtimes.
-static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+static CLIENT: LazyLock<outside::Follower> = LazyLock::new(|| outside::Follower::new(builder));
+
+fn builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
-        .redirect(outside::to_public_names())
         .pool_max_idle_per_host(0)
-        .build()
-        .expect("HTTP client")
-});
+}
 
 /// A source that the administrator lets people use.
 pub enum Source {
@@ -695,7 +694,7 @@ impl Request<'_> {
                 request = request.header(AUTHORIZATION, token);
             }
         }
-        let response = request.send().await?;
+        let response = CLIENT.send(request).await?;
         let status = response.status();
         let etag = response.headers().get(ETAG).and_then(|v| v.to_str().ok());
         let etag = etag.filter(|etag| etag.len() <= 200).map(str::to_string);

@@ -257,7 +257,7 @@ pub async fn cover(url: &str, id: &str) -> Option<Vec<u8>> {
     // Covers have a server of their own.
     let server = if url == URL { COVERS_URL } else { url };
     let address = format!("{server}/b/id/{id}-L.jpg?default=false");
-    let response = CLIENT.get(address).send().await.ok()?;
+    let response = CLIENT.send(CLIENT.get(address)).await.ok()?;
     let response = response.error_for_status().ok()?;
     read(response, MAX_COVER_BYTES).await.ok()
 }

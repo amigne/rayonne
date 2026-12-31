@@ -477,8 +477,8 @@ async fn import_library(
                 return Err(AppError::rejected("folder_no_library", message));
             }
             if !req.commit {
-                let _turn = crate::webdav::Turn::take(user.id)?;
-                let lib = CalibreLibrary::open_apart(folder).await?;
+                let turn = crate::webdav::Turn::take(user.id)?;
+                let (lib, _turn) = CalibreLibrary::open_apart(folder, turn).await?;
                 return report(&state, library_id, &lib).await;
             }
             start(Origin::folder(&path)).await?;

@@ -20,7 +20,7 @@ use std::ops::Range;
 use std::sync::{mpsc, LazyLock};
 use std::time::{Duration, SystemTime};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use axum::body::Bytes;
 use hmac::{Hmac, Mac};
 use reqwest::{Method, Response, StatusCode};
@@ -34,6 +34,8 @@ type HmacSha256 = Hmac<Sha256>;
 
 const ALGORITHM: &str = "AWS4-HMAC-SHA256";
 const SERVICE: &str = "s3";
+/// Of an answer that is not a file. A list has a thousand names at most.
+const MAX_ANSWER: u64 = 4 << 20;
 
 /// Settings of the S3 storage, from the environment.
 #[derive(Clone)]
@@ -398,8 +400,13 @@ impl S3Store {
             Answer::Found(response) => {
                 let mut text = String::new();
                 body(response)
+                    .take(MAX_ANSWER + 1)
                     .read_to_string(&mut text)
                     .with_context(|| format!("{method} S3 {key}"))?;
+                ensure!(
+                    text.len() as u64 <= MAX_ANSWER,
+                    "{method} S3 {key}: the answer is too long"
+                );
                 Ok(text)
             }
             Answer::Missing => Err(anyhow!("{method} S3 {key}: not found")),

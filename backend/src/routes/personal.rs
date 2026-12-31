@@ -127,7 +127,7 @@ async fn export(
             "there are too many notes: export those of one book with `book`",
         ));
     }
-    let room = state.comics.list_room(user.id, bytes).await?;
+    let room = state.comics.list_room(user.who(), bytes).await?;
     let turn = EXPORTS.acquire().await.map_err(anyhow::Error::from)?;
     let read = collect(&state, &user, options.book).await?;
     // Places are read and sorted, for up to all the notes of someone.

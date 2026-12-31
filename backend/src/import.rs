@@ -100,7 +100,7 @@ pub async fn create_book_from_upload(
         let keys: Vec<&str> = keys.into_iter().flatten().collect();
         // They will be removed later in any case.
         if discarded::unused(pool, &keys).await.is_ok() {
-            discarded::remove(pool, store).await.ok();
+            discarded::remove_some(pool, store).await.ok();
         }
     }
     added

@@ -23,13 +23,13 @@ use futures_util::stream;
 use serde::Serialize;
 use sqlx::PgPool;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use uuid::Uuid;
 
 use crate::apart::{self, Task};
 use crate::archive::{
     check_end_of_zip, damaged, encrypted, open_zip_from, read_error, too_large, too_many_files,
     zip_error, MAX_ENTRIES, MAX_UNPACKED_BYTES,
 };
+use crate::auth::share::Who;
 use crate::content::{Builder, Content};
 use crate::error::AppError;
 use crate::outlines;
@@ -719,10 +719,12 @@ pub struct ComicCache {
     loading: tokio::sync::Mutex<()>,
     /// Those being opened: several people can ask for the same one, which is opened once.
     opening: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// Each person only has one comic that loads, or waits for its turn.
-    loads: Mutex<HashMap<Uuid, Arc<Semaphore>>>,
+    /// Each person only has one comic that loads, or waits for its turn, and so do their programs.
+    loads: Mutex<HashMap<Who, Arc<Semaphore>>>,
+    /// Each person only has one page that is unpacked.
+    unpacking: Mutex<HashMap<Who, Arc<Semaphore>>>,
     /// Room for the pages on their way to each person.
-    rooms: Mutex<HashMap<Uuid, Arc<Semaphore>>>,
+    rooms: Mutex<HashMap<Who, Arc<Semaphore>>>,
     budget: usize,
     /// Same, for what was fetched, on the disk.
     disk_budget: u64,
@@ -758,6 +760,7 @@ impl ComicCache {
             disk_budget: 1 << 30,
             loading: tokio::sync::Mutex::default(),
             loads: Mutex::default(),
+            unpacking: Mutex::default(),
             rooms: Mutex::default(),
             budget,
             idle,
@@ -766,7 +769,7 @@ impl ComicCache {
 
     pub async fn get(
         self: &Arc<Self>,
-        person: Uuid,
+        person: Who,
         store: &Arc<EncryptedStore>,
         object_key: &str,
     ) -> Result<Arc<Comic>, AppError> {
@@ -787,7 +790,7 @@ impl ComicCache {
 
     async fn load_for(
         self: &Arc<Self>,
-        person: Uuid,
+        person: Who,
         store: &Arc<EncryptedStore>,
         object_key: &str,
     ) -> Result<Arc<Comic>, AppError> {
@@ -853,7 +856,7 @@ impl ComicCache {
     /// Content type and content of a page of `comic`, for someone who reads it.
     pub async fn page(
         &self,
-        person: Uuid,
+        person: Who,
         comic: impl Future<Output = Result<Arc<Comic>, AppError>>,
         number: usize,
     ) -> Result<(&'static str, Bytes), AppError> {
@@ -881,9 +884,11 @@ impl ComicCache {
             false if size > LARGE => &PLACES_LARGE,
             false => &PLACES,
         };
+        // With several comics at once, someone would take the places of all.
+        let own = self::place(&self.unpacking, person, 1, 1).await?;
         let place = places.acquire().await.map_err(anyhow::Error::from)?;
         let ((content_type, content), room) = blocking(move || {
-            let _held = (turn, place);
+            let _held = (turn, own, place);
             Ok((comic.page(number)?, room))
         })
         .await?;
@@ -894,7 +899,7 @@ impl ComicCache {
     /// The cover of a book, for someone who looks at it.
     pub async fn cover(
         &self,
-        person: Uuid,
+        person: Who,
         load: impl FnOnce() -> Result<Vec<u8>, AppError> + Send + 'static,
     ) -> Result<Bytes, AppError> {
         let room = self.room(person, COVER_MIB).await?;
@@ -906,14 +911,14 @@ impl ComicCache {
     /// Room for a list with this many bytes of texts, of which a few copies are needed.
     pub async fn list_room(
         &self,
-        person: Uuid,
+        person: Who,
         bytes: i64,
     ) -> Result<OwnedSemaphorePermit, AppError> {
         let mib = (bytes.max(0) >> 18) + 1;
         self.room(person, mib.min(MAX_SENT_MIB as i64) as u32).await
     }
 
-    async fn room(&self, person: Uuid, mib: u32) -> Result<OwnedSemaphorePermit, AppError> {
+    async fn room(&self, person: Who, mib: u32) -> Result<OwnedSemaphorePermit, AppError> {
         place(&self.rooms, person, MAX_SENT_MIB, mib).await
     }
 
@@ -956,8 +961,8 @@ const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Takes `wanted` of the `all` places that each person has.
 async fn place(
-    places: &Mutex<HashMap<Uuid, Arc<Semaphore>>>,
-    person: Uuid,
+    places: &Mutex<HashMap<Who, Arc<Semaphore>>>,
+    person: Who,
     all: u32,
     wanted: u32,
 ) -> Result<OwnedSemaphorePermit, AppError> {
@@ -1036,6 +1041,8 @@ pub async fn blocking<T: Send + 'static>(
 
 #[cfg(test)]
 mod tests {
+    use uuid::Uuid;
+
     use super::*;
     use crate::test_support::{old_rar, rar, zip, Counted, Counts, COUNTED_KEY};
 
@@ -1235,10 +1242,10 @@ mod tests {
         let (_, store) = stored(&zip(&[("1.jpg", b"page")]));
         let cache = Arc::new(ComicCache::default());
         let _whole = cache.loading.lock().await;
-        let opened = cache.get(Uuid::new_v4(), &store, COUNTED_KEY);
+        let opened = cache.get((Uuid::new_v4(), false), &store, COUNTED_KEY);
         let opened = tokio::time::timeout(Duration::from_secs(10), opened).await;
         let comic = std::future::ready(opened.unwrap());
-        let page = cache.page(Uuid::new_v4(), comic, 0).await.unwrap();
+        let page = cache.page((Uuid::new_v4(), false), comic, 0).await.unwrap();
         assert_eq!(page.1, b"page"[..]);
     }
 
@@ -1403,7 +1410,7 @@ mod tests {
         let cache = ComicCache::default();
         let comic = Arc::new(Comic::open(zip(&[("1.jpg", b"page")])).unwrap());
         let open = || std::future::ready(Ok(comic.clone()));
-        let (person, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let (person, other) = ((Uuid::new_v4(), false), (Uuid::new_v4(), false));
         let mut kept = Vec::new();
         // A small one takes little, once its size is known.
         for _ in 0..=2 * PAGE_MIB {
@@ -1445,7 +1452,7 @@ mod tests {
         let key = old(zip(&[("1.jpg", b"x")]));
         let cache = Arc::new(ComicCache::new(1 << 20, Duration::from_secs(60)));
         let guard = cache.loading.lock().await;
-        let (person, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let (person, other) = ((Uuid::new_v4(), false), (Uuid::new_v4(), false));
         let keys = [(); 2].map(|()| old(zip(&[("2.jpg", b"x")])));
         // The second one of a person waits for the first, and is forgotten.
         for (person, key) in [(person, &key), (person, &keys[0]), (other, &keys[1])] {
@@ -1473,7 +1480,10 @@ mod tests {
         let store = Arc::new(EncryptedStore::new(Box::new(backend), [7; 32], None));
         let key = store.store(&zip(&[("1.jpg", b"x")])).unwrap();
         let cache = Arc::new(ComicCache::new(1 << 20, Duration::from_millis(20)));
-        cache.get(Uuid::new_v4(), &store, &key).await.unwrap();
+        cache
+            .get((Uuid::new_v4(), false), &store, &key)
+            .await
+            .unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(lock(&cache.open).is_empty());
         std::fs::remove_dir_all(&dir).ok();
