@@ -75,7 +75,7 @@ test('the date of a book says only what is known', async ({ person, language }) 
     await page.reload();
     record = page.getByRole('dialog');
     if (!(await record.isVisible())) record = await person.open('Emma');
-    const published = record.locator('dt', { hasText: person.t('published') });
+    const published = record.locator('.facts dt', { hasText: person.t('published') });
     if (shown) await expect(published.locator('xpath=following-sibling::dd')).toHaveText(shown);
     else await expect(published).toHaveCount(0);
     await record
