@@ -112,6 +112,7 @@ pub fn router(
     calibre_dir: Option<CalibreDir>,
     programs: Programs,
 ) -> Router {
+    let comics = Arc::new(ComicCache::with(pool.clone()));
     let state = AppState {
         pool,
         limiter: Arc::new(RateLimiter::new()),
@@ -127,7 +128,7 @@ pub fn router(
         origins: programs.origins.clone(),
         store,
         settings,
-        comics: Arc::default(),
+        comics,
         exports: Arc::default(),
         nextcloud: Arc::default(),
         pace,

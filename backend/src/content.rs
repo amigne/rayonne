@@ -132,7 +132,8 @@ impl Write for Builder {
     }
 }
 
-fn ensure_room() -> io::Result<()> {
+/// Refuses to go on when the temporary folder is nearly full.
+pub fn ensure_room() -> io::Result<()> {
     match storage::room(&std::env::temp_dir()) {
         Some(room) if room < RESERVE => Err(io::Error::new(
             io::ErrorKind::StorageFull,
@@ -142,7 +143,8 @@ fn ensure_room() -> io::Result<()> {
     }
 }
 
-fn temporary() -> io::Result<File> {
+/// A file without a name, that nobody else can open.
+pub fn temporary() -> io::Result<File> {
     let path = std::env::temp_dir().join(format!("rayonne-{}", uuid::Uuid::new_v4().simple()));
     let file = OpenOptions::new()
         .read(true)

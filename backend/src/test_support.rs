@@ -514,16 +514,136 @@ pub fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
+/// Storage in a folder that counts what is asked of it.
+pub struct Counted {
+    inside: LocalStore,
+    counts: Counts,
+}
+
+/// Requests, and bytes that were given.
+#[derive(Clone, Default)]
+pub struct Counts(Arc<(std::sync::atomic::AtomicU64, std::sync::atomic::AtomicU64)>);
+
+struct CountedRead(Box<dyn std::io::Read + Send>, Counts);
+
+/// The name of an object, for tests with only one.
+pub const COUNTED_KEY: &str = "0123456789abcdef0123456789abcdef";
+
+impl Counts {
+    /// What was asked since the last time.
+    pub fn take(&self) -> (u64, u64) {
+        let take =
+            |n: &std::sync::atomic::AtomicU64| n.swap(0, std::sync::atomic::Ordering::SeqCst);
+        (take(&self.0 .0), take(&self.0 .1))
+    }
+}
+
+impl std::io::Read for CountedRead {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let size = self.0.read(buffer)?;
+        let bytes = &self.1 .0 .1;
+        bytes.fetch_add(size as u64, std::sync::atomic::Ordering::SeqCst);
+        Ok(size)
+    }
+}
+
+impl Counted {
+    pub fn store() -> (Counts, Arc<EncryptedStore>) {
+        let (counts, backend) = Self::backend();
+        let store = EncryptedStore::new(backend, MASTER_KEY, None);
+        (counts, Arc::new(store))
+    }
+
+    pub fn backend() -> (Counts, Box<dyn ObjectStore>) {
+        let dir = std::env::temp_dir().join(format!("rayonne-test-{}", Uuid::new_v4()));
+        let counts = Counts::default();
+        let backend = Self {
+            inside: LocalStore::new(&dir).unwrap(),
+            counts: counts.clone(),
+        };
+        (counts, Box::new(backend))
+    }
+
+    fn count(&self, read: Box<dyn std::io::Read + Send>) -> Box<dyn std::io::Read + Send> {
+        let requests = &self.counts.0 .0;
+        requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::new(CountedRead(read, self.counts.clone()))
+    }
+}
+
+impl ObjectStore for Counted {
+    fn put(&self, key: &str, content: &mut dyn std::io::Read) -> anyhow::Result<()> {
+        self.inside.put(key, content)
+    }
+
+    fn get(&self, key: &str) -> anyhow::Result<crate::storage::Object> {
+        let (read, len) = self.inside.get(key)?;
+        Ok((self.count(read), len))
+    }
+
+    fn get_range(
+        &self,
+        key: &str,
+        range: std::ops::Range<u64>,
+    ) -> anyhow::Result<(Box<dyn std::io::Read + Send>, u64)> {
+        let (read, len) = self.inside.get_range(key, range)?;
+        Ok((self.count(read), len))
+    }
+
+    fn delete(&self, key: &str) -> anyhow::Result<()> {
+        self.inside.delete(key)
+    }
+
+    fn clean(
+        &self,
+        before: std::time::SystemTime,
+        is_named: &dyn Fn(&str) -> bool,
+    ) -> anyhow::Result<usize> {
+        self.inside.clean(before, is_named)
+    }
+}
+
+fn crc32(data: &[u8]) -> [u8; 4] {
+    let crc = data.iter().fold(u32::MAX, |crc, byte| {
+        (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
+            (crc >> 1) ^ (0xEDB8_8320 * (crc & 1))
+        })
+    });
+    (!crc).to_le_bytes()
+}
+
+/// Builds an archive of the RAR version before 5, without compression.
+pub fn old_rar(files: &[(&str, &[u8])]) -> Vec<u8> {
+    /// `rest` is what follows the size of the header.
+    fn header(kind: u8, flags: u16, rest: &[u8]) -> Vec<u8> {
+        let size = (7 + rest.len()) as u16;
+        let sized = [&[kind][..], &flags.to_le_bytes(), &size.to_le_bytes(), rest].concat();
+        [&crc32(&sized)[..2], &sized].concat()
+    }
+    let mut out = b"Rar!\x1a\x07\0".to_vec();
+    out.extend(header(0x73, 0, &[0; 6]));
+    for (name, content) in files {
+        let size = (content.len() as u32).to_le_bytes();
+        let fields = [
+            &size[..],
+            &size,
+            &[3],
+            &crc32(content),
+            &[0; 4],
+            &[29, 0x30],
+            &(name.len() as u16).to_le_bytes(),
+            &0o100_644_u32.to_le_bytes(),
+            name.as_bytes(),
+        ];
+        out.extend(header(0x74, 0x8000, &fields.concat()));
+        out.extend(*content);
+    }
+    out.extend(header(0x7B, 0, &[]));
+    out
+}
+
 /// Builds a RAR 5 archive without compression.
 pub fn rar(files: &[(&str, &[u8])]) -> Vec<u8> {
-    fn crc32(data: &[u8]) -> [u8; 4] {
-        let crc = data.iter().fold(u32::MAX, |crc, byte| {
-            (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
-                (crc >> 1) ^ (0xEDB8_8320 * (crc & 1))
-            })
-        });
-        (!crc).to_le_bytes()
-    }
     fn number(mut value: usize) -> Vec<u8> {
         let mut out = Vec::new();
         while value > 0x7F {
