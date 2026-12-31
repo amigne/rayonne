@@ -258,7 +258,7 @@ impl Work {
         // went elsewhere meanwhile are left out.
         let there: Vec<Uuid> = sqlx::query_scalar(
             "SELECT id FROM books WHERE id = ANY($1) AND library_id = $2 AND deleted_at IS NULL \
-             ORDER BY id FOR UPDATE",
+             ORDER BY id FOR NO KEY UPDATE",
         )
         .bind(books)
         .bind(self.library)
