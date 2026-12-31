@@ -132,3 +132,5 @@ not work there, so two-factor authentication is not bypassed.
 Applications need a token with the rights `catalogue` and `download`: **Reading
 application** in the preferences. They see the libraries that the token reaches, and only
 offer the books that its owner may download. Use HTTPS: they send the token with each request.
+
+An entry gives the first 5,000 characters of the summary, and 20 authors and 20 contributors at most.
