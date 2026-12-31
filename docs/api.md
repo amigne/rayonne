@@ -239,6 +239,10 @@ default and that has `since` in place of `offset`: books that move in the list w
 not missed.
 
 **Dates.** Moments are in UTC, such as `2026-12-27T10:00:00Z`. Days are `YYYY-MM-DD`.
+`pubdate` is always a whole day: the first one, when only the month or the year is known.
+`date_precision`, next to it, tells what is known. To write only this, send `"pubdate": "1971"` or
+`"1971-03"`, and an empty text when nobody knows it. Sending back the day that you read changes nothing;
+add `"date_precision": "day"` if it is really that day.
 
 **Names.** A field that you send and that does not exist is refused, as is an unknown parameter: a
 mistake is never ignored. An empty text or an empty list clears a field; `null` is as if the field

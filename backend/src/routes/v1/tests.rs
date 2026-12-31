@@ -295,9 +295,11 @@ async fn a_program_does_all_that_the_description_says(pool: PgPool) {
     }
     assert_eq!(book["languages"], json!(["fra"]));
     assert_eq!(book["roles"]["translator"], json!(["Someone"]));
+    assert_eq!(book["date_precision"], "day");
     assert_eq!(book["pending"], json!(["cleaning", "record", "text"]));
     let id = book["id"].as_str().unwrap().to_string();
     let path = format!("/books/{id}");
+
     let (_, headers, image_read) = program
         .send("get", &format!("{path}/cover"), &[], Body::empty())
         .await;
@@ -425,6 +427,25 @@ async fn a_program_does_all_that_the_description_says(pool: PgPool) {
         (&now["status"], &now["version"]),
         (&json!("read"), &changed["version"])
     );
+
+    // The date stays a whole day, next to what is known of it.
+    for (sent, day, precision) in [
+        (json!({ "pubdate": "1845" }), "1845-01-01", "year"),
+        // As a program that only knows whole days gives it back.
+        (json!({ "pubdate": "1845-01-01" }), "1845-01-01", "year"),
+        (json!({ "pubdate": "1845-03" }), "1845-03-01", "month"),
+        (
+            json!({ "pubdate": "1845-01-01", "date_precision": "day" }),
+            "1845-01-01",
+            "day",
+        ),
+    ] {
+        let now = program.done("patch", &path, sent).await;
+        assert_eq!(
+            (&now["pubdate"], &now["date_precision"]),
+            (&json!(day), &json!(precision))
+        );
+    }
 
     // Files.
     let formats = format!("{path}/formats");

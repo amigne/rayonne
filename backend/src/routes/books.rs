@@ -864,7 +864,7 @@ async fn list_books(
          COALESCE((SELECT array_agg(lg.code ORDER BY bl.position) FROM book_languages bl \
            JOIN languages lg ON lg.id = bl.language_id WHERE bl.book_id = b.id), '{}') AS languages, \
          (SELECT name FROM publishers p WHERE p.id = b.publisher_id) AS publisher, \
-         to_char(b.pubdate AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS published, \
+         issue_date(b.pubdate, b.date_precision) AS published, \
          to_char(b.added_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS added, \
          b.cover_color, ",
     );
@@ -940,7 +940,7 @@ async fn book_detail(
         "SELECT b.id, b.library_id, \
          (SELECT name FROM libraries l WHERE l.id = b.library_id) AS library, \
          b.kind, b.title, b.title_sort, b.author_sort, b.series_index, \
-         b.pubdate::text AS pubdate, b.isbn, b.comments, b.has_cover, \
+         issue_date(b.pubdate, b.date_precision) AS pubdate, b.isbn, b.comments, b.has_cover, \
          b.previous_cover_key IS NOT NULL AS previous_cover, \
          NULLIF(b.calibre_rating, 0) AS calibre_rating, \
          COALESCE((SELECT r.status FROM reading_status r \

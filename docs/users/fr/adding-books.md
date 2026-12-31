@@ -125,6 +125,11 @@ page ou sa première image. Pour en avoir d'autres :
 Rien ne change avant **Enregistrer**. Une couverture que vous avez choisie n'est jamais remplacée
 toute seule, et **Couverture précédente**, sur la fiche, reprend celle d'avant.
 
+La **Date de publication** d'un livre ou d'une bande dessinée dit ce que vous savez : un **Jour**, un
+**Mois et année** ou une **Année** seule. Elle est toujours affichée telle que vous l'avez donnée.
+Choisissez **Inconnue** si personne ne la connaît : Rayonne n'en affiche alors aucune, et n'en cherche
+plus.
+
 Les **Langues** se choisissent par leur nom, ou par un code comme `fr`. Un document peut en avoir
 plusieurs : la première est celle de la recherche dans son texte. Seules les langues qui existent
 peuvent être ajoutées. Une ancienne langue marquée _inconnue_ reste jusqu'à ce que vous changiez les

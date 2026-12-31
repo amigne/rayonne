@@ -74,7 +74,7 @@ async fn shared(
            UNION ALL SELECT 'series', s.name FROM b LEFT JOIN series s ON s.id = b.series_id \
            UNION ALL SELECT 'publisher', p.name FROM b \
              LEFT JOIN publishers p ON p.id = b.publisher_id \
-           UNION ALL SELECT 'pubdate', to_char(b.pubdate AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM b \
+           UNION ALL SELECT 'pubdate', issue_date(b.pubdate, b.date_precision) FROM b \
            UNION ALL SELECT '#' || c.label, v.value FROM b JOIN custom_columns c \
              ON c.library_id = b.library_id AND NOT c.is_multiple \
              LEFT JOIN custom_column_values v ON v.column_id = c.id AND v.book_id = b.id \
@@ -465,6 +465,48 @@ mod tests {
         // Once only.
         let (_, end) = done(&app, &writer, &undo_of(&id), json!({})).await;
         assert_eq!(end["changed"], 0);
+    }
+
+    #[sqlx::test]
+    async fn dates_say_what_is_known_of_many_books(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        let all = books(&app, library, 3).await;
+        let own = [json!("1971-01-01"), json!("1971-03"), Value::Null];
+        for (book, date) in all.iter().zip(&own).take(2) {
+            let edit = json!({ "pubdate": date });
+            app.patch(&writer, &format!("/books/{book}"), edit).await;
+        }
+        let path = format!("/libraries/{library}/books");
+        let unknown = json!({ "empty": ["pubdate"] });
+        for (change, shown) in [
+            (json!({ "pubdate": "1971" }), json!("1971")),
+            (json!({ "pubdate": "1971-01-01" }), json!("1971-01-01")),
+            (unknown, Value::Null),
+        ] {
+            let asked = json!({ "books": all, "change": change });
+            let (id, end) = done(&app, &writer, &format!("{path}/edit"), asked).await;
+            assert_eq!(end["error"], Value::Null);
+            let chosen = json!({ "books": all });
+            let shared = app
+                .post_json(&writer, &format!("{path}/shared"), chosen)
+                .await;
+            assert_eq!(shared["values"]["pubdate"], json!({ "value": shown }));
+            for book in &all {
+                let now = record(&app, &writer, *book).await;
+                assert_eq!(now["pubdate"], shown);
+                // Also when it had none: the sources are not asked for it again.
+                let origin = &now["completion"]["origins"]["pubdate"]["origin"];
+                assert_eq!(origin, "person");
+            }
+            done(&app, &writer, &undo_of(&id), json!({})).await;
+            for (book, date) in all.iter().zip(&own) {
+                assert_eq!(record(&app, &writer, *book).await["pubdate"], *date);
+            }
+            let last = record(&app, &writer, all[2]).await;
+            assert_eq!(last["completion"]["origins"]["pubdate"], Value::Null);
+        }
     }
 
     #[sqlx::test]

@@ -16,7 +16,6 @@
     fill,
     inSeries,
     issueDate,
-    locale,
     shownTitle,
     t,
     tFor,
@@ -340,8 +339,6 @@
   const shownTags = $derived(
     allTags || tags.length <= SOME_TAGS + 1 ? tags : tags.slice(0, SOME_TAGS),
   );
-  // Publication days are the same everywhere.
-  const day = $derived(new Intl.DateTimeFormat($locale, { dateStyle: 'long', timeZone: 'UTC' }));
 
   $effect(() => {
     void description;
@@ -576,7 +573,7 @@
         {#if book.pubdate && !issue}
           <div>
             <dt>{$t('published')}</dt>
-            <dd>{day.format(new Date(book.pubdate.slice(0, 10)))}</dd>
+            <dd>{$issueDate(book.pubdate)}</dd>
           </div>
         {/if}
         {#if (book.languages ?? []).length}

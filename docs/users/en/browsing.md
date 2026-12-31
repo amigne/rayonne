@@ -37,7 +37,7 @@ Choose the order with the sort button. The one next to it reverses it.
 **Filters** adds criteria: type, author, series, tag, publisher, language, format, reading
 status, rating, publication date or date added. A book must meet every criterion, but only one of the
 values of each: *author* Hugo or Dumas, **and** *format* EPUB. **Clear the filters** removes
-them all.
+them all. A book dated with a month or a year counts from its first day.
 
 Under **Type**, **Newspapers and magazines** chooses both at once. This filter appears when the
 libraries on screen have documents of several types.
@@ -81,7 +81,7 @@ Choose the books, then **Edit metadata** in **Actions**. The window shows what t
 - **Set a value**: the same one for all the books;
 - **Add or remove**, for authors, tags and languages: the other names of each book stay;
 - **Replace all**: only the new names stay;
-- **Empty**: the property loses its value in all the books.
+- **Empty**: the property loses its value in all the books. For the date, it is **Unknown**.
 
 **Number in the series** numbers the books from the number that you give, in the order in which they
 are shown: sort the list first.

@@ -600,10 +600,6 @@
 
   const number = $derived(new Intl.NumberFormat($locale, { maximumFractionDigits: 1 }));
   const day = $derived(new Intl.DateTimeFormat($locale, { dateStyle: 'medium' }));
-  // Publication days are the same everywhere.
-  const utcDay = $derived(
-    new Intl.DateTimeFormat($locale, { dateStyle: 'medium', timeZone: 'UTC' }),
-  );
 
   function cell(book: Book, column: Exclude<Column, 'status'>): string {
     switch (column) {
@@ -619,7 +615,7 @@
         return book.publisher ?? '';
       case 'published':
         if (book.issue) return book.issue.date ? $issueDate(book.issue.date, true) : '';
-        return book.published ? utcDay.format(new Date(book.published)) : '';
+        return book.published ? $issueDate(book.published, true) : '';
       case 'language':
         return book.languages.map($languageName).join(', ');
       case 'format':

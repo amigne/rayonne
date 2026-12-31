@@ -19,7 +19,7 @@ use crate::db;
 use crate::discarded;
 use crate::error::AppError;
 use crate::isbn;
-use crate::issues;
+use crate::issues::{self, read_date, Precision};
 use crate::kind::Kind;
 use crate::languages;
 use crate::metadata::ExtractedMeta;
@@ -222,24 +222,26 @@ async fn insert_upload(
     let tags = meta.tags.iter().map(String::as_str);
     let known = Spellings::load(&mut *db, Field::Tags, library_id, tags).await?;
     let tags = spell(known, &meta.tags);
+    let (published, precision) = meta.pubdate.as_deref().and_then(read_date).unzip();
     let book_id: Uuid = sqlx::query_scalar(
         "INSERT INTO books (library_id, title, title_sort, author_sort, publisher_id, series_id, series_index, pubdate, \
-         comments, cover_object_key, has_cover, added_at, last_modified, kind, title_is_file_name) \
+         comments, cover_object_key, has_cover, added_at, last_modified, kind, title_is_file_name, date_precision) \
          VALUES ($1, $2, $9, NULLIF($10, ''), $3, $4, COALESCE($5, 1), \
-         $6::timestamp AT TIME ZONE 'UTC', $7, $8, $8 IS NOT NULL, now(), now(), $11, $12) RETURNING id",
+         $6::timestamp AT TIME ZONE 'UTC', $7, $8, $8 IS NOT NULL, now(), now(), $11, $12, $13) RETURNING id",
     )
     .bind(library_id)
     .bind(&meta.title)
     .bind(linked[0])
     .bind(linked[1])
     .bind(meta.series_index)
-    .bind(&meta.pubdate)
+    .bind(published)
     .bind(&meta.description)
     .bind(cover)
     .bind(title_sort(&meta.title, meta.language.as_deref()))
     .bind(roles::sort_key(&authors))
     .bind(kind)
     .bind(meta.title_is_file_name)
+    .bind(precision.and_then(Precision::stored))
     .fetch_one(&mut *db)
     .await?;
 
@@ -651,6 +653,7 @@ pub async fn import_book(
         issues::import(&mut *db, book_id, kind, name, &book.title, issue).await?;
         articles::store(&mut *db, book_id, &book.articles).await?;
     } else {
+        issues::import_precision(&mut *db, book_id, book.issue.date.as_deref()).await?;
         let mut seen = HashSet::new();
         let authors = book.authors.iter().filter(|name| seen.insert(*name));
         let authors = roles::with_main(authors.cloned().collect(), &book.roles);

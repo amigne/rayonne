@@ -118,6 +118,24 @@ it('asks for the change once it was reviewed, in the order shown for numbers', a
   expect(undo).toHaveBeenCalledWith('e');
 });
 
+it('gives all the books what is known of their date, or that nobody knows it', async () => {
+  const start = vi.spyOn(api, 'editTogether').mockResolvedValue({ id: 'e', total: 3 });
+  vi.spyOn(api, 'edited').mockResolvedValue(over);
+  const { user } = await open();
+  await user.selectOptions(mode(fr.published), 'set');
+  await user.selectOptions(mode(fr.date_kind), 'year');
+  expect(within(mode(fr.date_kind)).queryByText(fr.date_unknown)).toBeNull();
+  await user.type(screen.getByRole('spinbutton', { name: fr.year }), '1971');
+  await press(fr.edit_review);
+  expect(within(screen.getByRole('dialog')).getByText('1971')).toBeTruthy();
+  await press(fr.back);
+  await user.selectOptions(mode(fr.published), fr.date_unknown);
+  await press(fr.edit_review);
+  expect(within(screen.getByRole('dialog')).getByText(fr.date_unknown)).toBeTruthy();
+  await press(/^Modifier 3/);
+  expect(start).toHaveBeenCalledWith('l', ['a', 'b', 'c'], { empty: ['pubdate'] });
+});
+
 it('says which book prevented the change', async () => {
   vi.spyOn(api, 'editTogether').mockResolvedValue({ id: 'e', total: 3 });
   const error = { error: '', code: 'date_invalid' };

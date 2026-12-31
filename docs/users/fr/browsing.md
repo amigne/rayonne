@@ -38,7 +38,8 @@ Choisissez l'ordre avec le bouton de tri. Le bouton voisin l'inverse.
 **Filtres** ajoute des critères : type, auteur, série, étiquette, éditeur, langue, format,
 statut de lecture, note, date de parution ou date d'ajout. Un livre doit remplir tous les critères, mais
 une seule des valeurs de chacun : *auteur* Hugo ou Dumas, **et** *format* EPUB.
-**Effacer les filtres** les retire tous.
+**Effacer les filtres** les retire tous. Un livre daté d'un mois ou d'une année compte à partir de son
+premier jour.
 
 Sous **Type**, **Journaux et magazines** choisit les deux à la fois. Ce filtre apparaît quand les
 bibliothèques affichées ont des documents de plusieurs types.
@@ -84,7 +85,7 @@ qu'elle devient :
 - **Ajouter ou retirer**, pour les auteurs, les étiquettes et les langues : les autres noms de chaque
   livre restent ;
 - **Tout remplacer** : seuls les nouveaux noms restent ;
-- **Vider** : la propriété perd sa valeur dans tous les livres.
+- **Vider** : la propriété perd sa valeur dans tous les livres. Pour la date, c'est **Inconnue**.
 
 **Numéroter dans la série** numérote les livres à partir du numéro donné, dans l'ordre où ils sont
 affichés : triez d'abord la liste.

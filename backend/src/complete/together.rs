@@ -11,9 +11,10 @@ use sqlx::types::Json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::decide::{Field, Values};
+use super::decide::{Field, Origin, Values};
 use super::{current, edit_by_person, fill, origins, put_origin, Provenance};
 use crate::error::AppError;
+use crate::issues::read_date;
 use crate::kind::Kind;
 use crate::roles::{Role, Roles};
 use crate::routes::edit::{self, clean_list, BookEdit};
@@ -57,7 +58,7 @@ pub struct Together {
     /// The number of the first book in the series, in the order of the request.
     number_from: Option<f64>,
     publisher: Option<String>,
-    /// `YYYY-MM-DD`
+    /// `YYYY-MM-DD`, `YYYY-MM` or `YYYY`
     pubdate: Option<String>,
     languages: Option<ListChange>,
     tags: Option<ListChange>,
@@ -170,6 +171,7 @@ impl Together {
             series_index: self.number_from.map(|first| first + place as f64),
             publisher: self.publisher.clone(),
             pubdate: self.pubdate.clone(),
+            date_precision: self.pubdate.as_deref().and_then(read_date).map(|d| d.1),
             languages: self
                 .languages
                 .as_ref()
@@ -330,6 +332,11 @@ pub async fn change(
         .filter(|field| before.values.get(field) != after.values.get(field))
         .collect();
     let same_custom = before.custom == after.custom;
+    // Nobody knew it, but now someone said so.
+    let is_told = own.empties_date()
+        && !fields.contains(&Field::Pubdate)
+        && known.get(&Field::Pubdate).map(|p| p.origin) != Some(Origin::Person);
+    fields.extend(is_told.then_some(Field::Pubdate));
     if fields.is_empty() && same_custom && before.series_index == after.series_index {
         return Ok(false);
     }

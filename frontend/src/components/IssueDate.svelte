@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { locale, t } from '../lib/i18n';
   import {
+    bookDates,
     dateKind,
     dateKinds,
     dateParts,
@@ -10,17 +11,39 @@
     type Frequency,
   } from '../lib/issues';
 
-  // When an issue came out, as its publication writes it.
-  let { value = $bindable(), frequency }: { value: string; frequency: Frequency | null } = $props();
+  // When a document came out, with only what is known: an issue as its publication writes it, and a
+  // book as a day, a month or a year, or as unknown.
+  let {
+    value = $bindable(),
+    unknown = $bindable(false),
+    frequency = null,
+    ofBook = false,
+    kinds: only,
+    label,
+    required = false,
+  }: {
+    value: string;
+    /** Someone says that nobody knows it. */
+    unknown?: boolean;
+    frequency?: Frequency | null;
+    ofBook?: boolean;
+    /** Fewer of those of a book. */
+    kinds?: DateKind[];
+    /** Instead of the title above. */
+    label?: string;
+    required?: boolean;
+  } = $props();
 
   const id = $props.id();
   // One that was there before the frequency changed stays, until it is replaced.
   const original = untrack(() => value);
   let parts = $state(dateParts(original));
-  let picked = $state<DateKind | null>(original ? dateKind(original) : null);
+  let picked = $state<DateKind | null>(
+    original ? dateKind(original) : untrack(() => unknown) ? 'unknown' : null,
+  );
   let edited = $state(false);
 
-  const suitable = $derived(dateKinds(frequency));
+  const suitable = $derived(only ?? (ofBook ? bookDates : dateKinds(frequency)));
   const kinds = $derived(
     original && !edited && !suitable.includes(dateKind(original))
       ? [...suitable, dateKind(original)]
@@ -36,12 +59,24 @@
   );
   /** Part of a date is no date. */
   const started = $derived(
-    kind !== 'year' && (parts.year !== null || parts[kind === 'week' ? 'week' : 'month'] !== null),
+    required ||
+      (kind !== 'year' &&
+        (parts.year !== null || parts[kind === 'week' ? 'week' : 'month'] !== null)),
   );
 
   function update(): void {
     edited = true;
     value = writeDate(kind, parts);
+  }
+  function pick(next: DateKind): void {
+    // What was typed says more than what is asked for now.
+    if (kind === 'day' && parts.day) {
+      const { month, year } = dateParts(parts.day);
+      parts = { ...parts, month, year };
+    }
+    picked = next;
+    unknown = next === 'unknown';
+    update();
   }
   $effect(() => {
     // Another frequency may ask for the date in another way.
@@ -50,17 +85,14 @@
   });
 </script>
 
-<fieldset>
-  <legend>{$t('published')}</legend>
+<fieldset aria-label={label}>
+  {#if !label}<legend>{$t('published')}</legend>{/if}
   <div>
     {#if kinds.length > 1}
       <select
         aria-label={$t('date_kind')}
         value={kind}
-        onchange={(e) => {
-          picked = e.currentTarget.value as DateKind;
-          update();
-        }}
+        onchange={(e) => pick(e.currentTarget.value as DateKind)}
       >
         {#each kinds as k (k)}<option value={k}>{$t(`date_${k}`)}</option>{/each}
       </select>
@@ -69,11 +101,12 @@
       <input
         type="date"
         aria-label={$t('date_day')}
+        {required}
         disabled={!suitable.includes(kind)}
         bind:value={parts.day}
         oninput={update}
       />
-    {:else}
+    {:else if kind !== 'unknown'}
       {#if kind === 'week'}
         <input
           class="short"

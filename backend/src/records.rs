@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::auth::{rights::Right, AuthUser};
 use crate::error::AppError;
-use crate::issues::PERIODICAL;
+use crate::issues::{PERIODICAL, PRECISION};
 use crate::kind::Kind;
 use crate::reading_copies;
 use crate::roles::{self, Roles};
@@ -33,6 +33,8 @@ pub struct Record {
     publisher: Option<String>,
     /// YYYY-MM-DD
     pubdate: Option<String>,
+    /// How much of it is known.
+    date_precision: Option<String>,
     languages: Vec<String>,
     tags: Vec<String>,
     identifiers: Jsonb<Value>,
@@ -112,6 +114,7 @@ pub async fn read(pool: &PgPool, user: &AuthUser, books: &[Uuid]) -> Result<Vec<
            'frequency', s.frequency, 'issn', s.issn) END AS issue, \
          (SELECT name FROM publishers p WHERE p.id = b.publisher_id) AS publisher, \
          to_char(b.pubdate AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS pubdate, \
+         {PRECISION} AS date_precision, \
          COALESCE((SELECT array_agg(l.code ORDER BY bl.position) FROM book_languages bl \
            JOIN languages l ON l.id = bl.language_id WHERE bl.book_id = b.id), '{{}}') AS languages, \
          COALESCE((SELECT array_agg(t.name ORDER BY t.name) FROM book_tags bt \

@@ -17,6 +17,7 @@ use crate::content::Content;
 use crate::cover;
 use crate::error::AppError;
 use crate::isbn;
+use crate::issues;
 use crate::kindle::{self, Kindle};
 use crate::poppler::{self, PdfError};
 use crate::roles::{self, Role, Roles};
@@ -212,20 +213,18 @@ fn names<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     names.take(MAX_NAMES).collect()
 }
 
-/// A year, a month or a day, with anything after it, as `YYYY-MM-DD`.
+/// Calibre writes this one when it knows none.
 const NO_DATE: &str = "0101-01-01";
 
+/// A day, a month or a year, with anything after it: only what is told.
 fn date(text: &str) -> Option<String> {
     let text = text.trim();
-    let day = text.get(..10).map(str::to_string);
-    let month = text.get(..7).map(|month| format!("{month}-01"));
-    let year = text.get(..4).map(|year| format!("{year}-01-01"));
-    [day, month, year]
+    [10, 7, 4]
         .into_iter()
-        .flatten()
-        .find(|d| is_date(d))
-        // Calibre writes this one when it knows none.
-        .filter(|d| d != NO_DATE)
+        .filter_map(|length| text.get(..length))
+        .find(|date| issues::read_date(date).is_some())
+        .filter(|date| !NO_DATE.starts_with(date))
+        .map(str::to_string)
 }
 
 pub fn node_text(n: Node) -> String {
@@ -640,10 +639,16 @@ fn comic_info(xml: &[u8]) -> ExtractedMeta {
         (Some(series), Some(issue)) => Some(format!("{series} #{issue}")),
         _ => series.clone(),
     });
-    let part = |name, missing| field(name).map_or(Some(missing), |n| n.parse::<u32>().ok());
+    let part = |name| field(name).and_then(|n| n.parse::<u32>().ok());
     let pubdate = field("Year").and_then(|year| {
-        let (month, day) = (part("Month", 1)?, part("Day", 1)?);
-        date(&format!("{year:0>4}-{month:02}-{day:02}"))
+        let mut text = format!("{year:0>4}");
+        if let Some(month) = part("Month") {
+            text += &format!("-{month:02}");
+            if let Some(day) = part("Day") {
+                text += &format!("-{day:02}");
+            }
+        }
+        date(&text)
     });
     let mut tags = list(&["Genre", "Tags"]);
     tags.truncate(MAX_TAGS);
@@ -1059,7 +1064,7 @@ mod tests {
             language: Some("en".into()),
             series: Some("Notes".into()),
             series_index: Some(2.5),
-            pubdate: Some("1843-10-01".into()),
+            pubdate: Some("1843-10".into()),
             tags: vec!["Maths".into()],
             ..ExtractedMeta::default()
         };
@@ -1093,7 +1098,7 @@ mod tests {
                 description: Some("One.\nTwo.".into()),
                 series: Some("Tintin".into()),
                 series_index: Some(4.0),
-                pubdate: Some("1934-10-01".into()),
+                pubdate: Some("1934-10".into()),
                 tags: vec!["Adventure".into(), "Travel".into()],
                 cover: Some(page.clone()),
                 ..ExtractedMeta::default()
@@ -1208,7 +1213,7 @@ mod tests {
         assert_eq!(book["series_index"], 5.0);
         assert_eq!(book["tags"], serde_json::json!(["Adventure"]));
         assert_eq!(book["formats"][0]["format"], "CBZ");
-        assert!(book["pubdate"].as_str().unwrap().starts_with("1936-01-01"));
+        assert_eq!(book["pubdate"], "1936");
         let (status, cover) = app.get(&writer, &format!("/books/{id}/cover")).await;
         assert_eq!(status, StatusCode::OK);
         assert!(cover.starts_with(&[0xFF, 0xD8]));
