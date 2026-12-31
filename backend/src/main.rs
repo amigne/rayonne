@@ -33,6 +33,7 @@ mod form;
 mod import;
 mod imports;
 mod indexer;
+mod inside;
 mod isbn;
 mod issues;
 mod kind;

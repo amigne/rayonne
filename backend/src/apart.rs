@@ -25,7 +25,7 @@ use crate::kindle::Kindle;
 use crate::periodicals::clues;
 use crate::poppler::{self, Input, PdfError};
 use crate::scans::pages;
-use crate::{clean, contents, cover, isbn, metadata, text};
+use crate::{clean, contents, cover, inside, isbn, metadata, text};
 
 /// The command that reads one file.
 const COMMAND: &str = "read-file";
@@ -100,6 +100,8 @@ pub enum Task {
     Color,
     /// What is wrong with a cover, if something is.
     Flaw,
+    /// The images of an EPUB or a comic that can be its cover, as [`inside::of_archive`] gives them.
+    Inside(&'static str),
     /// The cover made from an image, or nothing if it cannot be read.
     Cover,
 }
@@ -166,6 +168,7 @@ impl Task {
             Self::Color => ("color", String::new()),
             Self::Flaw => ("flaw", String::new()),
             Self::Cover => ("cover", String::new()),
+            Self::Inside(format) => ("inside", format.to_string()),
         };
         [name.to_string(), detail]
     }
@@ -189,6 +192,7 @@ impl Task {
             "color" => Self::Color,
             "flaw" => Self::Flaw,
             "cover" => Self::Cover,
+            "inside" => Self::Inside(format()?),
             _ => bail!("unknown task"),
         })
     }
@@ -225,6 +229,7 @@ impl Task {
             Self::Color => json(&cover::color(&file)),
             Self::Flaw => json(&cover::flaw(&file)),
             Self::Cover => Ok(cover::from_image(&file).unwrap_or_default().into()),
+            Self::Inside(format) => json(&inside::of_archive(format, file)?),
         }
     }
 }

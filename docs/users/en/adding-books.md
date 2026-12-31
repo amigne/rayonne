@@ -112,6 +112,17 @@ server itself.
 **Edit metadata**, on the page of a book, changes everything in its record, cover
 included. As you type, the authors, series and tags in use in the library are suggested.
 
+Under **Cover**, choose among the images of the document: the one that the file names, its first page
+or its first image. To get others:
+
+- **Search the databases** asks for those of the sources that the administrator turned on;
+- **Pick an image of this device** takes a file of your computer or your phone;
+- **Address of an image** gets it from a public website. You can also drop an image in this
+  frame.
+
+Nothing changes before **Save**. A cover that you chose is never replaced by itself, and **Previous
+cover**, on the page of the book, brings back the one before.
+
 **Languages** are chosen by their name, or by a code such as `fr`. A document can have several:
 the first one is that of the search in its text. Only languages that exist can be added. An
 older one marked as _unknown_ stays until you change the languages of the document: remove it then,

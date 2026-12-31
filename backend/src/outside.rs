@@ -1,7 +1,12 @@
 //! Requests to other servers: where they can lead, and how much of an answer is read.
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::redirect::Policy;
-use reqwest::{Response, Url};
+use reqwest::{header, Client, Response, StatusCode, Url};
 use serde::de::DeserializeOwned;
 
 /// What tells why a request failed.
@@ -74,13 +79,169 @@ fn is_same_server(from: &Url, to: &Url) -> bool {
 }
 
 fn is_public(url: &Url) -> bool {
+    url.scheme() == "https" && url.port().is_none() && has_public_name(url)
+}
+
+/// Whether the server of an address has a name, that is not one of a local network. What this
+/// name leads to is for [`PublicNames`] to check.
+fn has_public_name(url: &Url) -> bool {
     let Some(name) = url.domain().map(|name| name.trim_end_matches('.')) else {
         return false;
     };
     let last = name.rsplit_once('.').map(|(_, last)| last);
     let is_local =
         |last: &str| ["local", "localhost", "internal", "lan", "home", "arpa"].contains(&last);
-    url.scheme() == "https" && url.port().is_none() && last.is_some_and(|last| !is_local(last))
+    last.is_some_and(|last| !is_local(last))
+}
+
+/// Whether an address is on the Internet. Otherwise, someone could make the server ask the
+/// machines around it.
+fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => is_public_v4(ip),
+        IpAddr::V6(ip) => is_public_v6(ip),
+    }
+}
+
+fn is_public_v4(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    !(ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_documentation()
+        || a == 0
+        || a >= 224
+        || (a == 100 && (64..128).contains(&b))
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 192 && b == 88 && c == 99)
+        || (a == 198 && (18..20).contains(&b)))
+}
+
+fn is_public_v6(ip: Ipv6Addr) -> bool {
+    let parts = ip.segments();
+    // Networks without IPv4 reach it with these.
+    if parts[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+        let [.., a, b, c, d] = ip.octets();
+        return is_public_v4(Ipv4Addr::new(a, b, c, d));
+    }
+    let is_global = parts[0] & 0xe000 == 0x2000;
+    let is_special = (parts[0] == 0x2001 && (parts[1] < 0x200 || parts[1] == 0xdb8))
+        || parts[0] == 0x2002
+        || (parts[0] == 0x3fff && parts[1] < 0x1000);
+    is_global && !is_special
+}
+
+/// Finds the addresses of a name, and only gives those of the Internet. The connection uses
+/// what is given here: a second answer of the DNS cannot change it.
+pub struct PublicNames;
+
+impl Resolve for PublicNames {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
+            let public: Vec<SocketAddr> = found.filter(|found| is_public_ip(found.ip())).collect();
+            if public.is_empty() {
+                return Err("this name has no address on the Internet".into());
+            }
+            Ok(Box::new(public.into_iter()) as Addrs)
+        })
+    }
+}
+
+/// Why there is nothing from an address that someone gave.
+#[derive(Debug, PartialEq)]
+pub enum Refused {
+    /// It is not one of a public website.
+    Address,
+    /// The same whatever happens: more would tell what is around this server.
+    Unreachable,
+    TooLarge,
+}
+
+/// For the whole answer, with its redirections.
+const VISIT: Duration = Duration::from_secs(15);
+const MAX_ADDRESS_CHARS: usize = 4000;
+/// Many websites refuse programs that do not say who they are.
+const USER_AGENT: &str = concat!(
+    "Rayonne/",
+    env!("CARGO_PKG_VERSION"),
+    " (+https://github.com/amigne/rayonne)"
+);
+
+/// Goes to the addresses that people give. They only lead to public websites: neither a
+/// redirection nor the DNS can lead to the servers around this one.
+pub struct Visitor {
+    http: Client,
+    accepts: fn(&Url) -> bool,
+}
+
+impl Visitor {
+    pub fn new() -> Self {
+        Self::with(is_of_website, Arc::new(PublicNames), VISIT)
+    }
+
+    fn with<R: Resolve + 'static>(
+        accepts: fn(&Url) -> bool,
+        names: Arc<R>,
+        longest: Duration,
+    ) -> Self {
+        let redirect = Policy::custom(move |attempt| {
+            if attempt.previous().len() > 5 {
+                return attempt.error("too many redirections");
+            }
+            // An address without a name would not go through the resolver.
+            match accepts(attempt.url()) {
+                true => attempt.follow(),
+                false => attempt.error("it leads to an address that is not public"),
+            }
+        });
+        let http = Client::builder()
+            .dns_resolver(names)
+            // A proxy would look for the name by itself.
+            .no_proxy()
+            .redirect(redirect)
+            .referer(false)
+            .timeout(longest)
+            .pool_max_idle_per_host(0)
+            .user_agent(USER_AGENT)
+            .build()
+            .expect("an HTTP client");
+        Self { http, accepts }
+    }
+
+    /// What is at an address, which has this many bytes at most. `accept` is what is wanted.
+    pub async fn get(&self, address: &str, accept: &str, max: usize) -> Result<Vec<u8>, Refused> {
+        let address = address.trim();
+        let url = Url::parse(address).map_err(|_| Refused::Address)?;
+        if address.len() > MAX_ADDRESS_CHARS || !(self.accepts)(&url) {
+            return Err(Refused::Address);
+        }
+        let failed = |e: reqwest::Error| {
+            let error = format!("{:#}", anyhow::Error::from(e.without_url()));
+            tracing::info!(error, "nothing from the address that someone gave");
+            Refused::Unreachable
+        };
+        let request = self.http.get(url).header(header::ACCEPT, accept);
+        let response = request.send().await.map_err(failed)?;
+        if response.status() != StatusCode::OK {
+            tracing::info!(status = %response.status(), "nothing from the address that someone gave");
+            return Err(Refused::Unreachable);
+        }
+        read(response, max).await.map_err(|unread| match unread {
+            Unread::TooLong => Refused::TooLarge,
+            Unread::Cut(e) => failed(e),
+            Unread::Unclear(_) => Refused::Unreachable,
+        })
+    }
+}
+
+/// Whether an address is one of a website, on the usual ports, and says nothing secret.
+fn is_of_website(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && has_public_name(url)
 }
 
 #[cfg(test)]
@@ -89,6 +250,48 @@ mod tests {
     use axum::Router;
 
     use super::*;
+
+    #[test]
+    fn only_addresses_of_the_internet_are_public() {
+        for ip in [
+            "0.0.0.0",
+            "10.1.2.3",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "172.16.0.1",
+            "192.0.0.8",
+            "192.168.1.1",
+            "198.18.0.1",
+            "203.0.113.5",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "::ffff:10.0.0.1",
+            "::ffff:93.184.216.34",
+            "64:ff9b::a00:1",
+            "64:ff9b:1::1",
+            "2001::1",
+            "2001:db8::1",
+            "2002:a00:1::1",
+            "fc00::1",
+            "fe80::1",
+            "ff02::1",
+        ] {
+            assert!(!is_public_ip(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in [
+            "93.184.216.34",
+            "100.128.0.1",
+            "172.32.0.1",
+            "2606:4700::1",
+            "2001:4860::8",
+            "64:ff9b::5db8:d822",
+        ] {
+            assert!(is_public_ip(ip.parse().unwrap()), "{ip}");
+        }
+    }
 
     #[test]
     fn answers_only_lead_to_public_servers() {
@@ -133,5 +336,131 @@ mod tests {
         assert_eq!(reason(ask().await).await.len(), MAX_REASON);
         let unclear = json::<Vec<u8>>(ask().await, 1 << 20).await;
         assert!(matches!(unclear, Err(Unread::Unclear(_))));
+    }
+
+    #[test]
+    fn people_can_only_give_addresses_of_websites() {
+        let is = |url: &str| is_of_website(&Url::parse(url).unwrap());
+        for good in [
+            "https://books.example/cover.jpg",
+            "http://books.example/cover.jpg?size=large",
+            "https://books.example:443/a",
+        ] {
+            assert!(is(good), "{good}");
+        }
+        for bad in [
+            "ftp://books.example/a",
+            "file:///etc/passwd",
+            "data:image/png;base64,AA",
+            "http://books.example:8080/a",
+            "https://me:secret@books.example/a",
+            "https://me@books.example/a",
+            "http://localhost/a",
+            "http://printer/a",
+            "http://nas.local/a",
+            "http://metadata.google.internal/a",
+            "http://127.0.0.1/a",
+            // Other ways to write this one.
+            "http://2130706433/a",
+            "http://0x7f.1/a",
+            "http://0177.0.0.1/a",
+            "http://127.0.0.1./a",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://93.184.216.34/a",
+            "http://[::1]/a",
+            "http://[::ffff:127.0.0.1]/a",
+        ] {
+            assert!(!is(bad), "{bad}");
+        }
+    }
+
+    /// Names that all lead to this computer, as a website could have in the DNS. Those that
+    /// start with `inside` go through the real check.
+    struct Here;
+
+    impl Resolve for Here {
+        fn resolve(&self, name: Name) -> Resolving {
+            if name.as_str().starts_with("inside") {
+                return PublicNames.resolve("localhost".parse().unwrap());
+            }
+            let here = SocketAddr::from(([127, 0, 0, 1], 0));
+            Box::pin(async move { Ok(Box::new(std::iter::once(here)) as Addrs) })
+        }
+    }
+
+    /// As the real one, but with any port.
+    fn is_of_test(url: &Url) -> bool {
+        let mut url = url.clone();
+        url.set_port(None).is_ok() && is_of_website(&url)
+    }
+
+    #[tokio::test]
+    async fn addresses_of_people_do_not_lead_inside() {
+        use axum::extract::{Query, State};
+        use axum::response::Redirect;
+        use std::collections::HashMap;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        type Seen = Arc<AtomicUsize>;
+        let seen = Seen::default();
+        let image = |State(seen): State<Seen>| async move {
+            seen.fetch_add(1, Ordering::Relaxed);
+            "image"
+        };
+        let to = |Query(query): Query<HashMap<String, String>>| async move {
+            Redirect::temporary(&query["to"])
+        };
+        let slow = || async {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            "late"
+        };
+        let app = Router::new()
+            .route("/image", get(image))
+            .route("/to", get(to))
+            .route("/round", get(|| async { Redirect::temporary("/round") }))
+            .route("/large", get(|| async { "a".repeat(2000) }))
+            .route("/slow", get(slow))
+            .with_state(seen.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let visitor = Visitor::with(is_of_test, Arc::new(Here), Duration::from_secs(2));
+        let ask = async |address: String| visitor.get(&address, "image/*", 1000).await;
+        let site = format!("http://books.example:{port}");
+        assert_eq!(ask(format!(" {site}/image\n")).await.unwrap(), b"image");
+        let other = format!("{site}/to?to=http://other.example:{port}/image");
+        assert_eq!(ask(other).await.unwrap(), b"image");
+        assert_eq!(seen.swap(0, Ordering::Relaxed), 2);
+
+        for (address, why) in [
+            (format!("http://127.0.0.1:{port}/image"), Refused::Address),
+            (format!("http://localhost:{port}/image"), Refused::Address),
+            ("no address".to_string(), Refused::Address),
+            // The DNS says that this public name is here.
+            (
+                format!("http://inside.example:{port}/image"),
+                Refused::Unreachable,
+            ),
+            (
+                format!("{site}/to?to=http://127.0.0.1:{port}/image"),
+                Refused::Unreachable,
+            ),
+            (
+                format!("{site}/to?to=http://[::1]:{port}/image"),
+                Refused::Unreachable,
+            ),
+            (
+                format!("{site}/to?to=http://inside.example:{port}/image"),
+                Refused::Unreachable,
+            ),
+            (format!("{site}/round"), Refused::Unreachable),
+            (format!("{site}/nothing"), Refused::Unreachable),
+            (format!("{site}/slow"), Refused::Unreachable),
+            (format!("{site}/large"), Refused::TooLarge),
+        ] {
+            assert_eq!(ask(address.clone()).await, Err(why), "{address}");
+        }
+        assert_eq!(seen.load(Ordering::Relaxed), 0);
     }
 }

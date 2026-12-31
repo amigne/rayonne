@@ -405,7 +405,7 @@ impl Source {
             _ => None,
         };
         json!({ "id": self.id(), "name": self.name(), "server": self.server(),
-            "language": language, "languages": languages })
+            "language": language, "languages": languages, "covers": self.has_covers() })
     }
 
     /// Those of the books that it knows best. None if it has no preference.
@@ -500,6 +500,11 @@ impl Source {
             }
             found
         })
+    }
+
+    /// Whether its terms let its covers be used.
+    fn has_covers(&self) -> bool {
+        matches!(self, Self::OpenLibrary { .. } | Self::Module(_))
     }
 
     /// The image of a cover that this source proposed.

@@ -273,7 +273,7 @@ describe('the form of a document', () => {
     }
     expect(drawn).toHaveLength(2);
     draw(1, 'second');
-    await screen.findByAltText(fr.new_cover);
+    await screen.findByRole('radio', { name: fr.new_cover });
     draw(0, 'first');
     await user.type(field(fr.book_title), ' 2');
     await user.click(button(fr.save));

@@ -56,6 +56,11 @@ pub enum Flaw {
 
 /// In pixels, for the shorter and the longer side.
 const SMALLEST: (u32, u32) = (150, 200);
+/// Whether an image has the size of a cover, in pixels, and not that of an ornament.
+pub fn is_large(width: u64, height: u64) -> bool {
+    width.min(height) >= SMALLEST.0.into() && width.max(height) >= SMALLEST.1.into()
+}
+
 /// Height divided by width.
 const SHAPES: std::ops::RangeInclusive<f32> = 0.5..=2.5;
 /// Lines of text from which it is a page and not a title.
@@ -68,7 +73,7 @@ pub fn flaw(data: &[u8]) -> Option<Flaw> {
         return Some(Flaw::Unreadable);
     };
     let (width, height) = (image.width(), image.height());
-    if width.min(height) < SMALLEST.0 || width.max(height) < SMALLEST.1 {
+    if !is_large(width.into(), height.into()) {
         return Some(Flaw::Small);
     }
     if !SHAPES.contains(&(height as f32 / width as f32)) {

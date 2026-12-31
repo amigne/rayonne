@@ -143,6 +143,28 @@ A cover is not good enough when one of these is true (`cover::flaw`):
 - The covers of the BnF are not used. The licence of its records does not say that it applies to
   images, which can belong to publishers.
 
+#### Choosing a cover
+
+*Edit metadata* offers the images that can be the cover of a document, each with its source. Nothing
+is saved before the form is.
+
+| Source | Which image |
+|---|---|
+| EPUB, and files for Kindle | the cover that the package names, and the first image that a reader sees |
+| Comic | the page of the type `FrontCover` in `ComicInfo.xml`, and the first page |
+| PDF | the first page, and the first image inside it, unless this image is the page itself |
+| Sources | Open Library and the source modules, once the person asks for them |
+| Address | an image of a public website |
+
+- An image that only is an ornament does not count as the first one: its shorter side has less than 150
+  pixels, or its longer side less than 200. The same image is offered once.
+- Images are taken out of files in the separate process that reads files (`backend/src/inside.rs`).
+- For an address (`outside::Visitor`), only `http` and `https` on their usual ports are accepted, for a
+  server that has a public name. This is checked again at each redirect, and the connection uses the
+  addresses that were checked: neither a redirect nor the DNS can lead to the network of the server.
+  There are no cookies and no passwords. It takes 15 seconds at most, and each person can ask for 60
+  addresses in an hour.
+
 ### When the AI chooses
 
 If the administrator has set up an AI, it settles what the rules above leave open. The

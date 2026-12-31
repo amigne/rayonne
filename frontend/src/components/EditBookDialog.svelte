@@ -14,6 +14,7 @@
   } from '../lib/people';
   import { notices } from '../lib/notices.svelte';
   import { draft } from '../lib/unsaved.svelte';
+  import CoverChoice from './CoverChoice.svelte';
   import IssueDate from './IssueDate.svelte';
   import LanguagesInput from './LanguagesInput.svelte';
   import ListInput from './ListInput.svelte';
@@ -77,7 +78,6 @@
   let form = $state(initial());
   let cover = $state<Blob | null>(null);
   const edited = draft(() => [form, !!cover]);
-  let coverUrl = $state('');
   let busy = $state(false);
   let error = $state('');
   let options = $state<Record<string, string[]>>({});
@@ -88,7 +88,6 @@
   let gone = false;
   $effect(() => () => {
     gone = true;
-    URL.revokeObjectURL(coverUrl);
   });
 
   const periodical = $derived(isPeriodical(form.type));
@@ -180,38 +179,6 @@
 
   /** The cover that was picked is not ready yet. */
   let drawing = $state(false);
-
-  let picks = 0;
-  /** Converts any image the browser can read to a JPEG of a reasonable size. */
-  async function pickCover(e: Event): Promise<void> {
-    const file = (e.currentTarget as HTMLInputElement).files?.[0];
-    if (!file) return;
-    error = '';
-    const mine = ++picks;
-    drawing = true;
-    try {
-      const image = await createImageBitmap(file);
-      const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(image.width * scale));
-      canvas.height = Math.max(1, Math.round(image.height * scale));
-      const context = canvas.getContext('2d')!;
-      // JPEG has no transparency, which would otherwise turn black.
-      context.fillStyle = '#fff';
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.9));
-      if (mine !== picks || gone) return;
-      if (!blob) throw new Error('unreadable image');
-      URL.revokeObjectURL(coverUrl);
-      cover = blob;
-      coverUrl = URL.createObjectURL(blob);
-    } catch {
-      if (mine === picks) error = $t('cover_unreadable');
-    } finally {
-      if (mine === picks) drawing = false;
-    }
-  }
 
   /** Only the fields that changed, so that the others keep their exact value. */
   function changes(): Record<string, unknown> {
@@ -518,13 +485,7 @@
       {/if}
     {/each}
 
-    <div class="full cover-row">
-      <label>
-        {$t('replace_cover')}
-        <input type="file" accept="image/*" onchange={pickCover} />
-      </label>
-      {#if coverUrl}<img src={coverUrl} alt={$t('new_cover')} />{/if}
-    </div>
+    <CoverChoice book={original} bind:cover bind:busy={drawing} />
 
     {#if error}<p class="error full" role="alert">{error}</p>{/if}
     <div class="actions full">
@@ -589,16 +550,6 @@
     grid-template-columns: 1fr 2fr auto;
     gap: var(--space-2);
     width: 100%;
-  }
-  .cover-row {
-    display: flex;
-    align-items: center;
-    gap: var(--space-4);
-    flex-wrap: wrap;
-  }
-  .cover-row img {
-    height: 6rem;
-    border-radius: var(--radius-sm);
   }
   .error,
   .hint {

@@ -417,6 +417,41 @@ pub fn of_epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
     Ok(meta)
 }
 
+/// What a package gives as its cover: an image, or a page that shows it. `named` is the content
+/// of its `meta` element with this name.
+pub fn cover_addresses<'a>(
+    package: &'a roxmltree::Document,
+    named: Option<&'a str>,
+) -> Vec<&'a str> {
+    let items = || {
+        let items = package.descendants().filter(|n| n.is_element());
+        let items = items.filter(|n| n.tag_name().name() == "item");
+        items.filter_map(|n| Some((n, n.attribute("href")?)))
+    };
+    let declared = items().find(|(n, _)| {
+        let properties = n.attribute("properties").unwrap_or_default();
+        properties.split(' ').any(|p| p == "cover-image")
+    });
+    // Some give its address instead of its identifier, or name its page.
+    let named = named.filter(|name| !name.is_empty()).map(|name| {
+        let item = items().find(|(n, _)| n.attribute("id") == Some(name));
+        item.map_or(name, |(_, href)| href)
+    });
+    let declared = declared.map(|(_, href)| href);
+    declared.into_iter().chain(named).collect()
+}
+
+/// The page that the `guide` of a package gives as the cover.
+pub fn cover_of_guide<'a>(package: &'a roxmltree::Document) -> Option<&'a str> {
+    let references = package.descendants().filter(|n| n.is_element());
+    let mut references = references.filter(|n| n.tag_name().name() == "reference");
+    let cover = references.find(|n| {
+        let kind = n.attribute("type").unwrap_or_default();
+        kind.eq_ignore_ascii_case("cover")
+    });
+    cover?.attribute("href")
+}
+
 /// The cover that an EPUB names, or else the image that is clearly its cover. See
 /// docs/metadata.md.
 fn epub_cover(
@@ -436,17 +471,8 @@ fn epub_cover(
         Some((path, content))
     };
 
-    let declared = items().find(|(n, _)| {
-        let properties = n.attribute("properties").unwrap_or_default();
-        properties.split(' ').any(|p| p == "cover-image")
-    });
-    // Some give its address instead of its identifier, or name its page.
-    let named = named.filter(|name| !name.is_empty()).map(|name| {
-        let item = items().find(|(n, _)| n.attribute("id") == Some(name));
-        item.map_or(name, |(_, href)| href)
-    });
     let mut pages = Vec::new();
-    for href in declared.map(|(_, href)| href).into_iter().chain(named) {
+    for href in cover_addresses(package, named) {
         let Some((path, content)) = read(href) else {
             continue;
         };
@@ -462,13 +488,8 @@ fn epub_cover(
         let is_good = cover::flaw(image).is_none();
         is_good.then(|| cover::from_image(image)).flatten()
     };
-    let guide = elements("reference").find(|n| {
-        let kind = n.attribute("type").unwrap_or_default();
-        kind.eq_ignore_ascii_case("cover")
-    });
-    let guide = guide.and_then(|n| n.attribute("href"));
     pages.extend(
-        guide
+        cover_of_guide(package)
             .and_then(&mut read)
             .map(|(path, page)| (path, page, true)),
     );
@@ -507,7 +528,7 @@ fn epub_cover(
 }
 
 /// The place of the image that a page of an EPUB shows, if it is the only one.
-fn only_image(path: &str, page: &[u8], may_have_text: bool) -> Option<String> {
+pub fn only_image(path: &str, page: &[u8], may_have_text: bool) -> Option<String> {
     if page.len() > MAX_PAGE_BYTES {
         return None;
     }
@@ -658,20 +679,16 @@ fn number(text: &str) -> Option<f64> {
 /// for a password, has no metadata. Fails if the system stopped what reads them.
 async fn pdf(data: &Content) -> Result<ExtractedMeta, AppError> {
     let run = |tool, arguments, max| told(tool, arguments, data, max);
-    let first_page = "-q -jpeg -singlefile -f 1 -l 1 -scale-to 1600 -";
-    let first_page: Vec<&str> = first_page.split(' ').collect();
     let (info, xmp, page) = tokio::join!(
         run("pdfinfo", &["-enc", "UTF-8", "-"], 1 << 20),
         run("pdfinfo", &["-meta", "-"], 4 << 20),
-        run("pdftoppm", &first_page, MAX_ENTRY_BYTES),
+        first_page(data),
     );
     let (info, xmp) = (info?, xmp?);
     let page = match page {
         Ok(page) => page,
         // The others have ended since. The book can do without a cover, not with a part of it.
-        Err(_) => run("pdftoppm", &first_page, MAX_ENTRY_BYTES)
-            .await
-            .unwrap_or_default(),
+        Err(_) => first_page(data).await.unwrap_or_default(),
     };
     let read = blocking(move || {
         let xmp = String::from_utf8_lossy(&xmp);
@@ -687,8 +704,15 @@ async fn pdf(data: &Content) -> Result<ExtractedMeta, AppError> {
     Ok(read.await.unwrap_or_default())
 }
 
+/// The first page of a PDF, as JPEG.
+pub async fn first_page(data: &Content) -> Result<Vec<u8>, AppError> {
+    let arguments = "-q -jpeg -singlefile -f 1 -l 1 -scale-to 1600 -";
+    let arguments: Vec<&str> = arguments.split(' ').collect();
+    told("pdftoppm", &arguments, data, MAX_ENTRY_BYTES).await
+}
+
 /// What a tool says of a PDF, or nothing if it cannot read it. Fails if the system stopped it.
-async fn told(
+pub async fn told(
     tool: &str,
     arguments: &[&str],
     data: &Content,
