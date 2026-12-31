@@ -18,7 +18,7 @@ use super::covers::{self, Better, Poor, Proposed};
 use super::decide::{Case, Change, Decision, Doubt, Field, Origin, Said, Values};
 use super::judge::{Question, Verdict};
 use super::{
-    before, current, origins, put_origin, set_pages, undo, write, write_cover, Provenance,
+    before, current, is_empty, origins, put_origin, set_pages, undo, write, write_cover, Provenance,
 };
 use crate::ai::Model;
 use crate::audit;

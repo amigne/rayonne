@@ -1101,7 +1101,8 @@ mod tests {
         let path = format!("/books/{}", book_named(&app, "Last").await);
         let (_, data) = app.get(&writer, &format!("{path}/formats/EPUB")).await;
         let file = crate::archive::open_zip(&data[..]).unwrap();
-        assert!(file.file_names().any(|name| name.ends_with("inner.epub")));
+        let mut names = file.file_names().map(Result::unwrap);
+        assert!(names.any(|name| name.ends_with("inner.epub")));
     }
 
     #[sqlx::test]
@@ -1183,7 +1184,7 @@ mod tests {
         let owner = app.member(library, "admin", true).await;
         app.upload(&owner, library, "c.cbz", &comic(1)).await;
         work(&app).await;
-        let mut cleaner = Cleaner::new(app.pool.clone(), app.store.clone());
+        let cleaner = Cleaner::new(app.pool.clone(), app.store.clone());
         let path = format!("/libraries/{library}/cleaning");
         let mut before: Option<Job> = None;
         for simulation in [false, true, false] {
@@ -1403,11 +1404,12 @@ mod tests {
             clean_tries: 0,
             asked: false,
             simulation: false,
+            started_at: None,
         };
         let before = column(&app, book, "object_key").await;
         let new = b"new".to_vec();
         cleaner
-            .replace(&job, b"old", new, &Log::default(), false)
+            .replace(&job, b"old", new, &Log::default(), None)
             .await
             .unwrap();
         assert_eq!(column(&app, book, "object_key").await, before);
