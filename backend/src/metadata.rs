@@ -26,7 +26,7 @@ use crate::xml;
 
 const OPF_NS: &str = "http://www.idpf.org/2007/opf";
 const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
-const FORMATS: [&str; 6] = ["EPUB", "PDF", "CBZ", "CBR", "AZW3", "AZW"];
+const FORMATS: [&str; 8] = ["EPUB", "PDF", "CBZ", "CBR", "AZW3", "AZW", "MOBI", "PRC"];
 const PDF_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_NAME_CHARS: usize = 500;
 const MAX_TAGS: usize = 50;
@@ -867,7 +867,8 @@ mod tests {
             ("a.cbr", comic(), Ok("CBZ")),
             ("a.cbz", rar(&[("1.jpg", JPEG)]), Ok("CBR")),
             ("a.exe", program(b""), Err("unsupported_format")),
-            ("a.mobi", b"BOOKMOBI".to_vec(), Err("unsupported_format")),
+            ("a.mobi", b"BOOKMOBI".to_vec(), Err("wrong_content")),
+            ("a.kfx", b"CONT".to_vec(), Err("unsupported_format")),
             ("a", sample_pdf(&["x"]), Err("unsupported_format")),
             ("a.epub", program(b""), Err("wrong_content")),
             ("a.pdf", program(b"%PDF-1.4"), Err("wrong_content")),

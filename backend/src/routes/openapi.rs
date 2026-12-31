@@ -482,7 +482,7 @@ pub fn spec() -> Value {
                         "required": ["file"],
                         "properties": {
                             "file": { "type": "string", "format": "binary" },
-                            "format": { "type": "string", "description": "EPUB, PDF, CBZ, CBR, AZW3 or AZW; taken from the file name if missing. The content must match" }
+                            "format": { "type": "string", "description": "EPUB, PDF, CBZ, CBR, AZW3, AZW, MOBI or PRC; taken from the file name if missing. The content must match" }
                         }
                     }}}},
                     "responses": {

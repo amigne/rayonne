@@ -1090,7 +1090,7 @@ fn content_type(format: &str) -> &'static str {
         "PDF" => "application/pdf",
         "CBZ" => "application/vnd.comicbook+zip",
         "CBR" => "application/vnd.comicbook-rar",
-        "MOBI" => "application/x-mobipocket-ebook",
+        "MOBI" | "PRC" => "application/x-mobipocket-ebook",
         "AZW3" | "AZW" => "application/vnd.amazon.ebook",
         "TXT" => "text/plain",
         _ => "application/octet-stream",

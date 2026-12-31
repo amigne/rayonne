@@ -16,7 +16,7 @@
 ## Adding files
 
 1. Open a library that you can write to, then choose **Add**.
-2. Drop your EPUB, PDF, CBZ, CBR, AZW3 or AZW files, or choose **Choose files**.
+2. Drop your EPUB, PDF, CBZ, CBR, AZW3, AZW, MOBI or PRC files, or choose **Choose files**.
 
 It is quicker still to drop the files on a library in the bar on the left, or anywhere
 among the books on screen. While you drag them, Rayonne tells where they would go. With
