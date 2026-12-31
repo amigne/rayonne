@@ -1153,12 +1153,13 @@
 {/if}
 
 {#if showEdit && library && about}
+  {const chosen = $derived(about)}
   <EditBooksDialog
     libraryId={library}
-    chosen={about}
+    {chosen}
     inOrder={async () => {
       const { filters, order } = request;
-      return (await api.keptBooks(library, [...filters, ...order], about)).books;
+      return (await api.keptBooks(library, [...filters, ...order], chosen)).books;
     }}
     onStarted={() => (showEdit = false)}
     onClose={() => (showEdit = false)}
