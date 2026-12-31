@@ -1,7 +1,7 @@
 import { derived } from 'svelte/store';
 import type { BookRecord } from './api';
 import { issueDate, t, tFor } from './i18n';
-import { isPeriodical } from './issues';
+import { bookDate, dateChange, isPeriodical } from './issues';
 import { languageName } from './languages';
 import { modules } from './modules';
 import { roles, type Roles } from './people';
@@ -208,7 +208,7 @@ export function currentValue(book: BookRecord, field: CheckedField): FieldValue 
       return book.issue[field];
     case 'pubdate':
       if (isPeriodical(book.type)) return book.issue.date;
-      return book.pubdate?.slice(0, 10) ?? null;
+      return book.pubdate ? bookDate(book.pubdate) : null;
     case 'isbn':
       return book.isbn || (book.identifiers.find(({ type }) => type === 'isbn')?.val ?? null);
     case 'roles':
@@ -319,6 +319,8 @@ export function editFor(
       issue[field] = value ?? '';
     } else if (field === 'pubdate' && isPeriodical(book.type)) {
       issue.date = value ?? '';
+    } else if (field === 'pubdate') {
+      Object.assign(edit, dateChange((value as string | null) ?? ''));
     } else if (field === 'isbn') {
       const others = book.identifiers.filter(({ type }) => type !== 'isbn');
       edit.identifiers = value ? [...others, { type: 'isbn', val: value }] : others;

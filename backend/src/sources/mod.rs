@@ -34,9 +34,9 @@ use uuid::Uuid;
 use self::modules::Module;
 use crate::ai::{Model, Usage};
 use crate::error::AppError;
+use crate::issues::read_date;
 use crate::kind::Kind;
 use crate::languages;
-use crate::metadata::is_date;
 use crate::outside::{self, Unread};
 use crate::proposals::Extent;
 use crate::roles::{Role, Roles};
@@ -820,28 +820,26 @@ pub fn is_someone(author: &str) -> bool {
     !unknown.contains(&plain(author).as_str())
 }
 
-/// A date as `YYYY-MM-DD`. As in Calibre, what is not known is 01.
+/// A date as `YYYY`, `YYYY-MM` or `YYYY-MM-DD`: only what is known.
 pub fn date(text: &str) -> Option<String> {
     const MONTHS: [&str; 12] = [
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
     ];
     let text = text.trim().to_lowercase();
-    for (length, rest) in [(10, ""), (7, "-01"), (4, "-01-01")] {
-        let date = format!("{text}{rest}");
-        if text.len() == length && is_date(&date) {
-            return Some(date);
-        }
+    if [4, 7, 10].contains(&text.len()) && read_date(&text).is_some() {
+        return Some(text);
     }
     let words = || text.split(|c: char| !c.is_alphanumeric());
     let mut numbers = text.split(|c: char| !c.is_ascii_digit());
     let year = numbers.find(|number| number.len() == 4)?;
     let month = words().find_map(|w| MONTHS.iter().position(|m| w.starts_with(m)));
     let day = words().find_map(|w| w.parse::<u32>().ok().filter(|d| (1..=31).contains(d)));
-    let date = match month {
-        Some(month) => format!("{year}-{:02}-{:02}", month + 1, day.unwrap_or(1)),
-        None => format!("{year}-01-01"),
+    let date = match (month, day) {
+        (Some(month), Some(day)) => format!("{year}-{:02}-{day:02}", month + 1),
+        (Some(month), None) => format!("{year}-{:02}", month + 1),
+        (None, _) => year.to_string(),
     };
-    is_date(&date).then_some(date)
+    read_date(&date).is_some().then_some(date)
 }
 
 /// An ISBN without its hyphens, if its check digit is right.
@@ -910,15 +908,17 @@ mod tests {
     #[test]
     fn dates_are_read_however_they_are_written() {
         for (text, expected) in [
-            ("2003", "2003-01-01"),
-            ("1851-10", "1851-10-01"),
+            ("2003", "2003"),
+            ("1851-10", "1851-10"),
+            ("January 1975", "1975-01"),
+            ("2020-01-01", "2020-01-01"),
             ("1851-10-18", "1851-10-18"),
             ("Oct 01, 2020", "2020-10-01"),
             ("January 5, 1975", "1975-01-05"),
             ("12 March 1999", "1999-03-12"),
-            ("c1998.", "1998-01-01"),
-            ("cop. 1998", "1998-01-01"),
-            ("10/01/2020", "2020-01-01"),
+            ("c1998.", "1998"),
+            ("cop. 1998", "1998"),
+            ("10/01/2020", "2020"),
             ("Feb 31, 2020", ""),
             ("", ""),
         ] {

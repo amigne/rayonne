@@ -155,3 +155,42 @@ CREATE TABLE session_pages (
     PRIMARY KEY (token_hash, page)
 );
 CREATE INDEX session_pages_library_id_idx ON session_pages (library_id);
+
+-- Books and comics can have a month or a year alone too. The week is only for issues: those that
+-- were some once have the month with most of its days.
+UPDATE books SET date_precision = 'month', pubdate = date_trunc('month',
+    (pubdate AT TIME ZONE 'UTC') + interval '3 days') AT TIME ZONE 'UTC'
+WHERE date_precision = 'week' AND kind NOT IN ('newspaper', 'magazine');
+
+-- A January 1 of a book or a comic nearly always comes from a year alone, that files, sources and
+-- Calibre completed. The day stays, unless someone gave or confirmed it.
+UPDATE books b SET date_precision = 'year'
+WHERE b.date_precision IS NULL AND b.kind NOT IN ('newspaper', 'magazine')
+    AND b.pubdate = date_trunc('year', b.pubdate AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+    AND NOT EXISTS (SELECT FROM book_origins o WHERE o.book_id = b.id AND o.field = 'pubdate'
+        AND (o.origin = 'person' OR o.confirmed));
+
+-- The same for the values between which someone or the AI chooses, and for the former ones.
+UPDATE book_doubts d SET choices = regexp_replace(d.choices::text,
+    '"value": "(\d{4})-01-01"', '"value": "\1"', 'g')::jsonb
+FROM books b WHERE b.id = d.book_id AND b.kind NOT IN ('newspaper', 'magazine')
+    AND d.field = 'pubdate' AND d.choices::text ~ '"value": "\d{4}-01-01"';
+UPDATE book_origins o SET among = regexp_replace(o.among::text,
+    '"value": "(\d{4})-01-01"', '"value": "\1"', 'g')::jsonb
+FROM books b WHERE b.id = o.book_id AND b.kind NOT IN ('newspaper', 'magazine')
+    AND o.field = 'pubdate' AND o.among::text ~ '"value": "\d{4}-01-01"';
+UPDATE completions c SET before = jsonb_set(c.before, '{values,pubdate}',
+    to_jsonb(left(c.before #>> '{values,pubdate}', 4)))
+FROM books b WHERE b.id = c.book_id AND b.kind NOT IN ('newspaper', 'magazine')
+    AND c.before #>> '{values,pubdate}' ~ '^\d{4}-01-01$'
+    AND c.before #>> '{origins,pubdate,origin}' IS DISTINCT FROM 'person'
+    AND c.before #>> '{origins,pubdate,confirmed}' IS DISTINCT FROM 'true';
+UPDATE completions c SET verdict = regexp_replace(c.verdict::text,
+    '"value": "(\d{4})-01-01"', '"value": "\1"', 'g')::jsonb
+FROM books b WHERE b.id = c.book_id AND b.kind NOT IN ('newspaper', 'magazine')
+    AND c.verdict::text ~ '"value": "\d{4}-01-01"';
+-- What the sources already said to the books that wait for others.
+UPDATE completions c SET answers = regexp_replace(c.answers,
+    '"(published|pubdate)":\s*"(\d{4})-01-01"', '"\1":"\2"', 'g')
+FROM books b WHERE b.id = c.book_id AND b.kind NOT IN ('newspaper', 'magazine')
+    AND c.answers ~ '"(published|pubdate)":\s*"\d{4}-01-01"';

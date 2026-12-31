@@ -3,7 +3,7 @@
   import { types, type DocumentType } from '../lib/browse.svelte';
   import { keepNewIdentifiers, repeatedType } from '../lib/identifiers';
   import { explain, fill, shownTitle, t, tFor } from '../lib/i18n';
-  import { frequencies, isPeriodical, type Frequency } from '../lib/issues';
+  import { bookDate, dateChange, frequencies, isPeriodical, type Frequency } from '../lib/issues';
   import {
     roles,
     setRole,
@@ -65,7 +65,9 @@
         issn: original.issue.issn ?? '',
       },
       publisher: original.publisher ?? '',
-      pubdate: (original.pubdate ?? '').slice(0, 10),
+      pubdate: bookDate(original.pubdate ?? ''),
+      // Without a date, someone may have said that nobody knows it.
+      dateUnknown: !original.pubdate && original.completion.origins.pubdate?.origin === 'person',
       languages: [...original.languages],
       tags: [...original.tags],
       identifiers: original.identifiers.map((i) => ({ ...i })),
@@ -158,8 +160,9 @@
         form.series = form.title;
         form.title = '';
       }
-    } else if (was && !is && !form.title.trim()) {
-      form.title = builtTitle;
+    } else if (was && !is) {
+      if (form.issue.date !== before.issue.date) form.pubdate = bookDate(form.issue.date);
+      if (!form.title.trim()) form.title = builtTitle;
     }
     form.type = type;
   }
@@ -182,17 +185,21 @@
 
   /** Only the fields that changed, so that the others keep their exact value. */
   function changes(): Record<string, unknown> {
-    const { custom: nowCustom, issue: nowIssue, ...now } = $state.snapshot(form);
-    const { custom: oldCustom, issue: oldIssue, ...old } = before;
+    const { custom: nowCustom, issue: nowIssue, dateUnknown, ...now } = $state.snapshot(form);
+    const { custom: oldCustom, issue: oldIssue, dateUnknown: wasUnknown, ...old } = before;
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(now) as (keyof typeof now)[]) {
       if (!same(now[key], old[key])) out[key] = now[key];
     }
     if (out.series_index === null) out.series_index = 1;
+    if ('pubdate' in out || (dateUnknown && !wasUnknown)) {
+      Object.assign(out, dateChange(now.pubdate));
+    }
     if (periodical) {
       // What is not on screen is kept as it is.
-      for (const key of ['authors', 'roles', 'series_index', 'pubdate']) delete out[key];
+      for (const key of ['authors', 'roles', 'series_index', 'pubdate', 'date_precision'])
+        delete out[key];
       const from = {
         ...oldIssue,
         frequency: knownFrequency(now.series),
@@ -372,10 +379,7 @@
       />
     </label>
     {#if !periodical}
-      <label>
-        {$t('published')}
-        <input type="date" bind:value={form.pubdate} />
-      </label>
+      <IssueDate ofBook bind:value={form.pubdate} bind:unknown={form.dateUnknown} />
     {/if}
     <datalist id="edit-series">
       {#each options.series ?? [] as o (o)}<option value={o}></option>{/each}

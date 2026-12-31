@@ -2,12 +2,13 @@
   import { api, type CustomColumn, type SharedValues } from '../lib/api';
   import { types } from '../lib/browse.svelte';
   import { editTogether } from '../lib/edits.svelte';
-  import { countBooks, explain, fill, t } from '../lib/i18n';
+  import { countBooks, explain, fill, issueDate, t } from '../lib/i18n';
   import { languageName } from '../lib/languages';
   import { presence, tellLate } from '../lib/late';
   import { roles } from '../lib/people';
   import { changeOf, entry, isComplete, type Entry, type Mode } from '../lib/together';
   import { draft } from '../lib/unsaved.svelte';
+  import IssueDate from './IssueDate.svelte';
   import LanguagesInput from './LanguagesInput.svelte';
   import ListInput from './ListInput.svelte';
   import Modal from './Modal.svelte';
@@ -73,6 +74,7 @@
   };
   const shown = (name: string, value: string): string => {
     if (name === 'languages') return $languageName(value);
+    if (name === 'pubdate') return $issueDate(value);
     if (name === 'type') return $t(`type_${value}`);
     const column = columns.find((c) => `#${c.label}` === name);
     if (column?.datatype === 'bool') return $t(value === '1' ? 'yes' : 'no');
@@ -114,7 +116,7 @@
       const { mode, value, add, remove, replace } = one;
       const what =
         mode === 'empty'
-          ? $t('edit_sum_empty')
+          ? $t(name === 'pubdate' ? 'date_unknown' : 'edit_sum_empty')
           : mode === 'set'
             ? shown(name, value)
             : mode === 'replace'
@@ -167,7 +169,9 @@
 
 {#snippet mode(name: string, modes: Mode[])}
   <select bind:value={entries[name].mode} aria-label={nameOf(name)} aria-describedby="now-{name}">
-    {#each modes as mode (mode)}<option value={mode}>{$t(`edit_mode_${mode}`)}</option>{/each}
+    {#each modes as mode (mode)}<option value={mode}>
+        {$t(name === 'pubdate' && mode === 'empty' ? 'date_unknown' : `edit_mode_${mode}`)}
+      </option>{/each}
   </select>
 {/snippet}
 
@@ -352,10 +356,11 @@
         {@render row('pubdate', false, ['keep', 'set', 'empty'])}
         {#if entries.pubdate.mode === 'set'}
           <div class="values">
-            <input
-              type="date"
+            <IssueDate
+              ofBook
+              kinds={['day', 'month', 'year']}
               bind:value={entries.pubdate.value}
-              aria-label={$fill($t('edit_new_of'), { name: $t('published') })}
+              label={$fill($t('edit_new_of'), { name: $t('published') })}
               required
             />
           </div>

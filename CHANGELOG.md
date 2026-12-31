@@ -32,6 +32,12 @@ The database is updated when the server starts: make a backup first, which is ne
   marked, and to check.
 - The cover of a document can be chosen in *Edit metadata* among the images of its files, those of the
   sources, an image of the device, or one at an address of the web. An image can be dropped there too.
+- The publication date of a book or a comic can be a day, a month, a year alone, or unknown. Files and
+  sources that only give a year no longer make it January 1, and a date set to *Unknown* is not
+  looked for again. The update shows the dates of January 1 that nobody entered or confirmed here as
+  a year alone, since they nearly always come from one. A book really published on that day only
+  shows its year too: give the day again in *Edit metadata*, for one book or for several. In the API, `date_precision` tells what is known of `pubdate`,
+  which stays a whole day.
 - A library can be hidden from the account of someone, until they give their password again. It hides
   again after a delay, or at once with F8 or *Hide now*. API tokens, assistants and reading
   applications do not reach it.

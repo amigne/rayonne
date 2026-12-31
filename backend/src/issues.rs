@@ -60,7 +60,8 @@ impl Frequency {
 }
 
 /// How much of a date is known.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Precision {
     Day,
     Week,
@@ -134,6 +135,35 @@ pub fn read_date(text: &str) -> Option<(String, Precision)> {
     }
     let month = digits(rest.strip_prefix('-')?, 2).filter(|month| (1..=12).contains(month))?;
     Some((date(days(year, month, 1)), Precision::Month))
+}
+
+/// SQL that tells how much is known of the date of `books b`. Null without a date.
+pub const PRECISION: &str =
+    "CASE WHEN b.pubdate IS NOT NULL THEN COALESCE(b.date_precision, 'day') END";
+
+/// A date as [`read_date`] writes it, from its first day and how much of it is known.
+pub fn shorten(date: &str, precision: Precision) -> Option<String> {
+    let (_, own) = read_date(date)?;
+    match precision {
+        _ if own == precision => Some(date.to_string()),
+        Precision::Month if own == Precision::Day => Some(date[..7].to_string()),
+        Precision::Year if own == Precision::Day => Some(date[..4].to_string()),
+        _ => None,
+    }
+}
+
+/// Dates books that were issues: the week is only for these. It counts in the month that has
+/// most of its days.
+pub async fn forget_weeks(db: &mut PgConnection, books: &[Uuid]) -> sqlx::Result<()> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE books b SET date_precision = 'month', pubdate = date_trunc('month', \
+         (b.pubdate AT TIME ZONE 'UTC') + interval '3 days') AT TIME ZONE 'UTC' \
+         WHERE b.id = ANY($1) AND b.date_precision = 'week' AND NOT ({PERIODICAL})"
+    )))
+    .bind(books)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// The first day that a date stands for, and the last one, from 1970-01-01.
@@ -359,6 +389,31 @@ impl IssueEdit {
     }
 }
 
+/// Tells how much is known of the date of a book that was exported, unless Calibre changed it
+/// since.
+pub async fn import_precision(
+    db: &mut PgConnection,
+    book: Uuid,
+    date: Option<&str>,
+) -> sqlx::Result<()> {
+    let Some((first, precision)) = date.map(str::trim).and_then(read_date) else {
+        return Ok(());
+    };
+    if !matches!(precision, Precision::Month | Precision::Year) {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE books SET date_precision = $3 \
+         WHERE id = $1 AND pubdate = $2::timestamp AT TIME ZONE 'UTC'",
+    )
+    .bind(book)
+    .bind(first)
+    .bind(precision.stored())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Gives an imported book what the export of an issue said. Values that people made
 /// wrong in Calibre are left out. A title that the export made can change again.
 pub async fn import(
@@ -424,6 +479,27 @@ pub async fn import(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_whole_date_can_be_said_to_be_less() {
+        for (date, precision, known) in [
+            ("1971-01-01", Precision::Day, Some("1971-01-01")),
+            ("1971-01-01", Precision::Month, Some("1971-01")),
+            ("1971-01-01", Precision::Year, Some("1971")),
+            ("1971", Precision::Year, Some("1971")),
+            // It cannot be said to be more.
+            ("1971", Precision::Day, None),
+            ("1971-01", Precision::Year, None),
+            ("1971-01-01", Precision::Week, None),
+            ("1971-13-01", Precision::Year, None),
+        ] {
+            assert_eq!(
+                shorten(date, precision).as_deref(),
+                known,
+                "{date} {precision:?}"
+            );
+        }
+    }
 
     #[test]
     fn dates_are_read_as_they_are_given() {

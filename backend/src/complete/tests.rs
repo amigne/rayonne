@@ -204,6 +204,131 @@ async fn record(app: &TestApp, who: &Token, path: &str) -> Vec<String> {
 }
 
 #[sqlx::test]
+async fn a_date_that_nobody_knows_stays_unknown(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    shelves(&app, &[STRANGER]).await;
+    let path = add(&app, &writer, library, &epub("etranger", &with_isbn())).await;
+    // It had none already.
+    assert_eq!(app.get_json(&writer, &path).await["pubdate"], Value::Null);
+    app.patch(&writer, &path, json!({ "pubdate": "" })).await;
+    work(&app).await;
+    let book = app.get_json(&writer, &path).await;
+    assert_eq!(book["publisher"], "Gallimard");
+    assert_eq!(book["pubdate"], Value::Null);
+}
+
+/// What the update from 0.0.2 makes of dates completed with a first of January.
+#[sqlx::test]
+async fn years_completed_by_the_former_versions_are_years_again(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let choices = json!([{ "value": "1971-01-01", "sources": ["bnf"] },
+        { "value": "1972-03-01", "sources": ["dnb"] }]);
+    let cases = [
+        // From Calibre: nobody knows.
+        ("book", "1971-01-01", None, false, "1971"),
+        ("comic", "1971-01-01", Some("file"), false, "1971"),
+        ("book", "1971-01-01", Some("source"), false, "1971"),
+        ("book", "1971-01-01", Some("person"), false, "1971-01-01"),
+        ("book", "1971-01-01", Some("source"), true, "1971-01-01"),
+        ("book", "1971-03-01", Some("source"), false, "1971-03-01"),
+        ("magazine", "1971-01-01", Some("file"), false, "1971-01-01"),
+    ];
+    let mut ids = Vec::new();
+    for (i, (kind, date, origin, confirmed, _)) in cases.iter().enumerate() {
+        let id = app.book(library, "PDF", &[i as u8]).await;
+        ids.push(id);
+        sqlx::query(
+            "UPDATE books SET kind = $2, date_precision = NULL, \
+             pubdate = $3::timestamp AT TIME ZONE 'UTC' WHERE id = $1",
+        )
+        .bind(id)
+        .bind(kind)
+        .bind(date)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        if let Some(origin) = origin {
+            sqlx::query(
+                "INSERT INTO book_origins (book_id, field, origin, confirmed, among) \
+                 VALUES ($1, 'pubdate', $2, $3, $4)",
+            )
+            .bind(id)
+            .bind(origin)
+            .bind(confirmed)
+            .bind(&choices)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        }
+    }
+    let first = ids[2];
+    sqlx::query("DELETE FROM completions")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO completions (book_id, answers, before, verdict) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(first)
+    .bind(r#"{"bnf":{"published":"1971-01-01","title":"1971-01-01"}}"#)
+    .bind(json!({ "values": { "pubdate": "1970-01-01" }, "origins": { "pubdate": null } }))
+    .bind(json!({ "picks": [{ "field": "pubdate", "among": choices }] }))
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO book_doubts (book_id, field, reason, choices) \
+         VALUES ($1, 'pubdate', 'disagree', $2)",
+    )
+    .bind(first)
+    .bind(&choices)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let migration = include_str!("../../migrations/0004_version_0_1_0.sql");
+    let dates = migration.split_once("-- Books and comics can have a month");
+    sqlx::raw_sql(dates.unwrap().1.split_once('\n').unwrap().1)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    for (id, case) in ids.iter().zip(&cases) {
+        let (date, day): (String, String) = sqlx::query_as(
+            "SELECT issue_date(pubdate, date_precision), issue_date(pubdate, NULL) \
+             FROM books WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!((&*date, &*day), (case.4, case.1), "{case:?}");
+    }
+    let mut years = choices.clone();
+    years[0]["value"] = json!("1971");
+    let (among, doubt): (Value, Value) = sqlx::query_as(
+        "SELECT o.among, d.choices FROM book_origins o JOIN book_doubts d USING (book_id)",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!((&among, &doubt), (&years, &years));
+    let (answers, before, verdict): (String, Value, Value) =
+        sqlx::query_as("SELECT answers, before, verdict FROM completions")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        answers,
+        r#"{"bnf":{"published":"1971","title":"1971-01-01"}}"#
+    );
+    assert_eq!(before["values"]["pubdate"], "1970");
+    assert_eq!(verdict["picks"][0]["among"], years);
+}
+
+#[sqlx::test]
 async fn a_new_book_is_completed_and_can_be_put_back(pool: PgPool) {
     let app = TestApp::new(pool);
     let library = app.library().await;
@@ -221,7 +346,7 @@ async fn a_new_book_is_completed_and_can_be_put_back(pool: PgPool) {
     assert_eq!(book["title_sort"], "Étranger, L'");
     assert_eq!(book["publisher"], "Gallimard");
     assert_eq!(book["languages"], json!(["fra"]));
-    assert!(book["pubdate"].as_str().unwrap().starts_with("1971-01-01"));
+    assert_eq!(book["pubdate"], "1971");
     let completion = &book["completion"];
     assert_eq!(completion["state"], "done");
     assert_eq!(completion["doubts"], json!([]));
