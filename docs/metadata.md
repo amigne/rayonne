@@ -71,6 +71,10 @@ With `RAYONNE_AI_PROVIDER` and the variables that go with it, the AI takes part.
 title and authors of these books to the sources, and what they answer to the AI, which can cost money.
 The choices of an AI have not been measured yet (December 2026), only the fixed rules.
 
+A date says only what is known: a day, a month or a year alone. Files, sources and the AI are read this
+way, and nothing is completed with "01". A date that says more completes one of the same year or month
+that says less, and never the contrary. A date that someone set to "Unknown" stays empty.
+
 A doubtful value marks the book as "To check". The mark is only shown to those who can edit the book,
 and never leaves the server: exports do not have it. Its page tells why, with the
 values of each source, for someone to choose one, write another, and confirm. The reasons are:

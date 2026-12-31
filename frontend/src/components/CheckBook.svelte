@@ -226,7 +226,7 @@
               {:else if field === 'pubdate' && periodical}
                 <IssueDate bind:value={answer.text} frequency={book.issue.frequency} />
               {:else if field === 'pubdate'}
-                <input type="date" aria-label={label} bind:value={answer.text} />
+                <IssueDate ofBook bind:value={answer.text} {label} />
               {:else}
                 <input aria-label={label} bind:value={answer.text} autocomplete="off" />
                 {#if field === 'series' && !periodical}

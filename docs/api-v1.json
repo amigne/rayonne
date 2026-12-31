@@ -42,6 +42,20 @@
             "description": "Values of the columns that came from Calibre, by label",
             "type": "object"
           },
+          "date_precision": {
+            "description": "How much of `pubdate` is known. The week is only for issues. Null without a date",
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "year",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "files": {
             "description": "One in each format",
             "items": {
@@ -293,6 +307,7 @@
           "changed_at",
           "comments",
           "custom",
+          "date_precision",
           "files",
           "has_cover",
           "id",
@@ -490,6 +505,15 @@
             "description": "Values by label, for the columns that the library has",
             "type": "object"
           },
+          "date_precision": {
+            "description": "How much is known of `pubdate`, given with it as a whole day",
+            "enum": [
+              "day",
+              "month",
+              "year"
+            ],
+            "type": "string"
+          },
           "identifiers": {
             "description": "One of each type",
             "items": {
@@ -551,7 +575,7 @@
             "type": "array"
           },
           "pubdate": {
-            "description": "YYYY-MM-DD",
+            "description": "YYYY-MM-DD, or only what is known: YYYY-MM or YYYY. Empty when nobody knows it: the server does not look for it any more. A whole day that is the first one of what the book has leaves its precision as it is, without `date_precision`",
             "type": "string"
           },
           "publisher": {
@@ -1002,6 +1026,7 @@
                       "changed_at": "2026-12-27T10:00:04Z",
                       "comments": null,
                       "custom": {},
+                      "date_precision": "year",
                       "files": [
                         {
                           "can_download": true,
@@ -1259,6 +1284,7 @@
                         "changed_at": "2026-12-27T10:00:04Z",
                         "comments": null,
                         "custom": {},
+                        "date_precision": "year",
                         "files": [
                           {
                             "can_download": true,
@@ -1839,6 +1865,7 @@
                   "changed_at": "2026-12-27T10:00:04Z",
                   "comments": null,
                   "custom": {},
+                  "date_precision": "year",
                   "files": [
                     {
                       "can_download": true,
@@ -2049,6 +2076,7 @@
                   "changed_at": "2026-12-27T10:00:04Z",
                   "comments": null,
                   "custom": {},
+                  "date_precision": "year",
                   "files": [
                     {
                       "can_download": true,
@@ -2407,6 +2435,7 @@
                   "changed_at": "2026-12-27T10:00:04Z",
                   "comments": null,
                   "custom": {},
+                  "date_precision": "year",
                   "files": [
                     {
                       "can_download": true,
@@ -2654,6 +2683,7 @@
                     "changed_at": "2026-12-27T10:00:04Z",
                     "comments": null,
                     "custom": {},
+                    "date_precision": "year",
                     "files": [
                       {
                         "can_download": true,
@@ -2904,6 +2934,7 @@
                   "changed_at": "2026-12-27T10:00:04Z",
                   "comments": null,
                   "custom": {},
+                  "date_precision": "year",
                   "files": [
                     {
                       "can_download": true,
@@ -3332,6 +3363,7 @@
                   "changed_at": "2026-12-27T10:00:04Z",
                   "comments": null,
                   "custom": {},
+                  "date_precision": "year",
                   "files": [
                     {
                       "can_download": true,
@@ -3533,6 +3565,7 @@
                   "changed_at": "2026-12-27T10:00:04Z",
                   "comments": null,
                   "custom": {},
+                  "date_precision": "year",
                   "files": [
                     {
                       "can_download": true,
@@ -4050,6 +4083,7 @@
                         "changed_at": "2026-12-27T10:00:04Z",
                         "comments": null,
                         "custom": {},
+                        "date_precision": "year",
                         "files": [
                           {
                             "can_download": true,
@@ -4430,6 +4464,7 @@
                     "changed_at": "2026-12-27T10:00:04Z",
                     "comments": null,
                     "custom": {},
+                    "date_precision": "year",
                     "files": [
                       {
                         "can_download": true,

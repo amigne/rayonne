@@ -13,12 +13,14 @@
   import { licenses, takenFrom } from '../lib/completion';
   import { nameModules } from '../lib/modules';
   import { keepNewIdentifiers } from '../lib/identifiers';
-  import { explain, t, tFor } from '../lib/i18n';
+  import { dateChange } from '../lib/issues';
+  import { explain, issueDate, t, tFor } from '../lib/i18n';
   import { presence, tellLate } from '../lib/late';
   import { languageName } from '../lib/languages';
   import { roles, type Roles } from '../lib/people';
   import { holdDialog } from '../lib/unsaved.svelte';
   import Cover from './Cover.svelte';
+  import IssueDate from './IssueDate.svelte';
   import LanguagesInput from './LanguagesInput.svelte';
   import ListInput from './ListInput.svelte';
 
@@ -239,7 +241,7 @@
       out.series_index = now.series_index ?? 1;
     }
     if (taken.publisher) out.publisher = now.publisher;
-    if (taken.pubdate) out.pubdate = now.pubdate;
+    if (taken.pubdate) Object.assign(out, dateChange(now.pubdate));
     if (taken.languages) out.languages = now.languages;
     if (taken.isbn) {
       const others = original.identifiers.filter((i) => i.type.toLowerCase() !== 'isbn');
@@ -314,7 +316,7 @@
     comments: original.comments ?? '',
     series: original.series ? `${original.series} #${original.series_index}` : '',
     publisher: original.publisher ?? '',
-    pubdate: (original.pubdate ?? '').slice(0, 10),
+    pubdate: original.pubdate ? $issueDate(original.pubdate) : '',
     languages: original.languages.map($languageName).join(', '),
     isbn: original.isbn ?? '',
   });
@@ -384,7 +386,7 @@
               {#if name === 'cover'}
                 <img src={images[candidate.key].url} alt={$t('src_cover')} />
                 {images[candidate.key].size}
-              {:else}{candidate.text}{/if}
+              {:else}{name === 'pubdate' ? $issueDate(candidate.text) : candidate.text}{/if}
             </label>
             {@render from(candidate.origins)}
           </div>
@@ -508,7 +510,9 @@
     {@render field('publisher', publisher)}
 
     {#snippet pubdate()}
-      <input type="date" bind:value={form.pubdate} aria-label={labels.pubdate} />
+      {#key taken.pubdate}
+        <IssueDate ofBook bind:value={form.pubdate} label={labels.pubdate} />
+      {/key}
     {/snippet}
     {@render field('pubdate', pubdate)}
 

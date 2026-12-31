@@ -256,7 +256,7 @@ mod tests {
             answer,
             json!({ "matched": null, "cover": null, "proposals": {
                 "comments": "A captain hunts a whale.", "tags": ["Science Fiction", "Whales"],
-                "pubdate": "1851-01-01", "languages": ["eng"], "isbn": "9780142437247" } })
+                "pubdate": "1851", "languages": ["eng"], "isbn": "9780142437247" } })
         );
 
         let (headers, request) = fake.lock().unwrap().requests.remove(0);
@@ -663,21 +663,21 @@ mod tests {
                 "978-2-07-036002-4",
                 "L'Étranger",
                 json!({ "authors": ["Albert Camus"], "publisher": "Gallimard",
-                    "pubdate": "1971-01-01", "languages": ["fra"] }),
+                    "pubdate": "1971", "languages": ["fra"] }),
             ),
             (
                 "dnb",
                 "9783257228007",
                 "Das Parfum: Die Geschichte eines Mörders",
                 json!({ "authors": ["Patrick Süskind"], "publisher": "Diogenes",
-                    "pubdate": "1994-01-01", "languages": ["deu"] }),
+                    "pubdate": "1994", "languages": ["deu"] }),
             ),
             (
                 "bne",
                 "9788437604947",
                 "Cien años de soledad",
                 json!({ "authors": ["Gabriel García Márquez"], "publisher": "Cátedra",
-                    "pubdate": "1984-01-01", "languages": ["spa"] }),
+                    "pubdate": "1984", "languages": ["spa"] }),
             ),
         ]
         .into_iter()

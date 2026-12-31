@@ -25,10 +25,9 @@ use crate::discarded;
 use crate::error::AppError;
 use crate::filters::Scope;
 use crate::import::{add_languages, add_tags, set_identifiers, upsert_named};
-use crate::issues::{self, Among, IssueEdit, PERIODICAL};
+use crate::issues::{self, read_date, Among, IssueEdit, Precision, PERIODICAL};
 use crate::kind::Kind;
 use crate::languages;
-use crate::metadata::is_date;
 use crate::names;
 use crate::records;
 use crate::roles::{self, Roles};
@@ -77,8 +76,10 @@ pub struct BookEdit {
     pub series: Option<String>,
     pub series_index: Option<f64>,
     pub publisher: Option<String>,
-    /// `YYYY-MM-DD`
+    /// `YYYY-MM-DD`, `YYYY-MM` or `YYYY`: what is known. Empty when nobody knows it.
     pub pubdate: Option<String>,
+    /// How much is known of a whole date, whose first day is given then.
+    pub date_precision: Option<Precision>,
     pub languages: Option<Vec<String>>,
     pub tags: Option<Vec<String>>,
     pub(crate) identifiers: Option<Vec<Identifier>>,
@@ -111,6 +112,11 @@ impl BookEdit {
 
     pub fn set_custom(&mut self, custom: BTreeMap<String, Vec<String>>) {
         self.custom = Some(custom);
+    }
+
+    pub fn empties_date(&self) -> bool {
+        let is_empty = |date: &String| date.trim().is_empty();
+        self.pubdate.as_ref().is_some_and(is_empty)
     }
 
     pub fn set_kind(&mut self, kind: Option<Kind>) {
@@ -267,6 +273,7 @@ async fn change_types(
     query.push(" RETURNING b.id");
     let changed = query.build_query_scalar().fetch_all(&mut *tx).await;
     let changed: Vec<Uuid> = changed.map_err(words::error)?;
+    issues::forget_weeks(&mut tx, &changed).await?;
     // The number or the date comes first according to the type.
     issues::rebuild_titles(&mut tx, Among::Books(&changed)).await?;
     if !changed.is_empty() {
@@ -283,6 +290,58 @@ async fn change_types(
 }
 
 impl BookEdit {
+    async fn set_date(&self, db: &mut PgConnection, book: Uuid) -> Result<(), AppError> {
+        let wrong = || {
+            let why = "not a date (YYYY-MM-DD, YYYY-MM or YYYY), or not with this precision";
+            AppError::rejected("date_invalid", why)
+        };
+        let date = self.pubdate.as_deref().ok_or_else(wrong)?.trim();
+        let date = match self.date_precision {
+            Some(precision) if !date.is_empty() => {
+                issues::shorten(date, precision).ok_or_else(wrong)?
+            }
+            _ => date.to_string(),
+        };
+        let read = match &*date {
+            "" => None,
+            date => Some(read_date(date).ok_or_else(wrong)?),
+        };
+        let (first, precision) = read.unzip();
+        let (kind, same): (Kind, Option<bool>) = sqlx::query_as(
+            "SELECT kind, pubdate = $2::timestamp AT TIME ZONE 'UTC' FROM books WHERE id = $1",
+        )
+        .bind(book)
+        .bind(&first)
+        .fetch_one(&mut *db)
+        .await?;
+        // A program that only knows whole days gives back the first one, as it read it.
+        if self.date_precision.is_none() && precision == Some(Precision::Day) && same == Some(true)
+        {
+            return Ok(());
+        }
+        let is_partial = precision.is_some_and(|precision| precision != Precision::Day);
+        if kind.is_periodical() && is_partial {
+            let issue = IssueEdit {
+                date: Some(date),
+                ..IssueEdit::default()
+            };
+            return issue.apply(db, book).await;
+        }
+        if precision == Some(Precision::Week) {
+            return Err(wrong());
+        }
+        sqlx::query(
+            "UPDATE books SET pubdate = $2::timestamp AT TIME ZONE 'UTC', date_precision = $3 \
+             WHERE id = $1",
+        )
+        .bind(book)
+        .bind(first)
+        .bind(precision.and_then(Precision::stored))
+        .execute(db)
+        .await?;
+        Ok(())
+    }
+
     /// More than any record needs, and little enough for the database.
     fn check_size(&self) -> Result<(), AppError> {
         let is_long = |text: &str, most: usize| text.len() > most && text.chars().count() > most;
@@ -365,6 +424,7 @@ pub async fn apply(
             .bind(kind)
             .execute(&mut *db)
             .await?;
+        issues::forget_weeks(&mut *db, &[book_id]).await?;
     }
 
     let before = records::weights(&mut *db, &[book_id]).await?.iter().sum();
@@ -423,22 +483,8 @@ pub async fn apply(
             .await?;
     }
 
-    if let Some(date) = &edit.pubdate {
-        let date = date.trim();
-        if !date.is_empty() && !is_date(date) {
-            return Err(AppError::rejected(
-                "date_invalid",
-                "not a date (YYYY-MM-DD)",
-            ));
-        }
-        sqlx::query(
-            "UPDATE books SET pubdate = NULLIF($2, '')::timestamp AT TIME ZONE 'UTC', \
-             date_precision = NULL WHERE id = $1",
-        )
-        .bind(book_id)
-        .bind(date)
-        .execute(&mut *db)
-        .await?;
+    if edit.pubdate.is_some() || edit.date_precision.is_some() {
+        edit.set_date(&mut *db, book_id).await?;
     }
 
     if let Some(issue) = &edit.issue {
@@ -821,6 +867,7 @@ mod tests {
 
     #[test]
     fn dates() {
+        use crate::metadata::is_date;
         for ok in ["2024-02-29", "1844-01-01", "0101-01-01"] {
             assert!(is_date(ok), "{ok}");
         }
@@ -924,6 +971,82 @@ mod tests {
         let mut custom: Vec<_> = b.custom.iter().map(|c| (&*c.label, &*c.value)).collect();
         custom.sort();
         assert_eq!(custom, [("genre", "Drame"), ("pages", "1900")]);
+    }
+
+    #[sqlx::test]
+    async fn a_date_says_only_what_is_known(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let path = format!("/books/{}", app.book(library, "EPUB", b"content").await);
+        let writer = app.member(library, "read_write", false).await;
+        let list = format!("/libraries/{library}/books");
+        for date in ["1971", "1971-03", "1971-01-01", "1971-03-04", ""] {
+            let edit = json!({ "pubdate": date });
+            assert_eq!(app.patch(&writer, &path, edit).await, StatusCode::OK);
+            let known = if date.is_empty() {
+                Value::Null
+            } else {
+                json!(date)
+            };
+            assert_eq!(app.get_json(&writer, &path).await["pubdate"], known);
+            let books = app.get_json(&writer, &list).await;
+            assert_eq!(books["books"][0]["published"], known);
+        }
+        for bad in [
+            json!({ "pubdate": "2026-W11" }),
+            json!({ "pubdate": "1971-13" }),
+            json!({ "pubdate": "71" }),
+            json!({ "pubdate": "1971", "date_precision": "day" }),
+            json!({ "pubdate": "1971-01-01", "date_precision": "week" }),
+            json!({ "date_precision": "year" }),
+        ] {
+            let status = app.patch(&writer, &path, bad.clone()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+        }
+
+        // Programs that only know whole days give back what they read.
+        let shown = |edit: Value| {
+            let (app, writer, path) = (&app, &writer, &path);
+            async move {
+                assert_eq!(app.patch(writer, path, edit).await, StatusCode::OK);
+                app.get_json(writer, path).await["pubdate"].clone()
+            }
+        };
+        assert_eq!(shown(json!({ "pubdate": "1971" })).await, "1971");
+        assert_eq!(shown(json!({ "pubdate": "1971-01-01" })).await, "1971");
+        let day = json!({ "pubdate": "1971-01-01", "date_precision": "day" });
+        assert_eq!(shown(day).await, "1971-01-01");
+        let month = json!({ "pubdate": "1971-01-01", "date_precision": "month" });
+        assert_eq!(shown(month).await, "1971-01");
+        assert_eq!(
+            shown(json!({ "pubdate": "1971-01-02" })).await,
+            "1971-01-02"
+        );
+    }
+
+    #[sqlx::test]
+    async fn a_date_follows_the_type_of_its_document(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let path = format!("/books/{}", app.book(library, "EPUB", b"content").await);
+        let writer = app.member(library, "read_write", false).await;
+        // The month of the Thursday of that week: the first one starts in December.
+        for (issue, own) in [
+            ("2026-W01", "2026-01"),
+            ("2026-03", "2026-03"),
+            ("2026", "2026"),
+        ] {
+            let edit = json!({ "type": "magazine", "series": "Science", "title": "",
+                "issue": { "date": issue } });
+            assert_eq!(app.patch(&writer, &path, edit).await, StatusCode::OK);
+            assert_eq!(app.get_json(&writer, &path).await["issue"]["date"], issue);
+            let edit = json!({ "type": "book", "title": "Science" });
+            assert_eq!(app.patch(&writer, &path, edit).await, StatusCode::OK);
+            assert_eq!(app.get_json(&writer, &path).await["pubdate"], own);
+        }
+        let edit = json!({ "type": "magazine", "series": "Science" });
+        app.patch(&writer, &path, edit).await;
+        assert_eq!(app.get_json(&writer, &path).await["issue"]["date"], "2026");
     }
 
     #[sqlx::test]

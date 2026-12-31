@@ -129,6 +129,10 @@ or its first image. To get others:
 Nothing changes before **Save**. A cover that you chose is never replaced by itself, and **Previous
 cover**, on the page of the book, brings back the one before.
 
+The date of a book or a comic, under **Published**, says what you know: a **Day**, a **Month and
+year** or a **Year** alone. It is always shown as you gave it. Choose **Unknown** when nobody knows it:
+Rayonne then shows none, and no longer looks for one.
+
 **Languages** are chosen by their name, or by a code such as `fr`. A document can have several:
 the first one is that of the search in its text. Only languages that exist can be added. An
 older one marked as _unknown_ stays until you change the languages of the document: remove it then,

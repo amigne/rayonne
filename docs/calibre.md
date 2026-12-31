@@ -203,6 +203,12 @@ _Colorists_, _Letterers_, _Cover artists_ and _Translators_, with labels such as
 - To rename or remove a writer or an artist in Calibre, change both the authors and the
   column: someone who is still in the column is an author again after the import.
 
+### Dates of books
+
+Calibre only has whole days. A book of which only the month or the year of publication is known has
+the first day there, and what is known, such as `1971` or `1971-03`, in the column _Issue date_. An
+import reads it back, unless the date was changed in Calibre.
+
 ### Newspapers and magazines
 
 An issue has the name of its publication as series, the title that Rayonne gives it as title, and
