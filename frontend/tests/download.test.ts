@@ -51,7 +51,7 @@ describe('a download', () => {
     body.enqueue(bytes('ab'));
     body.close();
     expect((await file).size).toBe(2);
-    expect(told).toHaveBeenCalledWith({ bytes: 2, total: null });
+    expect(told).toHaveBeenCalledWith({ bytes: 2, total: null }, expect.anything());
   });
 
   it('fails when it is cut, whatever the browser says', async () => {

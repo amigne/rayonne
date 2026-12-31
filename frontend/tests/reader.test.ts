@@ -17,7 +17,9 @@ const pages = vi.hoisted(() => ({
   asked: [] as string[],
   drawn: [] as string[][],
 }));
-vi.mock('epubjs', () => ({ default: () => ({}) }));
+vi.mock('../src/lib/epub-files', () => ({
+  openBook: async () => ({ book: {}, files: { takeError: () => undefined, close() {} } }),
+}));
 vi.mock('../src/lib/epub', () => ({
   EpubView: class {
     isWhole = false;

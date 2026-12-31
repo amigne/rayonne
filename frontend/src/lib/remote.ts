@@ -1,6 +1,7 @@
 // Reads large files piece by piece.
 
-import { ApiError, getToken, refusal } from './api';
+import { ApiError } from './api';
+import { receive, type Received } from './download';
 
 /** A file whose parts can be read separately. */
 export interface PartialFile {
@@ -16,26 +17,35 @@ const FIRST_TRIES = 3;
 
 /**
  * Opens a file of the API. Files that the server can only send whole are
- * downloaded first.
+ * downloaded first, and `onReceived` then tells how much of it came.
  */
-export async function openPartially(path: string, signal: AbortSignal): Promise<PartialFile> {
-  const first = await insist(FIRST_TRIES, signal, () => get(path, 0, FIRST, signal));
-  if (first.status !== 206) {
-    const blob = await first.blob();
-    return { size: blob.size, read: (begin, end) => blob.slice(begin, end).arrayBuffer() };
-  }
-  const size = Number(first.headers.get('Content-Range')?.split('/')[1]);
-  const etag = first.headers.get('ETag') ?? undefined;
-  const start = await first.arrayBuffer();
+export async function openPartially(
+  path: string,
+  signal: AbortSignal,
+  onReceived?: (received: Received) => void,
+): Promise<PartialFile> {
+  const { answer, content } = await insist(FIRST_TRIES, signal, () =>
+    get(path, 0, FIRST, signal, undefined, onReceived),
+  );
+  if (answer.status !== 206) return inMemory(content);
+  const size = Number(answer.headers.get('Content-Range')?.split('/')[1]);
+  const etag = answer.headers.get('ETag') ?? undefined;
+  const start = await content.arrayBuffer();
   return {
     size,
     async read(begin, end) {
       if (end <= start.byteLength) return start.slice(begin, end);
       return insist(TRIES, signal, async () =>
-        (await get(path, begin, end, signal, etag)).arrayBuffer(),
+        (await get(path, begin, end, signal, etag)).content.arrayBuffer(),
       );
     },
   };
+}
+
+/** A file that is here already. */
+export function inMemory(content: Blob): PartialFile {
+  const read = (begin: number, end: number) => content.slice(begin, end).arrayBuffer();
+  return { size: content.size, read };
 }
 
 /** The connection of a phone comes and goes. Refusals are final. */
@@ -52,19 +62,18 @@ async function insist<T>(tries: number, signal: AbortSignal, action: () => Promi
   }
 }
 
-async function get(
+function get(
   path: string,
   begin: number,
   end: number,
   signal: AbortSignal,
   etag?: string,
-): Promise<Response> {
+  onReceived: (received: Received) => void = () => {},
+): Promise<{ answer: Response; content: Blob }> {
   const headers: Record<string, string> = { Range: `bytes=${begin}-${end - 1}` };
-  const token = getToken();
-  if (token) headers['Authorization'] = `Bearer ${token}`;
   // The file may have been replaced since the first part was read.
   if (etag) headers['If-Match'] = etag;
-  const response = await fetch(`/api${path}`, { headers, signal, cache: 'no-store' });
-  if (!response.ok) throw await refusal(response);
-  return response;
+  return receive(path, headers, signal, (received, answer) => {
+    if (answer.status !== 206) onReceived(received);
+  });
 }

@@ -1,6 +1,7 @@
 import { EpubCFI, type Book, type Contents, type Location, type Rendition } from 'epubjs';
 import type { default as Section, SpineItem } from 'epubjs/types/section';
-import { inTime } from './wait';
+import type { EpubFiles } from './epub-files';
+import { inTime, Late } from './wait';
 
 /** epub.js waits for ever for a place that the book does not have. */
 const DISPLAY_MS = 10_000;
@@ -60,6 +61,10 @@ export interface EpubEvents {
   selected: (selected: boolean) => void;
   /** A link of the book was chosen. There is no place when the book does not show it. */
   followed: (place: string | null) => void;
+  /** A section did not come: the page stays, and `again` asks for it once more. */
+  failed: (why: unknown, again: () => void) => void;
+  /** A section is shown. `why` tells why images of it did not come, if it is so. */
+  completed: (why: unknown) => void;
 }
 
 interface Selected {
@@ -83,6 +88,7 @@ export class EpubView {
   #book: Book;
   #el: HTMLElement;
   #events: EpubEvents;
+  #files: EpubFiles | null;
   #failed: Promise<never>;
   #resizing: ResizeObserver;
   /** Each search of a place has a number: only the last one counts. */
@@ -102,11 +108,24 @@ export class EpubView {
   #double: boolean;
   #shownDouble: boolean;
   #error: unknown;
+  /** The last place was not found because its section did not come. */
+  #isCut = false;
+  /** Why a page could not be turned. */
+  #cut: unknown;
+  /** Someone was told that a section did not come. The page is laid out again around that. */
+  #isTold = false;
   #watching: ReturnType<typeof setInterval>;
   #selected: Selected | null = null;
   #looksWithout = 0;
 
-  constructor(book: Book, el: HTMLElement, double: boolean, events: EpubEvents) {
+  constructor(
+    book: Book,
+    el: HTMLElement,
+    double: boolean,
+    events: EpubEvents,
+    files: EpubFiles | null = null,
+  ) {
+    this.#files = files;
     this.#book = book;
     this.#el = el;
     this.#events = events;
@@ -155,11 +174,21 @@ export class EpubView {
 
   async open(): Promise<void> {
     // Not `ready`, which never comes when the table of contents is missing.
-    await inTime(Promise.race([this.#book.opened, this.#failed]), OPEN_MS);
+    await this.#wait(Promise.race([this.#book.opened, this.#failed]), OPEN_MS);
     // epub.js only has it with the table of contents, but always looks into it.
     (this.#book as { pageList?: unknown }).pageList ??= { pageFromCfi: () => -1, destroy() {} };
     this.#joinNotes();
-    await this.#repairFiles();
+  }
+
+  /** As `inTime`, but what is on its way may take longer: a slow connection is not a fault. */
+  async #wait<T>(work: Promise<T>, ms: number): Promise<T> {
+    for (;;) {
+      try {
+        return await inTime(work, ms);
+      } catch (e) {
+        if (!(e instanceof Late) || this.#isClosed || !this.#files?.isLoading) throw e;
+      }
+    }
   }
 
   /** epub.js knows no page around the sections that are outside the reading order. */
@@ -172,24 +201,6 @@ export class EpubView {
       section.next = () => near(sections.slice(at + 1));
       section.prev = () => near(sections.slice(0, at).reverse());
     });
-  }
-
-  /** epub.js gives each file the address of another one when one before it is missing. */
-  async #repairFiles(): Promise<void> {
-    const { archive, resources } = this.#book as unknown as {
-      archive?: { urlCache: Record<string, string> };
-      resources: { urls: string[]; replacementUrls: unknown[]; replaceCss(): Promise<unknown> };
-    };
-    if (!archive) return;
-    const urls = resources.urls.map((url) => archive.urlCache[this.#book.resolve(url)]);
-    if (urls.every(Boolean)) return;
-    // The style sheets were made with the wrong addresses.
-    const known = new Set<unknown>(urls);
-    for (const url of resources.replacementUrls) {
-      if (typeof url === 'string' && !known.has(url)) URL.revokeObjectURL(url);
-    }
-    resources.replacementUrls = urls;
-    await resources.replaceCss();
   }
 
   /** Highlights these passages, and no other. Those that the book does not have are left out. */
@@ -250,6 +261,8 @@ export class EpubView {
       const end = await this.#show(place);
       if (end === 'left') return null;
       if (end === 'shown') return { place };
+      // It would open elsewhere, and the place would be lost.
+      if (this.#isCut) break;
     }
     throw this.#error;
   }
@@ -258,11 +271,17 @@ export class EpubView {
   async go(place: string): Promise<'shown' | 'lost' | 'left'> {
     const from = this.place;
     this.#turn = null;
+    this.#isTold = false;
     const end = await this.#show(place);
     if (end !== 'lost') return end;
     this.#turn = null;
+    const [why, isCut] = [this.#error, this.#isCut];
     const back = await this.#show(from);
     if (back === 'lost') throw this.#error;
+    if (isCut && back === 'shown') {
+      this.#isTold = true;
+      throw why;
+    }
     return back === 'shown' ? 'lost' : 'left';
   }
 
@@ -279,20 +298,53 @@ export class EpubView {
     const on = this.rendition;
     if (!on) return;
     this.#hasTurned = forward;
-    this.#isSame = false;
+    this.#isSame = this.#isTold = false;
     this.#turning++;
+    let why: unknown;
     try {
-      await inTime(forward ? on.next() : on.prev(), DISPLAY_MS);
-      await located(on);
+      await this.#wait(forward ? on.next() : on.prev(), DISPLAY_MS);
+      why = this.#files?.takeError();
+      if (why === undefined) await located(on);
     } catch {
       /* the page stays */
     }
     this.#turning--;
+    why ??= this.#files?.takeError();
+    if (why !== undefined) this.#cut = why;
     if (this.#turning) return;
     this.#hasTurned = false;
     if (this.#isClosed || this.#isGoing) return;
+    if (this.#cut !== undefined) {
+      const cut = this.#cut;
+      this.#cut = undefined;
+      // epub.js took the former page away before it had the new one.
+      if ((await this.#show(this.place)) !== 'left') {
+        this.#tell(cut, () => this.turn(forward));
+      }
+      return;
+    }
     this.setDouble(this.#double);
     this.#fit();
+  }
+
+  #tell(why: unknown, again: () => void): void {
+    this.#isTold = true;
+    this.#events.failed(why, again);
+  }
+
+  /** Shows the page again, with the images that did not come. */
+  async again(): Promise<void> {
+    if (this.#isGoing || this.#turning || !this.rendition) return;
+    this.#isTold = false;
+    this.#clear();
+    if ((await this.#show(this.place)) === 'lost') {
+      this.#tell(this.#error, () => void this.again());
+    }
+  }
+
+  /** As epub.js itself does when the direction changes. */
+  #clear(): void {
+    (this.rendition as (Rendition & { manager?: { clear(): void } }) | null)?.manager?.clear();
   }
 
   setDouble(double: boolean): void {
@@ -302,8 +354,7 @@ export class EpubView {
     this.#shownDouble = double;
     this.#isSame = true;
     this.rendition.spread(double ? 'auto' : 'none');
-    // As epub.js itself does when the direction changes.
-    (this.rendition as Rendition & { manager?: { clear(): void } }).manager?.clear();
+    this.#clear();
     void this.rendition.display(this.place);
   }
 
@@ -311,12 +362,6 @@ export class EpubView {
     this.#isClosed = true;
     this.#resizing.disconnect();
     clearInterval(this.#watching);
-    // epub.js forgets their addresses, but keeps the images and the fonts.
-    const { archive, resources } = this.#book as unknown as {
-      archive?: { urlCache?: Record<string, string> };
-      resources?: { replacementUrls?: string[] };
-    };
-    const urls = [...Object.values(archive?.urlCache ?? {}), ...(resources?.replacementUrls ?? [])];
     this.#leave();
     for (const item of [this.rendition, this.#book]) {
       try {
@@ -325,7 +370,7 @@ export class EpubView {
         /* not opened yet */
       }
     }
-    for (const url of urls) if (url?.startsWith('blob:')) URL.revokeObjectURL(url);
+    this.#files?.close();
   }
 
   async #show(place: string | undefined): Promise<'shown' | 'lost' | 'left'> {
@@ -337,16 +382,20 @@ export class EpubView {
     // One that looks for a place does nothing else until it finds it.
     const on = this.#isGoing || !this.rendition ? this.#renew() : this.rendition;
     this.#isGoing = true;
-    this.#hasTurned = this.#isSame = false;
+    this.#hasTurned = this.#isSame = this.#isCut = false;
+    this.#files?.takeError();
     try {
       const failed = new Promise<never>((_, reject) => on.once('displayerror', reject));
       const shown = Promise.race([on.display(place), failed, left]);
-      await inTime(shown, place ? DISPLAY_MS : OPEN_MS);
+      await this.#wait(shown, place ? DISPLAY_MS : OPEN_MS);
       if (isLeft()) return 'left';
       await located(on);
     } catch (e) {
-      this.#error = e;
-      return isLeft() ? 'left' : 'lost';
+      if (isLeft()) return 'left';
+      const why = this.#files?.takeError();
+      this.#isCut = why !== undefined;
+      this.#error = why ?? e;
+      return 'lost';
     }
     if (isLeft()) return 'left';
     this.#isGoing = false;
@@ -379,6 +428,7 @@ export class EpubView {
     on.on('relocated', (at: Location) => {
       const cfi = at?.start?.cfi;
       if (!cfi || this.rendition !== on) return;
+      this.#files?.around(at.start.index);
       this.isWhole = at.atStart === true && at.atEnd === true;
       // The start of the page is a little before the place: it would go back each time.
       // epub.js can tell it several times.
@@ -390,6 +440,8 @@ export class EpubView {
       const follow = (click: Event): void => this.#follow(click, section);
       view?.contents?.document.addEventListener('click', follow, true);
       this.#events.rendered();
+      const why = this.#files?.missing.get(section.index);
+      if (why !== undefined || !this.#isTold) this.#events.completed(why);
     });
     on.on('keydown', this.#events.key);
     return on;

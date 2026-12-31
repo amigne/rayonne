@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
+import { randomBytes } from 'node:crypto';
 
 /** What a browser needs to choose a file. */
 export interface Sample {
@@ -22,7 +23,7 @@ export function zip(files: [string, string | Buffer][]): Buffer {
     fields.writeUInt32LE(crc32(content), 10);
     fields.writeUInt32LE(content.length, 14);
     fields.writeUInt32LE(content.length, 18);
-    fields.writeUInt16LE(name.length, 22);
+    fields.writeUInt16LE(Buffer.byteLength(name), 22);
     const local = Buffer.concat([Buffer.from('PK\x03\x04'), fields, Buffer.from(name), content]);
 
     const place = Buffer.alloc(14);
@@ -172,6 +173,42 @@ export function linked(title: string): Sample {
       ],
       ['OEBPS/notes.xhtml', page('<h1>Notes</h1><p id="n1">The text of the note.</p>')],
       ['OEBPS/c2.xhtml', page('<h1>Chapter 2</h1><p>Text of the chapter.</p>')],
+    ]),
+  };
+}
+
+/** An EPUB with an image of 1 MB in each chapter, that nothing can make smaller. */
+export function illustrated(title: string, chapters: number): Sample {
+  const page = (n: number): string =>
+    `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${title}</title></head><body><h1>Chapter ${n}</h1><p><img src="${n}.png" alt="Plate ${n}"/></p></body></html>`;
+  const numbers = Array.from({ length: chapters }, (_, i) => i + 1);
+  const items = numbers.map(
+    (n) => `<item id="c${n}" href="c${n}.xhtml" media-type="application/xhtml+xml"/>
+<item id="p${n}" href="${n}.png" media-type="image/png"/>`,
+  );
+  const sample = epub(title, 'George Eliot');
+  return {
+    ...sample,
+    buffer: zip([
+      ['mimetype', 'application/epub+zip'],
+      [
+        'META-INF/container.xml',
+        `<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>
+<rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+      ],
+      [
+        'book.opf',
+        `<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">${title}</dc:identifier>
+<dc:title>${title}</dc:title><dc:creator>George Eliot</dc:creator><dc:language>en</dc:language></metadata>
+<manifest>${items.join('')}</manifest>
+<spine>${numbers.map((n) => `<itemref idref="c${n}"/>`).join('')}</spine></package>`,
+      ],
+      ...numbers.flatMap((n): [string, string | Buffer][] => [
+        [`c${n}.xhtml`, page(n)],
+        // What follows the image is not shown.
+        [`${n}.png`, Buffer.concat([png(200, 100, [20 * n, 90, 160]), randomBytes(1 << 20)])],
+      ]),
     ]),
   };
 }

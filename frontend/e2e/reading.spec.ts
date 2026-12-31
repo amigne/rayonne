@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { comic, epub, linked, pdf, type Sample } from './books';
+import { comic, epub, illustrated, linked, pdf, type Sample } from './books';
 import { expect, openRead, test, unique } from './fixtures';
 
 const readers: { book: Sample; title: string; shown: (page: Page, n: number) => unknown }[] = [
@@ -225,6 +225,49 @@ test('a passage of an EPUB is highlighted once it is entirely selected', async (
   await list(1).click();
   await expect(page.getByRole('button', { name: `“${words}”` })).toBeVisible();
   await expect(person.button('highlight')).toBeDisabled();
+});
+
+test('a large EPUB opens from a part of its file, and goes on after a cut', async ({
+  page,
+  person,
+}) => {
+  const book = illustrated('Romola', 12);
+  await person.createLibrary(unique('Reading'));
+  await person.addBooks(book);
+  let received = 0;
+  page.on('response', (answer) => {
+    if (!answer.url().endsWith('/formats/EPUB/read')) return;
+    received += Number(answer.headers()['content-length']);
+  });
+  const record = await person.open('Romola');
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  const plate = (n: number): Promise<void> =>
+    expect
+      .poll(() =>
+        page
+          .frameLocator('.reader__epub iframe')
+          .getByRole('img', { name: `Plate ${n}`, exact: true })
+          .evaluate((image: HTMLImageElement) => image.naturalWidth)
+          .catch(() => 0),
+      )
+      .toBe(200);
+  await plate(1);
+  // The next chapter is prepared, and no other.
+  await expect.poll(() => received).toBeGreaterThan(2 << 20);
+  expect(received).toBeLessThan(book.buffer.length / 3);
+
+  const path = '**/formats/EPUB/read';
+  await page.route(path, (route) => route.fulfill({ status: 404 }));
+  await person.button('next').click();
+  await plate(2);
+  await person.button('next').click();
+  const told = page.getByRole('alert');
+  await expect(told).toBeVisible();
+  await plate(2);
+  await page.unroute(path);
+  await told.getByRole('button').click();
+  await plate(3);
+  await expect(told).toBeHidden();
 });
 
 test('the links of an EPUB are followed, with a way back', async ({ page, person }) => {

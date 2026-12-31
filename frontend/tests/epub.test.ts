@@ -1,6 +1,7 @@
 import type { Book } from 'epubjs';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { EpubView } from '../src/lib/epub';
+import { afterEach, beforeEach, expect, test, vi, type Mock } from 'vitest';
+import { EpubView, type EpubEvents } from '../src/lib/epub';
+import type { EpubFiles } from '../src/lib/epub-files';
 
 /** Stands for epub.js: a place is shown when the test says so. */
 class FakeRendition {
@@ -62,7 +63,16 @@ let book: Record<string, unknown>;
 let keys: string[];
 let view: EpubView;
 let width: number;
-const revoked = vi.fn();
+let failed: (() => void)[];
+let completed: unknown[];
+let files: {
+  error: unknown;
+  isLoading: boolean;
+  missing: Map<number, unknown>;
+  around: Mock;
+  close: Mock;
+  takeError(): unknown;
+};
 const last = (): FakeRendition => renditions.at(-1)!;
 const settle = (): Promise<unknown> => vi.advanceTimersByTimeAsync(0);
 
@@ -86,12 +96,10 @@ beforeEach(() => {
       disconnect(): void {}
     },
   );
-  URL.revokeObjectURL = revoked;
   renditions = [];
   moved = [];
   selections = [];
   followed = [];
-  revoked.mockClear();
   keys = [];
   const el = document.createElement('div');
   width = 800;
@@ -100,14 +108,26 @@ beforeEach(() => {
     opened: Promise.resolve(),
     on: () => {},
     destroy: () => {},
-    archive: { urlCache: { a: 'blob:a' } },
-    resources: { replacementUrls: ['blob:b'] },
     renderTo: () => {
       renditions.push(new FakeRendition());
       return last();
     },
   };
-  view = new EpubView(book as unknown as Book, el, false, {
+  failed = [];
+  completed = [];
+  files = {
+    error: undefined,
+    isLoading: false,
+    missing: new Map(),
+    around: vi.fn(),
+    close: vi.fn(),
+    takeError() {
+      const error = this.error;
+      this.error = undefined;
+      return error;
+    },
+  };
+  const events: EpubEvents = {
     renewed: () => {},
     rendered: () => {},
     moved: (...at) => moved.push(at),
@@ -115,7 +135,10 @@ beforeEach(() => {
     key: (e) => keys.push(e.key),
     selected: (is) => selections.push(is),
     followed: (place) => followed.push(place),
-  });
+    failed: (_, again) => failed.push(again),
+    completed: (why) => completed.push(why),
+  };
+  view = new EpubView(book as unknown as Book, el, false, events, files as unknown as EpubFiles);
 });
 
 afterEach(() => {
@@ -233,7 +256,49 @@ test('a change of size waits for the page that is turned, and keeps the place', 
 
 test('images and fonts leave the memory with the book', () => {
   view.close();
-  expect(revoked.mock.calls.flat()).toEqual(['blob:a', 'blob:b']);
+  expect(files.close).toHaveBeenCalled();
+});
+
+test('the page stays when the next section does not come, which can be asked for again', async () => {
+  void view.start([]);
+  await settle();
+  await shown('first');
+  files.error = new TypeError();
+  view.turn(true);
+  await settle();
+  // epub.js took the page away: it is shown again.
+  expect(last().asked.at(-1)!.place).toBe('first');
+  await shown('first');
+  expect(failed).toHaveLength(1);
+  // What tells it takes room: the page is laid out again, and has not changed.
+  completed.length = 0;
+  last().emit('rendered', { index: 0 });
+  expect(completed).toEqual([]);
+  failed[0]();
+  await settle();
+  last().emit('rendered', { index: 1 });
+  expect(completed).toEqual([undefined]);
+  expect(last().turns).toEqual(['next', 'next']);
+});
+
+test('a book whose place does not come is not opened elsewhere', async () => {
+  const start = view.start(['saved']).catch((e) => e);
+  await settle();
+  files.error = new TypeError();
+  last().emit('displayerror', new Error('nothing'));
+  expect(await start).toBeInstanceOf(TypeError);
+  expect(last().asked).toHaveLength(1);
+});
+
+test('a slow connection is waited for', async () => {
+  let end = '';
+  void view.start(['saved']).then(() => (end = 'shown'));
+  await settle();
+  files.isLoading = true;
+  await vi.advanceTimersByTimeAsync(60_000);
+  await shown('saved');
+  expect(end).toBe('shown');
+  expect(files.around).toHaveBeenCalled();
 });
 
 test('a passage is only taken when it is asked for, once it is entirely selected', async () => {
@@ -307,31 +372,6 @@ test('the pages can be turned from a note outside the reading order', async () =
   expect(note.prev()).toBe(one);
   expect(last.next()).toBeUndefined();
   expect(last.prev()).toBe(two);
-});
-
-test('a missing file does not shift the next ones', async () => {
-  sections();
-  const resources = {
-    urls: ['missing.png', 'a.png', 'style.css'],
-    // As epub.js leaves them.
-    replacementUrls: ['blob:a', 'blob:css', 'blob:wrong'] as unknown[],
-    replaceCss: vi.fn(async () => {
-      expect(resources.replacementUrls).toEqual([undefined, 'blob:a', 'blob:css']);
-      resources.replacementUrls[2] = 'blob:right';
-    }),
-  };
-  Object.assign(book, {
-    resources,
-    resolve: (url: string) => `/OEBPS/${url}`,
-    archive: { urlCache: { '/OEBPS/a.png': 'blob:a', '/OEBPS/style.css': 'blob:css' } },
-  });
-  await view.open();
-  expect(resources.replacementUrls).toEqual([undefined, 'blob:a', 'blob:right']);
-  expect(revoked.mock.calls.flat()).toEqual(['blob:wrong']);
-  // Nothing to repair.
-  resources.urls = ['a.png', 'style.css'];
-  await view.open();
-  expect(resources.replaceCss).toHaveBeenCalledOnce();
 });
 
 test('links lead to a place of the book, or to a web site in another tab', async () => {

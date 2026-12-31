@@ -28,6 +28,9 @@ Changes that matter to those who use or run Rayonne. The format follows
 - Comics open at once, whatever their size: only the pages that are read are taken from the storage,
   and a large comic no longer holds up those who open another one. The list of the pages of a CBR is
   kept, encrypted, so that opening it again is as fast.
+- An EPUB opens once its first pages came, whatever its size: its images, fonts and styles are
+  loaded when they are needed, and the next chapter in advance. After a cut of the connection,
+  a button asks again for what did not come.
 - Pages of comics have no limit of size any more, only the whole archive has. When the browser cannot
   show one, a button goes on to the next page.
 - The actions for the documents chosen are in a menu, in a bar that stays at the bottom.
@@ -36,6 +39,7 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ### Fixed
 
+- When an EPUB lists an image, a font or a style that it does not hold, the next ones are right.
 - A page of a comic that is not an image says so, instead of *Something went wrong*.
 - When the system stops a tool that reads a PDF, for want of memory, the file is read again later:
   a cut text, list of chapters, ISBN or cover is no longer kept. Waiting for its turn no longer
