@@ -1,0 +1,672 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Source modules of Rayonne",
+    "version": "1",
+    "description": "What a source module answers to Rayonne. See source-modules.md for the guide.\n\nBoth sides ignore the fields that they do not know, so that this version can grow. An answer in JSON has 1 MiB at most, a cover 10 MiB, and each comes within 15 seconds. Redirections are not followed. Texts are plain text."
+  },
+  "servers": [
+    {
+      "url": "http://{address}",
+      "variables": {
+        "address": {
+          "default": "127.0.0.1:8090"
+        }
+      }
+    }
+  ],
+  "security": [
+    {},
+    {
+      "key": []
+    }
+  ],
+  "paths": {
+    "/v1/source": {
+      "get": {
+        "summary": "What the module is",
+        "description": "Asked when the administrator adds the module, then once a day.",
+        "responses": {
+          "200": {
+            "description": "The module",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Source"
+                },
+                "example": {
+                  "contract": 1,
+                  "id": "example-catalogue",
+                  "name": "Example catalogue",
+                  "types": [
+                    "book",
+                    "comic"
+                  ],
+                  "languages": [
+                    "fra",
+                    "deu"
+                  ],
+                  "fields": [
+                    "title",
+                    "authors",
+                    "summary",
+                    "tags",
+                    "series",
+                    "publisher",
+                    "published",
+                    "language",
+                    "isbn",
+                    "cover"
+                  ],
+                  "may_be_kept": true,
+                  "seconds_between_requests": 1,
+                  "attribution": {
+                    "text": "Data from the example catalogue",
+                    "url": "https://catalogue.example.org/licence"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "key_refused"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. Rayonne leaves the module alone for the time that Retry-After tells, from 20 seconds to an hour, or else for a minute.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "too_many_requests"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The catalogue is out of order. Rayonne asks again later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "catalogue_unavailable"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/find": {
+      "post": {
+        "summary": "Find one document",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Question"
+              },
+              "example": {
+                "type": "book",
+                "isbn": "9780000000019",
+                "title": "The Lighthouse of Paper",
+                "authors": [
+                  "Ada Example"
+                ],
+                "series": null,
+                "number": null,
+                "language": "eng"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The candidates, the best first. An empty list if the document is not known, which is not an error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Answer"
+                },
+                "example": {
+                  "results": [
+                    {
+                      "matched_by": "isbn",
+                      "url": "https://catalogue.example.org/books/1",
+                      "title": "The Lighthouse of Paper",
+                      "authors": [
+                        "Ada Example"
+                      ],
+                      "summary": "A keeper folds the letters that the sea brings back.",
+                      "tags": [
+                        "Novel",
+                        "Sea"
+                      ],
+                      "series": "The Folded Coast",
+                      "series_number": 1,
+                      "publisher": "Invented Press",
+                      "published": "2020-05",
+                      "language": "eng",
+                      "isbn": "9780000000019",
+                      "cover": {
+                        "id": "1",
+                        "is_exact": true
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "key_refused"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. Rayonne leaves the module alone for the time that Retry-After tells, from 20 seconds to an hour, or else for a minute.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "too_many_requests"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The catalogue is out of order. Rayonne asks again later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "catalogue_unavailable"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/covers/{id}": {
+      "get": {
+        "summary": "The image of a cover",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "As given in an answer",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,199}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image, of 10 MiB at most",
+            "content": {
+              "image/jpeg": {},
+              "image/png": {},
+              "image/webp": {},
+              "image/gif": {}
+            }
+          },
+          "404": {
+            "description": "There is no such cover.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "key_refused"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. Rayonne leaves the module alone for the time that Retry-After tells, from 20 seconds to an hour, or else for a minute.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "too_many_requests"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The catalogue is out of order. Rayonne asks again later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "catalogue_unavailable"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "key": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The key that the administrator typed in Rayonne, if the module needs one."
+      }
+    },
+    "schemas": {
+      "Source": {
+        "type": "object",
+        "required": [
+          "contract",
+          "id",
+          "name",
+          "types",
+          "fields",
+          "may_be_kept"
+        ],
+        "properties": {
+          "contract": {
+            "type": "integer",
+            "const": 1,
+            "description": "Version of the contract. Rayonne refuses a module with one that it does not know."
+          },
+          "id": {
+            "type": "string",
+            "description": "Name of the catalogue for programs. It never changes: Rayonne refuses two modules with the same one.",
+            "pattern": "^[a-z0-9-]{1,60}$"
+          },
+          "name": {
+            "type": "string",
+            "description": "Name that people see",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "types": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "enum": [
+                "book",
+                "comic"
+              ]
+            },
+            "description": "What it knows. It is not asked about other types."
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "ISO 639-3 codes of the books that it knows best. It is asked about others only when no source knows them. Empty for no preference."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "title",
+                "authors",
+                "summary",
+                "tags",
+                "series",
+                "publisher",
+                "published",
+                "language",
+                "isbn",
+                "cover"
+              ]
+            },
+            "description": "What it can give, for the administrator"
+          },
+          "may_be_kept": {
+            "type": "boolean",
+            "description": "Whether the terms of the catalogue allow keeping its answers. If not, the module is only asked by hand, and nothing that nobody chose is kept."
+          },
+          "seconds_between_requests": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 60,
+            "default": 1,
+            "description": "Time that Rayonne leaves between two requests about books or covers"
+          },
+          "attribution": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Shown next to what the module found",
+            "required": [
+              "text"
+            ],
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "Text",
+                "minLength": 1,
+                "maxLength": 300
+              },
+              "url": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Page with http or https, such as that of the licence",
+                "maxLength": 500
+              }
+            }
+          }
+        }
+      },
+      "Question": {
+        "type": "object",
+        "description": "Nothing else is ever sent: neither the text nor the file of the document, nor who asks, nor the name of the library.",
+        "required": [
+          "type",
+          "isbn",
+          "title",
+          "authors",
+          "series",
+          "number",
+          "language"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Type of the document",
+            "enum": [
+              "book",
+              "comic"
+            ]
+          },
+          "isbn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISBN of 13 digits, without hyphens"
+          },
+          "title": {
+            "type": "string",
+            "description": "Title, as it is in the library"
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names, as they are in the library"
+          },
+          "series": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Name of the series"
+          },
+          "number": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Number in the series"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISO 639-3 code"
+          }
+        }
+      },
+      "Answer": {
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Result"
+            },
+            "description": "Rayonne reads the first 20, and takes the first one that has the ISBN or the title asked for."
+          }
+        }
+      },
+      "Result": {
+        "type": "object",
+        "description": "A value of another type makes the whole answer wrong. One that is too long, or that is not a date, a language or an ISBN, is left out.",
+        "required": [
+          "matched_by",
+          "title"
+        ],
+        "properties": {
+          "matched_by": {
+            "type": "string",
+            "description": "`isbn` if this is the edition with the ISBN asked for. `title` if it may be another edition: Rayonne is then more careful.",
+            "enum": [
+              "isbn",
+              "title"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Page of the document in the catalogue, with http or https",
+            "maxLength": 500
+          },
+          "title": {
+            "type": "string",
+            "description": "Title",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "authors": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "description": "Names, with the first name first"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text. The tags of HTML are taken out.",
+            "maxLength": 5000
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          "series": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Name of the series",
+            "maxLength": 300
+          },
+          "series_number": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "publisher": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Publisher",
+            "maxLength": 300
+          },
+          "published": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`YYYY`, `YYYY-MM` or `YYYY-MM-DD`",
+            "pattern": "^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISO 639-3 code"
+          },
+          "isbn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISBN of 10 or 13 digits"
+          },
+          "cover": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "What to ask `/v1/covers/{id}` for",
+                "pattern": "^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,199}$"
+              },
+              "is_exact": {
+                "type": "boolean",
+                "default": false,
+                "description": "Whether it is surely the cover of this edition"
+              }
+            }
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "description": "Rayonne reads the status, not the code, which is for people.",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

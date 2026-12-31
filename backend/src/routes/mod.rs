@@ -18,6 +18,7 @@ mod issues;
 mod libraries;
 mod many;
 pub mod mcp;
+mod modules;
 mod moves;
 mod names;
 mod oauth;
@@ -163,6 +164,7 @@ pub fn router(
         .merge(openapi::routes())
         .merge(search::routes())
         .merge(second_factor::routes())
+        .merge(modules::routes())
         .merge(proposals::routes())
         .merge(batches::routes())
         .merge(cleaning::routes())

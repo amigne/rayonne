@@ -31,7 +31,23 @@ sans rien avoir à faire. [Comment obtenir un jeton](../../metadata.md#public-so
 jamais le mot de passe. Ses données sont sous une licence, CC BY-SA 4.0, qui demande de la nommer
 quand vous les partagez.
 
-Sauf Google Books, elles sont aussi interrogées toutes seules pour chaque nouveau document, à moins que
+### Modules de sources
+
+Un module est un petit programme, à côté de Rayonne, qui cherche des livres dans un autre catalogue.
+[Comment en écrire ou en installer un](../../source-modules.md) (en anglais).
+
+1. Choisissez **Ajouter un module** et donnez son adresse, avec sa clé s'il en demande une.
+2. **Essayer** montre son nom et ce qu'il fournit, ou pourquoi il ne répond pas.
+3. Choisissez si vous voulez **Compléter aussi les nouveaux documents avec lui**. Un module dont les réponses ne
+   peuvent pas être conservées est seulement interrogé à la main.
+4. Choisissez **Enregistrer**. Ses valeurs portent son nom dans les fiches.
+
+Celui qui fait fonctionner un module répond de son droit d'utiliser ce catalogue. **Interroger ce module**
+le désactive sans le supprimer.
+
+### Interrogation automatique
+
+Sauf Google Books, les sources publiques sont aussi interrogées toutes seules pour chaque nouveau document, à moins que
 les administrateurs de sa bibliothèque ne désactivent **Complétion automatique**, dans **Gérer**. Sans
 aucune source, rien n'est demandé.
 

@@ -10,7 +10,8 @@
   import type { Snippet } from 'svelte';
   import googleLogo from '../assets/powered-by-google.png';
   import { api, authBlob, type BookRecord, type Proposals } from '../lib/api';
-  import { LICENSES, takenFrom } from '../lib/completion';
+  import { licenses, takenFrom } from '../lib/completion';
+  import { nameModules } from '../lib/modules';
   import { keepNewIdentifiers } from '../lib/identifiers';
   import { explain, t, tFor } from '../lib/i18n';
   import { presence, tellLate } from '../lib/late';
@@ -59,6 +60,8 @@
     /** The texts are saved, but the cover was refused. */
     onEdited?: () => void;
   } = $props();
+
+  $effect(() => nameModules(sources.map(({ id }) => id)));
 
   // Values are compared with the book as it was at first.
   // svelte-ignore state_referenced_locally
@@ -330,9 +333,11 @@
       {:else}
         <span>{source.name}</span>
       {/if}
-      {const license = $derived(LICENSES[source.id])}
-      {#if license}
+      {const license = $derived($licenses[source.id])}
+      {#if license?.url}
         <a href={license.url} target="_blank" rel="noreferrer">{license.name}</a>
+      {:else if license}
+        <span>{license.name}</span>
       {/if}
     {/each}
   </span>

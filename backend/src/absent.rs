@@ -38,7 +38,7 @@ pub struct Outside {
 
 #[derive(Serialize)]
 pub struct Absent {
-    source: &'static str,
+    source: String,
     /// What its source calls it.
     source_id: String,
     #[serde(flatten)]
@@ -181,7 +181,7 @@ impl Outside {
             None => (None, 0.0),
         };
         Absent {
-            source: self.source.id(),
+            source: self.source.id().to_string(),
             source_id: work.id,
             about: About {
                 title: work.title,

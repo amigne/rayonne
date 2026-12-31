@@ -30,7 +30,23 @@ token of an account there, about 450 are. The others wait for their turn, and no
 [How to get a token](../../metadata.md#public-sources): never give the password. Its data are under a
 licence, CC BY-SA 4.0, that asks to name it when you share them.
 
-Except Google Books, they are also asked by themselves about each new document, unless the administrators
+### Source modules
+
+A module is a small program, next to Rayonne, that finds books in another catalogue.
+[How to write or install one](../../source-modules.md).
+
+1. Choose **Add a module** and give its address, with its key if it needs one.
+2. **Test** shows its name and what it provides, or why it does not answer.
+3. Choose whether to **Also complete new documents with it**. A module whose answers may not be
+   kept is only asked by hand.
+4. Choose **Save**. Its values have its name in the records.
+
+Whoever runs a module answers for the right to use this catalogue. **Ask this module** turns it off
+without removing it.
+
+### Asking by themselves
+
+Except Google Books, the public sources are also asked by themselves about each new document, unless the administrators
 of its library turn off **Automatic completion**, in **Manage**. Without any source, nothing is asked.
 
 ## AI

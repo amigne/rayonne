@@ -117,12 +117,14 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         | ("PUT", "/admin/settings/registration" | "/admin/settings/ai")
         | ("PUT", "/admin/settings/sources" | "/admin/settings/absent" | "/admin/settings/smtp")
         | ("PUT", "/admin/settings/mcp")
+        | ("POST", "/admin/settings/modules" | "/admin/settings/modules/test")
+        | ("PATCH" | "DELETE", "/admin/settings/modules/:id")
         | ("POST", "/oauth/request" | "/oauth/decision")
         | ("POST", "/libraries/:id/members")
         | ("DELETE", "/libraries/:id/members/:user_id") => Person,
         (_, path) if path.starts_with("/auth/totp/") => Person,
 
-        ("GET", "/libraries" | "/languages")
+        ("GET", "/libraries" | "/languages" | "/source-modules")
         | ("GET" | "POST", "/libraries/:id/books/ids")
         | ("GET", "/books" | "/libraries/:id/books" | "/books/:id" | "/books/:id/cover")
         | ("GET", "/books/:id/contents" | "/books/:id/similar")
@@ -189,7 +191,7 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         | (_, "/libraries/:id/names/distinct")
         | ("GET", "/admin/users" | "/admin/audit" | "/admin/settings" | "/admin/settings/ai")
         | ("GET", "/admin/settings/sources" | "/admin/settings/absent" | "/admin/settings/smtp")
-        | ("GET", "/admin/settings/mcp" | "/admin/invitations") => {
+        | ("GET", "/admin/settings/mcp" | "/admin/settings/modules" | "/admin/invitations") => {
             Full
         }
         _ => return None,

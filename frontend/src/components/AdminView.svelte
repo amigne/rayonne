@@ -13,6 +13,7 @@
   import MailSettings from './MailSettings.svelte';
   import RegistrationSettings from './RegistrationSettings.svelte';
   import ShopSettings from './ShopSettings.svelte';
+  import ModuleSettings from './ModuleSettings.svelte';
   import SourceSettings from './SourceSettings.svelte';
   import VoyageSettings from './VoyageSettings.svelte';
 
@@ -129,6 +130,7 @@
         <RegistrationSettings />
       {:else if tab === 'sources'}
         <SourceSettings />
+        <ModuleSettings />
       {:else if tab === 'shops'}
         <ShopSettings />
       {:else if tab === 'absent'}

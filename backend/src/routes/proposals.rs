@@ -98,11 +98,11 @@ async fn cover(
 ) -> Result<Response, AppError> {
     writable_book(&state, &user, book_id).await?;
     let source = source(&state, &source_id).await?;
-    image(&source, &cover_id).await
+    image(&state, &source, &cover_id).await
 }
 
-pub async fn image(source: &Source, id: &str) -> Result<Response, AppError> {
-    let image = match source.cover(id).await {
+pub async fn image(state: &AppState, source: &Source, id: &str) -> Result<Response, AppError> {
+    let image = match source.cover(&state.pace, id).await {
         Some(image) => apart::cover(&image).await?,
         None => None,
     };
@@ -293,7 +293,7 @@ mod tests {
             model.cloned().unwrap_or_default()
         };
         let expected = json!({ "id": "ai", "name": "claude-haiku-5-5", "server": "127.0.0.1",
-            "language": null });
+            "language": null, "languages": [] });
         assert_eq!(recipient().await, expected);
 
         let settings = "/admin/settings/ai";

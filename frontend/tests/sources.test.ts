@@ -9,9 +9,9 @@ import { api, type Answer, type BookRecord } from '../src/lib/api';
 
 it('asks the library of the language of the book first', () => {
   const sources = [
-    { id: 'open_library', language: null },
-    { id: 'bnf', language: 'fra' },
-    { id: 'dnb', language: 'deu' },
+    { id: 'open_library', languages: [] },
+    { id: 'bnf', languages: ['fra'] },
+    { id: 'dnb', languages: ['deu'] },
   ];
   expect(firstAsked(sources, ['fra'])).toEqual(['open_library', 'bnf']);
   expect(firstAsked(sources, [])).toEqual(['open_library', 'bnf', 'dnb']);

@@ -336,6 +336,7 @@ and would give one with the same title. The AI is not asked for authors nor for 
   its name and its language, and Wikidata its ISSN.
   Recommendations also ask Open Library about authors and tags, see
   [recommendations.md](recommendations.md#what-is-sent).
+- To source modules: the type, ISBN, title, authors, series, number and language.
 - To the AI: the type, title, authors, series, publisher, date, languages, tags, ISBN
   and description, and the most used tags of the library. For an issue of a newspaper or a magazine,
   also the names of its files and their metadata.
@@ -454,7 +455,11 @@ their account. Doing it well means registering Rayonne with Hardcover and having
 each user sign in there (OAuth). The data itself could be used: Hardcover claims
 no rights over it, except that of its users, which public sites may not use.
 
-To add a source, see `backend/src/sources/mod.rs`.
+**Other catalogues** can be connected with [source modules](source-modules.md), programs apart from
+Rayonne that the administrator adds. They follow the same rules as the sources above, and take part in
+automatic completion only if their terms and the administrator allow it.
+
+To add a source to Rayonne itself, see `backend/src/sources/mod.rs`.
 
 ## AI provider
 

@@ -26,6 +26,8 @@ Without a command, starts the server.
 
 Commands:
   worker                 Index the books, for a server with RAYONNE_WORKER=external
+  check-module ADDRESS   Check that a source module follows the contract
+                         (see docs/source-modules.md)
   password-link EMAIL    Give a link that lets this person choose a new password
   generate-recovery-key  Create a recovery key pair (run it on another computer)
   upgrade-files          Make the files stored so far recoverable

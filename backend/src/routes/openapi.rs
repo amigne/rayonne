@@ -124,7 +124,7 @@ fn batch() -> Value {
     json!({
         "type": "object", "required": ["sources", "language"],
         "properties": {
-            "sources": { "type": "array", "items": { "type": "string", "enum": ["open_library", "bnf", "dnb", "bne", "grand_comics", "ai"] } },
+            "sources": { "type": "array", "items": { "type": "string" }, "description": "Among `sources` of the library: open_library, bnf, dnb, bne, grand_comics, ai, or that of a source module" },
             "language": { "type": "string", "description": "Of the summary and tags that the AI writes, as an ISO 639 code" },
             "lacking": { "type": "string", "enum": ["authors", "comments", "cover", "isbn", "languages", "pubdate", "publisher", "tags"], "description": "Only books without it" },
             "books": { "type": "array", "items": { "type": "string", "format": "uuid" }, "description": "Only these books" }
@@ -659,7 +659,7 @@ pub fn spec() -> Value {
             "/libraries/{id}/batches": {
                 "get": { "summary": "The latest batches, and their progress (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ ready, sources: [{id, name, server, language}], batches: [{id, started_by, created_at, sources, model, books, waiting, ready, failed, nothing, stopped, problem, tokens, dollars}] }"), "403": obj("Write access required") } },
+                    "responses": { "200": obj("{ ready, sources: [{id, name, server, language, languages}], batches: [{id, started_by, created_at, sources, model, books, waiting, ready, failed, nothing, stopped, problem, tokens, dollars}] }"), "403": obj("Write access required") } },
                 "post": { "summary": "Ask sources about many books in the background, without changing them (write access)", "security": secured(),
                     "parameters": filtered(json!([ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ])),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": batch() } } },
@@ -1107,6 +1107,54 @@ pub fn spec() -> Value {
                     }}}},
                     "responses": { "200": obj("{ open_library, bnf, dnb, bne, grand_comics, grand_comics_token_set, grand_comics_quota: {most,hours,left} or null, zdb, wikidata, google_books, google_books_key_set }"), "403": obj("Global admin only, and not with an API token") } }
             },
+            "/source-modules": {
+                "get": { "summary": "Names of the source modules, which are among the sources of values", "security": secured(),
+                    "responses": { "200": obj("{ modules: [{id, name, attribution: {text, url} or null}] }") } }
+            },
+            "/admin/settings/modules": {
+                "get": { "summary": "Source modules (global admin)", "security": secured(),
+                    "responses": { "200": obj("{ modules: [{id, url, key_set, enabled, completes, description}] }"), "403": obj("Global admin only") } },
+                "post": { "summary": "Add a source module, that is asked what it is first (global admin)", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["url"],
+                        "properties": {
+                            "url": { "type": "string", "description": "Its address, without /v1. It can be on a private network" },
+                            "key": { "type": "string", "description": "Sent to it in Authorization, as a Bearer token" },
+                            "enabled": { "type": "boolean" },
+                            "completes": { "type": "boolean", "description": "Whether new books are completed with it, if its answers may be kept. false when missing" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("{ modules: [{id, url, key_set, enabled, completes, description}] }"), "400": obj("It does not answer as it should"), "403": obj("Global admin only, and not with an API token") } }
+            },
+            "/admin/settings/modules/test": {
+                "post": { "summary": "Ask a source module what it is, without saving anything (global admin)", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["url"],
+                        "properties": {
+                            "url": { "type": "string" },
+                            "key": { "type": "string", "description": "When missing, that of the module `id`" },
+                            "id": { "type": "string", "format": "uuid", "description": "The module that is changed" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("{ id, name, types, languages, fields, may_be_kept, seconds_between_requests, attribution }"), "400": obj("It does not answer as it should"), "403": obj("Global admin only, and not with an API token") } }
+            },
+            "/admin/settings/modules/{id}": {
+                "patch": { "summary": "Change a source module (global admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "properties": {
+                            "url": { "type": "string", "description": "With another address, the key is needed again" },
+                            "key": { "type": "string", "description": "Empty to delete it, absent to leave it" },
+                            "enabled": { "type": "boolean" },
+                            "completes": { "type": "boolean" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("{ modules: [{id, url, key_set, enabled, completes, description}] }"), "400": obj("It does not answer as it should"), "403": obj("Global admin only, and not with an API token") } },
+                "delete": { "summary": "Remove a source module. What it gave to books stays (global admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ modules: [{id, url, key_set, enabled, completes, description}] }"), "403": obj("Global admin only, and not with an API token") } }
+            },
             "/admin/settings/ai": {
                 "get": { "summary": "Settings of the AI, without the keys (global administrators)", "security": secured(),
                     "responses": { "200": obj("{ embeddings, provider, ready, anthropic_key_set, anthropic_model, openai_url, openai_key_set, openai_model, price, limits, used, voyage_key_set, voyage_model }"), "403": obj("Only for global administrators") } },
@@ -1454,7 +1502,7 @@ pub fn spec() -> Value {
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object", "required": ["source", "language"],
                         "properties": {
-                            "source": { "type": "string", "enum": ["open_library", "bnf", "dnb", "bne", "grand_comics", "google_books", "ai"], "description": "One of the `sources` of the book" },
+                            "source": { "type": "string", "description": "One of the `sources` of the book: open_library, bnf, dnb, bne, grand_comics, google_books, ai, or that of a source module" },
                             "language": { "type": "string", "description": "Of the summary and tags that the AI writes, as an ISO 639 code" }
                         }
                     }}}},
