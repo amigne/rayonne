@@ -89,6 +89,14 @@ impl Builder {
         }
     }
 
+    /// Same, for one that goes to a file sooner.
+    pub fn with_memory(size: u64, max_in_memory: u64) -> Self {
+        Self {
+            max_in_memory,
+            ..Self::new(if size > max_in_memory { u64::MAX } else { size })
+        }
+    }
+
     pub fn finish(self) -> io::Result<Content> {
         let Some(file) = self.file else {
             return Ok(self.memory.into());

@@ -122,6 +122,20 @@ pub async fn execute(
     max: u64,
     timeout: Duration,
 ) -> Result<(Vec<u8>, ExitStatus), PdfError> {
+    let mut output = Vec::new();
+    let status = execute_into(tool, arguments, file, max, timeout, &mut output).await?;
+    Ok((output, status))
+}
+
+/// Same, for an output that can be too large for the memory.
+pub async fn execute_into(
+    tool: &str,
+    arguments: &[&str],
+    file: impl Into<Input<'_>>,
+    max: u64,
+    timeout: Duration,
+    output: &mut (dyn std::io::Write + Send),
+) -> Result<ExitStatus, PdfError> {
     let mut arguments = arguments.to_vec();
     let (stdin, bytes): (Stdio, &[u8]) = match file.into() {
         Input::Memory(bytes) => (Stdio::piped(), bytes),
@@ -159,7 +173,6 @@ pub async fn execute(
     let stdin = child.stdin.take();
     let stdout = child.stdout.take().expect("piped");
     let work = async {
-        let mut output = Vec::new();
         let mut stdout = stdout.take(max);
         let write = async {
             // An error here means that the tool gave up; its status says so.
@@ -167,15 +180,22 @@ pub async fn execute(
                 let _ = stdin.write_all(bytes).await;
             }
         };
-        let (_, read) = tokio::join!(write, stdout.read_to_end(&mut output));
+        let read = async {
+            let mut block = vec![0; 64 * 1024];
+            loop {
+                match stdout.read(&mut block).await? {
+                    0 => return Ok::<_, std::io::Error>(()),
+                    size => output.write_all(&block[..size])?,
+                }
+            }
+        };
+        let (_, read) = tokio::join!(write, read);
         read?;
         drop(stdout);
-        Ok::<_, std::io::Error>((output, child.wait().await?))
+        child.wait().await
     };
     match tokio::time::timeout(timeout, work).await {
-        Ok(Ok((_, status))) if !has_limits && status.code() == Some(NOT_FOUND) => {
-            Err(PdfError::NoTool)
-        }
+        Ok(Ok(status)) if !has_limits && status.code() == Some(NOT_FOUND) => Err(PdfError::NoTool),
         Ok(Ok(done)) => Ok(done),
         Ok(Err(e)) => Err(PdfError::File(e.into())),
         Err(_) => Err(PdfError::File(anyhow!("reading the file takes too long"))),

@@ -86,7 +86,8 @@ Beyond 64 MiB, files are in the temporary folder while they are used: `/tmp`, or
 `TMPDIR`. With Docker, it is in the container, on the disk of Docker: mount a folder on `/tmp`
 of `app` and `worker` to use another one, that the user 10001 can write in. **Give it room for several times your largest file**: an import, each task in the
 background and each upload can have one. The parts that were read of the comics that are open are
-there too: 1 GiB at most for all of them, or one comic if it is larger. It should be on a disk: when it
+there too: 1 GiB at most for all of them, or one comic if it is larger. So are their pages larger than
+16 MiB until they are sent, three at once for each person. It should be on a disk: when it
 is in memory (`tmpfs`), files are too. They are not encrypted there, see
 [encryption.md](encryption.md#limits).
 

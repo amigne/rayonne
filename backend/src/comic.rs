@@ -1,8 +1,9 @@
 //! Reading comic archives (CBZ and CBR) page by page.
 //!
-//! Archives are untrusted. Nothing is ever unpacked to disk, so the names inside
-//! an archive are only used to pick and sort images, and every page is limited
-//! in size whatever the archive declares.
+//! Archives are untrusted. Nothing is ever unpacked under its own name: the names inside
+//! an archive are only used to pick and sort images. A page has no limit of its own, only
+//! those of the archive, but one that gives more than the archive says is stopped, and a
+//! large one is in a temporary file rather than in memory.
 //!
 //! Those who read only have the parts of the archive that they need fetched from the
 //! storage (see [`Partial`]), unless it can only be read whole.
@@ -10,14 +11,15 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::future::Future;
-use std::io::{Cursor, ErrorKind, Read, Seek, SeekFrom};
+use std::io::{Cursor, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
+use futures_util::stream;
 use serde::Serialize;
 use sqlx::PgPool;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -28,7 +30,7 @@ use crate::archive::{
     check_end_of_zip, damaged, encrypted, open_zip_from, read_error, too_large, too_many_files,
     zip_error, MAX_ENTRIES, MAX_UNPACKED_BYTES,
 };
-use crate::content::Content;
+use crate::content::{Builder, Content};
 use crate::error::AppError;
 use crate::outlines;
 use crate::partial::{Outline, Partial, Reader};
@@ -36,8 +38,13 @@ use crate::poppler::Input;
 use crate::routes::edit::MAX_COVER_BYTES;
 use crate::storage::EncryptedStore;
 
-const MAX_PAGE_BYTES: u64 = 64 << 20;
-const MAX_PACKED_BYTES: u64 = MAX_PAGE_BYTES + (MAX_PAGE_BYTES >> 6);
+/// Largest page that is held in memory.
+const MAX_IN_MEMORY: u64 = 16 << 20;
+/// Pages above this size are taken out one at a time, for everybody.
+const LARGE: u64 = 64 << 20;
+/// Images are compressed already: a large page that packs this many times smaller was made to
+/// fill the disk.
+const MAX_RATIO: u64 = 50;
 /// Memory a RAR decoder may use, mostly for its dictionary.
 const MAX_DECODER_BYTES: u64 = 256 << 20;
 /// To take a page out, on a slow computer and with those before it in a solid archive.
@@ -58,7 +65,8 @@ const MAX_STREAMED: usize = 2;
 const MAX_FETCHED: usize = 16;
 /// Memory for the pages on their way to one person, in MiB: a slow client keeps them there.
 const MAX_SENT_MIB: u32 = 3 * PAGE_MIB;
-const PAGE_MIB: u32 = (MAX_PAGE_BYTES >> 20) as u32;
+/// What a page takes of it at most: one in a temporary file counts as much, for the disk.
+const PAGE_MIB: u32 = 64;
 
 /// What an archive is read from.
 enum Source {
@@ -142,6 +150,17 @@ enum Archive {
     OldRar(Option<Box<rar_reader::Archive<Timed>>>, Watch, Held),
 }
 
+/// Refuses an entry whose sizes are not those of an image.
+fn check_size(packed: u64, size: u64) -> Result<(), AppError> {
+    // Compressed data can be long and give nothing.
+    let is_long = packed > size.saturating_add(size >> 6).saturating_add(1 << 20);
+    let is_bomb = size > LARGE && size / MAX_RATIO > packed;
+    match is_long || is_bomb || size > MAX_UNPACKED_BYTES {
+        true => Err(too_large()),
+        false => Ok(()),
+    }
+}
+
 /// The file of an archive.
 #[derive(Clone)]
 enum Held {
@@ -150,18 +169,17 @@ enum Held {
 }
 
 impl Archive {
-    /// Where the data of an entry is in the file.
-    fn place(&mut self, entry: usize) -> Result<Range<u64>, AppError> {
-        let (start, size) = match self {
+    /// Where the data of an entry is in the file, and its size once unpacked.
+    fn place(&mut self, entry: usize) -> Result<(Range<u64>, u64), AppError> {
+        let (start, packed, size) = match self {
             Self::Zip(zip, _) => {
                 let file = zip.by_index_raw(entry).map_err(zip_error)?;
-                (
-                    file.data_start().ok_or_else(damaged)?,
-                    file.compressed_size(),
-                )
+                let start = file.data_start().ok_or_else(damaged)?;
+                (start, file.compressed_size(), file.size())
             }
             Self::Rar(rar, watch) | Self::OldRar(Some(rar), watch, _) => {
-                let size = rar.entries().get(entry).ok_or_else(damaged)?.packed_size;
+                let file = rar.entries().get(entry).ok_or_else(damaged)?;
+                let (packed, size) = (file.packed_size, file.size);
                 *lock(watch) = Watched {
                     is_asked: true,
                     ..Default::default()
@@ -170,18 +188,16 @@ impl Archive {
                 let read = rar.test(entry);
                 let place = std::mem::take(&mut *lock(watch)).place;
                 match (place, read) {
-                    (Some(place), _) => (place, size),
-                    (None, Ok(())) => (0, 0),
+                    (Some(place), _) => (place, packed, size),
+                    (None, Ok(())) => (0, 0, size),
                     (None, Err(e)) => return Err(rar_error(e)),
                 }
             }
-            Self::OldRar(None, ..) => return Err(damaged()),
+            // It is not fetched, and its size is only known where it is read.
+            Self::OldRar(None, ..) => (0, 0, 0),
         };
-        // Compressed data can be long and give nothing.
-        if size > MAX_PACKED_BYTES {
-            return Err(too_large());
-        }
-        Ok(start..start.saturating_add(size))
+        check_size(packed, size)?;
+        Ok((start..start.saturating_add(packed), size))
     }
 }
 
@@ -220,8 +236,14 @@ fn rar_error(error: rar_reader::Error) -> AppError {
         Error::Limit(_) => too_large(),
         Error::Io(e) if e.kind() == ErrorKind::TimedOut => too_large(),
         Error::Io(e) => read_error(e),
+        Error::Output(e) => no_room(e),
         _ => damaged(),
     }
+}
+
+/// The temporary folder is full, which says nothing of the archive.
+fn no_room(error: std::io::Error) -> AppError {
+    AppError::Internal(format!("writing a page: {error}"))
 }
 
 fn unsupported(message: &str) -> AppError {
@@ -385,15 +407,16 @@ impl Comic {
 
     /// Fetches what a page needs from the storage, before it is taken out: this can be slow, and
     /// takes little memory. Those of a solid archive are fetched while they are unpacked.
-    fn fetch(&self, number: usize) -> Result<(), AppError> {
-        let (Some(parts), false) = (&self.parts, self.is_solid) else {
-            return Ok(());
-        };
+    /// Returns the size of the page.
+    fn fetch(&self, number: usize) -> Result<u64, AppError> {
         let Some(page) = self.pages.get(number) else {
-            return Ok(());
+            return Ok(0);
         };
-        let place = lock(&self.archive).place(page.entry)?;
-        parts.fetch(place).map_err(read_error)
+        let (place, size) = lock(&self.archive).place(page.entry)?;
+        if let (Some(parts), false) = (&self.parts, self.is_solid) {
+            parts.fetch(place).map_err(read_error)?;
+        }
+        Ok(size)
     }
 
     pub fn page_count(&self) -> usize {
@@ -401,7 +424,7 @@ impl Comic {
     }
 
     /// Content type and content of a page, counted from 0.
-    pub fn page(&self, number: usize) -> Result<(&'static str, Vec<u8>), AppError> {
+    pub fn page(&self, number: usize) -> Result<(&'static str, Content), AppError> {
         let page = self
             .pages
             .get(number)
@@ -410,11 +433,12 @@ impl Comic {
     }
 
     /// Content of `ComicInfo.xml`, if there is one that can be read.
-    pub fn info(&self) -> Option<Vec<u8>> {
-        self.entry(self.info?).ok()
+    pub fn info(&self) -> Option<Content> {
+        let info = self.entry(self.info?).ok()?;
+        (info.len() as u64 <= LARGE).then_some(info)
     }
 
-    fn entry(&self, entry: usize) -> Result<Vec<u8>, AppError> {
+    fn entry(&self, entry: usize) -> Result<Content, AppError> {
         use zip::CompressionMethod::{Deflated, Stored};
         let mut archive = lock(&self.archive);
         let apart = match &mut *archive {
@@ -433,7 +457,7 @@ impl Comic {
         };
         // Usually there already: the other process has nothing else than the file.
         if let Held::Parts(parts) = &held {
-            let place = archive.place(entry)?;
+            let (place, _) = archive.place(entry)?;
             parts.fetch(place).map_err(read_error)?;
         }
         // Nothing is written to the file while the other process reads it: `archive` is held.
@@ -444,34 +468,42 @@ impl Comic {
         // This runs where threads can wait.
         tokio::runtime::Handle::try_current()
             .map_err(|e| AppError::Internal(e.to_string()))?
-            .block_on(apart::read(Task::Entry(entry), file))
+            .block_on(apart::entry(entry, file, MAX_IN_MEMORY))
     }
 
     /// Reads an entry in this process.
-    pub fn entry_here(&self, entry: usize) -> Result<Vec<u8>, AppError> {
+    pub fn entry_here(&self, entry: usize) -> Result<Content, AppError> {
+        let end = Instant::now() + MAX_TIME;
+        let mut content;
         match &mut *lock(&self.archive) {
             Archive::Zip(zip, _) => {
-                let file = zip.by_index(entry).map_err(zip_error)?;
-                // Compressed data can be long and give nothing.
-                if file.compressed_size() > MAX_PACKED_BYTES {
-                    return Err(too_large());
+                let mut file = zip.by_index(entry).map_err(zip_error)?;
+                let size = file.size();
+                check_size(file.compressed_size(), size)?;
+                content = Builder::with_memory(size, MAX_IN_MEMORY);
+                let (mut block, mut given) = (vec![0; 128 * 1024], 0);
+                loop {
+                    let read = file.read(&mut block).map_err(read_error)?;
+                    if read == 0 {
+                        break;
+                    }
+                    // The declared size may be a lie: limit what is actually read.
+                    given += read as u64;
+                    if given > size || Instant::now() > end {
+                        return Err(too_large());
+                    }
+                    content.write_all(&block[..read]).map_err(no_room)?;
                 }
-                let mut content = Vec::new();
-                // The declared size may be a lie: limit what is actually read.
-                file.take(MAX_PAGE_BYTES + 1)
-                    .read_to_end(&mut content)
-                    .map_err(read_error)?;
-                if content.len() as u64 > MAX_PAGE_BYTES {
-                    return Err(too_large());
-                }
-                Ok(content)
             }
             Archive::Rar(rar, watch) => {
-                lock(watch).end = Some(Instant::now() + MAX_TIME);
-                rar.extract_to_vec(entry).map_err(rar_error)
+                let file = rar.entries().get(entry).ok_or_else(damaged)?;
+                content = Builder::with_memory(file.size, MAX_IN_MEMORY);
+                lock(watch).end = Some(end);
+                rar.extract(entry, &mut content).map_err(rar_error)?;
             }
-            Archive::OldRar(..) => Err(damaged()),
+            Archive::OldRar(..) => return Err(damaged()),
         }
+        content.finish().map_err(no_room)
     }
 }
 
@@ -533,7 +565,9 @@ type OpenRar = (rar_reader::Archive<Timed>, Vec<String>, Watch);
 
 fn open_rar(data: Source, is_old: bool) -> Result<OpenRar, Refused> {
     let mut limits = rar_reader::Limits::default();
-    limits.max_entry_size = MAX_PAGE_BYTES;
+    limits.max_entry_size = MAX_UNPACKED_BYTES;
+    limits.ratio_floor = LARGE;
+    limits.max_ratio = MAX_RATIO;
     limits.max_memory = MAX_DECODER_BYTES;
     limits.max_entries = MAX_ENTRIES as u32;
     // It counts all the pages read since the comic was opened, again and again.
@@ -825,27 +859,27 @@ impl ComicCache {
     ) -> Result<(&'static str, Bytes), AppError> {
         static PLACES: Semaphore = Semaphore::const_new(MAX_AT_ONCE);
         static PLACES_STREAMED: Semaphore = Semaphore::const_new(MAX_STREAMED);
+        static PLACES_LARGE: Semaphore = Semaphore::const_new(1);
         static FETCHES: Semaphore = Semaphore::const_new(MAX_FETCHED);
         // Those who leave while they wait give their place back. What is started goes on.
         // First, so that nobody waits with a whole comic in memory.
         let room = self.room(person, PAGE_MIB).await?;
         let comic = comic.await?;
         let mut turn = comic.turn.clone().lock_owned().await;
-        let places = match (&comic.parts, comic.is_solid) {
-            (Some(_), true) => &PLACES_STREAMED,
-            (Some(_), false) => {
-                // A slow storage does not hold the few places of those who unpack.
-                let fetch = FETCHES.acquire().await.map_err(anyhow::Error::from)?;
-                let comic = comic.clone();
-                turn = blocking(move || {
-                    let _held = fetch;
-                    comic.fetch(number)?;
-                    Ok(turn)
-                })
-                .await?;
-                &PLACES
-            }
-            (None, _) => &PLACES,
+        // A slow storage does not hold the few places of those who unpack.
+        let fetch = FETCHES.acquire().await.map_err(anyhow::Error::from)?;
+        let fetched = comic.clone();
+        let (held, size) = blocking(move || {
+            let _held = fetch;
+            Ok((turn, fetched.fetch(number)?))
+        })
+        .await?;
+        turn = held;
+        let places = match comic.parts.is_some() && comic.is_solid {
+            true => &PLACES_STREAMED,
+            // It takes long, and room on the disk: the others go on meanwhile.
+            false if size > LARGE => &PLACES_LARGE,
+            false => &PLACES,
         };
         let place = places.acquire().await.map_err(anyhow::Error::from)?;
         let ((content_type, content), room) = blocking(move || {
@@ -940,15 +974,16 @@ async fn place(
     Ok(place.map_err(anyhow::Error::from)?)
 }
 
-/// A page in memory until it is sent.
+/// A page that is kept until it is sent.
 pub struct Sent {
-    content: Vec<u8>,
+    content: Content,
     _room: OwnedSemaphorePermit,
 }
 
 impl Sent {
     /// `room` was for the largest content: gives back what is not used.
-    pub fn keep(content: Vec<u8>, mut room: OwnedSemaphorePermit) -> Bytes {
+    pub fn keep(content: impl Into<Content>, mut room: OwnedSemaphorePermit) -> Bytes {
+        let content = content.into();
         let used = (content.len() >> 20) + 1;
         drop(room.split(room.num_permits().saturating_sub(used)));
         Bytes::from_owner(Self {
@@ -962,6 +997,25 @@ impl AsRef<[u8]> for Sent {
     fn as_ref(&self) -> &[u8] {
         &self.content
     }
+}
+
+/// The body of an answer. A large page is read from the disk while it is sent, on a thread that
+/// can wait for it.
+pub fn body(content: Bytes) -> Body {
+    const BLOCK: usize = 256 * 1024;
+    if content.len() as u64 <= MAX_IN_MEMORY {
+        return content.into();
+    }
+    Body::from_stream(stream::try_unfold(content, |mut rest| async {
+        if rest.is_empty() {
+            return Ok::<_, std::io::Error>(None);
+        }
+        let read = tokio::task::spawn_blocking(move || {
+            let block = rest.split_to(rest.len().min(BLOCK));
+            Some((Bytes::copy_from_slice(&block), rest))
+        });
+        Ok(read.await?)
+    }))
 }
 
 /// A list in JSON, which keeps its room until it is sent.
@@ -1028,6 +1082,7 @@ mod tests {
             let comic = Comic::open(data).unwrap();
             let pages: Vec<_> = (0..comic.page_count())
                 .map(|n| comic.page(n).unwrap())
+                .map(|(kind, page)| (kind, page.to_vec()))
                 .collect();
             assert_eq!(
                 pages,
@@ -1089,20 +1144,21 @@ mod tests {
                 let (asked, bytes) = counts.take();
                 assert!(asked <= 3, "{asked}");
                 assert!(bytes < PAGE as u64 + (8 << 16), "{bytes}");
-                assert!(comic.page(number).unwrap().1 == pages[number]);
+                assert!(comic.page(number).unwrap().1[..] == pages[number]);
                 assert_eq!(counts.take(), (0, 0));
             }
             assert!(comic.on_disk() < 3 * PAGE as u64);
             let whole = Comic::open(data.clone()).unwrap();
             for number in 0..12 {
-                assert!(comic.page(number).unwrap() == whole.page(number).unwrap());
+                let (page, same) = (comic.page(number).unwrap(), whole.page(number).unwrap());
+                assert!(page.0 == same.0 && page.1[..] == same.1[..]);
             }
             // The list of a RAR archive is then known: only the header of the object is read.
             if let Some(outline) = outline {
                 counts.take();
                 let (comic, _) = open(Some(&outline));
                 assert_eq!(counts.take().0, 1);
-                assert!(comic.page(11).unwrap().1 == pages[11]);
+                assert!(comic.page(11).unwrap().1[..] == pages[11]);
                 // One that is not right changes nothing.
                 let wrong = Outline {
                     len: outline.len + 1,
@@ -1250,18 +1306,57 @@ mod tests {
             let at = data.windows(6).position(|w| w == b"second").unwrap();
             damaged[at] ^= 1;
             let comic = Comic::open(damaged).unwrap();
-            assert_eq!(comic.page(0).unwrap().1, b"first page");
+            assert_eq!(comic.page(0).unwrap().1[..], b"first page"[..]);
             assert_eq!(message(comic.page(1)), "the archive cannot be read");
         }
     }
 
     #[test]
     fn a_decompression_bomb_is_stopped() {
-        let huge = vec![0; MAX_PAGE_BYTES as usize + 1];
+        let huge = vec![0; LARGE as usize + 1];
         let data = zip(&[("1.jpg", &huge)]);
         assert!(data.len() < 1 << 20);
         let comic = Comic::open(data).unwrap();
         assert!(message(comic.page(0)).contains("too large"));
+    }
+
+    #[test]
+    fn a_page_can_be_larger_than_what_is_held_in_memory() {
+        let page = noise(70 << 20, 5);
+        for data in [
+            zip(&[("1.jpg", &page), ("2.jpg", b"next")]),
+            rar(&[("1.jpg", &page), ("2.jpg", b"next")]),
+            old_rar(&[("1.jpg", &page), ("2.jpg", b"next")]),
+        ] {
+            let comic = Comic::open(data).unwrap();
+            let (_, content) = comic.page(0).unwrap();
+            assert!(content.file().is_some() && content[..] == page[..]);
+            let (_, content) = comic.page(1).unwrap();
+            assert!(content.file().is_none() && content[..] == b"next"[..]);
+        }
+    }
+
+    #[test]
+    fn a_page_that_gives_more_than_its_archive_says_is_stopped() {
+        let page = vec![7; 5 << 20];
+        let mut data = zip(&[("1.jpg", &page)]);
+        // Both places where its size is.
+        for (header, at) in [(b"PK\x03\x04", 22), (b"PK\x01\x02", 24)] {
+            let found = memchr::memmem::rfind(&data, header).unwrap() + at;
+            data[found..found + 4].copy_from_slice(&(1u32 << 20).to_le_bytes());
+        }
+        let comic = Comic::open(data).unwrap();
+        assert!(comic.page(0).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_large_page_is_sent_whole() {
+        let page = noise(17 << 20, 6);
+        for size in [0, 5, page.len()] {
+            let sent = body(Bytes::copy_from_slice(&page[..size]));
+            let sent = axum::body::to_bytes(sent, usize::MAX).await.unwrap();
+            assert!(sent == page[..size]);
+        }
     }
 
     #[test]

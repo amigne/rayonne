@@ -3,6 +3,8 @@ import { inTime } from './wait';
 
 /** Without anything for this long, the connection is considered lost. */
 const SILENCE_MS = 30_000;
+/** How many times this long the server may take to prepare what it sends. */
+const MOST_SILENCES = 10;
 
 export interface Received {
   bytes: number;
@@ -13,12 +15,14 @@ export interface Received {
 /**
  * Downloads a file of the API that someone waits for, and tells how much of it came. A
  * connection that is cut, or that gives nothing for a long time, is a `TypeError`, as when
- * `fetch` has no answer.
+ * `fetch` has no answer. When the work of the server `isLong`, it has more time before it answers,
+ * as long as it answers something else meanwhile.
  */
 export async function download(
   path: string,
   signal: AbortSignal,
   onReceived: (received: Received) => void = () => {},
+  isLong = false,
 ): Promise<Blob> {
   const stop = new AbortController();
   const leave = (): void => stop.abort();
@@ -27,7 +31,7 @@ export async function download(
   try {
     const token = getToken();
     const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-    const answer = await insist(fetch(`/api${path}`, { headers, signal: stop.signal }));
+    const answer = await answered(fetch(`/api${path}`, { headers, signal: stop.signal }));
     if (!answer.ok) throw await refusal(answer);
     const total = Number(answer.headers.get('Content-Length')) || null;
     const parts: BlobPart[] = [];
@@ -47,6 +51,19 @@ export async function download(
     signal.removeEventListener('abort', leave);
     // Also ends what was given up.
     stop.abort();
+  }
+
+  async function answered(asked: Promise<Response>): Promise<Response> {
+    let isLost = false;
+    asked.catch(() => (isLost = true));
+    for (let silences = 1; ; silences++) {
+      try {
+        return await insist(asked);
+      } catch (e) {
+        if (!isLong || isLost || signal.aborted || silences === MOST_SILENCES) throw e;
+        await insist(fetch('/api/health', { signal: stop.signal }));
+      }
+    }
   }
 
   /** Browsers do not all throw the same when an answer is cut. */
