@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use super::AppState;
 use crate::audit;
-use crate::auth::{self, AuthUser};
+use crate::auth::{self, hidden, AuthUser};
 use crate::disposition::Disposition;
 use crate::error::AppError;
 use crate::export::{Library, Progress};
@@ -65,6 +65,8 @@ pub struct Export {
     user: Uuid,
     /// The API token that asked for it, if any.
     token: Option<Uuid>,
+    /// Otherwise the session.
+    session: Option<String>,
     library: Uuid,
     with_text: bool,
     books: i64,
@@ -89,7 +91,7 @@ pub struct Exports(Mutex<HashMap<String, Arc<Export>>>);
 impl Exports {
     fn add(
         &self,
-        (user, token): (Uuid, Option<Uuid>),
+        who: &AuthUser,
         library: Uuid,
         with_text: bool,
         books: i64,
@@ -105,14 +107,15 @@ impl Exports {
         });
         let busy = |e: &&Arc<Export>| matches!(e.step(), Step::Ready | Step::Running);
         let busy: Vec<_> = exports.values().filter(busy).collect();
-        let own = busy.iter().filter(|export| export.user == user).count();
+        let own = busy.iter().filter(|export| export.user == who.id).count();
         if busy.len() >= MAX_RUNNING || own >= MAX_EACH {
             return Err(too_many());
         }
         let ticket = auth::generate_token();
         let export = Export {
-            user,
-            token,
+            user: who.id,
+            token: who.limits.as_ref().map(|limits| limits.token),
+            session: who.session.clone(),
             library,
             with_text,
             books,
@@ -180,10 +183,9 @@ async fn prepare(
     if Library::weigh(&state.pool, library_id).await? > MAX_RECORDS_BYTES {
         return Err(too_large());
     }
-    let token = user.limits.as_ref().map(|limits| limits.token);
     let ticket = state
         .exports
-        .add((user.id, token), library_id, options.with_text, books)?;
+        .add(&user, library_id, options.with_text, books)?;
     audit::detail("books", books);
     Ok(Json(json!({
         "ticket": ticket,
@@ -238,7 +240,11 @@ async fn check(state: &AppState, export: &Export) -> Result<(), AppError> {
     .bind(export.token)
     .fetch_one(&state.pool)
     .await?;
-    allowed.then_some(()).ok_or_else(expired)
+    let is_shown = match &export.session {
+        Some(session) => hidden::is_reached(&state.pool, session, export.library).await?,
+        None => true,
+    };
+    (allowed && is_shown).then_some(()).ok_or_else(expired)
 }
 
 async fn download(
@@ -542,7 +548,10 @@ mod tests {
     #[test]
     fn tickets_are_few_and_expire() {
         let exports = Exports::default();
-        let add = |user: u128| exports.add((Uuid::from_u128(user), None), Uuid::nil(), false, 0);
+        let add = |user: u128| {
+            let who = auth::share::tests::person(Uuid::from_u128(user), false);
+            exports.add(&who, Uuid::nil(), false, 0)
+        };
         let tickets: Vec<String> = (0..MAX_EACH).map(|_| add(0).unwrap()).collect();
         assert!(add(0).is_err());
         let started = exports.start(&tickets[0]).unwrap();

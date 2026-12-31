@@ -8,11 +8,13 @@
     onAdmin,
     onLogout,
     onPreferences,
+    onShowHidden,
   }: {
     user: User;
     onAdmin: () => void;
     onLogout: () => void;
     onPreferences: () => void;
+    onShowHidden: () => void;
   } = $props();
 
   // Initial in the round button, or a question mark.
@@ -20,6 +22,8 @@
 
   const items = $derived([
     { label: $t('preferences'), run: onPreferences },
+    // There for everyone: it does not tell who hides something.
+    { label: $t('hidden_show'), run: onShowHidden },
     ...(user.is_global_admin ? [{ label: $t('admin'), run: onAdmin }] : []),
     { label: $t('sign_out'), run: onLogout },
   ]);

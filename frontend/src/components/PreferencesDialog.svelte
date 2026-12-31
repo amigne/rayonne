@@ -3,6 +3,7 @@
   import { explain, locale, type Locale, setLocale, t } from '../lib/i18n';
   import { draft } from '../lib/unsaved.svelte';
   import ApiTokens from './ApiTokens.svelte';
+  import HiddenSettings from './HiddenSettings.svelte';
   import Modal from './Modal.svelte';
   import PasswordSettings from './PasswordSettings.svelte';
   import PersonalExport from './PersonalExport.svelte';
@@ -67,6 +68,7 @@
     <span class="muted" role="status">{status}</span>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </form>
+  <HiddenSettings />
   <PersonalExport />
   <PasswordSettings email={user.email} />
   <SecondFactor />

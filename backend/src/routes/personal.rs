@@ -120,7 +120,7 @@ async fn export(
     user: AuthUser,
     Query(options): Query<Options>,
 ) -> Result<Response, AppError> {
-    let bytes = weigh(&state, user.id, options.book).await?;
+    let bytes = weigh(&state, &user, options.book).await?;
     if bytes > MAX_EXPORT_BYTES {
         return Err(AppError::rejected(
             "notes_too_large",
@@ -129,7 +129,7 @@ async fn export(
     }
     let room = state.comics.list_room(user.id, bytes).await?;
     let turn = EXPORTS.acquire().await.map_err(anyhow::Error::from)?;
-    let read = collect(&state, user.id, options.book).await?;
+    let read = collect(&state, &user, options.book).await?;
     // Places are read and sorted, for up to all the notes of someone.
     let done = tokio::task::spawn_blocking(move || write(read.sorted(), &options));
     let (content, day, kind, extension) = done.await.map_err(anyhow::Error::from)??;
@@ -183,16 +183,18 @@ macro_rules! rfc3339 {
 }
 
 /// About how many bytes the export has.
-async fn weigh(state: &AppState, user: Uuid, book: Option<Uuid>) -> sqlx::Result<i64> {
+async fn weigh(state: &AppState, user: &AuthUser, book: Option<Uuid>) -> sqlx::Result<i64> {
     sqlx::query_scalar(
         "WITH x AS ( \
            SELECT book_id, 300 + octet_length(location::text) \
              + COALESCE(octet_length(to_json(note)::text), 0) \
              + COALESCE(octet_length(to_json(excerpt)::text), 0) AS bytes \
            FROM annotations WHERE user_id = $1 AND ($2::uuid IS NULL OR book_id = $2) \
+             AND NOT EXISTS (SELECT FROM books h WHERE h.id = book_id AND h.library_id = ANY($3)) \
            UNION ALL \
            SELECT book_id, 300 + COALESCE(octet_length(to_json(review)::text), 0) \
-           FROM appreciations WHERE user_id = $1 AND ($2::uuid IS NULL OR book_id = $2)) \
+           FROM appreciations WHERE user_id = $1 AND ($2::uuid IS NULL OR book_id = $2) \
+             AND NOT EXISTS (SELECT FROM books h WHERE h.id = book_id AND h.library_id = ANY($3))) \
          SELECT (COALESCE((SELECT sum(bytes) FROM x), 0) + COALESCE((SELECT sum( \
              octet_length(b.title) + COALESCE(octet_length(b.isbn), 0) \
              + COALESCE((SELECT sum(octet_length(a.name)) FROM book_authors l \
@@ -201,13 +203,14 @@ async fn weigh(state: &AppState, user: Uuid, book: Option<Uuid>) -> sqlx::Result
                WHERE i.book_id = b.id), 0)) \
            FROM books b WHERE b.id IN (SELECT book_id FROM x)), 0))::int8",
     )
-    .bind(user)
+    .bind(user.id)
     .bind(book)
+    .bind(&user.hidden)
     .fetch_one(&state.pool)
     .await
 }
 
-async fn collect(state: &AppState, user: Uuid, book: Option<Uuid>) -> Result<Read, AppError> {
+async fn collect(state: &AppState, user: &AuthUser, book: Option<Uuid>) -> Result<Read, AppError> {
     // One snapshot, so that the parts match each other.
     let mut tx = state.pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -227,13 +230,14 @@ async fn collect(state: &AppState, user: Uuid, book: Option<Uuid>) -> Result<Rea
            FROM book_identifiers i WHERE i.book_id = b.id) AS identifiers \
          FROM books b LEFT JOIN series s ON s.id = b.series_id \
          LEFT JOIN publishers p ON p.id = b.publisher_id \
-         WHERE ($2::uuid IS NULL OR b.id = $2) \
+         WHERE ($2::uuid IS NULL OR b.id = $2) AND b.library_id <> ALL($3) \
          AND (EXISTS (SELECT 1 FROM annotations x WHERE x.book_id = b.id AND x.user_id = $1) \
            OR EXISTS (SELECT 1 FROM appreciations x WHERE x.book_id = b.id AND x.user_id = $1)) \
          ORDER BY COALESCE(b.title_sort, b.title), b.id",
     )
-    .bind(user)
+    .bind(user.id)
     .bind(book)
+    .bind(&user.hidden)
     .fetch_all(&mut *tx)
     .await?;
     let ratings: Vec<Rating> = sqlx::query_as(concat!(
@@ -243,10 +247,12 @@ async fn collect(state: &AppState, user: Uuid, book: Option<Uuid>) -> Result<Rea
         rfc3339!("updated_at"),
         " AS updated_at FROM appreciations \
          WHERE user_id = $1 AND ($2::uuid IS NULL OR book_id = $2) \
+             AND NOT EXISTS (SELECT FROM books h WHERE h.id = book_id AND h.library_id = ANY($3)) \
          ORDER BY array_position(ARRAY['overall', 'writing', 'content'], criterion), format"
     ))
-    .bind(user)
+    .bind(user.id)
     .bind(book)
+    .bind(&user.hidden)
     .fetch_all(&mut *tx)
     .await?;
     let annotations: Vec<Annotation> = sqlx::query_as(concat!(
@@ -256,10 +262,12 @@ async fn collect(state: &AppState, user: Uuid, book: Option<Uuid>) -> Result<Rea
         rfc3339!("updated_at"),
         " AS updated_at FROM annotations a \
          WHERE user_id = $1 AND ($2::uuid IS NULL OR book_id = $2) \
+             AND NOT EXISTS (SELECT FROM books h WHERE h.id = book_id AND h.library_id = ANY($3)) \
          ORDER BY format, a.created_at, id"
     ))
-    .bind(user)
+    .bind(user.id)
     .bind(book)
+    .bind(&user.hidden)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;

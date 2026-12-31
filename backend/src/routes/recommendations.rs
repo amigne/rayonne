@@ -47,7 +47,7 @@ async fn recommendations(
     let turn = Turn::take(scope.person).await?;
     let pool = state.pool.clone();
     let search = async move {
-        let (user, libraries) = (scope.user, &scope.libraries);
+        let (user, libraries) = (scope.user, (&*scope.libraries, &*scope.hidden));
         let found = taste::suggest(&pool, user, libraries, limit, outside.as_ref()).await;
         Ok(found?)
     };
@@ -67,8 +67,9 @@ async fn look_outside(
     if let Some(outside) = Outside::new(&state.settings).await? {
         let turn = Turn::take(scope.person).await?;
         let pool = state.pool.clone();
-        let search =
-            async move { Ok(taste::questions(&pool, scope.user, &scope.libraries).await?) };
+        let search = async move {
+            Ok(taste::questions(&pool, scope.user, (&scope.libraries, &scope.hidden)).await?)
+        };
         let questions = turn.run(search).await?;
         outside.ask(&state.pool, &state.pace, &questions).await?;
     }

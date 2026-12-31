@@ -81,6 +81,8 @@ pub struct Scope {
     pub user: Uuid,
     /// The same, for the limits, even without this right.
     pub person: Uuid,
+    /// Libraries of this person that are not to be told about.
+    pub hidden: Vec<Uuid>,
     /// Whether what this person reads and thinks can be told.
     pub is_personal: bool,
     filters: Filters,
@@ -155,6 +157,7 @@ impl Scope {
             // Nobody has this identifier: nothing personal is found.
             user: if is_personal { user.id } else { Uuid::nil() },
             person: user.id,
+            hidden: user.hidden.clone(),
             is_personal,
             filters,
         })

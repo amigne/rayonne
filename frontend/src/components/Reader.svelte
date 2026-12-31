@@ -7,6 +7,7 @@
   import { EpubView, type EpubEvents } from '../lib/epub';
   import { openBook, type EpubFiles } from '../lib/epub-files';
   import { readerOf } from '../lib/formats';
+  import { hidden } from '../lib/hidden.svelte';
   import { explain, t } from '../lib/i18n';
   import { notices } from '../lib/notices.svelte';
   import { reloadAt } from '../lib/parts';
@@ -156,7 +157,7 @@
     unsaved = null;
     finished = false;
     try {
-      await api.putPosition(bookId, format.toUpperCase(), pos, atEnd);
+      await hidden.first(api.putPosition(bookId, format.toUpperCase(), pos, atEnd));
       if (mine === saves) unplaced = '';
     } catch (e) {
       finished ||= atEnd;
@@ -165,7 +166,8 @@
       // It is sent again with the next page, or when the reader is closed.
       unsaved ??= pos;
       unplaced = $explain(e);
-      if (gone) notices.add({ text: `${$t('place_not_saved')} ${unplaced}`, error: true });
+      if (gone && !hidden.covered)
+        notices.add({ text: `${$t('place_not_saved')} ${unplaced}`, error: true });
     }
   }
   onDestroy(flushPos);
@@ -217,7 +219,11 @@
       },
       moved: (cfi, atEnd) => savePos({ cfi }, atEnd),
       turning: () => (looking = false),
-      key: onKeydown,
+      // The text has its own window, that the page does not hear.
+      key: (e) => {
+        hidden.onKey(e);
+        onKeydown(e);
+      },
       selected: (selected) => (canHighlight = selected),
       followed: (place) => void follow(place),
       failed: (why, again) => tellCut(why, again),

@@ -309,10 +309,11 @@ async fn progress(
            CASE WHEN is_over OR seen_at < now() - interval '2 minutes' THEN ARRAY( \
              SELECT id FROM books b WHERE b.id = ANY(m.books) AND b.library_id = m.to_library) \
            ELSE '{}' END \
-         FROM book_moves m WHERE id = $1 AND user_id = $2",
+         FROM book_moves m WHERE id = $1 AND user_id = $2 AND NOT (to_library = ANY($3))",
     )
     .bind(id)
     .bind(user.id)
+    .bind(&user.hidden)
     .fetch_optional(&state.pool)
     .await?;
     let Some((total, done, stayed, count, error, is_over, is_lost, moved)) = row else {

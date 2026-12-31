@@ -74,6 +74,7 @@ async function open() {
     onAdmin: nothing,
     onLogout: nothing,
     onPreferences: nothing,
+    onShowHidden: nothing,
   });
   await screen.findAllByText(/2 documents/);
   return user;

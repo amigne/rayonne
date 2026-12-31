@@ -15,6 +15,7 @@ use sqlx::types::Json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::auth::AuthUser;
 use crate::error::AppError;
 use crate::storage::EncryptedStore;
 use crate::webdav::WebDavSource;
@@ -250,7 +251,11 @@ pub async fn stop(pool: &PgPool, library: Uuid) -> sqlx::Result<bool> {
 
 /// Imports that this person can see: the last one of this library, or those in progress
 /// in all of theirs.
-pub async fn views(pool: &PgPool, user: Uuid, library: Option<Uuid>) -> sqlx::Result<Vec<Value>> {
+pub async fn views(
+    pool: &PgPool,
+    user: &AuthUser,
+    library: Option<Uuid>,
+) -> sqlx::Result<Vec<Value>> {
     let time = |column: &str| {
         format!("to_char(i.{column} AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
     };
@@ -283,7 +288,7 @@ pub async fn views(pool: &PgPool, user: Uuid, library: Option<Uuid>) -> sqlx::Re
          LEFT JOIN users u ON u.id = i.user_id \
          CROSS JOIN LATERAL (SELECT least(i.bytes_total, i.bytes_done + i.bytes_current) \
            AS bytes) d \
-         WHERE CASE WHEN $2::uuid IS NULL THEN i.state IN ('running', 'needs_access') \
+         WHERE ($3::uuid[] IS NULL OR l.id = ANY($3)) AND CASE WHEN $2::uuid IS NULL THEN i.state IN ('running', 'needs_access') \
            ELSE i.id = (SELECT id FROM imports WHERE library_id = $2 \
              ORDER BY started_at DESC LIMIT 1) END \
          ORDER BY i.started_at",
@@ -292,8 +297,9 @@ pub async fn views(pool: &PgPool, user: Uuid, library: Option<Uuid>) -> sqlx::Re
         finished = time("finished_at"),
     );
     let rows: Vec<Json<Value>> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-        .bind(user)
+        .bind(user.id)
         .bind(library)
+        .bind(user.only_libraries())
         .fetch_all(pool)
         .await?;
     Ok(rows.into_iter().map(|Json(view)| view).collect())

@@ -15,6 +15,7 @@ import type {
   View,
   ViewSettings,
 } from './browse.svelte';
+import type { Opened } from './hidden.svelte';
 import type { Frequency, Issue } from './issues';
 import type { Role as Work, Roles } from './people';
 import type { Destination, SearchResult } from './search';
@@ -201,6 +202,18 @@ export function saveBlob(blob: Blob, name: string): void {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+/** The hidden libraries of someone, for this session. */
+export interface HiddenState {
+  /** How long they stay shown. */
+  minutes: number;
+  /** Before they hide again, or null. */
+  seconds_left: number | null;
+  /** Those that are shown now. */
+  libraries: string[];
+  /** What this page has open is hidden otherwise. */
+  here?: boolean;
 }
 
 /** What a member may do in a library. */
@@ -994,6 +1007,24 @@ export const api = {
   changePassword(password: string, new_password: string): Promise<unknown> {
     const body = JSON.stringify({ password, new_password });
     return request('/me/password', { method: 'POST', body });
+  },
+  /** What this page has open keeps its library shown. */
+  openHidden(page: string, { book, library }: Opened): Promise<HiddenState> {
+    const body = JSON.stringify({ page, book: book ?? null, library: library ?? null });
+    return request('/me/hidden/open', { method: 'POST', body });
+  },
+  showHidden(password: string): Promise<HiddenState> {
+    return request('/me/hidden/show', { method: 'POST', body: JSON.stringify({ password }) });
+  },
+  hideHidden(): Promise<HiddenState> {
+    return request('/me/hidden/hide', { method: 'POST' });
+  },
+  setHiddenMinutes(minutes: number): Promise<HiddenState> {
+    return request('/me/hidden', { method: 'PUT', body: JSON.stringify({ minutes }) });
+  },
+  /** For the account of this person only. */
+  setHidden(library: string, isHidden: boolean): Promise<HiddenState> {
+    return request(`/libraries/${library}/hidden`, { method: isHidden ? 'PUT' : 'DELETE' });
   },
   endOtherSessions(): Promise<unknown> {
     return request('/me/sessions/end', { method: 'POST' });

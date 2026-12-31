@@ -14,6 +14,7 @@ pub mod edit;
 mod edits;
 mod export;
 mod health;
+mod hidden;
 mod issues;
 mod libraries;
 mod many;
@@ -147,6 +148,7 @@ pub fn router(
         .merge(admin::routes())
         .merge(audit::routes())
         .merge(libraries::routes())
+        .merge(hidden::routes())
         .merge(books::routes(max_upload_bytes))
         .merge(catalogues::routes())
         .merge(edit::routes())

@@ -1262,6 +1262,30 @@ export const messages: Record<Locale, Dict> = {
     opds_rights:
       'Seuls les documents que vous avez le droit de télécharger peuvent être ouverts ainsi.',
     rejected_wrong_password: 'Mot de passe incorrect.',
+    hidden_libraries: 'Bibliothèques masquées',
+    hidden_show: 'Afficher les bibliothèques masquées',
+    hidden_show_do: 'Afficher',
+    hidden_show_hint:
+      'Donnez le mot de passe de votre compte. Les bibliothèques que vous avez masquées s’affichent ici pendant {minutes} min. La touche {key} les masque aussitôt.',
+    hidden_hide: 'Masquer cette bibliothèque',
+    hidden_hide_do: 'Masquer',
+    hidden_hide_text:
+      '« {name} » et ses livres n’apparaîtront plus nulle part pour vous. Rien ne change pour les autres membres.',
+    hidden_hide_again:
+      'Pour la revoir, choisissez « Afficher les bibliothèques masquées » dans le menu de votre compte, puis donnez votre mot de passe.',
+    hidden_hide_limits:
+      'C’est une discrétion à l’écran, pas un chiffrement. Vos jetons d’API, vos assistants et vos applications de lecture n’y ont plus accès.',
+    hidden_stop: 'Ne plus masquer cette bibliothèque',
+    hidden_mark: 'Masquée sans votre mot de passe',
+    hidden_now: 'Masquer maintenant',
+    hidden_now_key:
+      'Masquer maintenant les bibliothèques affichées avec votre mot de passe ({key})',
+    hidden_failed:
+      'Le serveur ne répond pas : vos bibliothèques ne sont pas encore masquées. Cette page reste vide jusque-là.',
+    hidden_minutes: 'Durée d’affichage, en minutes',
+    hidden_minutes_hint:
+      'Après votre mot de passe. Une bibliothèque ouverte reste affichée jusqu’à ce que vous la quittiez.',
+    rejected_hidden_minutes: 'La durée va de 1 à 240 minutes.',
     rejected_wrong_code: 'Code incorrect ou déjà utilisé.',
     rejected_already_on: 'La double authentification est déjà activée.',
     rejected_token_name: 'Donnez un nom à ce jeton (100 caractères au plus).',
@@ -2886,6 +2910,29 @@ export const messages: Record<Locale, Dict> = {
     opds_password: 'a token created here, not your password',
     opds_rights: 'Only documents that you may download can be opened this way.',
     rejected_wrong_password: 'Wrong password.',
+    hidden_libraries: 'Hidden libraries',
+    hidden_show: 'Show hidden libraries',
+    hidden_show_do: 'Show',
+    hidden_show_hint:
+      'Give the password of your account. The libraries that you hid are shown here for {minutes} min. The {key} key hides them at once.',
+    hidden_hide: 'Hide this library',
+    hidden_hide_do: 'Hide',
+    hidden_hide_text:
+      '“{name}” and its books will no longer appear anywhere for you. Nothing changes for the other members.',
+    hidden_hide_again:
+      'To see it again, choose “Show hidden libraries” in the menu of your account, then give your password.',
+    hidden_hide_limits:
+      'This is discretion on the screen, not encryption. Your API tokens, assistants and reading applications no longer reach it.',
+    hidden_stop: 'Stop hiding this library',
+    hidden_mark: 'Hidden without your password',
+    hidden_now: 'Hide now',
+    hidden_now_key: 'Hide the libraries shown with your password now ({key})',
+    hidden_failed:
+      'The server does not answer: your libraries are not hidden yet. This page stays empty until then.',
+    hidden_minutes: 'How long they are shown, in minutes',
+    hidden_minutes_hint:
+      'After your password. A library that is open stays shown until you leave it.',
+    rejected_hidden_minutes: 'The delay is from 1 to 240 minutes.',
     rejected_wrong_code: 'Wrong code, or already used.',
     rejected_already_on: 'Two-factor authentication is already on.',
     rejected_token_name: 'Give this token a name (100 characters at most).',
