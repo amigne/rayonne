@@ -428,7 +428,7 @@ pub async fn save(
     let mut tx = pool.begin().await?;
     // As everything that changes a book.
     let isbn: Option<Option<String>> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT {OF_BOOK} FROM books b WHERE id = $1 FOR UPDATE"
+        "SELECT {OF_BOOK} FROM books b WHERE id = $1 FOR NO KEY UPDATE"
     )))
     .bind(book)
     .fetch_optional(&mut *tx)

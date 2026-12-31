@@ -479,7 +479,7 @@ pub async fn remove_format(
     let formats: Vec<String> = sqlx::query_scalar(
         "SELECT f.format FROM (SELECT id FROM books \
            WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL \
-           FOR UPDATE) b JOIN book_formats f ON f.book_id = b.id",
+           FOR NO KEY UPDATE) b JOIN book_formats f ON f.book_id = b.id",
     )
     .bind(book_id)
     .bind(library)
@@ -1476,6 +1476,55 @@ mod tests {
         drop(export);
         app.remove_replaced().await;
         assert!(app.store.load(&key).is_err());
+    }
+
+    #[sqlx::test]
+    async fn a_file_that_a_task_reads_is_replaced_and_removed(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", true).await;
+        let book = app.book(library, "EPUB", &epub(&["Whales"])).await;
+        let path = format!("/books/{book}/formats");
+        app.send_file(&writer, &path, "a.pdf", &pdf(&["Old"])).await;
+
+        for replaced in [true, false] {
+            // As the task that writes the text of a file: twice in its row.
+            let mut task = app.pool.begin().await.unwrap();
+            // It is not the one that gives up.
+            sqlx::query("SET LOCAL deadlock_timeout = '30s'")
+                .execute(&mut *task)
+                .await
+                .unwrap();
+            let write =
+                "UPDATE book_formats SET index_tries = index_tries + 1 WHERE format = 'PDF'";
+            sqlx::query(write).execute(&mut *task).await.unwrap();
+            let change = async {
+                if replaced {
+                    let path = format!("{path}?replace=true");
+                    let new = pdf(&["New"]);
+                    return app.send_file(&writer, &path, "b.pdf", &new).await.0;
+                }
+                app.delete(&writer, &format!("/v1{path}/PDF")).await
+            };
+            let meet = async {
+                let waits = "SELECT count(*) FROM pg_stat_activity \
+                     WHERE datname = current_database() AND wait_event_type = 'Lock'";
+                while sqlx::query_scalar::<_, i64>(waits)
+                    .fetch_one(&app.pool)
+                    .await
+                    .unwrap()
+                    == 0
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                sqlx::query(write).execute(&mut *task).await.unwrap();
+                task.commit().await.unwrap();
+            };
+            let both = async { tokio::join!(change, meet) };
+            let both = tokio::time::timeout(std::time::Duration::from_secs(30), both).await;
+            let (status, ()) = both.expect("the change waits for the task");
+            assert!(status.is_success(), "replaced: {replaced}, {status}");
+        }
     }
 
     #[sqlx::test]

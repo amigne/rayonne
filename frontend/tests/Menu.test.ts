@@ -68,3 +68,10 @@ it('tells which item is chosen, and starts there', async () => {
   expect(items[0].run).toHaveBeenCalledOnce();
   expect(screen.queryByRole('menu')).toBeNull();
 });
+
+it('has two actions with the same name', async () => {
+  const items = ['A shop', 'A shop'].map((label) => ({ label, href: 'https://example.org' }));
+  render(Menu, { label: 'Find', items, trigger: html('<span>…</span>') });
+  await userEvent.click(screen.getByRole('button', { name: 'Find' }));
+  expect(screen.getAllByRole('menuitem')).toHaveLength(2);
+});

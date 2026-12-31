@@ -178,7 +178,8 @@ pub async fn writable_book(
 /// moved, in the meantime.
 pub async fn lock_book(db: &mut PgConnection, library: Uuid, book: Uuid) -> Result<(), AppError> {
     let found: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM books WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        "SELECT id FROM books WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL \
+         FOR NO KEY UPDATE",
     )
     .bind(book)
     .bind(library)
@@ -409,12 +410,13 @@ pub async fn apply(
 ) -> Result<(), AppError> {
     edit.check_size()?;
     // It may have moved to another library, whose names are not the same.
-    let is_there: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM books WHERE id = $1 AND library_id = $2 FOR UPDATE")
-            .bind(book_id)
-            .bind(library_id)
-            .fetch_optional(&mut *db)
-            .await?;
+    let is_there: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM books WHERE id = $1 AND library_id = $2 FOR NO KEY UPDATE",
+    )
+    .bind(book_id)
+    .bind(library_id)
+    .fetch_optional(&mut *db)
+    .await?;
     if is_there.is_none() {
         return Err(AppError::rejected("book_not_found", "no such book"));
     }

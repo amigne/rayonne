@@ -56,7 +56,7 @@ modules will have another version, and Rayonne says so when it does not know the
 
 ## Checking it
 
-This command asks the module about a book that does not exist, then about one that it knows, and names
+Once the module runs, as [below](#running-it-next-to-rayonne), this command asks it about a book that does not exist, then about one that it knows, and names
 each field that is wrong:
 
 ```bash

@@ -107,7 +107,7 @@ async fn set_trashed(
     // Always in the same order, so that two requests cannot wait for each other.
     let changed: Vec<Uuid> = sqlx::query_scalar(
         "WITH held AS (SELECT id FROM books WHERE id = ANY($1) AND library_id = $2 \
-           AND (deleted_at IS NULL) = $3 ORDER BY id FOR UPDATE), \
+           AND (deleted_at IS NULL) = $3 ORDER BY id FOR NO KEY UPDATE), \
          changed AS (UPDATE books b SET deleted_at = CASE WHEN $3 THEN now() END FROM held \
            WHERE b.id = held.id RETURNING b.id), \
          again AS (UPDATE book_formats f SET clean_key = NULL, clean_tries = 0 FROM changed \

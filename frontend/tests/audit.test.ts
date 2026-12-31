@@ -22,6 +22,8 @@ afterEach(() => vi.restoreAllMocks());
 describe('the audit log', () => {
   it('has a text for the details that the server writes', () => {
     const details = names(/audit::detail\(([^,]*),/g, /"(\w+)"/g);
+    details.push(...names(/details\[("\w+")\] = /g, /"(\w+)"/g));
+    expect(details).toContain('undo');
     const fields = names(/audit::fields\(&\[(.*?)\]\)/gs, /\(\s*"(\w+)"/g);
     expect(details).toContain('active');
     expect(fields).toContain('email');
