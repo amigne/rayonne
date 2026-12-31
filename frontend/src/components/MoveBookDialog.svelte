@@ -1,11 +1,11 @@
 <script lang="ts">
   import { api } from '../lib/api';
   import type { Library } from '../lib/browse.svelte';
-  import { explain, fill, t } from '../lib/i18n';
+  import { countBooks, explain, fill, t } from '../lib/i18n';
   import { moves, writes, type Asked } from '../lib/moves.svelte';
   import Modal from './Modal.svelte';
 
-  // Asks where a book goes, or whether it may leave people without it.
+  // Asks where books go, or whether they may leave people without them.
   let { asked }: { asked: Asked } = $props();
 
   let libraries = $state.raw<Library[] | null>(null);
@@ -13,8 +13,16 @@
   let busy = $state(false);
 
   const others = $derived(
-    (libraries ?? []).filter((l) => writes(l) && l.id !== asked.book.library_id),
+    (libraries ?? []).filter((l) => writes(l) && l.id !== asked.what.library_id),
   );
+
+  /** A text about the book, or about all of them. */
+  function about(key: string, name = ''): string {
+    const { what } = asked;
+    return 'books' in what
+      ? $fill($t(`${key}_many`), { books: $countBooks(what.books.length), name })
+      : $fill($t(key), { title: what.title, name });
+  }
 
   $effect(() => {
     if (asked.to) return;
@@ -26,7 +34,7 @@
 
   async function move(to: Library, confirm: boolean): Promise<void> {
     busy = true;
-    await moves.move(asked.book, to, confirm);
+    await moves.move(asked.what, to, confirm);
     busy = false;
   }
 </script>
@@ -34,7 +42,7 @@
 <Modal title={$t('move_to')} onClose={moves.cancel}>
   {#if asked.to}
     {const to = $derived(asked.to)}
-    <p>{$fill($t('move_lost'), { title: asked.book.title, name: to.name })}</p>
+    <p>{about('move_lost', to.name)}</p>
     <p>{$t('move_lost_count')}{$t('colon')} <strong>{asked.lost}</strong></p>
     <div class="actions">
       <button class="ghost" onclick={moves.cancel}>{$t('cancel')}</button>
@@ -43,7 +51,7 @@
       </button>
     </div>
   {:else}
-    <p>{$fill($t('move_choose'), { title: asked.book.title })}</p>
+    <p>{about('move_choose')}</p>
     {#if error}
       <p class="error" role="alert">{error}</p>
     {:else if !libraries}

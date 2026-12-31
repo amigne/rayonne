@@ -10,6 +10,10 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 - The button that reads a book chooses the format, when the browser can read several of them. It
   starts with the one that you read last.
+- Several books can be chosen in the grid and in the list as in a file manager: with a rectangle, with
+  Ctrl or Shift and a click, or with the keyboard alone. All of them can go to the trash or to
+  another library at once, 5,000 at most, and *Undo* brings them back. Those that cannot be moved are
+  named.
 - The page of a book has links to look for it on Amazon, on Kobo and on the other sites that the
   global administrator chose, first on those in its language. They lead to its own page when Calibre
   gave its Amazon identifier, or else search for its ISBN, or its title. The sites are now under
@@ -18,6 +22,7 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ### Changed
 
+- The actions for the documents chosen are in a menu, in a bar that stays at the bottom.
 - Programs that send two identifiers of the same type for a book are refused, as in the dialog.
 - EPUBs with a document type that 0.0.1 did not clean are looked at again by themselves, once.
 

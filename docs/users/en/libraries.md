@@ -60,6 +60,10 @@ record, its files, the date when it was added, and everyone's annotations, ratin
 reading positions. Proposed information that was waiting for your review is discarded,
 though.
 
+To move several of them, [choose them](browsing.md#choosing-several-books) first. You can go on using
+Rayonne during the move: a message tells how far it is. If some books cannot go, for instance because
+the other library has them already, the others are moved, and the message names those that stay.
+
 If some people cannot see the new library, Rayonne says how many will no longer see the book
 and asks whether to go on. After the move, **Undo** puts it back where it was.
 

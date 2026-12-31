@@ -60,6 +60,11 @@ Il faut pouvoir modifier les livres des deux bibliothèques. Tout suit le livre 
 ses fichiers, sa date d'ajout, et les annotations, les notes et les positions de lecture de
 chacun. Les informations proposées qui attendaient votre avis sont en revanche écartées.
 
+Pour en déplacer plusieurs, [choisissez-les](browsing.md#choisir-plusieurs-livres) d'abord. Vous
+pouvez continuer à utiliser Rayonne pendant le déplacement : un message indique où il en est. Si des
+livres ne peuvent pas partir, par exemple parce que l'autre bibliothèque les a déjà, les autres sont
+déplacés, et le message nomme ceux qui restent.
+
 Si des personnes n'ont pas accès à la nouvelle bibliothèque, Rayonne dit combien ne verront
 plus le livre et vous demande votre accord. Après le déplacement, **Annuler** le remet où il
 était.

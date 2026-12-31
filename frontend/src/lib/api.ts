@@ -90,6 +90,29 @@ export class ApiError extends Error {
   }
 }
 
+/** Why something was not done, as the server tells it. */
+export interface Refused {
+  error: string;
+  code: string;
+  params?: ApiError['params'];
+}
+
+/** How far a move of many books is. */
+export interface ManyMoved {
+  total: number;
+  done: number;
+  over: boolean;
+  /** The server stopped before the end. */
+  interrupted: boolean;
+  /** Once it is over. */
+  moved: string[];
+  /** The first books that could not be moved. */
+  stayed: { id: string; title: string | null; why: Refused }[];
+  stayed_count: number;
+  /** Why the others were not tried. */
+  error: Refused | null;
+}
+
 /** The error in an answer. A proxy may have written something else than JSON. */
 export async function refusal(answer: Response): Promise<ApiError> {
   const data = await answer.json().catch(() => null);
@@ -1178,6 +1201,38 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ library, confirm }),
     });
+  },
+  /** Refused as for one book. The answer comes before the end: see `manyMoved`. */
+  moveBooks(from: string, books: string[], library: string, confirm: boolean) {
+    return request<{ id: string; total: number }>(`/libraries/${from}/books/move`, {
+      method: 'POST',
+      body: JSON.stringify({ books, library, confirm }),
+    });
+  },
+  manyMoved(id: string): Promise<ManyMoved> {
+    return request(`/moves/${id}`);
+  },
+  /** Puts books in the trash, or takes them out of it. Gives those that changed. */
+  setTrashed(library: string, books: string[], trashed: boolean): Promise<{ books: string[] }> {
+    return request(`/libraries/${library}/books/${trashed ? 'trash' : 'restore'}`, {
+      method: 'POST',
+      body: JSON.stringify({ books }),
+    });
+  },
+  /** The identifiers of books, from one place of the list to another. */
+  bookIds(
+    library: string,
+    query: [string, string][],
+    offset: number,
+    limit: number,
+  ): Promise<{ books: string[]; total: number }> {
+    const part = [...query, ['offset', `${offset}`], ['limit', `${limit}`]];
+    return request(`/libraries/${library}/books/ids?${new URLSearchParams(part)}`);
+  },
+  /** Those of these books that the filters keep. */
+  keptBooks(library: string, filters: [string, string][], books: string[]) {
+    const path = `/libraries/${library}/books/ids?${new URLSearchParams(filters)}`;
+    return request<{ books: string[] }>(path, { method: 'POST', body: JSON.stringify({ books }) });
   },
   restoreBook(id: string): Promise<unknown> {
     return request(`/books/${id}/restore`, { method: 'POST' });

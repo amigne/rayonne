@@ -7,8 +7,9 @@
   let { notice, onOpen }: { notice: Notice; onOpen?: (bookId: string) => void } = $props();
 
   const upload = $derived(notice.upload);
-  const stays = $derived(notice.error || upload?.busy || upload?.failed);
+  const stays = $derived(notice.error || notice.progress || upload?.busy || upload?.failed);
   const progress = $derived.by(() => {
+    if (notice.progress) return $fill($t('move_progress'), notice.progress);
     if (!upload) return '';
     const { busy, done, failed, items } = upload;
     const key = busy ? 'upload_progress' : failed ? 'upload_failures' : 'upload_finished';
@@ -74,6 +75,16 @@
       {/if}
     </div>
   {/if}
+  {#if notice.stayed?.count}
+    {const { count, books } = $derived(notice.stayed)}
+    <p>{$t('move_stayed')}{$t('colon')} {count}</p>
+    <ul>
+      {#each books as { id, title, why } (id)}<li><strong>{title}</strong> — {why}</li>{/each}
+      {#if count > books.length}
+        <li>{$fill($t('move_more'), { count: count - books.length })}</li>
+      {/if}
+    </ul>
+  {/if}
   {#if upload}<UploadResults items={upload.items} />{/if}
 </div>
 
@@ -106,6 +117,14 @@
   }
   p {
     margin: 0;
+    overflow-wrap: anywhere;
+  }
+  ul {
+    max-height: 30vh;
+    margin: 0;
+    padding-left: var(--space-4);
+    overflow-y: auto;
+    font-size: var(--text-sm);
     overflow-wrap: anywhere;
   }
   .progress {

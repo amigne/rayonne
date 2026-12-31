@@ -128,8 +128,8 @@ parmi les PDF et les EPUB, si la bibliothèque
 [complète ses nouveaux documents](#les-nouveaux-livres-complétés-tout-seuls).
 
 - Pour un document, choisissez son **Type** dans **Modifier les métadonnées**.
-- Pour plusieurs, filtrez-les ou désignez-les avec **Choisir des documents**, puis choisissez
-  **Changer le type** dans **Gérer**.
+- Pour plusieurs, filtrez-les ou [choisissez-les](browsing.md#choisir-plusieurs-livres), puis choisissez
+  **Changer le type** dans **Gérer** ou dans **Actions**.
 
 Votre choix reste quand vous ajoutez ou remplacez un fichier, et rien d'autre ne se perd dans la
 fiche : vous pouvez revenir en arrière.

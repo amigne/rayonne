@@ -2,6 +2,7 @@
 
 - [Modes d'affichage](#modes-daffichage)
 - [Trier et filtrer](#trier-et-filtrer)
+- [Choisir plusieurs livres](#choisir-plusieurs-livres)
 - [Parcourir les numéros d'un journal](#parcourir-les-numéros-dun-journal)
 - [Enregistrer une vue](#enregistrer-une-vue)
 - [Chercher](#chercher)
@@ -40,6 +41,35 @@ une seule des valeurs de chacun : *auteur* Hugo ou Dumas, **et** *format* EPUB.
 
 Sous **Type**, **Journaux et magazines** choisit les deux à la fois. Ce filtre apparaît quand les
 bibliothèques affichées ont des documents de plusieurs types.
+
+## Choisir plusieurs livres
+
+Si vous pouvez modifier les livres d'une bibliothèque, choisissez-en plusieurs dans **Grille** ou
+dans **Liste**, comme des fichiers sur un ordinateur. Sur un Mac, la touche Cmd remplace Ctrl.
+
+| Geste | Effet |
+|---|---|
+| Tracer un rectangle avec la souris, à partir d'un endroit vide ou d'une ligne, à côté du titre | choisit les livres touchés ; avec Ctrl, les ajoute aux autres |
+| Ctrl et clic | ajoute un livre, ou le retire |
+| Maj et clic | choisit tous les livres depuis le dernier cliqué |
+| Flèches, puis Espace | va d'un livre à l'autre, puis le choisit ou le retire |
+| Maj et flèches | choisit les livres parcourus |
+| Ctrl et A | choisit tous les livres de la liste, avec les filtres actuels |
+| Échap, ou clic sur un endroit vide | ne choisit plus rien |
+
+Un clic sans touche ouvre toujours le livre. Sur un écran tactile, ou dans **Rayons**, choisissez
+d'abord **Choisir des documents** dans **Gérer** : un clic choisit alors un livre.
+
+Une barre indique combien de livres sont choisis :
+
+- **Mettre à la corbeille**, ou la touche Suppr, les retire tous de la bibliothèque ;
+- **Déplacer vers…** les met dans une autre bibliothèque. Vous pouvez aussi faire glisser l'un d'eux
+  vers la barre de gauche : tous le suivent ;
+- **Actions** a aussi de quoi les compléter, changer leur type ou les marquer comme vérifiés. La
+  touche Menu, ou Maj et F10, l'ouvre.
+
+**Annuler**, dans le message qui suit, remet tous les livres où ils étaient. Vous pouvez en choisir
+5 000 à la fois.
 
 ## Parcourir les numéros d'un journal
 

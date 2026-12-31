@@ -125,8 +125,8 @@ later, Rayonne recognises newspapers and magazines among PDF and EPUB files, if 
 [completes its new documents](#new-books-completed-by-themselves).
 
 - For one document, choose its **Type** in **Edit metadata**.
-- For several, filter them or pick them with **Choose documents**, then choose
-  **Change the type** in **Manage**.
+- For several, filter them or [choose them](browsing.md#choosing-several-books), then choose
+  **Change the type** in **Manage** or in **Actions**.
 
 Your choice stays when you add or replace a file, and nothing else in the record is lost: you
 can change it back.

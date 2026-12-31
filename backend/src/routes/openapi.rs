@@ -506,6 +506,43 @@ pub fn spec() -> Value {
                     }}}},
                     "responses": { "200": obj("{ changed }: how many had another type"), "400": obj("Code too_many_chosen"), "403": obj("Write access required") } }
             },
+            "/libraries/{id}/books/ids": {
+                "get": { "summary": "Identifiers of the books of the filters, in their order", "security": secured(),
+                    "parameters": filtered(json!([
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "sort", "in": "query", "schema": { "type": "string" }, "description": "As for the list of books, like order" },
+                        { "name": "limit", "in": "query", "schema": { "type": "integer", "maximum": super::batches::MAX_CHOSEN } },
+                        { "name": "offset", "in": "query", "schema": { "type": "integer" } }
+                    ])),
+                    "responses": { "200": obj("{ books: [id], total }"), "403": obj("No access") } },
+                "post": { "summary": "Those of these books that the filters keep", "security": secured(),
+                    "parameters": filtered(json!([ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ])),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["books"], "properties": { "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } } } } } } },
+                    "responses": { "200": obj("{ books: [id] }"), "400": obj("Code too_many_chosen"), "403": obj("No access") } }
+            },
+            "/libraries/{id}/books/trash": {
+                "post": { "summary": "Move many books to the trash (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["books"], "properties": { "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } } } } } } },
+                    "responses": { "200": obj("{ books: [id] }: those that were moved. The others were not in this library"), "400": obj("Code too_many_chosen"), "403": obj("Write access required") } }
+            },
+            "/libraries/{id}/books/restore": {
+                "post": { "summary": "Take many books out of the trash (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["books"], "properties": { "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } } } } } } },
+                    "responses": { "200": obj("{ books: [id] }: those that were restored"), "400": obj("Code too_many_chosen"), "403": obj("Write access required") } }
+            },
+            "/libraries/{id}/books/move": {
+                "post": { "summary": "Start to move many books to another library (write access to both; a token needs the rights to edit and to add)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["books", "library"], "properties": { "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } }, "library": { "type": "string", "format": "uuid" }, "confirm": { "type": "boolean", "description": "Move them even if people would no longer see them" } } } } } },
+                    "responses": { "200": obj("{ id, total }: see /moves/{id}"), "400": obj("As for one book, or code too_many_chosen"), "403": obj("Write access to both libraries required"), "429": obj("Several moves go on already") } }
+            },
+            "/moves/{id}": {
+                "get": { "summary": "How far a move of many books is, for the one who started it", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ total, done, over, interrupted, moved: [id], stayed: [{id,title,why}], stayed_count, error }. moved is given once it is over; stayed has the first 100 books that could not be moved; error tells why the others were not tried"), "400": obj("Code move_not_found") } }
+            },
             "/books/{id}": {
                 "get": { "summary": "Details of a book", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],

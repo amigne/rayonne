@@ -19,10 +19,12 @@
     type ViewMode,
   } from '../lib/browse.svelte';
   import { BookPages } from '../lib/books.svelte';
+  import { held, MAX_CHOSEN, swallowClick } from '../lib/choosing';
+  import { dialogs } from '../lib/dialogs.svelte';
   import { dropped, hasFiles, type Dropped } from '../lib/drop';
   import { choiceShown, keepChoice, keepTab, recalledChoice, takeSought } from '../lib/kept';
   import { countBooks, explain, fill, locale, shownTitle, t } from '../lib/i18n';
-  import { moves, writes, type Moving } from '../lib/moves.svelte';
+  import { moves, writes, type Many, type Moving } from '../lib/moves.svelte';
   import { notices } from '../lib/notices.svelte';
   import type { Destination, SearchResult } from '../lib/search';
   import { Upload } from '../lib/upload.svelte';
@@ -169,16 +171,44 @@
     if (canWrite) void countReviews(library);
   });
 
-  /** The books that the user chooses, if they do. */
-  let selected = $state.raw<SvelteSet<string> | null>(null);
+  /** The books that the user chose. */
+  const selected = new SvelteSet<string>();
+  /** Clicks choose books instead of opening them. */
+  let choosing = $state(false);
+  function chooseNothing(): void {
+    selected.clear();
+    choosing = false;
+  }
   $effect(() => {
     void library;
-    selected = null;
+    untrack(chooseNothing);
     // It would show the members of another library.
     showMembers = false;
   });
-  function choose(id: string): void {
-    if (!selected?.delete(id)) selected?.add(id);
+  function choose(ids: string[], how: 'only' | 'add' | 'toggle', cut = false): void {
+    if (how === 'only') selected.clear();
+    for (const id of ids) {
+      if (how === 'toggle' && selected.delete(id)) continue;
+      if (selected.size < MAX_CHOSEN) selected.add(id);
+      else cut ||= !selected.has(id);
+    }
+    if (!cut) return;
+    const max = new Intl.NumberFormat($locale).format(MAX_CHOSEN);
+    notices.add({ text: $fill($t('choose_limit'), { max }), error: false });
+  }
+  /** Forgets the books that the list no longer has. */
+  async function forgetOthers(filters: [string, string][]): Promise<void> {
+    const [of, before] = [library, [...selected]];
+    if (!of || !before.length) return;
+    try {
+      const kept = new Set((await api.keptBooks(of, filters, before)).books);
+      if (of !== library) return;
+      for (const id of before) if (!kept.has(id)) selected.delete(id);
+    } catch (e) {
+      // Nothing may be done to books that nobody sees.
+      selected.clear();
+      error = $explain(e);
+    }
   }
 
   async function onLibraryCreated(lib: { id: string }, isHere: boolean): Promise<void> {
@@ -335,6 +365,7 @@
         if (at && start !== undefined) at.index = start;
         books = next;
         answered = asked;
+        void forgetOthers(filters);
       }
       shownQuery = query;
     } catch (e) {
@@ -408,27 +439,34 @@
   }
 
   /** A book held with the mouse, to be put in another library. */
-  let carried = $state.raw<{ book: Moving; x: number; y: number } | null>(null);
-  let grabbed: { book: Moving; x: number; y: number } | null = null;
+  let carried = $state.raw<{ what: Moving | Many; x: number; y: number } | null>(null);
+  let grabbed: { what: Moving | Many; x: number; y: number } | null = null;
   /** The library under it, if it accepts the book. */
   let goal = $state.raw<Library | null>(null);
   const accepts = (id: string): boolean =>
-    id !== carried?.book.library_id && writable.some((l) => l.id === id);
+    id !== carried?.what.library_id && writable.some((l) => l.id === id);
 
   function onGrab(e: PointerEvent): void {
-    // The carousel turns with this gesture, and clicks choose books while some are selected.
-    if (e.pointerType !== 'mouse' || e.button !== 0 || selected) return;
+    // The carousel turns with this gesture.
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
     const place = e.target instanceof Element && e.target.closest<HTMLElement>('[data-carry]');
-    const book = place && books?.find(place.dataset.carry!);
+    // Elsewhere in a line, the mouse draws a rectangle.
+    const carry = canSelect ? held(e) : place && place.dataset.carry;
+    const book = carry ? books?.find(carry) : undefined;
     if (!book || !writable.some((l) => l.id === book.library_id)) return;
     const { id, library_id } = book;
-    grabbed = { book: { id, library_id, title: $shownTitle(book) }, x: e.clientX, y: e.clientY };
+    // All those chosen come with it, if it is one of them.
+    const what =
+      canSelect && selected.size > 1 && selected.has(id)
+        ? { books: [...selected], library_id }
+        : { id, library_id, title: $shownTitle(book) };
+    grabbed = { what, x: e.clientX, y: e.clientY };
   }
   function onCarry(e: PointerEvent): void {
     if (!grabbed) return;
     const [x, y] = [e.clientX, e.clientY];
     if (!carried && Math.hypot(x - grabbed.x, y - grabbed.y) < 8) return;
-    carried = { book: grabbed.book, x, y };
+    carried = { what: grabbed.what, x, y };
     const under = e.target instanceof Element && e.target.closest<HTMLElement>('[data-drop]');
     const id = (under && under.dataset.drop) || '';
     goal = accepts(id) ? (libraries.find((l) => l.id === id) ?? null) : null;
@@ -437,14 +475,19 @@
     grabbed = carried = goal = null;
   }
   function onRelease(): void {
-    const [held, to] = [carried, goal];
+    const [taken, to] = [carried, goal];
     letGo();
-    if (!held) return;
-    // This is not a click on what is there.
-    const stop = (e: MouseEvent) => e.stopPropagation();
-    window.addEventListener('click', stop, { capture: true, once: true });
-    setTimeout(() => window.removeEventListener('click', stop, { capture: true }));
-    if (to) void moves.move(held.book, to);
+    if (!taken) return;
+    swallowClick();
+    if (to) void moves.move(taken.what, to);
+  }
+  /** What the pointer holds, and where it would go. */
+  function carriedText(what: Moving | Many): string {
+    if ('books' in what) {
+      const count = $countBooks(what.books.length);
+      return goal ? $fill($t('move_here_many'), { books: count, name: goal.name }) : count;
+    }
+    return goal ? $fill($t('move_here'), { title: what.title, name: goal.name }) : what.title;
   }
 
   async function addTo(to: Library, files: Dropped): Promise<void> {
@@ -526,16 +569,59 @@
   const canSelect = $derived(canWrite && !shownQuery && browse.mode !== 'carousel');
   const chosen = $derived(
     // A choice that is not on screen does not count.
-    shownQuery ? results.map((r) => r.id) : canSelect && selected?.size ? [...selected] : null,
+    shownQuery ? results.map((r) => r.id) : canSelect && selected.size ? [...selected] : null,
   );
+  const isChoosing = $derived(canSelect && (choosing || selected.size > 0));
+  let bookList = $state<BookList>();
+  let chosenMenu = $state<Menu>();
+  let choiceBar = $state<HTMLElement>();
+  // The focus does not stay on a bar that goes away.
+  let inBar = false;
+  $effect.pre(() => {
+    void isChoosing;
+    inBar = !!choiceBar?.contains(document.activeElement);
+  });
+  $effect(() => {
+    if (!isChoosing && inBar && !dialogs.any) untrack(() => bookList?.focus());
+  });
+
+  const many = (): Many => ({ books: [...selected], library_id: library });
+  /** What the user may do with the books chosen. */
+  const chosenItems = $derived<MenuItem[]>([
+    { label: $t('move_to'), run: () => moves.choose(many()) },
+    { label: $t('move_to_trash'), run: () => void moves.trash(many()) },
+    { label: $t('batch'), run: () => (showBatch = true) },
+    { label: $t('change_type'), run: () => (showType = true) },
+    { label: $t('check_confirm'), run: () => (showConfirm = true) },
+    ...(currentRole === 'admin'
+      ? [
+          { label: $t('completion'), run: () => (showCompletion = true) },
+          { label: $t('scans'), run: () => (showScans = true) },
+          { label: $t('cleaning'), run: () => (showCleaning = true) },
+        ]
+      : []),
+  ]);
+  /** Keys for the books chosen, from the list, the bar or the page itself. */
+  function onChosenKey(e: KeyboardEvent): void {
+    if (e.defaultPrevented || !isChoosing || dialogs.any || !(e.target instanceof Element)) return;
+    if (e.target !== document.body && !e.target.closest('.booklist, .choice')) return;
+    const isMenu = e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
+    if (e.key === 'Escape') chooseNothing();
+    else if (!selected.size) return;
+    else if (e.key === 'Delete') void moves.trash(many());
+    else if (isMenu) chosenMenu?.show();
+    else return;
+    e.preventDefault();
+  }
+
   /** What the user may do with the library as a whole. */
   const manageItems = $derived<MenuItem[]>([
     // The pencil of the sidebar has no room when it is collapsed.
     ...(shownCatalogue
       ? [{ label: $t('edit_catalogue'), run: () => editCatalogue(shownCatalogue) }]
       : []),
-    ...(canSelect && books?.total && !selected
-      ? [{ label: $t('select_books'), run: () => (selected = new SvelteSet()) }]
+    ...(canSelect && books?.total && !choosing
+      ? [{ label: $t('select_books'), run: () => (choosing = true) }]
       : []),
     ...(canWrite
       ? [
@@ -600,6 +686,7 @@
   onblur={letGo}
   onkeydown={(e) => {
     if (e.key === 'Escape' && carried) letGo();
+    else onChosenKey(e);
   }}
 />
 
@@ -855,39 +942,12 @@
 
       {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-      {#if !q.trim() && !filterCount && books?.total && !selected}
+      {#if !q.trim() && !filterCount && books?.total && !choosing}
         <Recommendations
           bind:this={recommendations}
           libraries={libraries.length > 1 ? names : null}
           {onOpen}
         />
-      {/if}
-
-      {#if selected && canSelect}
-        <p class="count muted">
-          <span role="status">{$t('selected')} {$countBooks(selected.size)}</span>
-          <button disabled={!selected.size} onclick={() => (showBatch = true)}>
-            ✨ {$t('batch')}
-          </button>
-          <button disabled={!selected.size} onclick={() => (showType = true)}>
-            {$t('change_type')}
-          </button>
-          <button disabled={!selected.size} onclick={() => (showConfirm = true)}>
-            {$t('check_confirm')}
-          </button>
-          {#if currentRole === 'admin'}
-            <button disabled={!selected.size} onclick={() => (showCompletion = true)}>
-              {$t('completion')}
-            </button>
-            <button disabled={!selected.size} onclick={() => (showScans = true)}>
-              {$t('scans')}
-            </button>
-            <button disabled={!selected.size} onclick={() => (showCleaning = true)}>
-              {$t('cleaning')}
-            </button>
-          {/if}
-          <button onclick={() => (selected = null)}>{$t('cancel')}</button>
-        </p>
       {/if}
 
       <!-- Books stay on screen while others are being looked for. -->
@@ -913,12 +973,46 @@
           {#if browse.mode === 'carousel'}
             <CoverFlow {books} {origins} {checking} {onOpen} />
           {:else}
-            <BookList {books} {origins} {selected} {checking} onOpen={selected ? choose : onOpen} />
+            <BookList
+              bind:this={bookList}
+              {books}
+              {origins}
+              selected={isChoosing ? selected : null}
+              {choosing}
+              onChoose={canSelect ? choose : undefined}
+              {checking}
+              {onOpen}
+            />
           {/if}
         {:else if books}
           <p class="muted">{$t(filterCount ? 'no_match' : 'no_books')}</p>
         {:else if loading}
           <p class="muted">{$t('loading')}</p>
+        {/if}
+      </div>
+
+      <!-- Below the books: they do not move when it comes, and it stays on screen. -->
+      <div class={['choice', isChoosing && 'shown']} bind:this={choiceBar}>
+        <span role="status">
+          {#if isChoosing}{$t('selected')} {$countBooks(selected.size)}{/if}
+        </span>
+        {#if isChoosing}
+          <button class="wide-only" disabled={!selected.size} onclick={() => moves.choose(many())}>
+            {$t('move_to')}
+          </button>
+          <button
+            class="wide-only"
+            disabled={!selected.size}
+            onclick={() => void moves.trash(many())}
+          >
+            {$t('move_to_trash')}
+          </button>
+          {#if selected.size}
+            <Menu bind:this={chosenMenu} label={$t('choose_actions')} items={chosenItems} start up>
+              {#snippet trigger()}{$t('choose_actions')} ▴{/snippet}
+            </Menu>
+          {/if}
+          <button onclick={chooseNothing}>{$t('cancel')}</button>
         {/if}
       </div>
     </main>
@@ -930,9 +1024,7 @@
 
   {#if carried}
     <p class="carried" style:left="{carried.x}px" style:top="{carried.y}px" role="status">
-      {goal
-        ? $fill($t('move_here'), { title: carried.book.title, name: goal.name })
-        : carried.book.title}
+      {carriedText(carried.what)}
     </p>
   {/if}
 
@@ -1022,7 +1114,7 @@
     onChanged={(isHere) => {
       if (isHere) {
         showType = false;
-        selected = null;
+        chooseNothing();
       }
       void refresh();
     }}
@@ -1075,7 +1167,7 @@
     onChanged={(isHere) => {
       if (isHere) {
         showConfirm = false;
-        selected = null;
+        chooseNothing();
       }
       void refresh();
     }}
@@ -1520,12 +1612,22 @@
     display: inline-flex;
     gap: var(--space-1);
   }
-  .count {
+  .choice.shown {
     display: flex;
+    position: sticky;
+    z-index: 4;
+    bottom: calc(var(--footer-h) + var(--space-2));
     align-items: center;
     flex-wrap: wrap;
     gap: var(--space-2) var(--space-3);
-    margin: 0 0 var(--space-3);
+    width: fit-content;
+    max-width: 100%;
+    margin-top: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
   }
 
   /* Behind the sidebar, on a small screen only. */
@@ -1546,6 +1648,10 @@
 
   /* ============ Small screen: the sidebar slides ============ */
   @media (max-width: 820px) {
+    /* The menu has them too. */
+    .wide-only {
+      display: none;
+    }
     .main {
       padding-inline: var(--space-4);
     }
