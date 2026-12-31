@@ -154,7 +154,8 @@ or those of chosen books:
   asked for or not. A decision has a `code`, such as `removed_unused` or
   `image_not_smaller`, which the interface translates, the name of a file in the archive,
   and sizes, or the `book` that an EPUB file inside became. A file that was left alone has a `result` that says why: `format`,
-  `protected`, `signed`, `damaged`, `too_large`, `failed` when it took too long or too much
+  `protected`, `signed`, `damaged`, `too_large`, `names` when those in the archive are in an old
+  encoding, such as Shift-JIS, that nothing tells, `failed` when it took too long or too much
   memory or stopped on an error, `refused` with what the last check found,
   `unavailable` when storage failed, or `interrupted` when its cleaning was
   stopped three times, by a restart or for want of memory.

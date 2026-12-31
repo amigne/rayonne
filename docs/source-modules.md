@@ -47,8 +47,8 @@ curl http://127.0.0.1:8090/v1/find -d '{"type": "book", "isbn": "9780000000019",
 - Refuse a wrong key with 401. When there are too many requests, answer 429 with `Retry-After`. When the
   catalogue is out of order, answer 503: Rayonne asks again later.
 
-Rayonne trusts nothing of an answer. A value that is too long, or that is not what it should be, is
-left out. An answer of more than 1 MiB, that takes more than 15 seconds, or that redirects to another
+Rayonne trusts nothing of an answer. A value that is too long is left out, and so is a result with a
+value of the wrong type, such as a number in quotes. An answer of more than 1 MiB, that takes more than 15 seconds, or that redirects to another
 address is refused. The other sources answer in the meantime.
 
 Both sides ignore the fields that they do not know, so that version 1 can grow. A change that breaks
@@ -73,7 +73,12 @@ With Docker Compose, in a file `docker-compose.override.yml` next to `docker-com
 
 ```yaml
 services:
+  app:
+    networks: [default, modules]
+  worker:
+    networks: [default, modules]
   catalogue:
+    networks: [modules]
     image: python:3-alpine # better with the digest of the version that you tried
     command: python3 /module.py
     environment:
@@ -86,9 +91,12 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
+
+networks:
+  modules:
 ```
 
-There are no `ports`: only the containers of Rayonne reach the module, not the public network. Its
+The module has a network of its own: on the one of Rayonne, it would reach the database. There are no `ports`: only the containers of Rayonne reach the module, not the public network. Its
 address in Rayonne is then `http://catalogue:8090`. If it runs on another computer, use HTTPS and a key.
 
 The global administrator adds it under *Metadata sources*, in the administration, with **Add a

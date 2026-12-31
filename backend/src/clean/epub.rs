@@ -82,18 +82,11 @@ pub(super) struct Doc {
 
 impl Doc {
     pub fn new(name: &str, class: Class, content: &[u8]) -> Self {
-        let (text, editable) = match std::str::from_utf8(content) {
-            // UTF-16 that does not say so.
-            Ok(text) if text.contains('\0') => {
-                let encoding = match text.starts_with('\0') {
-                    true => encoding_rs::UTF_16BE,
-                    false => encoding_rs::UTF_16LE,
-                };
-                (encoding.decode(content).0.into_owned(), false)
-            }
-            Ok(text) => (text.to_string(), !declares_other(text)),
+        let (text, editable) = match (utf_16(content), std::str::from_utf8(content)) {
+            (Some(encoding), _) => (encoding.decode(content).0.into_owned(), false),
+            (None, Ok(text)) => (text.to_string(), !declares_other(text)),
             // Another encoding, which the start of the file may give.
-            Err(_) => (encoding_rs::UTF_8.decode(content).0.into_owned(), false),
+            (None, Err(_)) => (encoding_rs::UTF_8.decode(content).0.into_owned(), false),
         };
         let folder = match name.rsplit_once('/') {
             // There, addresses start from the root.
@@ -136,6 +129,21 @@ impl Doc {
     }
 }
 
+/// Whether a content is in UTF-16 without saying so: every other byte of its Latin letters is null.
+fn utf_16(content: &[u8]) -> Option<&'static encoding_rs::Encoding> {
+    let start = &content[..content.len().min(4096)];
+    let count = |first: usize| start.iter().skip(first).step_by(2).filter(|b| **b == 0);
+    let (even, odd) = (count(0).count(), count(1).count());
+    let is_most = |some: usize, others: usize| some * 6 > start.len() && some > others * 8;
+    if start.starts_with(b"<\0") || is_most(odd, even) {
+        Some(encoding_rs::UTF_16LE)
+    } else if start.starts_with(b"\0<") || is_most(even, odd) {
+        Some(encoding_rs::UTF_16BE)
+    } else {
+        None
+    }
+}
+
 fn declares_other(text: &str) -> bool {
     let mut start = text.trim_start_matches('\u{feff}').trim_start();
     if !start.starts_with("<?xml") {
@@ -165,6 +173,13 @@ pub(super) struct Names {
 
 fn loosely(name: &str) -> String {
     name.nfc().collect::<String>().to_lowercase()
+}
+
+/// An address as browsers read it: programs for Windows can write `\` for `/`.
+fn turned(path: &str) -> String {
+    path.replace('\\', "/")
+        .replace("%5C", "/")
+        .replace("%5c", "/")
 }
 
 /// A name whose letters depend on an encoding that nobody tells, less these letters.
@@ -209,7 +224,15 @@ impl Names {
         }
         // Some readers accept what is not quite right.
         let undecoded = resolve(folder, &path.replace('%', "%25"));
-        for wanted in [wanted, undecoded, resolve("", path)] {
+        let turned = turned(path);
+        let ways = [
+            wanted,
+            undecoded,
+            resolve("", path),
+            resolve(folder, &turned),
+            resolve("", &turned),
+        ];
+        for wanted in ways {
             if let Some(found) = self.loose.get(&loosely(&wanted)) {
                 return (found.clone(), false);
             }
@@ -221,6 +244,7 @@ impl Names {
     /// written in another encoding, and what they have in common.
     fn guess(&self, folder: &str, r: &Ref) -> Option<(&String, &[usize])> {
         let (path, _) = refs::local(&r.value)?;
+        let path = &turned(path);
         [resolve(folder, path), resolve("", path)]
             .iter()
             .filter(|wanted| !wanted.is_ascii())

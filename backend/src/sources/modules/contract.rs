@@ -345,18 +345,23 @@ fn is_partial_date(text: &str) -> bool {
     has_form && date(text).is_some()
 }
 
-fn proposed(answer: &Value) -> Result<Vec<Proposed>, Wrong> {
+fn proposed(answer: &Value) -> Result<Vec<Result<Proposed, Wrong>>, Wrong> {
     let results = answer["results"].as_array();
     let results = results.ok_or_else(|| Wrong::field("results"))?.iter();
     let read = |(n, one): (usize, &Value)| {
         Proposed::deserialize(one).map_err(|e| Wrong::Field(format!("results[{n}]: {e}")))
     };
-    results.take(MAX_RESULTS).enumerate().map(read).collect()
+    Ok(results.take(MAX_RESULTS).enumerate().map(read).collect())
 }
 
-/// The first book of an answer that is the one asked for.
+/// The first book of an answer that is the one asked for. A result that cannot be read is left out,
+/// unless there is no other.
 pub fn found(answer: &Value, record: &Record) -> Result<Option<Found>, Wrong> {
-    for one in proposed(answer)? {
+    let mut results = proposed(answer)?;
+    if !results.is_empty() && results.iter().all(Result::is_err) {
+        return Err(results.swap_remove(0).map(drop).expect_err("a fault"));
+    }
+    for one in results.into_iter().flatten() {
         let by_isbn = one.is_by_isbn(record);
         if by_isbn || same_title(&one.title, &record.title) {
             if let Some(found) = one.found(by_isbn) {
@@ -371,6 +376,7 @@ pub fn found(answer: &Value, record: &Record) -> Result<Option<Found>, Wrong> {
 pub fn check(answer: &Value) -> Result<(Vec<String>, Vec<String>), Wrong> {
     let (mut faults, mut covers) = (Vec::new(), Vec::new());
     for (n, one) in proposed(answer)?.into_iter().enumerate() {
+        let one = one?;
         let named = one.faults().into_iter();
         faults.extend(named.map(|name| format!("results[{n}].{name}")));
         covers.extend(one.cover.map(|cover| cover.id));
@@ -459,6 +465,11 @@ pub(super) mod tests {
         assert_eq!((facts.series, facts.series_number), (None, None));
         let rest = (facts.published, facts.language, facts.isbn, found.cover);
         assert_eq!(rest, (None, None, None, None));
+        // The others are still read.
+        let title = json!({ "matched_by": "title", "title": "A title" });
+        let mixed = json!({ "results": [{ "title": 3 }, title] });
+        assert!(super::found(&mixed, &record).unwrap().is_some());
+        assert!(check(&mixed).is_err());
         let (faults, _) = check(&answer).unwrap();
         assert_eq!(faults.len(), 8, "{faults:?}");
         assert!(faults.contains(&"results[0].cover.id".to_string()));

@@ -5,6 +5,7 @@
 //! people ask for are in `cleaning_files`, whether they were looked at before or not.
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,7 +19,7 @@ use uuid::Uuid;
 use super::log::{self, Code, Decision, Log};
 use super::{Hidden, Kept, Outcome, Reason};
 use crate::apart::{self, Task};
-use crate::content::Content;
+use crate::content::{Builder, Content};
 use crate::error::AppError;
 use crate::import::{self, Embedded};
 use crate::metadata;
@@ -302,6 +303,7 @@ impl Cleaner {
             } => {
                 foreseen.bytes += file.len() as i64;
                 foreseen.books.insert(sha, meta.title.clone());
+                let file = aside(file).await?;
                 waiting.push((file, one.name.clone(), from.depth + 1));
                 first.replace(Taken::new(one, None, meta.title));
             }
@@ -324,6 +326,7 @@ impl Cleaner {
                     } => {
                         foreseen.bytes += file.len() as i64;
                         foreseen.books.insert(sha, meta.title.clone());
+                        let file = aside(file).await?;
                         waiting.push((file, format!("{path} > {}", one.name), depth + 1));
                         Taken::new(&one, None, meta.title)
                     }
@@ -830,6 +833,18 @@ async fn done(tx: &mut PgConnection, job: &Job, result: &str, saved: i64) -> Res
     .execute(tx)
     .await?;
     Ok(())
+}
+
+/// Keeps a file for later, on the disk: many of them can wait at the same time.
+async fn aside(file: Content) -> Result<Content, Problem> {
+    const IN_MEMORY: u64 = 1 << 20;
+    let kept = tokio::task::spawn_blocking(move || {
+        let mut out = Builder::with_memory(file.len() as u64, IN_MEMORY);
+        out.write_all(&file)?;
+        out.finish()
+    });
+    let kept = kept.await.map_err(|e| Problem::Other(e.into()))?;
+    kept.map_err(|e| Problem::Other(e.into()))
 }
 
 #[cfg(test)]
