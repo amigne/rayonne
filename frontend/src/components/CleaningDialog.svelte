@@ -43,7 +43,9 @@
 
   const run = $derived(cleaning?.run);
   const running = $derived(!!run && !run.ended_at);
-  const simulation = $derived(!!run?.simulation && simulated);
+  /** When the simulation that is shown was started: the state is read again and again. */
+  const foreseen = $derived(run?.simulation && simulated ? run.started_at : '');
+  const simulation = $derived(!!foreseen);
   const filter = $derived({ kind, book: book?.id, simulation });
   /** Texts of the last run: another one starts the log again. */
   const about = $derived(
@@ -77,7 +79,7 @@
   $effect(() => {
     const asked = filter;
     // A new simulation takes the place of the former one.
-    void (asked.simulation && run?.started_at);
+    void foreseen;
     files = null;
     more = false;
     return repeat(() => follow(asked), 3000);

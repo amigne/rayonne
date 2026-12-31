@@ -145,6 +145,13 @@ test('an owner cleans files again and reads what was decided', async ({ person }
   const shown = dialog.getByRole('combobox', { name: person.t('cleaning_shown'), exact: true });
   await expect(files).toHaveCount(2);
   await expect(files.filter({ hasText: 'Emma' })).toContainText(person.t('clean_result_unchanged'));
+  // It stays on screen when it is read again.
+  const line = (await files.first().elementHandle())!;
+  for (let i = 0; i < 2; i++) {
+    await page.waitForResponse((answer) => answer.url().includes('/cleaning/log'));
+  }
+  await expect(files).toHaveCount(2);
+  expect(await line.evaluate((e) => e.isConnected)).toBe(true);
   await shown.selectOption({ label: person.t('cleaning_log') });
   await expect(dialog.getByRole('heading', { name: person.t('cleaning_log') })).toBeVisible();
   await expect(files).toHaveCount(2);
