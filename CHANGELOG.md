@@ -27,6 +27,8 @@ Changes that matter to those who use or run Rayonne. The format follows
 - The AI can write a summary and tags for the books that no source knows, if it says that it knows
   them. An administrator of the library turns this on in *Automatic completion*. What it wrote is
   marked, and to check.
+- The cover of a document can be chosen in *Edit metadata* among the images of its files, those of the
+  sources, an image of the device, or one at an address of the web. An image can be dropped there too.
 - A library can be hidden from the account of someone, until they give their password again. It hides
   again after a delay, or at once with F8 or *Hide now*. API tokens, assistants and reading
   applications do not reach it.

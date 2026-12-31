@@ -293,7 +293,7 @@ mod tests {
             model.cloned().unwrap_or_default()
         };
         let expected = json!({ "id": "ai", "name": "claude-haiku-5-5", "server": "127.0.0.1",
-            "language": null, "languages": [] });
+            "language": null, "languages": [], "covers": false });
         assert_eq!(recipient().await, expected);
 
         let settings = "/admin/settings/ai";

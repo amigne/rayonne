@@ -10,6 +10,7 @@ mod catalogues;
 mod cleaning;
 mod completion;
 mod contents;
+mod covers;
 pub mod edit;
 mod edits;
 mod export;
@@ -142,6 +143,7 @@ pub fn router(
         .merge(health::routes())
         .merge(issues::routes())
         .merge(contents::routes())
+        .merge(covers::routes())
         .merge(auth::routes())
         .merge(accounts::routes())
         .merge(passwords::routes())

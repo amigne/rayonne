@@ -204,6 +204,14 @@ export function saveBlob(blob: Blob, name: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
+/** An image of a file of a document. */
+export interface ImageInside {
+  format: string;
+  places: ('named' | 'first_page' | 'first_image')[];
+  /** JPEG, in base64. */
+  image: string;
+}
+
 /** The hidden libraries of someone, for this session. */
 export interface HiddenState {
   /** How long they stay shown. */
@@ -665,6 +673,8 @@ export interface Source {
   server: string;
   /** Those of the books that it knows best. Empty for no preference. */
   languages: string[];
+  /** It can give covers. */
+  covers?: boolean;
 }
 
 /** A program that finds books in another catalogue, as everyone sees it. */
@@ -1316,6 +1326,18 @@ export const api = {
   },
   previousCover(id: string): Promise<unknown> {
     return request(`/books/${id}/cover/previous`, { method: 'POST' });
+  },
+  /** The images of its files that can be its cover. */
+  coversInside(id: string): Promise<{ images: ImageInside[] }> {
+    return request(`/books/${id}/covers`);
+  },
+  /** The image at an address, as a cover. Nothing is saved. */
+  async coverAt(id: string, address: string): Promise<Blob> {
+    const res = await request<Response>(`/books/${id}/covers/address`, {
+      method: 'POST',
+      body: JSON.stringify({ address }),
+    });
+    return res.blob();
   },
   replaceCover(id: string, jpeg: Blob): Promise<unknown> {
     return request(`/books/${id}/cover`, {

@@ -45,7 +45,7 @@ export function zip(files: [string, string | Buffer][]): Buffer {
 }
 
 /** A PNG image of one colour. */
-function png(width: number, height: number, colour: [number, number, number]): Buffer {
+export function png(width: number, height: number, colour: [number, number, number]): Buffer {
   const chunk = (type: string, data: Buffer): Buffer => {
     const body = Buffer.concat([Buffer.from(type), data]);
     const out = Buffer.alloc(body.length + 8);

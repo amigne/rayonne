@@ -407,7 +407,8 @@ mod tests {
         let source = format!("module-{id}");
         let shown = app.get_json(&writer, &book).await;
         let expected = json!({ "id": source, "name": "Example catalogue",
-            "server": "example-catalogue", "language": null, "languages": [] });
+            "server": "example-catalogue", "language": null, "languages": [],
+            "covers": true });
         assert_eq!(shown["sources"], json!([expected]));
         let ask = json!({ "source": source, "language": "en" });
         let found = app

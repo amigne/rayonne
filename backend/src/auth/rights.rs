@@ -155,6 +155,8 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         | ("POST", "/libraries/:id/books/shared" | "/libraries/:id/books/edit" | "/edits/:id/undo")
         | ("PUT", "/books/:id/articles" | "/books/:id/cover" | "/libraries/:id/books/type")
         | ("POST", "/books/:id/cover/previous" | "/books/:id/completion/undo")
+        | ("GET", "/books/:id/covers")
+        | ("POST", "/books/:id/covers/address")
         | ("POST", "/books/:id/confirm" | "/libraries/:id/books/confirm")
         | ("GET" | "POST" | "DELETE", "/books/:id/proposals")
         | ("GET", "/books/:id/proposals/covers/:source/:cover") => With(Edit),

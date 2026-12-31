@@ -592,6 +592,8 @@ mod tests {
         ("POST", "/books/:id/formats/:format/text"),
         // Only asks the module what it is.
         ("POST", "/admin/settings/modules/test"),
+        // Only shows an image. It is recorded once it replaces the cover.
+        ("POST", "/books/:id/covers/address"),
         // Only prepares a second factor.
         ("POST", "/auth/totp/setup"),
         // Computes the same data again.

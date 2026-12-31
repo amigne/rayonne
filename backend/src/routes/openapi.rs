@@ -688,7 +688,7 @@ pub fn spec() -> Value {
             "/libraries/{id}/batches": {
                 "get": { "summary": "The latest batches, and their progress (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ ready, sources: [{id, name, server, language, languages}], batches: [{id, started_by, created_at, sources, model, books, waiting, ready, failed, nothing, stopped, problem, tokens, dollars}] }"), "403": obj("Write access required") } },
+                    "responses": { "200": obj("{ ready, sources: [{id, name, server, language, languages, covers}], batches: [{id, started_by, created_at, sources, model, books, waiting, ready, failed, nothing, stopped, problem, tokens, dollars}] }"), "403": obj("Write access required") } },
                 "post": { "summary": "Ask sources about many books in the background, without changing them (write access)", "security": secured(),
                     "parameters": filtered(json!([ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ])),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": batch() } } },
@@ -858,6 +858,19 @@ pub fn spec() -> Value {
                 "post": { "summary": "Bring back the cover before this one, which can then be brought back too (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Done"), "400": obj("Code no_previous_cover"), "403": obj("Write access required") } }
+            },
+            "/books/{id}/covers": {
+                "get": { "summary": "The images in the files of a book that can be its cover, as JPEG. Nothing is saved (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ images: [{format, places, image}] }. places has some of named (the cover that the file names), first_page (of a PDF) and first_image; image is in base64"), "403": obj("Write access required") } }
+            },
+            "/books/{id}/covers/address": {
+                "post": { "summary": "The image at an address of a public website, as a JPEG that can replace the cover. Nothing is saved (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["address"], "properties": { "address": { "type": "string" } }
+                    } } } },
+                    "responses": { "200": { "description": "Image", "content": { "image/jpeg": {} } }, "400": obj("Code image_address, image_unreachable, image_too_large or image_unreadable"), "403": obj("Write access required"), "429": obj("Too many addresses") } }
             },
             "/books/{id}/formats": {
                 "post": { "summary": "Add a file to a book, or replace the one it has in the same format (write access)", "security": secured(),

@@ -114,6 +114,17 @@ serveur lui-même.
 couverture. Pendant la saisie, les auteurs, séries et étiquettes déjà utilisés dans la
 bibliothèque sont proposés.
 
+Sous **Couverture**, choisissez parmi les images du document : celle que le fichier désigne, sa première
+page ou sa première image. Pour en avoir d'autres :
+
+- **Chercher dans les bases** demande celles des sources que l'administrateur a activées ;
+- **Choisir une image de cet appareil** prend un fichier de votre ordinateur ou de votre téléphone ;
+- **Adresse d’une image** va la chercher sur un site web public. Vous pouvez aussi déposer une image
+  dans ce cadre.
+
+Rien ne change avant **Enregistrer**. Une couverture que vous avez choisie n'est jamais remplacée
+toute seule, et **Couverture précédente**, sur la fiche, reprend celle d'avant.
+
 Les **Langues** se choisissent par leur nom, ou par un code comme `fr`. Un document peut en avoir
 plusieurs : la première est celle de la recherche dans son texte. Seules les langues qui existent
 peuvent être ajoutées. Une ancienne langue marquée _inconnue_ reste jusqu'à ce que vous changiez les
