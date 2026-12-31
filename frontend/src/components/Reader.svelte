@@ -263,8 +263,8 @@
     epub?.highlight(annotations.flatMap((a) => a.location?.cfi ?? []));
   }
 
-  /** Goes to a place of the EPUB, or tells that it cannot. */
-  async function goToCfi(cfi: string): Promise<'shown' | 'lost' | 'left'> {
+  /** Goes to a place of the EPUB, or tells that it cannot. `again` is for after a cut. */
+  async function goToCfi(cfi: string, again: () => void): Promise<'shown' | 'lost' | 'left'> {
     error = '';
     cut = null;
     try {
@@ -272,7 +272,7 @@
       if (end === 'lost') error = $t('place_lost');
       return end;
     } catch (e) {
-      tellCut(e, () => void goToCfi(cfi));
+      tellCut(e, again);
       return 'lost';
     }
   }
@@ -291,7 +291,7 @@
     }
     const former = { looking, before };
     look(epub?.place ? { cfi: epub.place } : null);
-    if ((await goToCfi(place)) === 'lost') ({ looking, before } = former);
+    if ((await goToCfi(place, () => void follow(place))) === 'lost') ({ looking, before } = former);
   }
 
   /** Address of a passage, for epub.js. */
@@ -322,7 +322,10 @@
 
   async function resume(): Promise<void> {
     // The place is still there if it cannot be shown.
-    if (kind === 'epub' && !(before?.cfi && (await goToCfi(before.cfi)) === 'shown')) return;
+    if (kind === 'epub') {
+      const again = () => void resume();
+      if (!before?.cfi || (await goToCfi(before.cfi, again)) !== 'shown') return;
+    }
     looking = false;
     if (kind === 'pdf') showPdf(before);
     else if (kind === 'comic') void comic?.show(before?.page ?? 0);
@@ -417,7 +420,8 @@
     if (kind === 'epub' && a.location?.cfi) {
       void follow(a.location.cfi);
     } else if (kind === 'comic' && typeof a.location?.page === 'number') {
-      look({ page });
+      // Nothing was turned before the first page is on screen.
+      look({ page: ready ? page : startPage });
       openedPage = null;
       void comic?.show(a.location.page);
     } else if (kind === 'pdf' && a.location?.page) {

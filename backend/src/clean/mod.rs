@@ -41,6 +41,8 @@ pub enum Reason {
     Signed,
     Damaged,
     TooLarge,
+    /// They are in an old encoding, which nobody tells: they cannot be written again as they are.
+    Names,
     /// It took too long or too much memory, or the program stopped on an error.
     Failed,
     /// The new file was not the same book. Says what differs, and where.
@@ -56,6 +58,7 @@ impl Reason {
             Self::Signed => "signed",
             Self::Damaged => "damaged",
             Self::TooLarge => "too_large",
+            Self::Names => "names",
             Self::Failed => "failed",
             Self::Refused(..) => "refused",
         }
@@ -105,6 +108,8 @@ struct Entry {
     /// In the archive.
     packed: u64,
     folder: bool,
+    /// Its name is not in UTF-8.
+    is_encoded: bool,
 }
 
 /// What becomes of the files of an archive that do not stay as they are.
@@ -207,6 +212,9 @@ fn work(
         return Err(Reason::Damaged);
     }
     let entries = entries(&mut zip)?;
+    if entries.iter().any(|e| e.is_encoded) {
+        return Err(Reason::Names);
+    }
     let mut plan = match format {
         "EPUB" => epub::plan(&mut zip, &entries, kept, log)?,
         _ => comic(&mut zip, &entries, log)?,
@@ -252,6 +260,7 @@ fn entries(zip: &mut Source) -> Result<Vec<Entry>, Reason> {
             name: file.name().map_err(|_| Reason::Damaged)?.into_owned(),
             packed: file.compressed_size(),
             folder: file.is_dir(),
+            is_encoded: std::str::from_utf8(file.name_raw()).is_err(),
         });
     }
     Ok(entries)
@@ -322,6 +331,8 @@ fn deflated(data: &[u8]) -> usize {
 fn write(zip: &mut Source, entries: &[Entry], plan: &Plan) -> Result<Vec<u8>, Reason> {
     let mut out = ZipWriter::new(Cursor::new(Vec::new()));
     let problem = |_| Reason::Damaged;
+    // Some programs describe a comic there.
+    out.set_raw_comment(zip.comment().into()).map_err(problem)?;
     for (i, entry) in entries.iter().enumerate() {
         let (name, new) = match plan.changes.get(&i) {
             Some(Change::Remove | Change::Merge(_)) => continue,
