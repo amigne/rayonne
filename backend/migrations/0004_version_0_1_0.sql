@@ -71,6 +71,22 @@ CREATE INDEX idx_book_formats_outline ON book_formats (book_id)
 -- What is made of a file is told of it by its key.
 CREATE INDEX idx_book_formats_object ON book_formats (object_key);
 
+-- A file that was inside another one: the book from which all of them come, and how deep it was.
+ALTER TABLE book_formats
+    ADD COLUMN embedded_root uuid,
+    ADD COLUMN embedded_depth smallint NOT NULL DEFAULT 0;
+CREATE INDEX idx_book_formats_embedded ON book_formats (embedded_root)
+    WHERE embedded_root IS NOT NULL;
+
+-- A cleaning that only says what it would do: here, and not with the files.
+ALTER TABLE cleanings ADD COLUMN simulation boolean NOT NULL DEFAULT false;
+ALTER TABLE cleaning_files
+    ADD COLUMN tries smallint NOT NULL DEFAULT 0,
+    ADD COLUMN detail jsonb,
+    ADD COLUMN log jsonb,
+    ADD COLUMN looked_at timestamptz,
+    ADD COLUMN number bigint;
+
 -- It says nothing of another file.
 CREATE FUNCTION forget_outline() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

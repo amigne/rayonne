@@ -39,23 +39,30 @@ laisse le texte tel quel. Ce que vous écrivez vous-même n'est jamais modifié.
 ### Des fichiers plus légers
 
 Peu après l'ajout, Rayonne allège les fichiers EPUB et CBZ : il en retire ce qui ne sert à rien,
-comme les copies d'une même image, et compresse mieux les images, sans aucune perte. Le livre
-reste le même, avec vos positions de lecture, surlignages et notes. Les livres ajoutés avant une mise
-à jour de Rayonne sont allégés eux aussi, peu à peu.
+comme les fichiers que le livre ne montre jamais ou les copies d'une même image, et compresse mieux
+les images, sans aucune perte. Le livre reste le même, avec vos positions de lecture, surlignages et
+notes. Les livres ajoutés avant une mise à jour de Rayonne sont allégés eux aussi, peu à peu.
 
 Sous **Formats**, la fiche du livre indique la taille actuelle du fichier. Un fichier protégé,
 signé ou abîmé reste tel quel, comme les PDF, les CBR et les livres Kindle. L'original d'un fichier allégé n'est pas
 conservé.
+
+Certains fichiers EPUB cachent d'autres livres entiers. Rayonne les en sort : chacun devient un document
+de la bibliothèque, avec l'étiquette `SYSTEM:Embedded`, sauf si elle l'a déjà. Pour les fichiers qui
+étaient déjà là, lancez vous-même le nettoyage, comme ci-dessous.
 
 Les administrateurs d'une bibliothèque peuvent recommencer, par exemple après une mise à jour, et
 voir ce qui a été décidé :
 
 1. Choisissez **Nettoyer les fichiers**, dans **Gérer** pour toute la bibliothèque, après **Choisir
    des documents** pour quelques-uns, ou sur la fiche d'un livre pour lui seul.
-2. Lancez le nettoyage. Vous pouvez fermer la fenêtre : il continue. **Arrêter le nettoyage** laisse
+2. Pour savoir d'abord ce qui changerait, choisissez **Simuler** : rien n'est touché, et le journal dit
+   ce que ferait le nettoyage.
+3. Lancez le nettoyage. Vous pouvez fermer la fenêtre : il continue. **Arrêter le nettoyage** laisse
    tels quels les fichiers qui n'ont pas encore été examinés.
-3. Le **Journal du nettoyage** dit, pour chaque fichier, ce qui a été retiré, réuni ou allégé, et
-   pourquoi le reste ne l'a pas été. **Gardé ou refusé** ne montre que ce dernier cas.
+4. Le **Journal du nettoyage** dit, pour chaque fichier, ce qui a été retiré, réuni ou allégé, et
+   pourquoi le reste ne l'a pas été. **Gardé ou refusé** ne montre que ce dernier cas, et
+   **Livres trouvés dans d’autres** les livres cachés, avec un lien vers leur fiche.
    **Télécharger le journal** l'enregistre comme texte.
 
 ### Donner un autre fichier à un livre

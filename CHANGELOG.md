@@ -32,6 +32,11 @@ The database is updated when the server starts: make a backup first, which is ne
   marked, and to check.
 - The cover of a document can be chosen in *Edit metadata* among the images of its files, those of the
   sources, an image of the device, or one at an address of the web. An image can be dropped there too.
+- A book hidden in the EPUB file of another one is taken out, and added to the library with the tag
+  `SYSTEM:Embedded`. The cleaning of files used to delete it when nothing in the book named it. For the
+  books that are already there, start *Clean the files*: nothing is taken out by itself.
+- The cleaning of EPUB files also removes those that a book lists but never uses. *Simulate* says what a
+  cleaning would do, and changes nothing.
 - A library can be hidden from the account of someone, until they give their password again. It hides
   again after a delay, or at once with F8 or *Hide now*. API tokens, assistants and reading
   applications do not reach it.

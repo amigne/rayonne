@@ -95,10 +95,28 @@ the trash. It works in the background on one file at a time, and goes on after a
 
 In an EPUB:
 
-- files that the book neither lists nor refers to are left out, except those that the
-  standard gives a meaning;
+- files that the book does not use are left out, except those that the standard gives a meaning. A
+  file is used when the reading order, a table of contents, the cover, the metadata or another file
+  that is used leads to it. To be in the list of the files (`manifest`) is not enough, and the line
+  goes with the file. All the listed files of a book with scripts stay, since a script could look for
+  them, and so do those whose line is unusual;
 - identical images, fonts and style sheets become one file, and what refers to them is
   changed. It is not done in books with scripts, which could look for them.
+
+An EPUB file inside another one is another book, whatever its name, and is never removed as useless:
+
+- it is added to the library as a document of its own, with its own metadata and cover and the tag
+  `SYSTEM:Embedded`, then leaves the file that held it. It is cleaned in turn, so that all levels are
+  taken out;
+- if the library already has this file, even in its trash, nothing is added;
+- if something in the book leads to it, it is added and also stays in the file;
+- it stays if it cannot be read as a book, or if the document that holds it is in the trash. It is then
+  taken out once that document is restored;
+- the file changes only once the new documents are saved. 100 are taken out of a file at once, and 500
+  or 5 GiB from all those inside each other, over 30 levels at most. The others stay.
+
+Files that were already cleaned are only looked at again when someone asks for it. The space that is
+gained in the file that held another is then used by the new document.
 
 In a CBZ, only what systems and programs leave behind is removed, such as `Thumbs.db` or
 `__MACOSX`. In both, PNG and JPEG images are compressed better, and BMP images
@@ -127,10 +145,13 @@ or those of chosen books:
   `GET …/cleaning` gives its progress. A library has one at a time. Books added in the
   last day go first; then libraries take turns, together with the files that wait by
   themselves.
+- With `"simulation": true`, it changes nothing, and says what a cleaning would do. It goes down
+  into the EPUB files that would be taken out. `GET …/cleaning/log?simulation=true` gives the result,
+  until the next cleaning or simulation of the library.
 - `GET …/cleaning/log` gives what was decided the last time that each file was looked at,
   asked for or not. A decision has a `code`, such as `removed_unused` or
   `image_not_smaller`, which the interface translates, the name of a file in the archive,
-  and sizes. A file that was left alone has a `result` that says why: `format`,
+  and sizes, or the `book` that an EPUB file inside became. A file that was left alone has a `result` that says why: `format`,
   `protected`, `signed`, `damaged`, `too_large`, `failed` when it took too long or too much
   memory or stopped on an error, `refused` with what the last check found,
   `unavailable` when storage failed, or `interrupted` when its cleaning was

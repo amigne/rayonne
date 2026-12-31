@@ -142,13 +142,15 @@ fn compare(old: Side, new: Side, moved: &HashMap<String, Option<String>>) -> Res
         let (found, _) = side.3.find(folder, r);
         found.into_iter().map(|i| side.2[i].clone()).collect()
     };
-    // Lines of the package document for the files that another one replaces.
+    // Lines of the package document for the files that another one replaces, or that were left out.
     let gone = |r: &refs::Ref| {
         let found = place(&old, &a.folder, r);
-        found.iter().any(|name| {
-            let new = moved[name].as_ref();
-            new.is_some() && moved.values().filter(|n| n.as_ref() == new).count() > 1
-        })
+        let is_out = !found.is_empty() && found.iter().all(|name| moved[name].is_none());
+        is_out
+            || found.iter().any(|name| {
+                let new = moved[name].as_ref();
+                new.is_some() && moved.values().filter(|n| n.as_ref() == new).count() > 1
+            })
     };
     let is_package = a.text.contains("<manifest") || a.text.contains(":manifest");
     let mut left_out = Vec::new();
@@ -165,6 +167,15 @@ fn compare(old: Side, new: Side, moved: &HashMap<String, Option<String>>) -> Res
             if there || !r.is_some_and(gone) {
                 continue;
             }
+            // What is left does not name it: it is not in the reading order, for example.
+            let id = tag.get("id").map(|a| a.decoded()).unwrap_or_default();
+            let is_named = new_tags.iter().flat_map(|t| &t.attributes).any(|a| {
+                let value = a.decoded();
+                let mut words = value.split_whitespace();
+                !matches!(a.name, "id" | "href" | "media-type" | "properties")
+                    && words.any(|w| w.rsplit('#').next() == Some(&*id))
+            });
+            ensure(!is_named, Difference::Reference, old.0)?;
             let end = match tags.get(i + 1).filter(|t| !tag.closed && t.name == "/item") {
                 Some(next) => next.range.end,
                 None => tag.range.end,

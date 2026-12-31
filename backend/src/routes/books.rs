@@ -323,7 +323,7 @@ pub async fn add_with(
     let book_id = import::create_book_from_upload(
         &state.pool,
         &state.store,
-        user,
+        Ok(user),
         library_id,
         &meta,
         format,

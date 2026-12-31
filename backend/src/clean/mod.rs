@@ -70,6 +70,34 @@ pub enum Outcome {
     Left(Reason),
 }
 
+/// An EPUB file inside another one: another book.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Hidden {
+    /// Its place in the archive.
+    pub index: usize,
+    pub name: String,
+    /// Size in the archive.
+    pub packed: u64,
+    /// It is not removed: something leads to it, or it was asked to stay.
+    pub stays: bool,
+}
+
+/// The EPUB files inside others that must stay there.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Kept {
+    pub all: bool,
+    /// Their places in the archive.
+    pub some: Vec<usize>,
+    /// Only finds the EPUB files, and cleans nothing.
+    pub just_look: bool,
+}
+
+/// What became of a file, what was decided for its parts, and the other books in it.
+pub type Cleaning = (Outcome, Log, Vec<Hidden>);
+
+/// EPUB files that can be taken out of one file at once. The others stay.
+pub const MAX_HIDDEN: usize = 100;
+
 type Source<'a> = ZipArchive<Cursor<&'a [u8]>>;
 
 struct Entry {
@@ -85,6 +113,7 @@ struct Plan {
     changes: HashMap<usize, Change>,
     /// Size of the new images, which are kept until the new archive is written.
     images: usize,
+    hidden: Vec<Hidden>,
 }
 
 /// Of all the new images of an archive. What an image has besides its pixels can be
@@ -114,44 +143,50 @@ enum Change {
 
 /// What [`clean`] gives, from one process to the other: the length of a text in JSON, this
 /// text, then the new file.
-pub fn pack(outcome: Outcome, log: Log) -> serde_json::Result<Vec<u8>> {
+pub fn pack((outcome, log, hidden): Cleaning) -> serde_json::Result<Vec<u8>> {
     let (file, reason) = match outcome {
         Outcome::Cleaned(file) => (file, None),
         Outcome::Unchanged => (Vec::new(), None),
         Outcome::Left(reason) => (Vec::new(), Some(reason)),
     };
-    let text = serde_json::to_vec(&(reason, log))?;
+    let text = serde_json::to_vec(&(reason, log, hidden))?;
     let length = (text.len() as u64).to_le_bytes();
     Ok([&length[..], &text, &file].concat())
 }
 
 /// The other way. `None` if something is missing.
-pub fn unpack(mut answer: Vec<u8>) -> Option<(Outcome, Log)> {
+pub fn unpack(mut answer: Vec<u8>) -> Option<Cleaning> {
     let (length, rest) = answer.split_first_chunk()?;
     let length = usize::try_from(u64::from_le_bytes(*length)).ok()?;
-    let (reason, log) = serde_json::from_slice(rest.get(..length)?).ok()?;
+    let (reason, log, hidden) = serde_json::from_slice(rest.get(..length)?).ok()?;
     answer.drain(..8 + length);
     let outcome = match reason {
         Some(reason) => Outcome::Left(reason),
         None if answer.is_empty() => Outcome::Unchanged,
         None => Outcome::Cleaned(answer),
     };
-    Some((outcome, log))
+    Some((outcome, log, hidden))
 }
 
 /// Cleans a file, whose format is the one it is known by. This can take much memory, and
 /// even stop the program: see [`crate::apart::clean`].
-pub fn clean(format: &str, data: &[u8]) -> (Outcome, Log) {
-    let mut log = Log::default();
-    let outcome = match work(format, data, &mut log) {
+pub fn clean(format: &str, data: &[u8], kept: &Kept) -> Cleaning {
+    let (mut log, mut hidden) = (Log::default(), Vec::new());
+    let outcome = match work(format, data, kept, &mut log, &mut hidden) {
         Ok(Some(file)) => Outcome::Cleaned(file),
         Ok(None) => Outcome::Unchanged,
         Err(reason) => Outcome::Left(reason),
     };
-    (outcome, log)
+    (outcome, log, hidden)
 }
 
-fn work(format: &str, data: &[u8], log: &mut Log) -> Result<Option<Vec<u8>>, Reason> {
+fn work(
+    format: &str,
+    data: &[u8],
+    kept: &Kept,
+    log: &mut Log,
+    hidden: &mut Vec<Hidden>,
+) -> Result<Option<Vec<u8>>, Reason> {
     if !matches!(format, "EPUB" | "CBZ") || !data.starts_with(b"PK") {
         return Err(Reason::Format);
     }
@@ -172,10 +207,14 @@ fn work(format: &str, data: &[u8], log: &mut Log) -> Result<Option<Vec<u8>>, Rea
         return Err(Reason::Damaged);
     }
     let entries = entries(&mut zip)?;
-    let plan = match format {
-        "EPUB" => epub::plan(&mut zip, &entries, log)?,
+    let mut plan = match format {
+        "EPUB" => epub::plan(&mut zip, &entries, kept, log)?,
         _ => comic(&mut zip, &entries, log)?,
     };
+    *hidden = std::mem::take(&mut plan.hidden);
+    if kept.just_look {
+        return Ok(None);
+    }
     let file = write(&mut zip, &entries, &plan)?;
     if file.len() >= data.len() {
         return Ok(None);
@@ -229,6 +268,36 @@ fn read(zip: &mut Source, index: usize) -> Result<Vec<u8>, Reason> {
         return Err(Reason::TooLarge);
     }
     Ok(content)
+}
+
+/// Whether a file is an EPUB, whatever its name.
+fn is_epub(content: &[u8]) -> bool {
+    if !content.starts_with(b"PK") {
+        return false;
+    }
+    // It comes first and as it is, even in a file that cannot be opened.
+    const START: &[u8] = b"mimetypeapplication/epub+zip";
+    if content.get(30..).is_some_and(|c| c.starts_with(START)) {
+        return true;
+    }
+    let Ok(mut zip) = open_zip(content) else {
+        return false;
+    };
+    let mimetype = zip.index_for_name("mimetype");
+    let mimetype = mimetype.and_then(|i| {
+        let mut start = Vec::new();
+        let file = zip.by_index(i).ok()?;
+        file.take(100).read_to_end(&mut start).ok()?;
+        Some(start)
+    });
+    mimetype.is_some_and(|text| text.trim_ascii() == b"application/epub+zip")
+        || zip.index_for_name("META-INF/container.xml").is_some()
+}
+
+/// The EPUB file that is at this place in another one.
+pub fn hidden(data: &[u8], index: usize) -> Result<Vec<u8>, AppError> {
+    let mut zip = open_zip(data)?;
+    read(&mut zip, index).map_err(|_| crate::archive::damaged())
 }
 
 /// Size of a content once compressed.

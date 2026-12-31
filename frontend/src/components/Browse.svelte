@@ -1241,6 +1241,10 @@
     libraryId={library}
     books={about ?? undefined}
     onClose={() => (showCleaning = false)}
+    onOpen={(id) => {
+      showCleaning = false;
+      onOpen(id);
+    }}
   />
 {/if}
 
