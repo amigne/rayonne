@@ -433,7 +433,9 @@ mod tests {
         }
         let left = "UPDATE book_formats SET clean_key = object_key, clean_result = 'damaged'";
         sqlx::query(left).execute(&app.pool).await.unwrap();
-        let again = include_str!("../../migrations/0004_clean_damaged_again.sql");
+        // What comes next in this migration was applied already.
+        let migration = include_str!("../../migrations/0004_version_0_1_0.sql");
+        let again = migration.split_inclusive(';').next().unwrap();
         sqlx::raw_sql(again).execute(&app.pool).await.unwrap();
         let waiting: Vec<String> =
             sqlx::query_scalar("SELECT format FROM book_formats WHERE clean_key IS NULL")
