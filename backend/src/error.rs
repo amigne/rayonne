@@ -99,6 +99,7 @@ pub const CODES: &[&str] = &[
     "format_needed",
     "format_not_found",
     "frequency_unknown",
+    "hidden_minutes",
     "identifier_twice",
     "import_access_needed",
     "import_failed",

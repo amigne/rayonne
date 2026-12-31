@@ -4,6 +4,7 @@
 - [La partager](#la-partager)
 - [Combiner plusieurs bibliothèques](#combiner-plusieurs-bibliothèques)
 - [Déplacer un livre vers une autre bibliothèque](#déplacer-un-livre-vers-une-autre-bibliothèque)
+- [Masquer une bibliothèque](#masquer-une-bibliothèque)
 - [La corbeille](#la-corbeille)
 
 ## Créer une bibliothèque
@@ -68,6 +69,41 @@ déplacés, et le message nomme ceux qui restent.
 Si des personnes n'ont pas accès à la nouvelle bibliothèque, Rayonne dit combien ne verront
 plus le livre et vous demande votre accord. Après le déplacement, **Annuler** le remet où il
 était.
+
+## Masquer une bibliothèque
+
+Vous partagez votre écran, ou quelqu'un peut voir votre ordinateur ? Une bibliothèque masquée
+n'apparaît plus nulle part pour vous : ni dans la barre de gauche, ni dans les recherches, ni dans
+les suggestions.
+
+Ouvrez la bibliothèque, puis choisissez **Masquer cette bibliothèque** dans **Gérer**. Cela ne vaut
+que pour votre compte, quel que soit votre rôle. Les autres membres ne voient aucune différence.
+
+Pour la revoir :
+
+1. Dans le menu du compte, choisissez **Afficher les bibliothèques masquées**.
+2. Donnez votre mot de passe. Toutes vos bibliothèques masquées s'affichent, avec un œil barré.
+
+Elles se masquent de nouveau après 5 minutes. **Durée d’affichage, en minutes**, dans les
+**Préférences**, change ce délai. Une bibliothèque ouverte, ou un livre que vous lisez, reste affiché
+jusqu'à ce que vous le quittiez.
+
+Pour les masquer tout de suite, appuyez sur la touche F8, ou choisissez **Masquer maintenant** en haut
+de la page. Tous les onglets reviennent alors au début. Votre place dans le livre est gardée, mais ce
+que vous étiez en train d'écrire ou d'envoyer est perdu. Sur certains ordinateurs portables, la touche
+F8 demande aussi la touche Fn.
+
+Pendant qu'une bibliothèque est affichée, **Ne plus masquer cette bibliothèque**, dans **Gérer**, la
+rend de nouveau ordinaire.
+
+C'est une discrétion à l'écran, pas un chiffrement :
+
+- les autres membres et l'administrateur du serveur gardent leurs accès ;
+- une personne qui connaît votre mot de passe peut l'afficher ;
+- les fichiers déjà enregistrés sur votre appareil y restent.
+
+Vos jetons d'API, vos assistants d'IA et vos applications de lecture ne peuvent pas donner de mot de
+passe : ils n'ont plus accès à une bibliothèque masquée, même si vous l'aviez choisie pour eux.
 
 ## La corbeille
 

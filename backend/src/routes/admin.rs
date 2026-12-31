@@ -782,10 +782,12 @@ async fn list_invitations(
          FROM invitations i LEFT JOIN users a ON a.id = i.invited_by \
          LEFT JOIN libraries l ON l.id = i.library_id AND EXISTS ( \
            SELECT FROM library_members m WHERE m.library_id = l.id AND m.user_id = $1) \
+           AND l.id <> ALL($2) \
          WHERE i.accepted_at IS NULL AND i.expires_at > now() \
          ORDER BY i.created_at DESC, i.id"
     )))
     .bind(user.id)
+    .bind(&user.hidden)
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(json!({ "invitations": rows })))

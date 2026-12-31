@@ -347,10 +347,11 @@ async fn progress(
            'error', error, 'error_book', error_book, \
            'interrupted', NOT is_over AND seen_at < now() - interval '2 minutes', \
            'over', is_over OR seen_at < now() - interval '2 minutes') \
-         FROM book_edits WHERE id = $1 AND user_id = $2",
+         FROM book_edits WHERE id = $1 AND user_id = $2 AND library_id <> ALL($3)",
     )
     .bind(id)
     .bind(user.id)
+    .bind(&user.hidden)
     .fetch_optional(&state.pool)
     .await?;
     state

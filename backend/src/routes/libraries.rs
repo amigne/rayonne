@@ -508,7 +508,7 @@ async fn last_view(
     user: &AuthUser,
     library_id: uuid::Uuid,
 ) -> Result<Json<Value>, AppError> {
-    let views = imports::views(&state.pool, user.id, Some(library_id)).await?;
+    let views = imports::views(&state.pool, user, Some(library_id)).await?;
     Ok(Json(json!({ "import": views.first() })))
 }
 
@@ -517,7 +517,7 @@ async fn my_imports(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Result<Json<Value>, AppError> {
-    let views = imports::views(&state.pool, user.id, None).await?;
+    let views = imports::views(&state.pool, &user, None).await?;
     Ok(Json(json!({ "imports": views })))
 }
 

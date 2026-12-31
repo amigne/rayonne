@@ -439,6 +439,35 @@ pub fn spec() -> Value {
                         "required": ["password", "new_password"], "properties": { "password": { "type": "string" }, "new_password": { "type": "string", "description": "At least 8 characters" } } } } } },
                     "responses": { "200": obj("{ sessions_ended }"), "400": obj("Code wrong_password or password_too_short"), "403": obj("Not with an API token"), "429": obj("Too many attempts") } }
             },
+            "/me/hidden": {
+                "get": { "summary": "The hidden libraries of the account, for this session. While they are hidden, no answer names them", "security": secured(),
+                    "responses": { "200": obj("{ minutes, seconds_left, libraries: [id] }. seconds_left is null when they are hidden, and libraries are those that are shown now. The same for those who hide nothing"), "403": obj("Not with an API token") } },
+                "put": { "summary": "Choose how long they stay shown, from the next time", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["minutes"], "properties": { "minutes": { "type": "integer", "minimum": 1, "maximum": 240 } } } } } },
+                    "responses": { "200": obj("As GET"), "400": obj("Code hidden_minutes"), "403": obj("Not with an API token") } }
+            },
+            "/me/hidden/show": {
+                "post": { "summary": "Show them in this session, after giving the password of the account", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["password"], "properties": { "password": { "type": "string" } } } } } },
+                    "responses": { "200": obj("As GET"), "400": obj("Code wrong_password"), "403": obj("Not with an API token"), "429": obj("Too many attempts") } }
+            },
+            "/me/hidden/hide": {
+                "post": { "summary": "Hide them at once in this session, whatever its pages have open", "security": secured(),
+                    "responses": { "200": obj("As GET"), "403": obj("Not with an API token") } }
+            },
+            "/me/hidden/open": {
+                "post": { "summary": "Tell what a page has open, every half minute: a library that is shown stays so until the page leaves it", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["page"], "properties": { "page": { "type": "string", "format": "uuid", "description": "Made by the page when it loads" }, "library": { "type": ["string", "null"], "format": "uuid" }, "book": { "type": ["string", "null"], "format": "uuid", "description": "Instead of its library" } } } } } },
+                    "responses": { "200": obj("As GET, with here: whether what is open is hidden otherwise"), "403": obj("Not with an API token") } }
+            },
+            "/libraries/{id}/hidden": {
+                "put": { "summary": "Hide a library, for one's own account only", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("As GET /me/hidden"), "403": obj("No access, or not with an API token") } },
+                "delete": { "summary": "Stop hiding a library, while it is shown", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("As GET /me/hidden"), "403": obj("No access, or not with an API token") } }
+            },
             "/me/sessions/end": {
                 "post": { "summary": "End the other sessions of the account", "security": secured(),
                     "responses": { "200": obj("{ sessions_ended }"), "403": obj("Not with an API token") } }

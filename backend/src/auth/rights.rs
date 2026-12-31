@@ -119,6 +119,8 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         | ("PUT", "/admin/settings/mcp")
         | ("POST", "/admin/settings/modules" | "/admin/settings/modules/test")
         | ("PATCH" | "DELETE", "/admin/settings/modules/:id")
+        | (_, "/me/hidden" | "/me/hidden/show" | "/me/hidden/hide" | "/me/hidden/open")
+        | (_, "/libraries/:id/hidden")
         | ("POST", "/oauth/request" | "/oauth/decision")
         | ("POST", "/libraries/:id/members")
         | ("DELETE", "/libraries/:id/members/:user_id") => Person,

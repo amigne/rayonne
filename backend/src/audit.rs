@@ -580,6 +580,12 @@ mod tests {
         ("PUT", "/catalogues/:id"),
         ("DELETE", "/catalogues/:id"),
         ("PUT", "/me/display"),
+        ("PUT", "/me/hidden"),
+        ("POST", "/me/hidden/show"),
+        ("POST", "/me/hidden/hide"),
+        ("POST", "/me/hidden/open"),
+        ("PUT", "/libraries/:id/hidden"),
+        ("DELETE", "/libraries/:id/hidden"),
         ("POST", "/views"),
         ("DELETE", "/views/:id"),
         // Only prepares a file to download.

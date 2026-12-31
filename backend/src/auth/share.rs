@@ -220,7 +220,7 @@ impl Place {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use axum::routing::get;
     use axum::Router;
     use tokio::sync::Notify;
@@ -230,7 +230,7 @@ mod tests {
     use crate::auth::rights::Limits;
 
     /// Someone, or one of their programs.
-    fn person(id: Uuid, is_program: bool) -> AuthUser {
+    pub fn person(id: Uuid, is_program: bool) -> AuthUser {
         let limits = is_program.then(|| Limits {
             token: Uuid::new_v4(),
             name: String::new(),
@@ -243,6 +243,8 @@ mod tests {
             is_global_admin: false,
             limits,
             session: None,
+            hidden: Vec::new(),
+            reached: None,
         }
     }
 

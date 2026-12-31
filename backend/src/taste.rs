@@ -163,7 +163,12 @@ struct Profile {
 }
 
 impl Profile {
-    async fn load(pool: &PgPool, user: Uuid, libraries: &[Uuid]) -> sqlx::Result<Self> {
+    /// `hidden` are libraries that are not to be told about.
+    async fn load(
+        pool: &PgPool,
+        user: Uuid,
+        (libraries, hidden): (&[Uuid], &[Uuid]),
+    ) -> sqlx::Result<Self> {
         // Those of libraries that the user has lost count no more: the reasons
         // would name books that they cannot open.
         let mut rated: Vec<Rated> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -178,10 +183,11 @@ impl Profile {
                    GROUP BY book_id) a \
              JOIN books b ON b.id = a.book_id \
              JOIN library_members m ON m.library_id = b.library_id AND m.user_id = $1 \
-             WHERE b.deleted_at IS NULL ORDER BY abs(a.rating - 3) DESC, a.at DESC, b.id LIMIT $2"
+             WHERE b.deleted_at IS NULL AND b.library_id <> ALL($3) ORDER BY abs(a.rating - 3) DESC, a.at DESC, b.id LIMIT $2"
         )))
         .bind(user)
         .bind(MAX_OPINIONS as i64)
+        .bind(hidden)
         .fetch_all(pool)
         .await?;
         for book in &mut rated {
@@ -263,9 +269,9 @@ fn first_last(name: &str) -> String {
 pub async fn questions(
     pool: &PgPool,
     user: Uuid,
-    libraries: &[Uuid],
+    reach: (&[Uuid], &[Uuid]),
 ) -> sqlx::Result<Vec<Question>> {
-    Ok(Profile::load(pool, user, libraries).await?.questions())
+    Ok(Profile::load(pool, user, reach).await?.questions())
 }
 
 /// Recommends books of `libraries` to a user, and some that they lack if there is
@@ -274,11 +280,11 @@ pub async fn questions(
 pub async fn suggest(
     pool: &PgPool,
     user: Uuid,
-    libraries: &[Uuid],
+    (libraries, hidden): (&[Uuid], &[Uuid]),
     limit: usize,
     outside: Option<&Outside>,
 ) -> sqlx::Result<Suggestions> {
-    let profile = Profile::load(pool, user, libraries).await?;
+    let profile = Profile::load(pool, user, (libraries, hidden)).await?;
     let mut found = Suggestions {
         results: Vec::new(),
         absent: Vec::new(),

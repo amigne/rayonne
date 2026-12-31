@@ -27,6 +27,9 @@ Changes that matter to those who use or run Rayonne. The format follows
 - The AI can write a summary and tags for the books that no source knows, if it says that it knows
   them. An administrator of the library turns this on in *Automatic completion*. What it wrote is
   marked, and to check.
+- A library can be hidden from the account of someone, until they give their password again. It hides
+  again after a delay, or at once with F8 or *Hide now*. API tokens, assistants and reading
+  applications do not reach it.
 - The page of a book has links to look for it on Amazon, on Kobo and on the other sites that the
   global administrator chose, first on those in its language. They lead to its own page when Calibre
   gave its Amazon identifier, or else search for its ISBN, or its title. The sites are now under

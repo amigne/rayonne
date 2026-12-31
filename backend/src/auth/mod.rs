@@ -1,4 +1,5 @@
 pub mod bootstrap;
+pub mod hidden;
 pub mod rights;
 pub mod share;
 pub mod totp_secret;
@@ -214,6 +215,10 @@ pub struct AuthUser {
     pub limits: Option<Limits>,
     /// Hash of the token of their session, for someone who signed in.
     pub session: Option<String>,
+    /// The libraries that they hide, and that are not shown now. For them, these do not exist.
+    pub hidden: Vec<uuid::Uuid>,
+    /// See [`Self::only_libraries`].
+    reached: Option<Vec<uuid::Uuid>>,
 }
 
 impl AuthUser {
@@ -238,10 +243,10 @@ impl AuthUser {
         }
     }
 
-    /// The only libraries that the token reaches, or none if it reaches all those of its
-    /// owner. For queries: `$1::uuid[] IS NULL OR library_id = ANY($1)`.
+    /// The only libraries that the token reaches, or that are not hidden now. None if all those
+    /// of its owner are reached. For queries: `$1::uuid[] IS NULL OR library_id = ANY($1)`.
     pub fn only_libraries(&self) -> Option<&[uuid::Uuid]> {
-        self.limits.as_ref()?.libraries.as_deref()
+        self.reached.as_deref()
     }
 }
 
@@ -252,20 +257,31 @@ struct AuthRow {
     is_global_admin: bool,
 }
 
+#[derive(sqlx::FromRow)]
+struct SessionRow {
+    #[sqlx(flatten)]
+    user: AuthRow,
+    #[sqlx(flatten)]
+    reach: hidden::Reach,
+}
+
 /// Finds who a session token belongs to.
 async fn session_user(pool: &sqlx::PgPool, token: &str) -> Result<Option<AuthUser>, AppError> {
     let hash = token_hash(token);
-    let row: Option<AuthRow> = sqlx::query_as(
-        "SELECT u.id, u.email::text AS email, u.is_global_admin \
+    let row: Option<SessionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT u.id, u.email::text AS email, u.is_global_admin, {} \
          FROM sessions s JOIN users u ON u.id = s.user_id \
          WHERE s.token_hash = $1 AND s.expires_at > now() AND u.deactivated_at IS NULL",
-    )
+        hidden::columns(true)
+    )))
     .bind(&hash)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|row| AuthUser {
-        session: Some(hash),
-        ..row.signed_in()
+    Ok(row.map(|row| {
+        let mut user = row.user.signed_in();
+        user.session = Some(hash);
+        row.reach.limit(&mut user);
+        user
     }))
 }
 
@@ -277,6 +293,8 @@ struct TokenRow {
     name: String,
     rights: Option<Vec<String>>,
     libraries: Option<Vec<uuid::Uuid>>,
+    #[sqlx(flatten)]
+    reach: hidden::Reach,
 }
 
 /// Finds who a personal API token belongs to, unless it is over. Refuses what the token
@@ -348,14 +366,15 @@ async fn valid_token(
     hash: Option<&str>,
     id: Option<uuid::Uuid>,
 ) -> sqlx::Result<Option<TokenRow>> {
-    sqlx::query_as(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT u.id, u.email::text AS email, u.is_global_admin, t.id AS token, t.name, t.rights, \
          CASE WHEN NOT t.all_libraries THEN ARRAY(SELECT l.library_id \
-           FROM api_token_libraries l WHERE l.token_id = t.id ORDER BY 1) END AS libraries \
+           FROM api_token_libraries l WHERE l.token_id = t.id ORDER BY 1) END AS libraries, {} \
          FROM api_tokens t JOIN users u ON u.id = t.user_id \
          WHERE (t.token_hash = $1 OR t.id = $2) AND NOT t.revoked AND u.deactivated_at IS NULL \
          AND (t.expires_at IS NULL OR t.expires_at > now())",
-    )
+        hidden::columns(false)
+    )))
     .bind(hash)
     .bind(id)
     .fetch_optional(pool)
@@ -405,6 +424,7 @@ impl TokenRow {
             libraries: self.libraries,
             name: self.name,
         });
+        self.reach.limit(&mut user);
         user.told();
         user
     }
@@ -419,6 +439,8 @@ impl AuthRow {
             is_global_admin: self.is_global_admin,
             limits: None,
             session: None,
+            hidden: Vec::new(),
+            reached: None,
         }
     }
 }

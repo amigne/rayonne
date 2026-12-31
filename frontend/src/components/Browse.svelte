@@ -22,6 +22,7 @@
   import { held, MAX_CHOSEN, swallowClick } from '../lib/choosing';
   import { dialogs } from '../lib/dialogs.svelte';
   import { dropped, hasFiles, type Dropped } from '../lib/drop';
+  import { hidden } from '../lib/hidden.svelte';
   import { choiceShown, keepChoice, keepTab, recalledChoice, takeSought } from '../lib/kept';
   import { countBooks, explain, fill, locale, shownTitle, t } from '../lib/i18n';
   import { moves, writes, type Many, type Moving } from '../lib/moves.svelte';
@@ -45,6 +46,8 @@
   import ConfirmDialog from './ConfirmDialog.svelte';
   import EditBooksDialog from './EditBooksDialog.svelte';
   import ExportCalibreDialog from './ExportCalibreDialog.svelte';
+  import HideLibraryDialog from './HideLibraryDialog.svelte';
+  import HideNow from './HideNow.svelte';
   import ImportCalibreDialog from './ImportCalibreDialog.svelte';
   import ImportReminder from './ImportReminder.svelte';
   import ImportStatus from './ImportStatus.svelte';
@@ -71,6 +74,7 @@
     onAdmin,
     onLogout,
     onPreferences,
+    onShowHidden,
   }: {
     onOpen: (bookId: string) => void;
     onRead: (bookId: string, format: string, at: Destination) => void;
@@ -78,6 +82,7 @@
     onAdmin: () => void;
     onLogout: () => void;
     onPreferences: () => void;
+    onShowHidden: () => void;
   } = $props();
 
   /** Books shown by a search, which only gives the best ones. */
@@ -115,6 +120,7 @@
   let showReview = $state(false);
   let showNames = $state(false);
   let showMembers = $state(false);
+  let showHide = $state(false);
   /** A change of the members is under way. */
   let sharing = $state(false);
   let bookFilters = $state<BookFilters>();
@@ -281,6 +287,20 @@
       chooseLibraries(left.length ? left : all.slice(0, 1), '');
     }
     choiceShown();
+  }
+
+  /** Hidden libraries came, or went. */
+  export async function refreshLibraries(): Promise<void> {
+    choice = null;
+    await loadLibraries();
+    await refresh();
+  }
+  async function stopHiding(id: string): Promise<void> {
+    try {
+      await hidden.remove(id);
+    } catch (e) {
+      error = $explain(e);
+    }
   }
 
   function chooseLibraries(ids: string[], catalogue: string): void {
@@ -653,6 +673,14 @@
         ]
       : []),
     ...(canWrite ? [{ label: $t('trash'), run: () => (showTrash = true) }] : []),
+    // For their own account: no role is needed.
+    ...(library
+      ? [
+          hidden.libraries.includes(library)
+            ? { label: $t('hidden_stop'), run: () => void stopHiding(library) }
+            : { label: $t('hidden_hide'), run: () => (showHide = true) },
+        ]
+      : []),
   ]);
 
   /** What the documents on screen are, if they are all the same. */
@@ -781,6 +809,14 @@
         >
           <span class="lib-dot" style:background-color={dot(lib.id)}></span>
           <span class="txt">{lib.name}</span>
+          {#if hidden.libraries.includes(lib.id)}
+            <svg class="mark" viewBox="0 0 24 24" role="img" aria-label={$t('hidden_mark')}>
+              <title>{$t('hidden_mark')}</title>
+              <path
+                d="M4 4l16 16M10 6.2A9 9 0 0121 12a13 13 0 01-2.5 3M6.5 7.5A13 13 0 003 12a9.5 9.5 0 0012 5"
+              />
+            </svg>
+          {/if}
         </button>
       {/each}
 
@@ -843,9 +879,10 @@
           <span class="txt">{$t('add')}</span>
         </button>
       {/if}
+      <HideNow />
       <ImportReminder except={currentRole === 'admin' ? library : ''} onShow={showLibrary} />
       <ThemeToggle />
-      <AccountMenu {user} {onAdmin} {onLogout} {onPreferences} />
+      <AccountMenu {user} {onAdmin} {onLogout} {onPreferences} {onShowHidden} />
     </header>
 
     <main class="main">
@@ -1209,6 +1246,12 @@
   </Modal>
 {/if}
 
+{#if showHide && library}
+  <HideLibraryDialog
+    library={{ id: library, name: names.get(library) ?? '' }}
+    onClose={() => (showHide = false)}
+  />
+{/if}
 {#if showMembers && currentRole === 'admin'}
   <Modal title={$t('share_library')} onClose={() => (showMembers = false)} busy={sharing} wide>
     <LibraryMembers
@@ -1359,6 +1402,16 @@
   }
   .nav__item.active .nav__icon {
     color: var(--accent);
+  }
+  .mark {
+    flex: 0 0 auto;
+    width: 1rem;
+    height: 1rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
   .lib-dot {
     flex: 0 0 auto;
