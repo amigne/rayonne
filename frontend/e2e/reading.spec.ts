@@ -111,7 +111,7 @@ test('the links of a PDF are followed, with a way back', async ({ page, person }
   const { shown } = readers[1];
   await shown(page, 1);
   await page.locator('.annotationLayer a').first().click();
-  await shown(page, 4);
+  await shown(page, 3);
   await person.button('resume_reading').click();
   await shown(page, 1);
   await expect(person.button('resume_reading')).toBeHidden();

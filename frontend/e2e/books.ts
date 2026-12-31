@@ -214,7 +214,10 @@ export function illustrated(title: string, chapters: number): Sample {
 }
 
 /** A PDF with one line per page: "Sheet 1", "Sheet 2"… */
-/** `linked` puts a link to the last page on the first one. */
+/**
+ * `linked` puts a link on the first page, to the one before the last: a tall screen shows both, and
+ * tells the number of the first.
+ */
 export function pdf(title: string, pages = 4, linked = false): Sample {
   const numbers = Array.from({ length: pages }, (_, i) => i);
   const objects = [
@@ -228,7 +231,7 @@ export function pdf(title: string, pages = 4, linked = false): Sample {
         `<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents ${6 + 2 * n} 0 R` +
           '/Resources<</Font<</F1 3 0 R>>>>' +
           (linked && n === 0
-            ? `/Annots[<</Type/Annot/Subtype/Link/Rect[50 500 300 560]/Border[0 0 0]/Dest[${3 + 2 * pages} 0 R/Fit]>>]`
+            ? `/Annots[<</Type/Annot/Subtype/Link/Rect[50 500 300 560]/Border[0 0 0]/Dest[${1 + 2 * pages} 0 R/Fit]>>]`
             : '') +
           '>>',
         `<</Length ${text.length}>>stream\n${text}\nendstream`,
