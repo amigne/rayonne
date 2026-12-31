@@ -92,6 +92,10 @@ The database is updated when the server starts: make a backup first, which is ne
 - When the AI chooses between dates, the day or the month that was known is kept.
 - Choosing an annotation, or following a link of a PDF, keeps the place where you were: *Back to where I
   was* goes there.
+- The cleaning of an EPUB keeps the images whose address is written with `\`, as some programs for
+  Windows do. That of a comic keeps the comment of its archive.
+- A comic whose file names are in an old encoding, such as Shift-JIS, is left as it is: the cleaning
+  wrote a part of them in another way, and other programs then showed the pages in another order.
 
 ## [0.0.2] - 2026-12-30
 

@@ -1109,6 +1109,8 @@ export const messages: Record<Locale, Dict> = {
       'Fichier laissé tel quel : il est signé, et un changement annulerait sa signature.',
     clean_result_damaged: 'Fichier laissé tel quel : il est abîmé.',
     clean_result_too_large: 'Fichier laissé tel quel : il est trop volumineux.',
+    clean_result_names:
+      'Fichier laissé tel quel : les noms de ses pages sont dans un ancien codage, qui se perdrait.',
     clean_result_failed:
       'Fichier laissé tel quel : son nettoyage demande trop de temps ou de mémoire, ou s’arrête sur une erreur.',
     clean_result_refused: 'Fichier laissé tel quel : le contrôle final a refusé le nouveau.',
@@ -2808,6 +2810,8 @@ export const messages: Record<Locale, Dict> = {
       'File left as it was: it is signed, and a change would break its signature.',
     clean_result_damaged: 'File left as it was: it is damaged.',
     clean_result_too_large: 'File left as it was: it is too large.',
+    clean_result_names:
+      'File left as it was: the names of its pages are in an old encoding, which would be lost.',
     clean_result_failed:
       'File left as it was: cleaning it takes too long or too much memory, or stops on an error.',
     clean_result_refused: 'File left as it was: the final check refused the new one.',

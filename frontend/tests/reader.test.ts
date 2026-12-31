@@ -36,6 +36,7 @@ vi.mock('../src/lib/epub', () => ({
     async go(place: string) {
       pages.asked.push(place);
       const end = pages.ends.shift() ?? 'shown';
+      if (end === 'cut') throw new TypeError('Failed to fetch');
       if (end === 'shown') pages.place = place;
       return end;
     }
@@ -110,6 +111,24 @@ describe('the place in a book', () => {
     await userEvent.click(back()!);
     expect(pages.asked.at(-1)).toBe('start');
     await waitFor(() => expect(back()).toBeNull());
+    expect(put.mock.calls.map(([, , place]) => place)).not.toContainEqual({ cfi: 'note' });
+  });
+
+  it('can be found again after a link that was cut, then asked for again', async () => {
+    await open();
+    pages.ends = ['cut'];
+    events().followed('notes.xhtml#n1');
+    const again = await screen.findByRole('button', { name: 'Réessayer' });
+    expect(back()).toBeNull();
+    await userEvent.click(again);
+    await waitFor(() => expect(back()).not.toBeNull());
+    events().moved('note', false);
+    // Going back is cut too.
+    pages.ends = ['cut'];
+    await userEvent.click(back()!);
+    await userEvent.click(await screen.findByRole('button', { name: 'Réessayer' }));
+    await waitFor(() => expect(back()).toBeNull());
+    expect(pages.asked).toEqual(['notes.xhtml#n1', 'notes.xhtml#n1', 'start', 'start']);
     expect(put.mock.calls.map(([, , place]) => place)).not.toContainEqual({ cfi: 'note' });
   });
 

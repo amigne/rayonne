@@ -167,6 +167,8 @@ async fn what_may_be_used_is_kept() {
     for page in [
         "<html><body><p>a</p><img src='../IMAGES/Extra.JPG'/></body></html>",
         "<html><body><p>a</p><img srcset='../images/extra.jpg 2x'/></body></html>",
+        "<html><body><p>a</p><img src='..\\images\\extra.jpg'/></body></html>",
+        "<html><body><p>a</p><img src='..%5Cimages%5cextra.jpg'/></body></html>",
         "<html><body><p>a</p><img data-late='../images/extra.jpg'/></body></html>",
         "<html><body><p>a</p><script>show('extra.jpg')</script></body></html>",
         "<html><body><p onclick=\"show('extra.jpg')\">a</p></body></html>",
@@ -749,7 +751,8 @@ async fn listed_files_stay_when_something_may_need_them() {
 async fn unusual_packages_keep_their_table_of_contents_and_images() {
     let image = noise(ImageFormat::Jpeg, 1);
     let page = "<html><body><p>Text of whales</p><img src='../w.jpg'/></body></html>";
-    // In UTF-16, without saying so.
+    // In UTF-16, without saying so. In UTF-8, the bytes of its accents would be wrong.
+    let page = page.replace("Text", "Été");
     let page: Vec<u8> = page.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let items = item("w", "w.jpg", "image/jpeg") + &item("n", "toc.ncx", "text/xml");
     let files: [(&str, &[u8]); 4] = [
@@ -766,6 +769,59 @@ async fn unusual_packages_keep_their_table_of_contents_and_images() {
         let files = unpacked(&file);
         assert!(files.contains_key("OEBPS/w.jpg") && files.contains_key("OEBPS/toc.ncx"));
     }
+}
+
+#[tokio::test]
+async fn a_text_with_a_null_is_still_read() {
+    let image = noise(ImageFormat::Jpeg, 1);
+    let page = b"<html><head><link rel='stylesheet' href='../s.css'/></head><body>a</body></html>";
+    for style in [
+        "p { background: url(w.jpg) }\0".to_string(),
+        format!("p {{ background: url(w.jpg) }}{}", "\0".repeat(5000)),
+    ] {
+        let items = item("w", "w.jpg", "image/jpeg") + &item("s", "s.css", "text/css");
+        let files: [(&str, &[u8]); 4] = [
+            (PAGE, page),
+            ("OEBPS/w.jpg", &image),
+            ("OEBPS/s.css", style.as_bytes()),
+            ("OEBPS/unused.bin", &[7; 3000]),
+        ];
+        let (files, _) = cleaned("EPUB", &book(&items, "", &files)).await;
+        assert!(files.contains_key("OEBPS/w.jpg"));
+    }
+}
+
+#[tokio::test]
+async fn names_in_an_old_encoding_are_not_written_again() {
+    let page = image(ImageFormat::Png, 200, 200);
+    let mut data = zip(&[
+        ("XXXX_1.png", &page),
+        ("XXXX_2.png", &page),
+        ("Thumbs.db", b"a"),
+    ]);
+    // Two Japanese letters in Shift-JIS.
+    for i in 0..data.len() - 4 {
+        if &data[i..i + 4] == b"XXXX" {
+            data[i..i + 4].copy_from_slice(b"\x91\xe6\x98\x62");
+        }
+    }
+    let (outcome, _) = run("CBZ", &data).await;
+    assert_eq!(outcome, Outcome::Left(Reason::Names));
+}
+
+#[tokio::test]
+async fn a_comic_keeps_its_comment() {
+    let page = image(ImageFormat::Png, 200, 200);
+    let mut data = zip(&[("1.png", &page), ("Thumbs.db", b"a")]);
+    // At the end, after its length.
+    let end = data.len();
+    data[end - 2..].copy_from_slice(&9u16.to_le_bytes());
+    data.extend(b"ComicInfo");
+    let (outcome, _) = run("CBZ", &data).await;
+    let Outcome::Cleaned(file) = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert_eq!(open_zip(&file[..]).unwrap().comment(), b"ComicInfo");
 }
 
 #[tokio::test]

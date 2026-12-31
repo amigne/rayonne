@@ -753,11 +753,6 @@ async fn case(
     }
     let mut origins = origins(&mut *db, book).await?;
     let mut current = current(&mut *db, book).await?;
-    // It says nothing of the subject.
-    if let Some(Value::Array(tags)) = current.get_mut(&Field::Tags) {
-        tags.retain(|tag| tag != EMBEDDED);
-    }
-    current.retain(|_, value| !is_empty(value));
     for (field, (value, origin)) in drafted(&mut *db, job).await? {
         match value {
             Some(value) => current.insert(field, value),
@@ -768,6 +763,11 @@ async fn case(
             None => origins.remove(&field),
         };
     }
+    // It says nothing of the subject.
+    if let Some(Value::Array(tags)) = current.get_mut(&Field::Tags) {
+        tags.retain(|tag| tag != EMBEDDED);
+    }
+    current.retain(|_, value| !is_empty(value));
     let (title_built, named): (bool, Option<bool>) =
         sqlx::query_as("SELECT title_built, title_is_file_name FROM books WHERE id = $1")
             .bind(book)
