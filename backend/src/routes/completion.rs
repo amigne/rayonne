@@ -232,7 +232,7 @@ async fn start(
     let started = sqlx::query(
         "INSERT INTO completions (book_id, run_id) SELECT unnest($1::uuid[]), $2 \
          ON CONFLICT (book_id) DO UPDATE SET run_id = $2, state = 'waiting', queued_at = now(), \
-         ended_at = NULL, answers = '{}', verdict = NULL, tries = 0, resume_at = NULL, changed = false \
+         ended_at = NULL, answers = '{}', tries = 0, resume_at = NULL, changed = false \
          WHERE completions.state NOT IN ('waiting', 'undoing')",
     )
     .bind(&books)

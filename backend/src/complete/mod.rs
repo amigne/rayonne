@@ -703,7 +703,7 @@ pub async fn undo(
         .rows_affected();
     sqlx::query(
         "UPDATE completions SET state = 'undone', before = NULL, draft = false, \
-         answers = '{}', verdict = NULL WHERE book_id = $1",
+         answers = '{}' WHERE book_id = $1",
     )
     .bind(book)
     .execute(&mut **tx)
