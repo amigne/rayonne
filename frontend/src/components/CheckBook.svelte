@@ -73,6 +73,8 @@
     const known = doubt.choices.find(isNow);
     const others = doubt.choices.filter((choice) => !isNow(choice));
     const options = [{ value: now, sources: known?.sources ?? [] }, ...others];
+    // Nothing else is known: it can only be refused.
+    if (doubt.reason === 'ai_alone' && now) options.push({ value: null, sources: [] });
     return { doubt, options, chosen: 0, text: '', names: [], index: null };
   }
   // The panel is made again when these change.

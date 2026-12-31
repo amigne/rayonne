@@ -810,6 +810,184 @@ async fn the_ai_settles_nothing_about_another_edition(pool: PgPool) {
     assert_eq!(asked[0]["choices"], json!({}));
 }
 
+/// What the page of a book says of its description: the text, and where it comes from.
+async fn summary(app: &TestApp, who: &Token, path: &str) -> (Value, Value) {
+    let book = app.get_json(who, path).await;
+    let origin = book["completion"]["origins"]["comments"]["origin"].clone();
+    (book["comments"].clone(), origin)
+}
+
+#[sqlx::test]
+async fn the_ai_describes_what_no_source_knows_only_if_asked_to(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    let reader = app.member(library, "read_write", false).await;
+    let shelves = shelves(&app, &[]).await;
+    let settings = format!("/libraries/{library}/completion");
+    let answer = json!({ "known": true, "summary": "About a man.", "tags": ["Novel"],
+        "title": "Invented" });
+    let asked = model(&app, answer).await;
+    let count = || asked.lock().unwrap().len();
+
+    // Off at first.
+    let path = add(&app, &admin, library, &epub("L'étranger", CAMUS)).await;
+    work(&app).await;
+    assert_eq!(
+        summary(&app, &admin, &path).await,
+        (Value::Null, Value::Null)
+    );
+    assert_eq!(count(), 0);
+    let state = app.get_json(&admin, &settings).await;
+    assert_eq!(state["ai"]["unknown"], false);
+    let on = json!({ "unknown": true });
+    let refused = app.put_json(&reader, &settings, on.clone()).await;
+    assert_eq!(refused, StatusCode::FORBIDDEN);
+    app.put_json(&admin, &settings, on).await;
+    let state = app.get_json(&admin, &settings).await;
+    assert_eq!(state["ai"]["unknown"], true);
+    assert_eq!(state["ai"]["enabled"], true);
+
+    app.post_json(&admin, &settings, json!({})).await;
+    work(&app).await;
+    let written = (json!("About a man."), json!("ai_alone"));
+    assert_eq!(summary(&app, &admin, &path).await, written);
+    let doubts = [
+        ("record", "not_found"),
+        ("comments", "ai_alone"),
+        ("tags", "ai_alone"),
+    ];
+    let mut found = to_check(&app, &admin, &path).await;
+    found.sort();
+    let mut expected = pairs(&doubts);
+    expected.sort();
+    assert_eq!(found, expected);
+    let book = app.get_json(&admin, &path).await;
+    assert_eq!(book["title"], "L'étranger");
+    assert_eq!(book["tags"], json!(["Novel"]));
+    {
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["record"]["title"], "L'étranger");
+        assert_eq!(asked[0]["choices"], json!({}));
+    }
+
+    // Once for each book. It is still to check.
+    app.post_json(&admin, &settings, json!({})).await;
+    work(&app).await;
+    assert_eq!(count(), 1);
+    assert_eq!(to_check(&app, &admin, &path).await.len(), 3);
+
+    // Undone, it goes away.
+    let undo = format!("{path}/completion/undo");
+    assert_eq!(app.post(&admin, &undo, json!({})).await, StatusCode::OK);
+    let book = app.get_json(&admin, &path).await;
+    assert_eq!(
+        (&book["comments"], &book["tags"]),
+        (&Value::Null, &json!([]))
+    );
+
+    // Confirmed, it is still marked as written by the AI.
+    app.post_json(&admin, &settings, json!({})).await;
+    work(&app).await;
+    let confirm = format!("{path}/confirm");
+    app.post_json(&admin, &confirm, json!({})).await;
+    assert_eq!(to_check(&app, &admin, &path).await, []);
+    assert_eq!(summary(&app, &admin, &path).await, written);
+
+    // What a source says later takes the place of what nobody confirmed.
+    let other = add(&app, &admin, library, &epub("La peste", CAMUS)).await;
+    work(&app).await;
+    assert_eq!(summary(&app, &admin, &other).await, written);
+    shelves.entries.lock().unwrap().push(Entry {
+        title: "La peste",
+        ..STRANGER
+    });
+    // Its answer was kept: it is asked again once that is over.
+    sqlx::query("DELETE FROM source_answers")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    app.post_json(&admin, &settings, json!({})).await;
+    work(&app).await;
+    let doubts = to_check(&app, &admin, &other).await;
+    assert!(
+        doubts.iter().all(|(_, why)| why != "ai_alone"),
+        "{doubts:?}"
+    );
+}
+
+#[sqlx::test]
+async fn the_ai_is_not_asked_to_guess(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    let shelves = shelves(&app, &[]).await;
+    let settings = format!("/libraries/{library}/completion");
+    app.put_json(&admin, &settings, json!({ "unknown": true }))
+        .await;
+    let known = json!({ "known": true, "summary": "S", "tags": ["T"] });
+    let asked = model(&app, known.clone()).await;
+    let nothing = (Value::Null, Value::Null);
+
+    // Without an author, or with the name of the file for a title.
+    let nobody = add(&app, &admin, library, &epub("Notes", "")).await;
+    let unnamed = add(&app, &admin, library, &epub("", CAMUS)).await;
+    work(&app).await;
+    assert_eq!(app.get_json(&admin, &unnamed).await["title"], "a");
+    // As those that were added before: the name of the file tells.
+    sqlx::query("UPDATE books SET title_is_file_name = NULL")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    app.post_json(&admin, &settings, json!({})).await;
+    work(&app).await;
+    // No source answered: one of them may know it.
+    *shelves.busy.lock().unwrap() = true;
+    let late = add(&app, &admin, library, &epub("La chute", CAMUS)).await;
+    for _ in 0..12 {
+        work(&app).await;
+        sqlx::query("UPDATE completions SET resume_at = NULL")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
+    assert!(to_check(&app, &admin, &late)
+        .await
+        .contains(&("record".to_string(), "unanswered".to_string())));
+    *shelves.busy.lock().unwrap() = false;
+    for path in [&nobody, &unnamed, &late] {
+        assert_eq!(summary(&app, &admin, path).await, nothing, "{path}");
+    }
+    assert_eq!(asked.lock().unwrap().len(), 0);
+
+    // It is not sure: what it says all the same is left out, and it is not asked again.
+    let unsure = json!({ "known": false, "summary": "S", "tags": ["T"] });
+    let asked = model(&app, unsure).await;
+    let path = add(&app, &admin, library, &epub("Le livre inventé", CAMUS)).await;
+    work(&app).await;
+    app.post_json(&admin, &settings, json!({})).await;
+    work(&app).await;
+    assert_eq!(summary(&app, &admin, &path).await, nothing);
+    let own = pairs(&[("record", "not_found")]);
+    assert_eq!(to_check(&app, &admin, &path).await, own);
+    // Also about the one that got no answer before.
+    assert_eq!(asked.lock().unwrap().len(), 2);
+
+    // The limit is reached: the book does not wait.
+    let asked = model(&app, known).await;
+    let s = Settings::new(app.pool.clone(), MASTER_KEY);
+    let limits = json!({ "user": null, "server": 10 }).to_string();
+    s.set_text(settings::AI_LIMITS, Some(&limits))
+        .await
+        .unwrap();
+    let path = add(&app, &admin, library, &epub("Noces", CAMUS)).await;
+    work(&app).await;
+    assert_eq!(summary(&app, &admin, &path).await, nothing);
+    assert_eq!(to_check(&app, &admin, &path).await, own);
+    assert_eq!(asked.lock().unwrap().len(), 0);
+}
+
 /// A comic that says this of itself.
 fn comic(title: &str, series: &str, number: u32, more: &str) -> Vec<u8> {
     let info = format!(

@@ -24,6 +24,9 @@ Changes that matter to those who use or run Rayonne. The format follows
   follow a [published contract](docs/source-modules.md). The global administrator adds them under
   *Metadata sources*, tries them first, and chooses whether they also complete new books. An example and
   a command that checks a module come with it.
+- The AI can write a summary and tags for the books that no source knows, if it says that it knows
+  them. An administrator of the library turns this on in *Automatic completion*. What it wrote is
+  marked, and to check.
 - The page of a book has links to look for it on Amazon, on Kobo and on the other sites that the
   global administrator chose, first on those in its language. They lead to its own page when Calibre
   gave its Amazon identifier, or else search for its ISBN, or its title. The sites are now under

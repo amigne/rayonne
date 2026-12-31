@@ -207,6 +207,11 @@ If the administrator of the server has set up an AI, it chooses between the sour
 cannot write a value of its own, except a summary and tags when no source has any. The origin of the
 information tells what it chose, and between which values.
 
+No source knows some books. **Let the AI describe the books that no source knows** allows it to write
+their summary and their tags, if it says that it knows the book. Nothing can confirm what it writes:
+these books are to check, and their page says that an AI wrote the description. This option is off at
+first.
+
 Administrators of a library find **Automatic completion** in **Manage**. There they can turn it off, do
 without the AI, complete the books that were already there, follow the progress, stop it, and undo
 what was done to all the books of an import.

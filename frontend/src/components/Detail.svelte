@@ -620,6 +620,13 @@
       {#if description.length}
         <section>
           <h3>{$t('comments')}</h3>
+          {#if ['ai', 'ai_alone'].includes(book.completion.origins.comments?.origin ?? '')}
+            <p class="muted by-ai">
+              {$t('written_by_ai')}{#if !book.completion.origins.comments?.confirmed}{$t(
+                  'written_by_ai_check',
+                )}{/if}
+            </p>
+          {/if}
           <div class={['blurb', !allText && 'cut', long && 'long']} bind:this={blurb}>
             {#each description as text, i (i)}<p>{text}</p>{/each}
           </div>

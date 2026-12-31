@@ -38,7 +38,8 @@ export interface Doubt {
 }
 
 export interface Provenance {
-  origin: 'file' | 'source' | 'ai' | 'person';
+  /** `ai_alone` is what the AI wrote about a document that no source knows. */
+  origin: 'file' | 'source' | 'ai' | 'ai_alone' | 'person';
   /** Identifiers of the sources. */
   sources: string[];
   at: string;
@@ -75,6 +76,8 @@ export interface CompletionState {
     model: string;
     server: string;
     enabled: boolean;
+    /** Whether it writes about the books that no source knows. */
+    unknown: boolean;
     /** For a book that it is asked about. */
     tokens: number;
     dollars: number | null;

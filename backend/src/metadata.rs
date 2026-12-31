@@ -39,6 +39,9 @@ static INSPECTIONS: Semaphore = Semaphore::const_new(4);
 #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ExtractedMeta {
     pub title: String,
+    /// It has no title of its own: this one is the name of the file.
+    #[serde(default)]
+    pub title_is_file_name: bool,
     pub authors: Vec<String>,
     pub roles: Roles,
     pub language: Option<String>,
@@ -139,6 +142,7 @@ async fn inspect_now(
     };
     if meta.title.is_empty() {
         meta.title = title_from_filename(filename);
+        meta.title_is_file_name = true;
     }
     let meta = blocking(move || {
         meta.bound();
@@ -183,7 +187,7 @@ fn content_format(data: &[u8]) -> Result<Option<&'static str>, AppError> {
 /// What a file for Kindle is, before its name says which one.
 const KINDLE: &str = "KINDLE";
 
-fn title_from_filename(filename: &str) -> String {
+pub fn title_from_filename(filename: &str) -> String {
     let stem = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
     let stem = stem.rsplit_once('.').map(|(s, _)| s).unwrap_or(stem);
     // Nobody knows here in which language to say that it has none.

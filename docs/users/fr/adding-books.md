@@ -213,6 +213,11 @@ Si l'administrateur du serveur a configuré une IA, elle départage les sources 
 d'accord. Elle ne peut pas écrire de valeur elle-même, sauf un résumé et des étiquettes quand aucune
 source n'en a. L'origine des informations dit ce qu'elle a choisi, et entre quelles valeurs.
 
+Aucune source ne connaît certains livres. **Laisser l’IA décrire les livres qu’aucune source ne
+connaît** lui permet d'écrire leur résumé et leurs étiquettes, si elle dit connaître le livre. Rien ne
+permet de vérifier ce qu'elle écrit : ces livres sont à vérifier, et leur fiche dit qu'une IA a écrit la
+description. Cette option est désactivée au départ.
+
 Les administrateurs d'une bibliothèque trouvent **Complétion automatique** dans **Gérer**. Ils
 peuvent la désactiver, se passer de l'IA, compléter les livres déjà présents, suivre l'avancement, l'arrêter, et annuler
 ce qui a été fait à tous les livres d'un import.
