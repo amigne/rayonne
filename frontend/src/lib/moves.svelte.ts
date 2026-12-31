@@ -3,6 +3,7 @@
 import { get } from 'svelte/store';
 import { api, ApiError, type ManyMoved, type Refused } from './api';
 import type { Library } from './browse.svelte';
+import { follow } from './follow';
 import { countBooks, explain, fill, t } from './i18n';
 import { notices } from './notices.svelte';
 
@@ -59,7 +60,7 @@ export const moves = {
       if ('books' in what) {
         const { id } = await api.moveBooks(what.library_id, what.books, to.id, confirm);
         const name = to.name;
-        void follow(id, what.books.length, 'moving_many', 'moved_to_many', name, (books) =>
+        void show(id, what.books.length, 'moving_many', 'moved_to_many', name, (books) =>
           bringBack({ books, library_id: what.library_id }, to.id),
         );
         asked = null;
@@ -84,6 +85,10 @@ export const moves = {
     moved([what.id]);
     const text = get(fill)(get(t)('moved_to'), { title: what.title, name: to.name });
     notices.add({ text, error: false, undo: () => putBack(what) });
+  },
+  /** Books have other values: what shows them is no longer right. */
+  changed(): void {
+    moved([]);
   },
   /** Moves books to the trash. */
   async trash({ books, library_id }: Many): Promise<void> {
@@ -113,7 +118,7 @@ async function putBack(book: Moving): Promise<void> {
 async function bringBack({ books, library_id }: Many, from: string): Promise<void> {
   try {
     const { id } = await api.moveBooks(from, books, library_id, true);
-    await follow(id, books.length, 'moving_back_many', 'moved_back_many', '');
+    await show(id, books.length, 'moving_back_many', 'moved_back_many', '');
   } catch (e) {
     notices.add({ text: get(explain)(e), error: true });
   }
@@ -135,12 +140,9 @@ async function setTrashed(library: string, books: string[], trashed: boolean): P
 
 const reason = ({ error, code, params }: Refused): string =>
   get(explain)(new ApiError(400, error, code, params));
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-/** Answers that may be missing in a row before giving up. */
-const PATIENCE = 5;
 
 /** Shows how far a move of many books is, then what it did. */
-async function follow(
+async function show(
   id: string,
   all: number,
   doing: string,
@@ -153,22 +155,16 @@ async function follow(
     error: false,
     progress: { done: 0, all },
   });
-  let state: ManyMoved | undefined;
-  let missing = 0;
-  while (!state?.over) {
-    await wait(state ? 700 : 200);
-    try {
-      state = await api.manyMoved(id);
-      missing = 0;
-      notices.change(notice, { progress: { done: state.done, all } });
-    } catch (e) {
-      missing += 1;
-      if (e instanceof ApiError ? e.status < 500 : false) missing = PATIENCE;
-      if (missing < PATIENCE) continue;
-      // Closed when someone else signs in: this is not about them.
-      notices.change(notice, { text: get(explain)(e), error: true, progress: undefined });
-      return;
-    }
+  let state: ManyMoved;
+  try {
+    state = await follow(
+      () => api.manyMoved(id),
+      ({ done }) => notices.change(notice, { progress: { done, all } }),
+    );
+  } catch (e) {
+    // Closed when someone else signs in: this is not about them.
+    notices.change(notice, { text: get(explain)(e), error: true, progress: undefined });
+    return;
   }
   const { moved: books, stayed, stayed_count, error, interrupted } = state;
   if (books.length) moved(books);

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::types::Json as Jsonb;
-use sqlx::QueryBuilder;
+use sqlx::{PgPool, Postgres, QueryBuilder};
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
@@ -638,6 +638,21 @@ pub struct ListQuery {
 }
 
 impl ListQuery {
+    /// Adds the order asked for `books b`, by title if none is.
+    pub fn push_order(
+        &self,
+        query: &mut QueryBuilder<Postgres>,
+        scope: &Scope,
+    ) -> Result<(), AppError> {
+        let sort = self.sort.unwrap_or(Sort::Title);
+        if matches!(sort, Sort::Status) && !scope.is_personal {
+            return Err(AppError::MissingRight(Right::Personal.name()));
+        }
+        query.push(" ORDER BY ");
+        sort.push(query, self.order, scope.user);
+        Ok(())
+    }
+
     /// Without words to find, by title.
     pub fn part(limit: i64, offset: i64) -> Self {
         Self {
@@ -680,6 +695,35 @@ struct BookSummary {
     cover_color: Option<String>,
     /// It has doubtful values.
     to_check: bool,
+}
+
+/// The columns of a library that come from Calibre, as the forms need them.
+pub async fn columns_of(pool: &PgPool, library: Uuid) -> sqlx::Result<Vec<Value>> {
+    let columns: Vec<(String, String, String, bool, String)> = sqlx::query_as(
+        // Several imports can have brought many.
+        "SELECT label, name, datatype, is_multiple, CASE WHEN datatype = 'enumeration' \
+           AND sum(octet_length(display::text)) OVER (ORDER BY name, id) < 2000000 \
+           THEN display::text ELSE '{}' END \
+         FROM custom_columns WHERE library_id = $1 ORDER BY name, id LIMIT $2",
+    )
+    .bind(library)
+    .bind(MAX_COLUMNS)
+    .fetch_all(pool)
+    .await?;
+    let columns = columns
+        .iter()
+        .map(|(label, name, datatype, is_multiple, display)| {
+            let display: Value = serde_json::from_str(display).unwrap_or_default();
+            json!({
+                "label": label,
+                "name": name,
+                "datatype": datatype,
+                "is_multiple": is_multiple,
+                "choices": display["enum_values"],
+            })
+        })
+        .collect();
+    Ok(columns)
 }
 
 /// Some of the books found, by their identifiers.
@@ -938,30 +982,7 @@ async fn book_detail(
     .fetch_all(&state.pool)
     .await?;
 
-    let columns: Vec<(String, String, String, bool, String)> = sqlx::query_as(
-        // Several imports can have brought many.
-        "SELECT label, name, datatype, is_multiple, CASE WHEN datatype = 'enumeration' \
-           AND sum(octet_length(display::text)) OVER (ORDER BY name, id) < 2000000 \
-           THEN display::text ELSE '{}' END \
-         FROM custom_columns WHERE library_id = $1 ORDER BY name, id LIMIT $2",
-    )
-    .bind(row.library_id)
-    .bind(MAX_COLUMNS)
-    .fetch_all(&state.pool)
-    .await?;
-    let columns: Vec<Value> = columns
-        .iter()
-        .map(|(label, name, datatype, is_multiple, display)| {
-            let display: Value = serde_json::from_str(display).unwrap_or_default();
-            json!({
-                "label": label,
-                "name": name,
-                "datatype": datatype,
-                "is_multiple": is_multiple,
-                "choices": display["enum_values"],
-            })
-        })
-        .collect();
+    let columns = columns_of(&state.pool, row.library_id).await?;
 
     // Those who can ask for metadata are told where the record would go.
     let sources = match role.as_str() {

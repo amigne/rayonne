@@ -84,6 +84,7 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("POST", "/books/:id/completion/undo") => "book.complete_undo",
         ("POST", "/libraries/:id/books") => "book.add",
         ("PATCH", "/books" | "/books/:id") => "book.edit",
+        ("POST", "/libraries/:id/books/edit" | "/edits/:id/undo") => "book.edit",
         ("PUT", "/libraries/:id/books/type") => "book.type",
         ("PUT", "/books/:id/articles") => "book.edit",
         ("PUT", "/books/:id/cover") => "book.cover",
@@ -552,7 +553,7 @@ mod tests {
     use crate::test_support::{TestApp, Token};
 
     /// Changes that have no entry, on purpose.
-    const NOT_RECORDED: [(&str, &str); 32] = [
+    const NOT_RECORDED: [(&str, &str); 33] = [
         // Changes nothing.
         ("POST", "/oauth/request"),
         // Each hour. The end of a connection writes its own entry.
@@ -592,6 +593,8 @@ mod tests {
         ("POST", "/books/:id/proposals"),
         ("DELETE", "/books/:id/proposals"),
         ("POST", "/libraries/:id/batches/estimate"),
+        // Only tells what the books have.
+        ("POST", "/libraries/:id/books/shared"),
         // Only tells which ones the filters keep.
         ("POST", "/libraries/:id/books/ids"),
         // Only hides a suggestion.

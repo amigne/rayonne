@@ -69,7 +69,7 @@ pub fn routes() -> Router<AppState> {
 pub struct BookEdit {
     /// The values that do not suit the new type are kept.
     #[serde(rename = "type")]
-    kind: Option<Kind>,
+    pub(crate) kind: Option<Kind>,
     pub title: Option<String>,
     pub authors: Option<Vec<String>>,
     /// Those who wrote or drew it are authors too.
@@ -81,10 +81,10 @@ pub struct BookEdit {
     pub pubdate: Option<String>,
     pub languages: Option<Vec<String>>,
     pub tags: Option<Vec<String>>,
-    identifiers: Option<Vec<Identifier>>,
+    pub(crate) identifiers: Option<Vec<Identifier>>,
     pub comments: Option<String>,
     /// Values by custom column label.
-    custom: Option<BTreeMap<String, Vec<String>>>,
+    pub(crate) custom: Option<BTreeMap<String, Vec<String>>>,
     /// For newspapers and magazines, whose name is that of the series. With an empty
     /// title, theirs is made from all this.
     pub issue: Option<IssueEdit>,
@@ -107,6 +107,10 @@ pub struct Taken {
 impl BookEdit {
     pub fn kind(&self) -> Option<Kind> {
         self.kind
+    }
+
+    pub fn set_custom(&mut self, custom: BTreeMap<String, Vec<String>>) {
+        self.custom = Some(custom);
     }
 
     pub fn set_kind(&mut self, kind: Option<Kind>) {

@@ -11,6 +11,7 @@ mod cleaning;
 mod completion;
 mod contents;
 pub mod edit;
+mod edits;
 mod export;
 mod health;
 mod issues;
@@ -150,6 +151,7 @@ pub fn router(
         .merge(trash::routes())
         .merge(moves::routes())
         .merge(many::routes())
+        .merge(edits::routes())
         .merge(reader::routes())
         .merge(recommendations::routes())
         .merge(annotations::routes())

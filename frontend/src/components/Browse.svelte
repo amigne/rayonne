@@ -43,6 +43,7 @@
   import CleaningDialog from './CleaningDialog.svelte';
   import CompletionDialog from './CompletionDialog.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import EditBooksDialog from './EditBooksDialog.svelte';
   import ExportCalibreDialog from './ExportCalibreDialog.svelte';
   import ImportCalibreDialog from './ImportCalibreDialog.svelte';
   import ImportReminder from './ImportReminder.svelte';
@@ -110,6 +111,7 @@
   let showAudit = $state(false);
   let showBatch = $state(false);
   let showType = $state(false);
+  let showEdit = $state(false);
   let showReview = $state(false);
   let showNames = $state(false);
   let showMembers = $state(false);
@@ -590,6 +592,7 @@
   const chosenItems = $derived<MenuItem[]>([
     { label: $t('move_to'), run: () => moves.choose(many()) },
     { label: $t('move_to_trash'), run: () => void moves.trash(many()) },
+    { label: $t('edit_metadata'), run: () => (showEdit = true) },
     { label: $t('batch'), run: () => (showBatch = true) },
     { label: $t('change_type'), run: () => (showType = true) },
     { label: $t('check_confirm'), run: () => (showConfirm = true) },
@@ -1102,6 +1105,19 @@
       showBatch = false;
       void countReviews(library);
     }}
+  />
+{/if}
+
+{#if showEdit && library && chosen}
+  <EditBooksDialog
+    libraryId={library}
+    {chosen}
+    inOrder={async () => {
+      const { filters, order } = request;
+      return (await api.keptBooks(library, [...filters, ...order], chosen)).books;
+    }}
+    onStarted={() => (showEdit = false)}
+    onClose={() => (showEdit = false)}
   />
 {/if}
 

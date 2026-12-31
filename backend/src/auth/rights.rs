@@ -147,7 +147,8 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         // Moving a book needs the right to add too.
         ("PATCH", "/books" | "/books/:id")
         | ("POST", "/books/:id/move" | "/libraries/:id/books/move")
-        | ("GET", "/moves/:id")
+        | ("GET", "/moves/:id" | "/edits/:id")
+        | ("POST", "/libraries/:id/books/shared" | "/libraries/:id/books/edit" | "/edits/:id/undo")
         | ("PUT", "/books/:id/articles" | "/books/:id/cover" | "/libraries/:id/books/type")
         | ("POST", "/books/:id/cover/previous" | "/books/:id/completion/undo")
         | ("POST", "/books/:id/confirm" | "/libraries/:id/books/confirm")
