@@ -21,6 +21,7 @@ use crate::comic::Comic;
 use crate::content::{Builder, Content};
 use crate::cover::Flaw;
 use crate::error::{AppError, CODES};
+use crate::kindle::Kindle;
 use crate::periodicals::clues;
 use crate::poppler::{self, Input, PdfError};
 use crate::scans::pages;
@@ -77,6 +78,8 @@ pub enum Task {
     Metadata(&'static str),
     /// The passages of an EPUB.
     Text,
+    /// The version for reading of a file for Kindle: an EPUB.
+    Kindle,
     /// The chapters of an EPUB.
     Chapters,
     /// What an EPUB or a comic says of its ISBN.
@@ -150,6 +153,7 @@ impl Task {
         let (name, detail) = match self {
             Self::Metadata(format) => ("metadata", format.to_string()),
             Self::Text => ("text", String::new()),
+            Self::Kindle => ("kindle", String::new()),
             Self::Chapters => ("chapters", String::new()),
             Self::Isbns { is_epub: true } => ("isbns", "EPUB".to_string()),
             Self::Isbns { is_epub: false } => ("isbns", "CBZ".to_string()),
@@ -174,6 +178,7 @@ impl Task {
             "pages" => Self::Pages,
             "count" => Self::Count,
             "text" => Self::Text,
+            "kindle" => Self::Kindle,
             "chapters" => Self::Chapters,
             "isbns" => Self::Isbns {
                 is_epub: detail == "EPUB",
@@ -196,6 +201,7 @@ impl Task {
         match self {
             Self::Metadata(format) => json(&metadata::of_archive(format, file)?),
             Self::Text => json(&text::epub(&file)?),
+            Self::Kindle => Ok(Kindle::open(&file)?.to_epub()?.into()),
             Self::Chapters => json(&contents::epub(&file)?),
             Self::Isbns { is_epub } => json(&isbn::of_archive(is_epub, file)),
             Self::Declared => json(&clues::of_epub(&file)),
@@ -237,6 +243,14 @@ pub async fn read(task: Task, file: impl Into<Input<'_>>) -> Result<Vec<u8>, App
 pub async fn entry(entry: usize, file: Input<'_>, max_in_memory: u64) -> Result<Content, AppError> {
     let mut answer = Builder::with_memory(0, max_in_memory);
     let asked = ask_into(Task::Entry(entry), file, &mut answer).await?;
+    asked.map_err(AppError::from)?;
+    Ok(answer.finish().map_err(anyhow::Error::from)?)
+}
+
+/// The version for reading of a file for Kindle.
+pub async fn kindle_to_epub(file: Input<'_>) -> Result<Content, AppError> {
+    let mut answer = Builder::with_memory(0, 16 << 20);
+    let asked = ask_into(Task::Kindle, file, &mut answer).await?;
     asked.map_err(AppError::from)?;
     Ok(answer.finish().map_err(anyhow::Error::from)?)
 }
@@ -368,6 +382,7 @@ async fn ask_into(
             TIMEOUT_TO_CLEAN,
         ),
         Task::Text => (MAX_MEMORY, MAX_SECONDS, MAX_ANSWER_OF_TEXT, TIMEOUT),
+        Task::Kindle => (MAX_MEMORY, MAX_SECONDS, MAX_UNPACKED_BYTES, TIMEOUT),
         _ => (MAX_MEMORY, MAX_SECONDS, MAX_ANSWER, TIMEOUT),
     };
     let _place = match &task {
@@ -494,6 +509,7 @@ mod tests {
         for task in [
             Task::Metadata("EPUB"),
             Task::Text,
+            Task::Kindle,
             Task::Chapters,
             Task::Isbns { is_epub: true },
             Task::Isbns { is_epub: false },

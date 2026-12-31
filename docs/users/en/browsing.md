@@ -110,7 +110,7 @@ A view keeps the display mode, the filters and the sorting. Open **Views**, then
 ## Searching
 
 The search box looks at titles, authors and series, even misspelt, at descriptions, and
-at the text of EPUB and PDF books.
+at the text of EPUB, PDF and Kindle books.
 
 | You type | Rayonne finds |
 |---|---|

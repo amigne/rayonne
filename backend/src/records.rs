@@ -11,6 +11,7 @@ use crate::auth::{rights::Right, AuthUser};
 use crate::error::AppError;
 use crate::issues::PERIODICAL;
 use crate::kind::Kind;
+use crate::reading_copies;
 use crate::roles::{self, Roles};
 
 /// Names are those of the fields to change, when there are any.
@@ -139,7 +140,7 @@ pub async fn read(pool: &PgPool, user: &AuthUser, books: &[Uuid]) -> Result<Vec<
            CASE WHEN EXISTS (SELECT FROM scans w WHERE w.book_id = b.id AND w.state = 'waiting' \
              AND b.kind <> 'comic' AND EXISTS (SELECT FROM ocr_engines)) THEN 'scan' END, \
            CASE WHEN EXISTS (SELECT FROM book_formats f WHERE f.book_id = b.id \
-             AND f.object_key IS NOT NULL AND f.format IN ('EPUB', 'PDF') \
+             AND f.object_key IS NOT NULL AND f.format IN {with_text} \
              AND f.text_key IS DISTINCT FROM f.object_key) THEN 'text' END], NULL) AS pending, \
          m.role <> 'read' AS can_write \
          FROM unnest($1::uuid[]) WITH ORDINALITY AS p (id, place) JOIN books b ON b.id = p.id \
@@ -149,6 +150,7 @@ pub async fn read(pool: &PgPool, user: &AuthUser, books: &[Uuid]) -> Result<Vec<
          WHERE b.deleted_at IS NULL AND ($5::uuid[] IS NULL OR b.library_id = ANY($5)) \
          ORDER BY p.place",
         roles = roles::OF_BOOK,
+        with_text = reading_copies::with_text(),
         added = moment("b.added_at"),
         changed = moment("c.changed_at"),
     );

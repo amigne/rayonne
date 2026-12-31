@@ -306,6 +306,8 @@ export interface IndexState {
   books: Progress;
   texts: Progress;
   vectors: Progress;
+  /** Versions for reading, made from the files for Kindle, and the bytes they take. */
+  copies: { files: number; size: number };
   failure_count: number;
   /**
    * Its text cannot be read, or the model refused a part of it. Without a format when the
@@ -691,6 +693,8 @@ export interface BookRecord {
     name: string;
     /** Before the server made it smaller, if it did. */
     original_size: number | null;
+    /** Why it can only be downloaded, for a format that the reader opens. */
+    unreadable: 'protected' | 'failed' | null;
   }[];
   identifiers: { type: string; val: string }[];
   custom_columns: CustomColumn[];

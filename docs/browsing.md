@@ -104,7 +104,7 @@ An OPDS catalogue gives all this as categories, with the schemes `urn:rayonne:pu
 
 `GET /books/{id}/contents` gives what is inside a document:
 
-- `chapters`, for each EPUB or PDF that has a table of contents: `title`, `level` from 0, and
+- `chapters`, for each EPUB, PDF or file for Kindle that has a table of contents: `title`, `level` from 0, and
   `location`, which is `{page}` in a PDF, `{spine, href, anchor}` in an EPUB, or null if the file
   does not tell. The location is that of [search results](search.md#how-it-works), with the
   `anchor` of an element instead of an offset.

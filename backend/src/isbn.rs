@@ -274,7 +274,9 @@ fn edition(text: &str, format: &str) -> Edition {
     match (has(PAPER), first, second) {
         // They are about more than this ISBN.
         (true, Some(_), _) | (_, Some(_), Some(_)) => Edition::Unknown,
-        (false, Some((name, _)), None) if *name == format => Edition::Same,
+        (false, Some((_, names)), None) if names.contains(&&*format.to_lowercase()) => {
+            Edition::Same
+        }
         (false, Some(_), None) => Edition::Other,
         (true, None, _) if has(DIGITAL) => Edition::Unknown,
         (true, None, _) => Edition::Other,
@@ -395,7 +397,7 @@ pub async fn declared(format: &str, bytes: Content) -> Result<Vec<String>, AppEr
     if format == "PDF" {
         return metadata::pdf_isbns(&bytes).await;
     }
-    let is_epub = format == "EPUB";
+    let is_epub = !matches!(format, "CBZ" | "CBR");
     let isbns = apart::read_or_tell(Task::Isbns { is_epub }, &bytes).await?;
     Ok(isbns.unwrap_or_default())
 }

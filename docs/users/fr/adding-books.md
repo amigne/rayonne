@@ -16,7 +16,7 @@
 ## Ajouter des fichiers
 
 1. Ouvrez une bibliothèque où vous pouvez écrire, puis choisissez **Ajouter**.
-2. Glissez vos fichiers EPUB, PDF, CBZ ou CBR, ou choisissez **Choisir des fichiers**.
+2. Glissez vos fichiers EPUB, PDF, CBZ, CBR, AZW3 ou AZW, ou choisissez **Choisir des fichiers**.
 
 Plus rapide encore : déposez les fichiers sur une bibliothèque de la barre de gauche, ou
 n'importe où parmi les livres affichés. Pendant que vous les glissez, Rayonne indique où ils
@@ -44,7 +44,7 @@ reste le même, avec vos positions de lecture, surlignages et notes. Les livres 
 à jour de Rayonne sont allégés eux aussi, peu à peu.
 
 Sous **Formats**, la fiche du livre indique la taille actuelle du fichier. Un fichier protégé,
-signé ou abîmé reste tel quel, comme les PDF et les CBR. L'original d'un fichier allégé n'est pas
+signé ou abîmé reste tel quel, comme les PDF, les CBR et les livres Kindle. L'original d'un fichier allégé n'est pas
 conservé.
 
 Les administrateurs d'une bibliothèque peuvent recommencer, par exemple après une mise à jour, et

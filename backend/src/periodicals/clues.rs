@@ -16,6 +16,7 @@ use crate::apart::{self, Task};
 use crate::kind::Kind;
 use crate::metadata::{self, node_text};
 use crate::poppler;
+use crate::reading_copies::{JOIN, KEY};
 use crate::sources::plain;
 use crate::storage::EncryptedStore;
 use crate::text::visible_chars;
@@ -80,13 +81,16 @@ pub async fn gather(
     store: &Arc<EncryptedStore>,
     book: Uuid,
 ) -> anyhow::Result<Clues> {
-    let files: Vec<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT format, original_name, object_key FROM book_formats WHERE book_id = $1 \
-         ORDER BY array_position(ARRAY['PDF', 'EPUB'], format) NULLS LAST, format",
-    )
-    .bind(book)
-    .fetch_all(pool)
-    .await?;
+    let files: Vec<(String, String, Option<String>, bool)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT f.format, f.original_name, {KEY}, \
+             f.format IN ('PDF', 'EPUB') OR r.object_key IS NOT NULL \
+             FROM book_formats f {JOIN} WHERE f.book_id = $1 \
+             ORDER BY array_position(ARRAY['PDF', 'EPUB'], f.format) NULLS LAST, f.format"
+        )))
+        .bind(book)
+        .fetch_all(pool)
+        .await?;
     let title: Option<String> =
         sqlx::query_scalar("SELECT title FROM books WHERE id = $1 AND NOT title_built")
             .bind(book)
@@ -95,8 +99,8 @@ pub async fn gather(
     let mut clues = Clues::default();
     let mut text = String::new();
     let mut first = String::new();
-    for (format, _, key) in &files {
-        let (true, Some(key)) = (matches!(&**format, "PDF" | "EPUB"), key) else {
+    for (format, _, key, has_text) in &files {
+        let (true, Some(key)) = (*has_text, key) else {
             continue;
         };
         let (from, key) = (store.clone(), key.clone());
@@ -151,11 +155,12 @@ pub async fn gather(
                 .map_err(|e| std::io::Error::other(format!("{e:?}")))?
                 .unwrap_or_default();
             let passages: Vec<String> = sqlx::query_scalar(
-                "SELECT content FROM passages WHERE book_id = $1 AND format = 'EPUB' \
+                "SELECT content FROM passages WHERE book_id = $1 AND format = $3 \
                  ORDER BY position LIMIT $2",
             )
             .bind(book)
             .bind(PASSAGES)
+            .bind(format)
             .fetch_all(pool)
             .await?;
             first = passages
@@ -170,7 +175,7 @@ pub async fn gather(
     }
 
     let mut texts: Vec<(&'static str, String)> = Vec::new();
-    for (_, name, _) in &files {
+    for (_, name, ..) in &files {
         let stem = name.rsplit_once('.').map_or(&**name, |(stem, _)| stem);
         texts.push((FILE_NAME, stem.to_string()));
     }

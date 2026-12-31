@@ -6,6 +6,7 @@
   import { download, type Received } from '../lib/download';
   import { EpubView, type EpubEvents } from '../lib/epub';
   import { openBook, type EpubFiles } from '../lib/epub-files';
+  import { readerOf } from '../lib/formats';
   import { explain, t } from '../lib/i18n';
   import { notices } from '../lib/notices.svelte';
   import { reloadAt } from '../lib/parts';
@@ -48,8 +49,14 @@
   let ready = $state(false);
   /** The part of the EPUB that came, until it is whole. */
   let received = $state.raw<Received | null>(null);
+  /** Between two questions about it. */
+  const MADE_AGAIN = 2000;
+  /** The server makes what it will send. */
+  let preparing = $state(false);
   let opening = $state(false);
-  const stage = $derived($t(ready ? 'opened' : opening ? 'opening' : 'loading'));
+  const stage = $derived(
+    $t(ready ? 'opened' : opening ? 'opening' : preparing ? 'file_preparing' : 'loading'),
+  );
   // Comics: number of pages, and first and last pages on screen.
   let pageCount = $state(0);
   let page = $state(0);
@@ -466,26 +473,30 @@
     const onReceived = (now: Received): void => {
       if (!cancelled) received = now;
     };
-    const opened =
-      fmt === 'EPUB'
-        ? 'epub'
-        : fmt === 'PDF'
-          ? 'pdf'
-          : fmt === 'CBZ' || fmt === 'CBR'
-            ? 'comic'
-            : 'other';
+    const opened = readerOf(fmt) ?? 'other';
+    /** The server may still be making what it sends for a file for Kindle. */
+    const openWhenMade = async (): Promise<PartialFile> => {
+      for (;;) {
+        try {
+          return await openPartially(path, leaving.signal, onReceived);
+        } catch (e) {
+          if (cancelled || !(e instanceof ApiError) || e.code !== 'reading_waiting') throw e;
+          preparing = true;
+          await new Promise((resolve) => setTimeout(resolve, MADE_AGAIN));
+          if (cancelled) throw e;
+        }
+      }
+    };
     kind = opened;
     error = '';
-    ready = opening = canRetry = false;
+    ready = opening = canRetry = preparing = false;
     received = cut = null;
 
     (async () => {
       if (opened === 'other') return;
       try {
         const [content, saved, kept] = await Promise.all([
-          opened === 'comic'
-            ? api.comicPages(bookId, fmt)
-            : openPartially(path, leaving.signal, onReceived),
+          opened === 'comic' ? api.comicPages(bookId, fmt) : openWhenMade(),
           // Without it, the book would open at its start, and the place would be lost.
           api.getPosition(bookId, fmt).then((r) => r.position),
           api
@@ -495,6 +506,7 @@
         ]);
         if (cancelled) return;
         received = null;
+        preparing = false;
         opening = opened === 'epub';
         settings = kept ?? { double_page: opened === 'epub', rtl: false };
         await loadAnnotations(fmt);
@@ -521,6 +533,7 @@
         }
       } catch (e) {
         if (cancelled) return;
+        preparing = false;
         error = $explain(e);
         // A refusal would be the same again.
         canRetry = !(e instanceof ApiError && e.status < 500);
