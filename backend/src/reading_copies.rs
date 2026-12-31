@@ -76,17 +76,17 @@ impl Maker {
 
     /// Makes one of them. Returns false if none waits.
     pub async fn next(&mut self) -> Result<bool> {
+        // The formats are those of `kindle::FORMATS`, written as in the index that this uses.
         // Those that nobody can open yet come first, then those made by a former version.
         let job: Option<Job> = sqlx::query_as(
             "SELECT f.book_id, f.format, f.object_key FROM book_formats f \
              JOIN books b ON b.id = f.book_id \
              LEFT JOIN reading_copies r ON r.book_id = f.book_id AND r.format = f.format \
-             WHERE f.format = ANY($1) AND f.object_key IS NOT NULL AND b.deleted_at IS NULL \
-             AND f.object_key <> ALL($2) AND (r.source_key IS DISTINCT FROM f.object_key \
-               OR r.version IS DISTINCT FROM $3) \
+             WHERE f.format IN ('AZW3', 'AZW', 'MOBI', 'PRC') AND f.object_key IS NOT NULL AND b.deleted_at IS NULL \
+             AND f.object_key <> ALL($1) AND (r.source_key IS DISTINCT FROM f.object_key \
+               OR r.version IS DISTINCT FROM $2) \
              ORDER BY r.source_key IS NOT DISTINCT FROM f.object_key, r.tries NULLS FIRST LIMIT 1",
         )
-        .bind(&kindle::FORMATS[..])
         .bind(&self.unavailable)
         .bind(kindle::VERSION)
         .fetch_optional(&self.pool)
@@ -304,6 +304,16 @@ mod tests {
     async fn copy(app: &TestApp) -> Option<String> {
         let key = sqlx::query_scalar("SELECT object_key FROM reading_copies");
         key.fetch_one(&app.pool).await.unwrap()
+    }
+
+    #[sqlx::test]
+    async fn the_formats_are_those_of_the_index(pool: PgPool) {
+        let index = "SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_book_formats_kindle'";
+        let index: String = sqlx::query_scalar(index).fetch_one(&pool).await.unwrap();
+        assert_eq!(index.matches("'::text").count(), kindle::FORMATS.len());
+        for format in kindle::FORMATS {
+            assert!(index.contains(&format!("'{format}'")), "{index}");
+        }
     }
 
     #[sqlx::test]

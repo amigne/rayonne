@@ -64,7 +64,7 @@ docker compose run --rm app rayonne check-module http://catalogue:8090 978000000
 ```
 
 Give an ISBN, a title, or both: `check-module ADDRESS ISBN "TITLE"`. If the module needs a key, put it in
-the variable `RAYONNE_MODULE_KEY`. It does not need the database: from the sources,
+the variable `RAYONNE_MODULE_KEY`, and add `-e RAYONNE_MODULE_KEY` after `--rm`. It does not need the database: from the sources,
 `cargo run -- check-module http://127.0.0.1:8090 9780000000019` works too.
 
 ## Running it next to Rayonne

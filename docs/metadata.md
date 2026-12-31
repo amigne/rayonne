@@ -138,7 +138,7 @@ A cover is not good enough when one of these is true (`cover::flaw`):
   in any alphabet. They are not stored: a real cover replaces them as soon as there is one, and
   neither exports to Calibre nor reading apps get them, since those make their own.
 - When someone writes the ISBN of a book without a cover, the sources are asked again.
-- When someone corrects the ISBN or the type of a document that still waits, what the sources and the
+- When someone corrects the ISBN, the title, the authors or the type of a document that still waits, what the sources and the
   AI said of the former one is forgotten, and they are asked again.
 - The covers of the BnF are not used. The licence of its records does not say that it applies to
   images, which can belong to publishers.

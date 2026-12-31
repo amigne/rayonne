@@ -593,6 +593,13 @@
     // A choice that is not on screen does not count.
     shownQuery ? results.map((r) => r.id) : canSelect && selected.size ? [...selected] : null,
   );
+  /** Those that the open dialog is about. The choice can change below it, and even become empty,
+   *  which would mean all the books. */
+  let about = $state.raw<string[] | null>(null);
+  function ask(open: () => void): void {
+    about = chosen;
+    open();
+  }
   const isChoosing = $derived(canSelect && (choosing || selected.size > 0));
   let bookList = $state<BookList>();
   let chosenMenu = $state<Menu>();
@@ -612,15 +619,15 @@
   const chosenItems = $derived<MenuItem[]>([
     { label: $t('move_to'), run: () => moves.choose(many()) },
     { label: $t('move_to_trash'), run: () => void moves.trash(many()) },
-    { label: $t('edit_metadata'), run: () => (showEdit = true) },
-    { label: $t('batch'), run: () => (showBatch = true) },
-    { label: $t('change_type'), run: () => (showType = true) },
-    { label: $t('check_confirm'), run: () => (showConfirm = true) },
+    { label: $t('edit_metadata'), run: () => ask(() => (showEdit = true)) },
+    { label: $t('batch'), run: () => ask(() => (showBatch = true)) },
+    { label: $t('change_type'), run: () => ask(() => (showType = true)) },
+    { label: $t('check_confirm'), run: () => ask(() => (showConfirm = true)) },
     ...(currentRole === 'admin'
       ? [
-          { label: $t('completion'), run: () => (showCompletion = true) },
-          { label: $t('scans'), run: () => (showScans = true) },
-          { label: $t('cleaning'), run: () => (showCleaning = true) },
+          { label: $t('completion'), run: () => ask(() => (showCompletion = true)) },
+          { label: $t('scans'), run: () => ask(() => (showScans = true)) },
+          { label: $t('cleaning'), run: () => ask(() => (showCleaning = true)) },
         ]
       : []),
   ]);
@@ -650,14 +657,14 @@
       ? [
           {
             label: $t('batch') + (toReview ? ` (${toReview})` : ''),
-            run: () => (showBatch = true),
+            run: () => ask(() => (showBatch = true)),
           },
           ...(chosen?.length || current?.total
-            ? [{ label: $t('change_type'), run: () => (showType = true) }]
+            ? [{ label: $t('change_type'), run: () => ask(() => (showType = true)) }]
             : []),
           { label: $t('names'), run: () => (showNames = true) },
           ...(!shownQuery && current?.toCheck
-            ? [{ label: $t('check_all'), run: () => (showConfirm = true) }]
+            ? [{ label: $t('check_all'), run: () => ask(() => (showConfirm = true)) }]
             : []),
         ]
       : []),
@@ -666,9 +673,9 @@
           { label: $t('share_access'), run: () => (showMembers = true) },
           { label: $t('export'), run: () => (showExport = true) },
           { label: $t('index'), run: () => (showIndex = true) },
-          { label: $t('scans'), run: () => (showScans = true) },
-          { label: $t('completion'), run: () => (showCompletion = true) },
-          { label: $t('cleaning'), run: () => (showCleaning = true) },
+          { label: $t('scans'), run: () => ask(() => (showScans = true)) },
+          { label: $t('completion'), run: () => ask(() => (showCompletion = true)) },
+          { label: $t('cleaning'), run: () => ask(() => (showCleaning = true)) },
           { label: $t('audit'), run: () => (showAudit = true) },
         ]
       : []),
@@ -1133,7 +1140,7 @@
   <BatchDialog
     libraryId={library}
     filters={request.filters}
-    {chosen}
+    chosen={about}
     onReview={() => {
       showBatch = false;
       showReview = true;
@@ -1145,13 +1152,13 @@
   />
 {/if}
 
-{#if showEdit && library && chosen}
+{#if showEdit && library && about}
   <EditBooksDialog
     libraryId={library}
-    {chosen}
+    chosen={about}
     inOrder={async () => {
       const { filters, order } = request;
-      return (await api.keptBooks(library, [...filters, ...order], chosen)).books;
+      return (await api.keptBooks(library, [...filters, ...order], about)).books;
     }}
     onStarted={() => (showEdit = false)}
     onClose={() => (showEdit = false)}
@@ -1162,7 +1169,7 @@
   <TypeDialog
     libraryId={library}
     filters={request.filters}
-    {chosen}
+    chosen={about}
     total={current?.total ?? 0}
     onChanged={(isHere) => {
       if (isHere) {
@@ -1194,7 +1201,7 @@
   <CompletionDialog
     libraryId={library}
     filters={request.filters}
-    {chosen}
+    chosen={about}
     total={current?.total ?? 0}
     onChanged={() => void refresh()}
     onClose={() => (showCompletion = false)}
@@ -1205,7 +1212,7 @@
   <ScansDialog
     libraryId={library}
     filters={request.filters}
-    {chosen}
+    chosen={about}
     total={current?.total ?? 0}
     onClose={() => (showScans = false)}
   />
@@ -1215,7 +1222,7 @@
   <ConfirmDialog
     libraryId={library}
     filters={request.filters}
-    {chosen}
+    chosen={about}
     total={current?.toCheck ?? 0}
     onChanged={(isHere) => {
       if (isHere) {
@@ -1231,7 +1238,7 @@
 {#if showCleaning && library}
   <CleaningDialog
     libraryId={library}
-    books={chosen ?? undefined}
+    books={about ?? undefined}
     onClose={() => (showCleaning = false)}
   />
 {/if}

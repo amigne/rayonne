@@ -115,6 +115,27 @@ it('forgets the choice that the carousel hides', async () => {
   expect(screen.getByRole('dialog').textContent).toContain(fr.change_type_shown);
 });
 
+it('keeps what a dialog is about when the choice changes below it', async () => {
+  const cleaning = vi.spyOn(api, 'startCleaning').mockResolvedValue(undefined as never);
+  vi.spyOn(api, 'cleaning').mockResolvedValue({ enabled: true, run: null } as never);
+  vi.spyOn(api, 'cleaningLog').mockResolvedValue({ files: [], more: false } as never);
+  // The chosen book is no longer in the list.
+  const kept = vi.spyOn(api, 'keptBooks').mockResolvedValue({ books: [] });
+  const user = await open();
+  await manage(user);
+  await user.click(screen.getByRole('menuitem', { name: fr.select_books }));
+  await user.click(button(/Emma/));
+  await user.click(button(fr.choose_actions));
+  await user.click(screen.getByRole('menuitem', { name: fr.cleaning }));
+  await screen.findByRole('button', { name: fr.cleaning_chosen });
+  browse.filters = { ...noFilters(), type: ['book'] };
+  await waitFor(() => expect(kept).toHaveBeenCalled());
+  await new Promise((over) => setTimeout(over, 50));
+  await user.click(screen.getByRole('button', { name: fr.cleaning_chosen }));
+  await waitFor(() => expect(cleaning).toHaveBeenCalledOnce());
+  expect(cleaning.mock.calls[0]).toContainEqual(['a']);
+});
+
 it('cleans the results of a search, not a choice that they hide', async () => {
   const cleaning = vi.spyOn(api, 'startCleaning').mockResolvedValue(undefined as never);
   vi.spyOn(api, 'cleaning').mockResolvedValue({ enabled: true, run: null } as never);

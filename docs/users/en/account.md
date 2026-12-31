@@ -70,4 +70,5 @@ After five mistakes, signing in is blocked for 15 minutes.
 ## Exporting what you wrote
 
 **Export my annotations, ratings and reviews**, in the preferences, downloads everything that you wrote in Rayonne.
-Choose Markdown to read or print it, JSON for another program.
+Choose Markdown to read or print it, JSON for another program. What you wrote in a hidden library is only
+there while you show it.

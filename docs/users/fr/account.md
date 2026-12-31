@@ -70,4 +70,5 @@ Après cinq erreurs, la connexion est bloquée pendant 15 minutes.
 ## Exporter ce que vous avez écrit
 
 **Exporter mes annotations, notes et critiques**, dans les préférences, télécharge tout ce que vous avez écrit dans
-Rayonne. Choisissez Markdown pour lire ou imprimer, JSON pour un autre logiciel.
+Rayonne. Choisissez Markdown pour lire ou imprimer, JSON pour un autre logiciel. Ce que vous avez écrit dans une
+bibliothèque masquée n'y figure que pendant que vous l'affichez.

@@ -218,8 +218,11 @@ pub async fn edit_by_person(
     } else if change.kind().is_some() {
         told_type(&mut *db, book).await?;
     }
-    if changed.contains(&Field::Isbn) {
+    let names_it = [Field::Isbn, Field::Title, Field::Authors];
+    if changed.iter().any(|field| names_it.contains(field)) {
         ask_again(&mut *db, &[book]).await?;
+    }
+    if changed.contains(&Field::Isbn) {
         // The cover can now be found.
         sqlx::query(
             "UPDATE completions c SET state = 'waiting', queued_at = now(), ended_at = NULL, \

@@ -568,7 +568,8 @@ impl Pace {
             let mut all = self.next.lock().await;
             let next = all.entry(source.to_string()).or_insert_with(Instant::now);
             let turn = (*next).max(Instant::now());
-            if turn - Instant::now() > Self::PATIENCE {
+            // A cover comes one interval after what was said of the book.
+            if turn - Instant::now() > Self::PATIENCE + interval {
                 return Err(Failure::Busy("too many requests are waiting".to_string()));
             }
             *next = turn + interval;
