@@ -34,7 +34,8 @@ The database is updated when the server starts: make a backup first, which is ne
   sources, an image of the device, or one at an address of the web. An image can be dropped there too.
 - A book hidden in the EPUB file of another one is taken out, and added to the library with the tag
   `SYSTEM:Embedded`. The cleaning of files used to delete it when nothing in the book named it. For the
-  books that are already there, start *Clean the files*: nothing is taken out by itself.
+  books that are already there, start *Clean the files*: only those that were left as damaged are looked
+  at again by themselves.
 - The cleaning of EPUB files also removes those that a book lists but never uses. *Simulate* says what a
   cleaning would do, and changes nothing.
 - The publication date of a book or a comic can be a day, a month, a year alone, or unknown. Files and
@@ -64,7 +65,8 @@ The database is updated when the server starts: make a backup first, which is ne
   show one, a button goes on to the next page.
 - The actions for the documents chosen are in a menu, in a bar that stays at the bottom.
 - Programs that send two identifiers of the same type for a book are refused, as in the dialog.
-- EPUBs with a document type that 0.0.1 did not clean are looked at again by themselves, once.
+- EPUBs that were left as damaged, such as those with a document type, are looked at again by
+  themselves, once.
 
 ### Fixed
 
@@ -85,6 +87,11 @@ The database is updated when the server starts: make a backup first, which is ne
 - A click on a button right after a name was typed in a list, such as an author or a tag, is no longer
   lost.
 - A button that copies says when the browser refuses.
+- Sources that only found a book by its title no longer replace the publisher or the date that its
+  file gives, even when several of them agree.
+- When the AI chooses between dates, the day or the month that was known is kept.
+- Choosing an annotation, or following a link of a PDF, keeps the place where you were: *Back to where I
+  was* goes there.
 
 ## [0.0.2] - 2026-12-30
 

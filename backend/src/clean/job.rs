@@ -60,6 +60,8 @@ struct Job {
     asked: bool,
     /// Nothing changes: only what would be done is written.
     simulation: bool,
+    /// When they did.
+    started_at: Option<i64>,
 }
 
 /// What became of an EPUB file inside another one.
@@ -213,12 +215,16 @@ impl Cleaner {
             };
             let is_new = matches!(outcome, Outcome::Cleaned(_));
             if matches!(outcome, Outcome::Left(_)) {
-                break (outcome, log, false);
+                break (outcome, log, None);
             }
             let known = kept.some.len();
             for one in &hidden {
                 if taken.contains_key(&one.index) || !(one.stays || is_new) {
                     continue;
+                }
+                // Nothing is added any more once it is stopped.
+                if self.was_stopped(&job).await? {
+                    return Ok(true);
                 }
                 let done = match in_trash {
                     true => Ok(Taken::left(Code::EpubInTrash)),
@@ -252,7 +258,8 @@ impl Cleaner {
             let mut decisions: Vec<Decision> = decisions.collect();
             decisions.append(&mut foreseen.decisions);
             log.put_first(decisions);
-            break (outcome, log, is_new && hidden.iter().any(|one| !one.stays));
+            let leaves = is_new && hidden.iter().any(|one| !one.stays);
+            break (outcome, log, leaves.then_some(library));
         };
         match outcome {
             Outcome::Cleaned(new) if job.simulation => {
@@ -391,9 +398,8 @@ impl Cleaner {
         let content = file.clone();
         let sha = tokio::task::spawn_blocking(move || hex::encode(Sha256::digest(&content[..])));
         let sha = sha.await.map_err(|e| Problem::Other(e.into()))?;
-        // Also in the trash, where it then stays.
-        let known: Option<(Uuid, String)> = sqlx::query_as(
-            "SELECT b.id, b.title FROM book_formats f JOIN books b ON b.id = f.book_id \
+        let known: Option<(Uuid, String, bool)> = sqlx::query_as(
+            "SELECT b.id, b.title, b.deleted_at IS NOT NULL FROM book_formats f JOIN books b ON b.id = f.book_id \
              WHERE b.library_id = $1 AND $2 IN (f.sha256, f.original_sha256) \
              ORDER BY b.deleted_at NULLS FIRST LIMIT 1",
         )
@@ -401,7 +407,18 @@ impl Cleaner {
         .bind(&sha)
         .fetch_optional(&self.pool)
         .await?;
-        let (book, title) = known.unzip();
+        let known = match known {
+            // It can be emptied: this may be the only one left.
+            Some((book, title, true)) if !foreseen.books.contains_key(&sha) => {
+                return Ok(Look::Done(Taken {
+                    code: Code::EpubKnownTrash,
+                    book: Some(book),
+                    title: Some(title),
+                }));
+            }
+            known => known.filter(|(.., in_trash)| !in_trash),
+        };
+        let (book, title) = known.map(|(book, title, _)| (book, title)).unzip();
         if let Some(title) = title.or_else(|| foreseen.books.get(&sha).cloned()) {
             let code = match one.stays {
                 true => Code::EpubKnownKept,
@@ -454,7 +471,9 @@ impl Cleaner {
         sqlx::query(
             "UPDATE cleaning_files SET result = $3, detail = $4, log = $5, saved = $6, \
              looked_at = now(), number = nextval('clean_numbers') \
-             WHERE book_id = $1 AND format = $2 AND result IS NULL",
+             WHERE book_id = $1 AND format = $2 AND result IS NULL AND EXISTS ( \
+               SELECT FROM cleanings c WHERE c.library_id = cleaning_files.library_id \
+               AND c.simulation AND (extract(epoch FROM c.started_at) * 1000000)::int8 = $7)",
         )
         .bind(job.book_id)
         .bind(&job.format)
@@ -462,6 +481,7 @@ impl Cleaner {
         .bind(detail)
         .bind(Json(log))
         .bind(saved)
+        .bind(job.started_at)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -544,17 +564,19 @@ impl Cleaner {
         Ok(())
     }
 
-    /// Whether the person who asked for it gave up in the meantime.
+    /// Whether the person who asked for it gave up in the meantime, even to ask for something else.
     async fn was_stopped(&self, job: &Job) -> Result<bool> {
         if !job.asked {
             return Ok(false);
         }
         let waits: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM cleaning_files \
-             WHERE book_id = $1 AND format = $2 AND result IS NULL)",
+            "SELECT EXISTS (SELECT FROM cleaning_files q JOIN cleanings c USING (library_id) \
+             WHERE q.book_id = $1 AND q.format = $2 AND q.result IS NULL \
+             AND (extract(epoch FROM c.started_at) * 1000000)::int8 = $3)",
         )
         .bind(job.book_id)
         .bind(&job.format)
+        .bind(job.started_at)
         .fetch_one(&self.pool)
         .await?;
         if !waits {
@@ -593,7 +615,7 @@ impl Cleaner {
     async fn waiting(&self, new: bool) -> Result<Option<Job>> {
         let job = sqlx::query_as(
             "SELECT f.book_id, f.format, f.object_key, f.clean_tries, false AS asked, \
-             false AS simulation \
+             false AS simulation, NULL::int8 AS started_at \
              FROM book_formats f JOIN books b ON b.id = f.book_id \
              WHERE f.object_key IS NOT NULL AND f.clean_key IS DISTINCT FROM f.object_key \
              AND f.format IN ('EPUB', 'CBZ') AND f.object_key <> ALL($1) \
@@ -617,8 +639,10 @@ impl Cleaner {
                    WHERE q.library_id = c.library_id AND q.result IS NULL \
                    AND f.object_key <> ALL($1)) \
                  ORDER BY worked_at NULLS FIRST, started_at LIMIT 1) \
-               RETURNING library_id, simulation) \
+               RETURNING library_id, simulation, \
+               (extract(epoch FROM started_at) * 1000000)::int8 AS started_at) \
              SELECT f.book_id, f.format, f.object_key, true AS asked, turn.simulation, \
+             turn.started_at, \
              CASE WHEN turn.simulation THEN q.tries ELSE f.clean_tries END AS clean_tries \
              FROM turn JOIN cleaning_files q ON q.library_id = turn.library_id \
              JOIN book_formats f ON f.book_id = q.book_id AND f.format = q.format \
@@ -639,7 +663,7 @@ impl Cleaner {
         old: &[u8],
         new: Vec<u8>,
         log: &Log,
-        taken_out: bool,
+        taken_out: Option<Uuid>,
     ) -> Result<()> {
         let store = self.store.clone();
         let stored = tokio::task::spawn_blocking(move || {
@@ -683,19 +707,22 @@ impl Cleaner {
         old: &[u8],
         (key, sha, size): (&str, &str, i64),
         log: &Log,
-        taken_out: bool,
+        taken_out: Option<Uuid>,
     ) -> Result<bool> {
         if self.was_stopped(job).await? {
             return Ok(false);
         }
         let original = hex::encode(Sha256::digest(old));
         let mut tx = self.pool.begin().await?;
-        if taken_out {
-            // A book that went to the trash in the meantime keeps all of its file.
+        if let Some(library) = taken_out {
+            // A book that went to the trash or to another library in the meantime keeps all of
+            // its file.
             let is_here: Option<Uuid> = sqlx::query_scalar(
-                "SELECT id FROM books WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
+                "SELECT id FROM books WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL \
+                 FOR SHARE",
             )
             .bind(job.book_id)
+            .bind(library)
             .fetch_optional(&mut *tx)
             .await?;
             if is_here.is_none() {
@@ -772,7 +799,7 @@ impl Taken {
 
     /// In the library: its file can go.
     fn is_found(&self) -> bool {
-        self.title.is_some()
+        self.title.is_some() && self.code != Code::EpubKnownTrash
     }
 
     fn decision(&self, one: &Hidden) -> Decision {
@@ -1051,8 +1078,6 @@ mod tests {
         app.upload(&writer, library, "inner.epub", &inner).await;
         work(&app).await;
         let known = book_named(&app, "Inner").await;
-        app.post_json(&writer, &format!("/books/{known}/trash"), json!({}))
-            .await;
         // Twice in the same file, which another library does not know.
         let outer = epub("Outer", &[("1.epub", &inner), ("2.epub", &inner)], true);
         app.upload(&writer, library, "outer.epub", &outer).await;
@@ -1062,13 +1087,21 @@ mod tests {
             decision(&app, "Outer").await,
             ("epub_known".to_string(), json!(known))
         );
-        let in_trash: bool =
-            sqlx::query_scalar("SELECT deleted_at IS NOT NULL FROM books WHERE id = $1")
-                .bind(known)
-                .fetch_one(&app.pool)
-                .await
-                .unwrap();
-        assert!(in_trash);
+        // The trash can be emptied: it then stays in the other file.
+        app.post_json(&writer, &format!("/books/{known}/trash"), json!({}))
+            .await;
+        let last = epub("Last", &[("inner.epub", &inner)], true);
+        app.upload(&writer, library, "last.epub", &last).await;
+        work(&app).await;
+        assert_eq!(titles(&app, library).await, ["Inner", "Last", "Outer"]);
+        assert_eq!(
+            decision(&app, "Last").await,
+            ("epub_known_trash".to_string(), json!(known))
+        );
+        let path = format!("/books/{}", book_named(&app, "Last").await);
+        let (_, data) = app.get(&writer, &format!("{path}/formats/EPUB")).await;
+        let file = crate::archive::open_zip(&data[..]).unwrap();
+        assert!(file.file_names().any(|name| name.ends_with("inner.epub")));
     }
 
     #[sqlx::test]
@@ -1086,8 +1119,9 @@ mod tests {
         assert_eq!(titles(&app, library).await, ["Outer"]);
         assert_eq!(decision(&app, "Outer").await.0, "epub_in_trash");
         // Once it is back, they are taken out.
-        app.post_json(&writer, &format!("{path}/restore"), json!({}))
-            .await;
+        let many = format!("/libraries/{library}/books/restore");
+        let books = json!({ "books": [book_named(&app, "Outer").await] });
+        app.post_json(&writer, &many, books).await;
         work(&app).await;
         assert_eq!(titles(&app, library).await, ["Inner", "Outer"]);
         assert_eq!(decision(&app, "Outer").await.0, "epub_taken");
@@ -1140,6 +1174,37 @@ mod tests {
         .fetch_one(&app.pool)
         .await
         .unwrap()
+    }
+
+    #[sqlx::test]
+    async fn what_was_stopped_does_not_go_on_in_the_next_one(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let owner = app.member(library, "admin", true).await;
+        app.upload(&owner, library, "c.cbz", &comic(1)).await;
+        work(&app).await;
+        let mut cleaner = Cleaner::new(app.pool.clone(), app.store.clone());
+        let path = format!("/libraries/{library}/cleaning");
+        let mut before: Option<Job> = None;
+        for simulation in [false, true, false] {
+            let asked = json!({ "simulation": simulation });
+            app.post_json(&owner, &path, asked).await;
+            let job = cleaner.asked().await.unwrap().unwrap();
+            assert_eq!(job.simulation, simulation);
+            assert!(!cleaner.was_stopped(&job).await.unwrap());
+            // The file that was being worked on is only given up.
+            if let Some(before) = before {
+                assert!(cleaner.was_stopped(&before).await.unwrap());
+                let log = Log::default();
+                let said = cleaner.simulated(&before, "cleaned", None, &log, 1);
+                said.await.unwrap();
+                assert!(!cleaner.was_stopped(&job).await.unwrap());
+            }
+            before = Some(job);
+            let stop = format!("{path}/stop");
+            assert_eq!(app.post(&owner, &stop, json!({})).await, StatusCode::OK);
+        }
+        assert!(cleaner.was_stopped(&before.unwrap()).await.unwrap());
     }
 
     #[sqlx::test]

@@ -25,6 +25,7 @@ use crate::audit;
 use crate::batches::ask_all;
 use crate::discarded;
 use crate::error::AppError;
+use crate::import::EMBEDDED;
 use crate::isbn::{self, Edition};
 use crate::kind::Kind;
 use crate::languages;
@@ -752,6 +753,11 @@ async fn case(
     }
     let mut origins = origins(&mut *db, book).await?;
     let mut current = current(&mut *db, book).await?;
+    // It says nothing of the subject.
+    if let Some(Value::Array(tags)) = current.get_mut(&Field::Tags) {
+        tags.retain(|tag| tag != EMBEDDED);
+    }
+    current.retain(|_, value| !is_empty(value));
     for (field, (value, origin)) in drafted(&mut *db, job).await? {
         match value {
             Some(value) => current.insert(field, value),

@@ -60,7 +60,10 @@
   /** Part of a date is no date. */
   const started = $derived(
     required ||
+      // The month or the year that was known would be lost.
+      (kind === 'day' && !!original && dateKind(original) !== 'day') ||
       (kind !== 'year' &&
+        kind !== 'day' &&
         (parts.year !== null || parts[kind === 'week' ? 'week' : 'month'] !== null)),
   );
 
@@ -101,7 +104,7 @@
       <input
         type="date"
         aria-label={$t('date_day')}
-        {required}
+        required={started}
         disabled={!suitable.includes(kind)}
         bind:value={parts.day}
         oninput={update}

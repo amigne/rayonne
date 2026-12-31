@@ -442,7 +442,8 @@ impl Case {
                 (false, false) => several || others.is_empty() && agrees(best),
             };
         // What the file says is better than what may be about another book.
-        let keeps = current.is_some() && (suspect || !exact && !several);
+        let of_another = field.is_of_edition() && !agrees(best);
+        let keeps = current.is_some() && (suspect || !exact && (!several || of_another));
         if !keeps {
             let sources = best.members.iter().map(|m| m.source.to_string());
             change(&best.best(field, current), sources.collect());
@@ -459,7 +460,13 @@ impl Case {
             .collect();
         if let Some(current) = current {
             match choices.iter_mut().find(|c| same(field, &c.value, current)) {
-                Some(choice) => choice.sources.push(FILE.to_string()),
+                Some(choice) => {
+                    // To choose it takes nothing away, such as the day of a date.
+                    if is_alike(field, current, &choice.value) {
+                        choice.value = current.clone();
+                    }
+                    choice.sources.push(FILE.to_string());
+                }
                 None => choices.push(Choice {
                     value: current.clone(),
                     sources: vec![FILE.to_string()],
@@ -773,6 +780,20 @@ mod tests {
         let decision = case(own.clone(), answers[..1].to_vec()).decide();
         assert_eq!(doubted(&decision), [("isbn", Reason::Edition)]);
         assert_eq!(decision.changes, []);
+        // Also when several sources agree about another one.
+        let decision = case(own.clone(), answers.clone()).decide();
+        assert_eq!(doubted(&decision), [("isbn", Reason::Edition)]);
+        assert_eq!(decision.changes, []);
+        // They can say more of the same date.
+        let mut year = own.clone();
+        year["pubdate"] = json!("2010");
+        let day = vec![
+            said("open_library", false, whole("Gallimard", "2010-05-05")),
+            said("bnf", false, whole("Gallimard", "2010-05-05")),
+        ];
+        let changes = changed(&case(year, day).decide());
+        assert_eq!(changes["pubdate"], "2010-05-05");
+        assert_eq!(changes["publisher"], Value::Null);
         // The translation is another book.
         let mut translation = answers[0].clone();
         translation.values.insert(Field::Languages, json!(["eng"]));

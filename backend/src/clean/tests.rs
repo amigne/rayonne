@@ -676,6 +676,25 @@ async fn listed_files_stay_when_something_may_need_them() {
             Some(Code::RemovedUnused),
         ),
         (
+            extra.replace("/>", " properties='data-nav'/>"),
+            "",
+            "",
+            Some(Code::KeptListed),
+        ),
+        // An address among other things.
+        (
+            extra.clone(),
+            "",
+            "<svg><rect mask='url(../extra.jpg#a)'/></svg>",
+            Some(Code::KeptNamed),
+        ),
+        (
+            extra.clone(),
+            "",
+            "<object><param name='FlashVars' value='a=1&amp;src=../extra.jpg'/></object>",
+            Some(Code::KeptNamed),
+        ),
+        (
             extra.replace("/>", " unusual='x'/>"),
             "",
             "",
@@ -723,6 +742,29 @@ async fn listed_files_stay_when_something_may_need_them() {
             code.is_some() || !found.iter().any(|c| said.contains(c)),
             "{items} {found:?}"
         );
+    }
+}
+
+#[tokio::test]
+async fn unusual_packages_keep_their_table_of_contents_and_images() {
+    let image = noise(ImageFormat::Jpeg, 1);
+    let page = "<html><body><p>Text of whales</p><img src='../w.jpg'/></body></html>";
+    // In UTF-16, without saying so.
+    let page: Vec<u8> = page.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let items = item("w", "w.jpg", "image/jpeg") + &item("n", "toc.ncx", "text/xml");
+    let files: [(&str, &[u8]); 4] = [
+        (PAGE, &page),
+        ("OEBPS/w.jpg", &image),
+        ("OEBPS/toc.ncx", b"<ncx/>"),
+        ("unused", &[7; 3000]),
+    ];
+    let (outcome, log) = run("EPUB", &book(&items, "", &files)).await;
+    for name in ["OEBPS/w.jpg", "OEBPS/toc.ncx"] {
+        assert!(!codes(&log, name).contains(&Code::RemovedUnused), "{log:?}");
+    }
+    if let Outcome::Cleaned(file) = outcome {
+        let files = unpacked(&file);
+        assert!(files.contains_key("OEBPS/w.jpg") && files.contains_key("OEBPS/toc.ncx"));
     }
 }
 

@@ -33,6 +33,8 @@ pub enum Code {
     EpubKnown,
     /// The same, but something in the book leads to it.
     EpubKnownKept,
+    /// Kept here: the library only has it in the trash, which can be emptied.
+    EpubKnownTrash,
     /// The book that holds it is in the trash.
     EpubInTrash,
     /// It cannot be read as a book, or is protected.
@@ -101,11 +103,13 @@ impl Kind {
                 EpubCopied,
                 EpubKnown,
                 EpubKnownKept,
+                EpubKnownTrash,
                 EpubInTrash,
                 EpubUnreadable,
                 EpubLimit,
             ],
             Self::Kept => &[
+                EpubKnownTrash,
                 EpubInTrash,
                 EpubUnreadable,
                 EpubLimit,

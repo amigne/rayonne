@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use crate::ai::Usage;
 use crate::error::AppError;
+use crate::import::{self, EMBEDDED};
 use crate::issues::{read_date, IssueEdit};
 use crate::names;
 use crate::roles;
@@ -67,6 +68,12 @@ pub async fn current(db: &mut PgConnection, book: Uuid) -> sqlx::Result<Values> 
     let mut values = values.0;
     values.retain(|_, value| !is_empty(value));
     Ok(values)
+}
+
+/// Whether it was inside another book, which its tags say.
+fn is_embedded(values: &Values) -> bool {
+    let tags = values.get(&Field::Tags).and_then(Value::as_array);
+    tags.is_some_and(|tags| tags.iter().any(|tag| tag == EMBEDDED))
 }
 
 fn is_empty(value: &Value) -> bool {
@@ -501,6 +508,9 @@ async fn write(
         issue.frequency = Some(frequency.name().to_string());
     }
     edit::apply(&mut *tx, library, book, &change).await?;
+    if change.tags.is_some() && is_embedded(&old) {
+        import::add_tags(&mut *tx, library, book, &[EMBEDDED.to_string()]).await?;
+    }
     let new = current(&mut *tx, book).await?;
     let fields: Vec<Field> = Field::ALL
         .into_iter()
@@ -693,7 +703,7 @@ pub async fn undo(
         .rows_affected();
     sqlx::query(
         "UPDATE completions SET state = 'undone', before = NULL, draft = false, \
-         answers = '{}' WHERE book_id = $1",
+         answers = '{}', verdict = NULL WHERE book_id = $1",
     )
     .bind(book)
     .execute(&mut **tx)

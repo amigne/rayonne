@@ -46,6 +46,7 @@
     double,
     highlights,
     onTurn,
+    onFollow,
     onSelect,
     onReload,
   }: {
@@ -57,6 +58,8 @@
     highlights: PdfHighlight[];
     /** `moved` tells whether the user left the page shown first, `read` whether they saw the end. */
     onTurn: (at: PdfLocation, count: number, moved: boolean, read: boolean) => void;
+    /** A link of the PDF leads elsewhere in it. */
+    onFollow: () => void;
     /** Tells whether there is a selection that can be highlighted. */
     onSelect: (selected: boolean) => void;
     /** Loads the page again, and comes back here. */
@@ -140,6 +143,12 @@
       annotationMode: AnnotationMode.ENABLE,
     });
     linkService.setViewer(viewer);
+    const lead = linkService.goToDestination.bind(linkService);
+    linkService.goToDestination = (to) => {
+      onFollow();
+      touched = false;
+      return lead(to);
+    };
 
     eventBus.on('pagesinit', () => {
       viewer!.currentScaleValue = 'auto';
@@ -217,6 +226,7 @@
   });
 
   export function show(at: PdfLocation): void {
+    touched = false;
     const [rect] = at.rects ?? [];
     const view = viewer?.getPageView(at.page - 1);
     if (!view) return;

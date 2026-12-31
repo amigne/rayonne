@@ -63,6 +63,60 @@ for (const { title, book, shown } of readers) {
   });
 }
 
+for (const [index, location] of [
+  { cfi: 'epubcfi(/6/2!/4/2/1:0)' },
+  { page: 1 },
+  { page: 0 },
+].entries()) {
+  const { title, book, shown } = readers[index];
+  test(`looking at a note of ${book.name} does not lose the place`, async ({ page, person }) => {
+    await person.createLibrary(unique('Reading'));
+    await person.addBooks(book);
+    const format = book.name.split('.')[1].toUpperCase();
+    const note = { id: '00000000-0000-0000-0000-000000000000', format, location };
+    const rest = { excerpt: 'Kept words', note: null, color: 'yellow', shared: false };
+    await page.route('**/annotations?*', (route) =>
+      route.fulfill({ json: { annotations: [{ ...note, ...rest }], shared: [] } }),
+    );
+    const record = await person.open(title);
+    await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+    await shown(page, 1);
+    await person.button('next').click();
+    await shown(page, 2);
+    await person.button('next').click();
+    await shown(page, 3);
+    const list = page.locator('.reader').getByRole('button', { name: person.t('annotations') });
+    await list.click();
+    await page.getByRole('button', { name: /Kept words/ }).click();
+    await shown(page, 1);
+    await list.click();
+    await person.button('resume_reading').click();
+    await shown(page, 3);
+    await list.click();
+    await page.getByRole('button', { name: /Kept words/ }).click();
+    await shown(page, 1);
+    // Longer than it takes to save a place.
+    await page.waitForTimeout(1500);
+    await person.button('back').click();
+    await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+    await shown(page, 3);
+  });
+}
+
+test('the links of a PDF are followed, with a way back', async ({ page, person }) => {
+  await person.createLibrary(unique('Reading'));
+  await person.addBooks(pdf('Atlas', 4, true));
+  const record = await person.open('Atlas');
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  const { shown } = readers[1];
+  await shown(page, 1);
+  await page.locator('.annotationLayer a').first().click();
+  await shown(page, 4);
+  await person.button('resume_reading').click();
+  await shown(page, 1);
+  await expect(person.button('resume_reading')).toBeHidden();
+});
+
 test('choosing the format to read, found again later', async ({ newPerson, newAccount }) => {
   const [atlas, ulysses] = [readers[1], readers[0]];
   const account = await newAccount();

@@ -489,6 +489,8 @@ pub async fn apply(
 
     if let Some(issue) = &edit.issue {
         issue.apply(&mut *db, book_id).await?;
+        // Only issues have a week.
+        issues::forget_weeks(&mut *db, &[book_id]).await?;
     }
     if edit
         .title
@@ -1003,6 +1005,11 @@ mod tests {
             let status = app.patch(&writer, &path, bad.clone()).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
         }
+
+        // Only issues have a week.
+        let week = json!({ "issue": { "date": "2026-W11" } });
+        assert_eq!(app.patch(&writer, &path, week).await, StatusCode::OK);
+        assert_eq!(app.get_json(&writer, &path).await["pubdate"], "2026-03");
 
         // Programs that only know whole days give back what they read.
         let shown = |edit: Value| {

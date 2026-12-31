@@ -108,14 +108,16 @@ An EPUB file inside another one is another book, whatever its name, and is never
 - it is added to the library as a document of its own, with its own metadata and cover and the tag
   `SYSTEM:Embedded`, then leaves the file that held it. It is cleaned in turn, so that all levels are
   taken out;
-- if the library already has this file, even in its trash, nothing is added;
+- if the library already has this file, nothing is added. If it only has it in its trash, which can be
+  emptied, it also stays in the file that holds it;
 - if something in the book leads to it, it is added and also stays in the file;
 - it stays if it cannot be read as a book, or if the document that holds it is in the trash. It is then
   taken out once that document is restored;
 - the file changes only once the new documents are saved. 100 are taken out of a file at once, and 500
   or 5 GiB from all those inside each other, over 30 levels at most. The others stay.
 
-Files that were already cleaned are only looked at again when someone asks for it. The space that is
+Files that were already cleaned are only looked at again when someone asks for it, except the EPUBs
+that a former version left as damaged: an update can look at them once more. The space that is
 gained in the file that held another is then used by the new document.
 
 In a CBZ, only what systems and programs leave behind is removed, such as `Thumbs.db` or
@@ -130,8 +132,8 @@ if the new file is not smaller, the original stays. So do files that are signed,
 protected, damaged or larger than 512 MiB, those whose files share their content, and PDF, CBR and Kindle files. In doubt about a part of a file, it is kept.
 
 Each file is cleaned in a process of its own, with 4 GB of addresses beyond its size and six
-hours at most. A file that needs more is left as it is, with the result `failed`. Its images take three
-hours at most: those that are left then stay as they are.
+hours at most. A file that needs more is left as it is, with the result `failed`. Its images take one
+hour at most: those that are left then stay as they are.
 
 The original is removed from the storage about an hour later. The SHA-256 of both files are
 kept, so that either is recognised when it is added again.
