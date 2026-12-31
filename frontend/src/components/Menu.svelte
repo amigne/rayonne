@@ -114,7 +114,7 @@
         bind:this={menuEl}
         onkeydown={onKeydown}
       >
-        {#each items as item (item.label)}
+        {#each items as item, i (i)}
           {#if item.href}
             <a
               role="menuitem"

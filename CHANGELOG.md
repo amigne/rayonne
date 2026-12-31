@@ -95,7 +95,8 @@ The database is updated when the server starts: make a backup first, which is ne
 - The cleaning of an EPUB keeps the images whose address is written with `\`, as some programs for
   Windows do. That of a comic keeps the comment of its archive.
 - A comic whose file names are in an old encoding, such as Shift-JIS, is left as it is: the cleaning
-  wrote a part of them in another way, and other programs then showed the pages in another order.
+  wrote a part of them in another way, and other programs then showed the pages in another order. Names
+  in UTF-8 that do not say so are now all marked as such, for the same reason.
 
 ## [0.0.2] - 2026-12-30
 
