@@ -1159,6 +1159,7 @@ export const messages: Record<Locale, Dict> = {
     'audit_library.clean': 'Nettoyage des fichiers lancé',
     'audit_library.clean_stop': 'Nettoyage des fichiers arrêté',
     audit_detail_files: 'fichiers :',
+    audit_detail_simulation: 'simulation',
     rejected_too_many_exports: 'Trop d’exports en cours. Réessayez plus tard.',
     second_factor: 'Double authentification',
     second_factor_hint:
@@ -2853,6 +2854,7 @@ export const messages: Record<Locale, Dict> = {
     'audit_library.clean': 'Cleaning of files started',
     'audit_library.clean_stop': 'Cleaning of files stopped',
     audit_detail_files: 'files:',
+    audit_detail_simulation: 'simulation',
     rejected_too_many_exports: 'Too many exports in progress. Try again later.',
     second_factor: 'Two-factor authentication',
     second_factor_hint:

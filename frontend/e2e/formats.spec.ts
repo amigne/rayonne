@@ -142,7 +142,7 @@ test('an owner cleans files again and reads what was decided', async ({ person }
   await expect(dialog.getByText(person.t('cleaning_simulation_done'))).toBeVisible({
     timeout: 45_000,
   });
-  const shown = dialog.getByLabel(person.t('cleaning_shown'), { exact: true });
+  const shown = dialog.getByRole('combobox', { name: person.t('cleaning_shown'), exact: true });
   await expect(files).toHaveCount(2);
   await expect(files.filter({ hasText: 'Emma' })).toContainText(person.t('clean_result_unchanged'));
   await shown.selectOption({ label: person.t('cleaning_log') });
