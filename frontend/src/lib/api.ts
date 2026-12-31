@@ -273,6 +273,8 @@ export interface CleaningRun {
   started_at: string;
   ended_at: string | null;
   stopped: boolean;
+  /** Nothing was changed. */
+  simulation: boolean;
   files: number;
   waiting: number;
   cleaned: number;
@@ -315,6 +317,8 @@ export interface CleaningDecision {
   /** Sizes in the archive. */
   before?: number;
   after?: number;
+  /** The book that an EPUB file found inside became, or was already. */
+  book?: string;
 }
 
 export interface IndexState {
@@ -1565,11 +1569,15 @@ export const api = {
   cleaning(libraryId: string): Promise<CleaningState> {
     return request(`/libraries/${libraryId}/cleaning`);
   },
-  /** Cleans the files of some books, or of the whole library. */
-  startCleaning(libraryId: string, books?: string[]): Promise<{ files: number }> {
+  /** Cleans the files of some books, or of the whole library, or says what that would do. */
+  startCleaning(
+    libraryId: string,
+    books?: string[],
+    simulation = false,
+  ): Promise<{ files: number }> {
     return request(`/libraries/${libraryId}/cleaning`, {
       method: 'POST',
-      body: JSON.stringify({ books }),
+      body: JSON.stringify({ books, simulation }),
     });
   },
   stopCleaning(libraryId: string): Promise<unknown> {
@@ -1577,7 +1585,14 @@ export const api = {
   },
   cleaningLog(
     libraryId: string,
-    filter: { kind?: string; book?: string; before?: number; after?: number; whole?: boolean },
+    filter: {
+      kind?: string;
+      book?: string;
+      before?: number;
+      after?: number;
+      whole?: boolean;
+      simulation?: boolean;
+    },
   ): Promise<{ files: CleanedFile[]; more: boolean }> {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(filter)) if (value) query.set(key, String(value));

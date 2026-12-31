@@ -708,6 +708,10 @@
       cleaning = false;
       void onFilesChanged();
     }}
+    onOpen={(id) => {
+      cleaning = false;
+      if (id !== bookId) open(id);
+    }}
   />
 {/if}
 {#if book && completing}

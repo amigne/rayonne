@@ -90,8 +90,11 @@ pub enum Task {
     Pictures(Vec<(i32, i32)>),
     /// The pictures of an EPUB that are pages to read: a list of [`pages::Found`].
     Pages,
-    /// The file made smaller, for a format, as [`clean::pack`] gives it.
-    Clean(&'static str),
+    /// The file made smaller, for a format, as [`clean::pack`] gives it, and the EPUB files inside
+    /// that must stay there.
+    Clean(&'static str, clean::Kept),
+    /// The EPUB file at this place in another one.
+    Hidden(usize),
     /// How many pages a comic has.
     Count,
     /// The content of an entry of a comic, as it is.
@@ -163,7 +166,8 @@ impl Task {
             Self::Pictures(wanted) => ("pictures", json!(wanted).to_string()),
             Self::Pages => ("pages", String::new()),
             Self::Count => ("count", String::new()),
-            Self::Clean(format) => ("clean", format.to_string()),
+            Self::Clean(format, kept) => ("clean", json!((format, kept)).to_string()),
+            Self::Hidden(index) => ("hidden", index.to_string()),
             Self::Entry(entry) => ("entry", entry.to_string()),
             Self::Color => ("color", String::new()),
             Self::Flaw => ("flaw", String::new()),
@@ -174,10 +178,16 @@ impl Task {
     }
 
     fn parse(name: &str, detail: &str) -> Result<Self> {
-        let format = || metadata::supported(detail).map_err(|_| anyhow!("unknown format"));
+        let supported =
+            |format: &str| metadata::supported(format).map_err(|_| anyhow!("unknown format"));
+        let format = || supported(detail);
         Ok(match name {
             "metadata" => Self::Metadata(format()?),
-            "clean" => Self::Clean(format()?),
+            "clean" => {
+                let (format, kept): (String, _) = serde_json::from_str(detail)?;
+                Self::Clean(supported(&format)?, kept)
+            }
+            "hidden" => Self::Hidden(detail.parse().context("place of the file")?),
             "pages" => Self::Pages,
             "count" => Self::Count,
             "text" => Self::Text,
@@ -218,11 +228,10 @@ impl Task {
                 json(&drawn.collect::<Vec<Drawn>>())
             }
             Self::Pages => json(&pages::of_epub(&file)?),
-            Self::Clean(format) => {
-                let (outcome, log) = clean::clean(format, &file);
-                Ok(clean::pack(outcome, log)
-                    .map_err(anyhow::Error::from)?
-                    .into())
+            Self::Hidden(index) => Ok(clean::hidden(&file, index)?.into()),
+            Self::Clean(format, kept) => {
+                let cleaning = clean::clean(format, &file, &kept);
+                Ok(clean::pack(cleaning).map_err(anyhow::Error::from)?.into())
             }
             Self::Count => json(&Comic::open(file)?.page_count()),
             Self::Entry(entry) => Ok(Comic::open(file)?.entry_here(entry)?),
@@ -319,11 +328,12 @@ pub async fn cover(image: &[u8]) -> Result<Option<Vec<u8>>, AppError> {
 pub async fn clean(
     format: &'static str,
     file: impl Into<Input<'_>>,
-) -> Result<(clean::Outcome, clean::log::Log), AppError> {
-    let answer = ask(Task::Clean(format), file.into()).await?.ok();
+    kept: clean::Kept,
+) -> Result<clean::Cleaning, AppError> {
+    let answer = ask(Task::Clean(format, kept), file.into()).await?.ok();
     Ok(answer.and_then(clean::unpack).unwrap_or_else(|| {
         let left = clean::Outcome::Left(clean::Reason::Failed);
-        (left, Default::default())
+        (left, Default::default(), Vec::new())
     }))
 }
 
@@ -380,7 +390,7 @@ async fn ask_into(
     let (memory, seconds, max, timeout) = match &task {
         Task::Entry(_) => (MAX_MEMORY, MAX_SECONDS_OF_PAGE, MAX_UNPACKED_BYTES, TIMEOUT),
         Task::Count => (MAX_MEMORY, MAX_SECONDS_OF_PAGE, MAX_ANSWER, TIMEOUT),
-        Task::Clean(_) => (
+        Task::Clean(..) => (
             MAX_MEMORY_TO_CLEAN,
             MAX_SECONDS_TO_CLEAN,
             MAX_CLEANED,
@@ -392,7 +402,7 @@ async fn ask_into(
     };
     let _place = match &task {
         // One at a time, for hours.
-        Task::Clean(_) => None,
+        Task::Clean(..) => None,
         task => {
             let place = tokio::time::timeout(PATIENCE, task.places().acquire()).await;
             let place = place.map_err(|_| AppError::TooFast(5))?;
@@ -485,7 +495,7 @@ pub fn run(arguments: &[String]) -> Result<bool> {
     };
     // For `jpegtran`, that the cleaner waits for.
     let runtime = match task {
-        Task::Clean(_) => {
+        Task::Clean(..) => {
             let mut runtime = tokio::runtime::Builder::new_multi_thread();
             Some(runtime.worker_threads(1).enable_all().build()?)
         }
@@ -522,7 +532,8 @@ mod tests {
             Task::Pictures(vec![(1, 2000), (3, 1500)]),
             Task::Pages,
             Task::Count,
-            Task::Clean("CBZ"),
+            Task::Clean("CBZ", clean::Kept::default()),
+            Task::Hidden(7),
             Task::Entry(12),
             Task::Color,
             Task::Flaw,

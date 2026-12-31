@@ -38,24 +38,30 @@ text as it is. What you write yourself is never changed.
 ### Smaller files
 
 Soon after they are added, Rayonne makes EPUB and CBZ files smaller: it leaves out what is of no
-use, such as copies of the same image, and compresses images better, without any loss. The book
-stays the same, with your reading positions, highlights and notes. Books that were added before an
-update of Rayonne are made smaller too, little by little.
+use, such as files that the book never shows or copies of the same image, and compresses images
+better, without any loss. The book stays the same, with your reading positions, highlights and
+notes. Books that were added before an update of Rayonne are made smaller too, little by little.
 
 Under **Formats**, the record of the book shows the present size of the file. A file that is
 protected, signed or damaged stays as it is, and so do PDF, CBR and Kindle files. The original of a file
 that was made smaller is not kept.
+
+Some EPUB files hide other whole books. Rayonne takes them out: each one becomes a document of the
+library, with the tag `SYSTEM:Embedded`, unless the library has it already. For the files that were
+there before, start the cleaning yourself, as below.
 
 Administrators of a library can do it again, for example after an update, and see what was
 decided:
 
 1. Choose **Clean the files**, in **Manage** for the whole library, after **Choose documents** for
    some of them, or on the record of a book for this one only.
-2. Start the cleaning. You can close the window: it goes on. **Stop the cleaning** leaves as they
+2. To know first what would change, choose **Simulate**: nothing is touched, and the log says what the
+   cleaning would do.
+3. Start the cleaning. You can close the window: it goes on. **Stop the cleaning** leaves as they
    are the files that were not looked at yet.
-3. The **Cleaning log** says, for each file, what was removed, merged or made smaller, and why the
-   rest was not. **Kept or refused** only shows the latter. **Download the log** saves it as
-   text.
+4. The **Cleaning log** says, for each file, what was removed, merged or made smaller, and why the
+   rest was not. **Kept or refused** only shows the latter, and **Books found in others** the hidden
+   books, with a link to their page. **Download the log** saves it as text.
 
 ### Giving another file to a book
 

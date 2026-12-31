@@ -32,12 +32,17 @@ The database is updated when the server starts: make a backup first, which is ne
   marked, and to check.
 - The cover of a document can be chosen in *Edit metadata* among the images of its files, those of the
   sources, an image of the device, or one at an address of the web. An image can be dropped there too.
+- A book hidden in the EPUB file of another one is taken out, and added to the library with the tag
+  `SYSTEM:Embedded`. The cleaning of files used to delete it when nothing in the book named it. For the
+  books that are already there, start *Clean the files*: nothing is taken out by itself.
+- The cleaning of EPUB files also removes those that a book lists but never uses. *Simulate* says what a
+  cleaning would do, and changes nothing.
 - The publication date of a book or a comic can be a day, a month, a year alone, or unknown. Files and
-  sources that only give a year no longer make it January 1, and a date set to *Unknown* is not
-  looked for again. The update shows the dates of January 1 that nobody entered or confirmed here as
-  a year alone, since they nearly always come from one. A book really published on that day only
-  shows its year too: give the day again in *Edit metadata*, for one book or for several. In the API, `date_precision` tells what is known of `pubdate`,
-  which stays a whole day.
+  sources that only give a year no longer make it January 1, and a date set to *Unknown* is not looked
+  for again. The update shows the dates of January 1 that nobody entered or confirmed here as a year
+  alone, since they nearly always come from one. A book really published on that day only shows its year
+  too: give the day again in *Edit metadata*, for one book or for several. In the API, `date_precision`
+  tells what is known of `pubdate`, which stays a whole day.
 - A library can be hidden from the account of someone, until they give their password again. It hides
   again after a delay, or at once with F8 or *Hide now*. API tokens, assistants and reading
   applications do not reach it.

@@ -16,21 +16,26 @@ export const decisionText = derived(
 );
 
 /** What became of a file as a whole. */
-export const resultText = derived(t, ($t) => ({ result, detail }: CleanedFile): string => {
-  const text = $t(`clean_result_${result}`);
-  if (!detail) return text;
-  const where = detail.file ? ` (${detail.file})` : '';
-  return `${text} ${$t(`clean_difference_${detail.difference}`)}${where}`;
-});
+export const resultText = derived(
+  t,
+  ($t) =>
+    ({ result, detail }: CleanedFile, simulation = false): string => {
+      const would = simulation && result === 'cleaned';
+      const text = $t(would ? 'clean_simulated' : `clean_result_${result}`);
+      if (!detail) return text;
+      const where = detail.file ? ` (${detail.file})` : '';
+      return `${text} ${$t(`clean_difference_${detail.difference}`)}${where}`;
+    },
+);
 
 /** The log of a file as text, to save it. */
 export const logText = derived(
   [t, fill, shownTitle, decisionText, resultText],
   ([$t, $fill, $shownTitle, $decisionText, $resultText]) =>
-    (file: CleanedFile): string =>
+    (file: CleanedFile, simulation = false): string =>
       [
         `${$shownTitle(file)} - ${file.format} - ${file.at}`,
-        `  ${$resultText(file)}`,
+        `  ${$resultText(file, simulation)}`,
         ...file.decisions.map((d) => `  - ${d.file}: ${$decisionText(d)}`),
         ...(file.left_out ? [`  ${$fill($t('cleaning_left_out'), { count: file.left_out })}`] : []),
       ].join('\n'),

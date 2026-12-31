@@ -153,6 +153,8 @@ export class Person {
   async share(email: string, role: Role): Promise<void> {
     await this.menu('manage', 'share_access');
     const dialog = this.dialog(this.t('share_library'));
+    // The form moves when the list arrives.
+    await expect(dialog.getByRole('listitem').first()).toBeVisible();
     await dialog.getByLabel(this.t('account_email')).fill(email);
     await dialog.locator('form select').selectOption({ label: this.t(role) });
     await dialog.getByRole('button', { name: this.t('add_member'), exact: true }).click();
