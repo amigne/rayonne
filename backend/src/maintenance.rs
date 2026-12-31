@@ -135,6 +135,7 @@ async fn upgrade_files() -> Result<()> {
         "RAYONNE_RECOVERY_PUBLIC_KEY is not set"
     );
     let _alone = running::alone(&pool).await?;
+    crate::migrations::run(&pool).await?;
     master_key::verify(&pool, &store, &config.master_key, true).await?;
     for_each_file(&pool, store, |store, file| store.upgrade(&file.name))
         .await?

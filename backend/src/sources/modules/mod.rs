@@ -349,11 +349,10 @@ impl Module {
         let asked = serde_json::to_vec(&question).map_err(|e| Failure::Other(e.to_string()))?;
         let digest = BASE64.encode(Sha256::digest(asked));
         let name = format!("{}:{digest}", self.source);
-        let wrong = |wrong| self.failure(Problem::Wrong(wrong));
         if may_be_kept {
             if let Some(kept) = super::kept(lookup.pool, &name).await? {
                 let kept = super::parse(kept.as_bytes())?;
-                return contract::found(&kept, lookup.record).map_err(wrong);
+                return self.read(&kept, lookup);
             }
         }
         self.turn(lookup.pace).await?;
@@ -361,7 +360,7 @@ impl Module {
             Ok(answer) => answer,
             Err(problem) => return Err(self.failed(lookup.pace, problem).await),
         };
-        let found = contract::found(&answer, lookup.record).map_err(wrong)?;
+        let found = self.read(&answer, lookup)?;
         if may_be_kept {
             super::keep(
                 lookup.pool,
@@ -371,6 +370,16 @@ impl Module {
                 None,
             )
             .await?;
+        }
+        Ok(found)
+    }
+
+    /// What an answer says of the book. The path of its cover names this module.
+    fn read(&self, answer: &Value, lookup: &Lookup<'_>) -> Result<Option<Found>, Failure> {
+        let mut found = contract::found(answer, lookup.record)
+            .map_err(|wrong| self.failure(Problem::Wrong(wrong)))?;
+        if let Some(cover) = found.as_mut().and_then(|found| found.cover.as_mut()) {
+            *cover = format!("{}/{cover}", self.source);
         }
         Ok(found)
     }

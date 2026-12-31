@@ -157,11 +157,16 @@ pub async fn allowed(
 /// Refuses a book that the library already has, in its trash too.
 async fn not_there(db: &mut PgConnection, book: Uuid, to: Uuid) -> Result<(), AppError> {
     let same: Option<(Uuid, String, bool)> = sqlx::query_as(
-        "SELECT o.id, o.title, o.deleted_at IS NOT NULL FROM books b, books o \
-         WHERE b.id = $1 AND o.library_id = $2 AND (o.calibre_uuid = b.calibre_uuid OR EXISTS ( \
-           SELECT FROM book_formats f JOIN book_formats g ON g.book_id = o.id \
-           AND (f.sha256 IN (g.sha256, g.original_sha256) \
-             OR f.original_sha256 IN (g.sha256, g.original_sha256)) WHERE f.book_id = b.id)) \
+        // Each search has its index: a large library is not read whole for each book.
+        "WITH content AS (SELECT unnest(ARRAY[sha256, original_sha256]) AS hash \
+           FROM book_formats WHERE book_id = $1) \
+         SELECT o.id, o.title, o.deleted_at IS NOT NULL FROM books o \
+         WHERE o.library_id = $2 AND o.id IN ( \
+           SELECT s.id FROM books b JOIN books s ON s.library_id = $2 \
+             AND s.calibre_uuid = b.calibre_uuid WHERE b.id = $1 \
+           UNION ALL SELECT f.book_id FROM content JOIN book_formats f ON f.sha256 = hash \
+           UNION ALL SELECT f.book_id FROM content JOIN book_formats f \
+             ON f.original_sha256 = hash) \
          ORDER BY o.deleted_at NULLS FIRST LIMIT 1",
     )
     .bind(book)

@@ -68,6 +68,9 @@ ALTER TABLE book_formats
 CREATE INDEX idx_book_formats_outline ON book_formats (book_id)
     WHERE format = 'CBR' AND object_key IS NOT NULL AND outline_key IS DISTINCT FROM object_key;
 
+-- What is made of a file is told of it by its key.
+CREATE INDEX idx_book_formats_object ON book_formats (object_key);
+
 -- It says nothing of another file.
 CREATE FUNCTION forget_outline() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -99,6 +102,10 @@ CREATE TABLE reading_copies (
     PRIMARY KEY (book_id, format),
     FOREIGN KEY (book_id, format) REFERENCES book_formats (book_id, format) ON DELETE CASCADE
 );
+
+-- Those that have none are looked for all the time.
+CREATE INDEX idx_book_formats_kindle ON book_formats (book_id)
+    WHERE object_key IS NOT NULL AND format IN ('AZW3', 'AZW', 'MOBI', 'PRC');
 
 CREATE TRIGGER reading_copy_deleted AFTER DELETE ON reading_copies
     FOR EACH ROW WHEN (OLD.object_key IS NOT NULL) EXECUTE FUNCTION discard_scan_copy();

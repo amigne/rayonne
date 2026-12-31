@@ -545,6 +545,37 @@ async fn what_was_said_of_the_former_isbn_is_forgotten(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn what_was_said_of_the_former_title_is_forgotten(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    let shelves = shelves(&app, &[FOLIO]).await;
+    *shelves.busy.lock().unwrap() = true;
+    let path = add(&app, &writer, library, &epub("L'étranger", "")).await;
+    work(&app).await;
+    let waiting = "SELECT answers = '{}' FROM completions WHERE state = 'waiting'";
+    let empty = || async {
+        sqlx::query_scalar::<_, bool>(waiting)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap()
+    };
+    assert!(!empty().await);
+    // Nothing that names the book changed.
+    let other = json!({ "comments": "Mine" });
+    assert_eq!(app.patch(&writer, &path, other).await, StatusCode::OK);
+    assert!(!empty().await);
+    let title = json!({ "title": "Something else" });
+    assert_eq!(app.patch(&writer, &path, title).await, StatusCode::OK);
+    assert!(empty().await);
+    *shelves.busy.lock().unwrap() = false;
+    work(&app).await;
+    let book = app.get_json(&writer, &path).await;
+    assert_eq!(book["title"], "Something else");
+    assert!(book["publisher"].is_null(), "{book}");
+}
+
+#[sqlx::test]
 async fn an_isbn_only_among_the_identifiers_is_that_of_the_book(pool: PgPool) {
     let app = TestApp::new(pool);
     let library = app.library().await;

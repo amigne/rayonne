@@ -6,6 +6,9 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ## [Unreleased]
 
+The database is updated when the server starts: make a backup first, which is needed to go back to
+0.0.2. Downloading `docker-compose.yml` again is optional.
+
 ### Added
 
 - The button that reads a book chooses the format, when the browser can read several of them. It
@@ -60,6 +63,8 @@ Changes that matter to those who use or run Rayonne. The format follows
   a cut text, list of chapters, ISBN or cover is no longer kept. Waiting for its turn no longer
   counts as a failed try.
 - *Try failed files again* also looks for the ISBN, the length and the scanned pages of these files.
+- Correcting the title or the authors of a book that waits for its completion forgets what was said of
+  the former ones, as correcting its ISBN did: it no longer gets the summary of another book.
 - When memory is short, the system stops the reading of scans before the server.
 - After the embeddings server was off behind a proxy, books that were put aside come back at once.
 - A failure that comes once a dialog is closed is told, whatever the dialog, and a late answer no

@@ -9,11 +9,12 @@ use super::{Address, Problem};
 use crate::apart;
 use crate::error::AppError;
 use crate::kind::Kind;
+use crate::sources::isbn13;
 
 /// Its key, which would be seen by others on the command line.
 const KEY: &str = "RAYONNE_MODULE_KEY";
 
-/// Runs the command if it is this one: `check-module ADDRESS [ISBN] [TITLE]`.
+/// Runs the command if it is this one: `check-module ADDRESS [ISBN] [TITLE]`, with one of them, both or none.
 pub async fn run(args: &[String]) -> Result<bool> {
     let [command, url, rest @ ..] = args else {
         return Ok(false);
@@ -23,7 +24,8 @@ pub async fn run(args: &[String]) -> Result<bool> {
     }
     let (isbn, title) = match rest {
         [] => (None, None),
-        [isbn] => (Some(isbn), None),
+        [isbn] if isbn13(isbn).is_some() => (Some(isbn), None),
+        [title] => (None, Some(title)),
         [isbn, title] => (Some(isbn), Some(title)),
         _ => bail!("check-module takes an address, then an ISBN and a title that it knows"),
     };

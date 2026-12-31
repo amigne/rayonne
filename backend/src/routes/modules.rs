@@ -420,8 +420,12 @@ mod tests {
             "https://catalogue.example.org/books/1"
         );
         assert_eq!(found["proposals"]["publisher"], "Invented Press");
-        assert_eq!(found["cover"], "1");
-        let cover = format!("{book}/proposals/covers/{source}/1");
+        // It is asked for as it was told.
+        assert_eq!(found["cover"], format!("{source}/1"));
+        let cover = format!(
+            "{book}/proposals/covers/{}",
+            found["cover"].as_str().unwrap()
+        );
         let (status, image) = app.get(&writer, &cover).await;
         assert_eq!(status, StatusCode::OK);
         assert!(image.starts_with(&[0xff, 0xd8]));
@@ -651,6 +655,7 @@ mod tests {
         };
         let done = complete("The Lighthouse of Paper").await;
         assert_eq!(done["publisher"], "Invented Press");
+        assert_eq!(done["has_cover"], true);
         let origin = &done["completion"]["origins"]["publisher"];
         let mut sources: Vec<&str> = origin["sources"]
             .as_array()
