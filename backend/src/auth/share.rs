@@ -6,13 +6,13 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::{MatchedPath, Request};
 use axum::http::request::Parts;
-use axum::http::Method;
+use axum::http::{header, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use futures_util::{stream, StreamExt};
@@ -46,12 +46,23 @@ static READERS: Mutex<Option<Shares>> = Mutex::new(None);
 static SENDERS: Mutex<Option<Shares>> = Mutex::new(None);
 /// Without a byte of a file. A slow line takes the time that it needs.
 const MAX_SILENCE: Duration = Duration::from_secs(60);
+/// Answers of one person that are ready, and that their clients have not read yet, in KiB. They
+/// stay in memory until then.
+const MAX_UNREAD: usize = 64 << 10;
+/// Those that do not count.
+const SMALL: u64 = 64 << 10;
+static UNREAD: Mutex<Option<Shares>> = Mutex::new(None);
+
+/// Who sent a request, once it is known.
+#[derive(Clone, Default)]
+struct Sender(Arc<OnceLock<Who>>);
 
 /// Where a request keeps its place until its end.
 #[derive(Clone)]
 pub struct Place {
     shares: &'static Mutex<Option<Shares>>,
     kept: Arc<Mutex<Option<OwnedSemaphorePermit>>>,
+    sender: Sender,
     /// Closed when the client leaves.
     client: Arc<Semaphore>,
 }
@@ -108,30 +119,82 @@ fn sends_a_file(method: &Method, path: &str) -> bool {
 /// before.
 pub async fn keep(path: MatchedPath, mut request: Request, next: Next) -> Response {
     let route = rights::below_api(path.as_str());
+    let client = Client(Arc::new(Semaphore::new(0)));
+    let sender = Sender::default();
+    request.extensions_mut().insert(sender.clone());
     if is_apart(request.method(), route) {
         // What these have is short, and read at once.
-        return next
-            .run(request.map(|body| in_time(body, MAX_SENDING)))
-            .await;
+        let request = request.map(|body| in_time(body, MAX_SENDING));
+        let response = next.run(request).await;
+        // Files have their own limits.
+        let kind = response.headers().get(header::CONTENT_TYPE);
+        return match kind.is_some_and(|kind| kind.as_bytes().starts_with(b"application/json")) {
+            true => until_sent(response, &sender, &client.0).await,
+            false => response,
+        };
     }
     let sends = sends_a_file(request.method(), route);
-    let client = Client(Arc::new(Semaphore::new(0)));
     let kept = Arc::default();
     request.extensions_mut().insert(Place {
         shares: if sends { &SENDERS } else { &SHARES },
         kept: Arc::clone(&kept),
+        sender: sender.clone(),
         client: client.0.clone(),
     });
+    let present = client.0.clone();
     let request = request.map(|body| match sends {
         true => without_silence(body, MAX_SILENCE),
         false => in_time(body, MAX_SENDING),
     });
     let work = async move {
-        let response = next.run(request).await;
+        let response = until_sent(next.run(request).await, &sender, &present).await;
         drop(kept.lock().unwrap().take());
         response
     };
     to_its_end(work).await
+}
+
+/// An answer that keeps its room until it is sent.
+struct Unread {
+    content: Bytes,
+    _room: OwnedSemaphorePermit,
+}
+
+impl AsRef<[u8]> for Unread {
+    fn as_ref(&self) -> &[u8] {
+        &self.content
+    }
+}
+
+/// Waits until the former answers of this person are read, if they are large. A client that asks and
+/// never reads would otherwise fill the memory. What is sent in pieces is not concerned.
+async fn until_sent(response: Response, sender: &Sender, client: &Semaphore) -> Response {
+    let size = response.body().size_hint().exact();
+    let (Some(who), Some(size)) = (sender.0.get(), size.filter(|size| *size > SMALL)) else {
+        return response;
+    };
+    let wanted = size.div_ceil(1024).min(MAX_UNREAD as u64) as u32;
+    let share = share_of(&UNREAD, *who, MAX_UNREAD);
+    let room = tokio::select! {
+        biased;
+        // Nobody reads this answer.
+        _ = client.acquire() => return AppError::TooFast(5).into_response(),
+        room = tokio::time::timeout(PATIENCE, share.acquire_many_owned(wanted)) => room,
+    };
+    let Ok(Ok(room)) = room else {
+        return AppError::TooFast(5).into_response();
+    };
+    let (parts, body) = response.into_parts();
+    match axum::body::to_bytes(body, usize::MAX).await {
+        Ok(content) => {
+            let content = Bytes::from_owner(Unread {
+                content,
+                _room: room,
+            });
+            Response::from_parts(parts, content.into())
+        }
+        Err(e) => AppError::Internal(e.to_string()).into_response(),
+    }
 }
 
 /// Goes on when the client leaves.
@@ -201,6 +264,9 @@ pub async fn to_read(person: &AuthUser) -> Result<OwnedSemaphorePermit, AppError
 /// took long enough for their rights to be looked at again.
 pub async fn take(parts: &Parts, person: &AuthUser) -> Result<bool, AppError> {
     let start = tokio::time::Instant::now();
+    if let Some(Sender(sender)) = parts.extensions.get() {
+        let _ = sender.set(person.who());
+    }
     if let Some(place) = parts.extensions.get::<Place>() {
         place.take(person).await?;
     }
@@ -211,6 +277,7 @@ impl Place {
     /// Same, for a route that finds by itself who the person is.
     pub async fn take(&self, person: &AuthUser) -> Result<(), AppError> {
         let who = person.who();
+        let _ = self.sender.0.set(who);
         // Several parts of a request ask who sent it.
         if self.kept.lock().unwrap().is_some() {
             return Ok(());
@@ -332,6 +399,48 @@ pub mod tests {
         assert!(soon(&program).await.is_ok());
         kept.pop();
         assert!(soon(&busy).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn answers_that_nobody_reads_are_counted() {
+        let size = MAX_UNREAD * 1024 / 2;
+        let answer = move |request: Request| async move {
+            let parts = request.into_parts().0;
+            let id = parts.headers["person"].to_str().unwrap().parse().unwrap();
+            take(&parts, &person(id, false)).await?;
+            let size = if parts.uri.query().is_some() {
+                10
+            } else {
+                size
+            };
+            let json = [(header::CONTENT_TYPE, "application/json")];
+            Ok::<_, AppError>((json, "a".repeat(size)))
+        };
+        // The second one has no place of its own.
+        for path in ["/api/large", "/api/books/:id/proposals"] {
+            let router = Router::new()
+                .route(path, get(answer).post(answer))
+                .route_layer(axum::middleware::from_fn(keep));
+            let ask = |who: Uuid, query: &str| {
+                let request = Request::post(format!("{path}{query}"))
+                    .header("person", who.to_string())
+                    .body(Body::empty());
+                let asked = router.clone().oneshot(request.unwrap());
+                tokio::time::timeout(Duration::from_secs(2), asked)
+            };
+            let (busy, other) = (Uuid::new_v4(), Uuid::new_v4());
+            let first = ask(busy, "").await.unwrap().unwrap();
+            assert_eq!(first.body().size_hint().exact(), Some(size as u64));
+            let _second = ask(busy, "").await.unwrap().unwrap();
+            assert!(ask(busy, "").await.is_err());
+            // What is small still comes, and others do not wait.
+            assert!(ask(busy, "?small").await.is_ok());
+            assert!(ask(other, "").await.is_ok());
+            let read = axum::body::to_bytes(first.into_body(), size).await.unwrap();
+            assert_eq!(read.len(), size);
+            drop(read);
+            assert!(ask(busy, "").await.is_ok());
+        }
     }
 
     #[tokio::test]

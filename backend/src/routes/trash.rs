@@ -1,8 +1,9 @@
 //! Trash: books are first hidden, then restored or permanently deleted.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::types::Json as Jsonb;
 use uuid::Uuid;
@@ -37,10 +38,21 @@ fn not_in_trash() -> AppError {
     AppError::rejected("not_in_trash", "this book is not in the trash")
 }
 
-pub async fn list_trash(
+/// Books of the trash that are given at once.
+const PAGE: usize = 200;
+
+#[derive(Deserialize)]
+struct Shown {
+    /// How many are on screen already.
+    #[serde(default)]
+    offset: u32,
+}
+
+async fn list_trash(
     State(state): State<AppState>,
     user: AuthUser,
     Path(library_id): Path<Uuid>,
+    Query(Shown { offset }): Query<Shown>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_write(&state.pool, &user, library_id).await?;
     type Trashed = (
@@ -51,18 +63,22 @@ pub async fn list_trash(
         Vec<String>,
         String,
     );
-    let books: Vec<Trashed> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+    let mut books: Vec<Trashed> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT b.id, b.kind, b.title, CASE WHEN {PERIODICAL} THEN {ISSUE} END, \
          ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
                WHERE ba.book_id = b.id AND ba.main \
          AND b.kind NOT IN ('newspaper', 'magazine') ORDER BY ba.position LIMIT 10), \
          to_char(b.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
          FROM books b WHERE b.library_id = $1 AND b.deleted_at IS NOT NULL \
-         ORDER BY b.deleted_at DESC, b.title"
+         ORDER BY b.deleted_at DESC, b.title, b.id LIMIT $2 OFFSET $3"
     )))
     .bind(library_id)
+    .bind(PAGE as i64 + 1)
+    .bind(i64::from(offset))
     .fetch_all(&state.pool)
     .await?;
+    let more = books.len() > PAGE;
+    books.truncate(PAGE);
     let books: Vec<Value> = books
         .into_iter()
         .map(|(id, kind, title, issue, authors, deleted_at)| {
@@ -70,7 +86,7 @@ pub async fn list_trash(
                 "deleted_at": deleted_at })
         })
         .collect();
-    Ok(Json(json!({ "books": books })))
+    Ok(Json(json!({ "books": books, "more": more })))
 }
 
 async fn trash_book(
@@ -307,6 +323,7 @@ mod tests {
             .get_json(&writer, &format!("/libraries/{library}/trash"))
             .await;
         assert_eq!(trash["books"][0]["id"], json!(book));
+        assert_eq!(trash["more"], json!(false));
 
         let status = app.post(&writer, &format!("{path}/restore"), EMPTY).await;
         assert_eq!(status, StatusCode::OK);
@@ -426,5 +443,29 @@ mod tests {
             ),
             (0, 1, 1)
         );
+    }
+
+    #[sqlx::test]
+    async fn a_large_trash_comes_in_parts(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", true).await;
+        sqlx::query(
+            "INSERT INTO books (library_id, title, deleted_at) \
+             SELECT $1, 'Book ' || n, now() FROM generate_series(1, 250) n",
+        )
+        .bind(library)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let mut found = std::collections::HashSet::new();
+        for (offset, count, more) in [(0, 200, true), (200, 50, false), (250, 0, false)] {
+            let path = format!("/libraries/{library}/trash?offset={offset}");
+            let trash = app.get_json(&writer, &path).await;
+            let books = trash["books"].as_array().unwrap();
+            assert_eq!((books.len(), &trash["more"]), (count, &json!(more)));
+            found.extend(books.iter().map(|b| b["id"].to_string()));
+        }
+        assert_eq!(found.len(), 250);
     }
 }
