@@ -222,6 +222,11 @@ pub struct AuthUser {
 }
 
 impl AuthUser {
+    /// Whose share of the server they use: their programs have another one.
+    pub fn who(&self) -> share::Who {
+        (self.id, self.limits.is_some())
+    }
+
     /// Names them in the entry of the audit log.
     pub fn told(&self) {
         audit::actor(self.id, &self.email);

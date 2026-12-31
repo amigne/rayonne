@@ -756,7 +756,7 @@ mod tests {
         let open = all.open(started.ticket, user, "/My books");
         let (source, _using) = open.await.unwrap();
         let url = Url::parse(&source.url).unwrap();
-        let answer = webdav::fetch_from(&url, &source, &local(), 1000).await;
+        let answer = webdav::fetch_from(&url, &source, &local(), 1000, ()).await;
         assert_eq!(code(answer), "webdav_no_library");
         assert_eq!(
             seen.lock().unwrap().downloads,

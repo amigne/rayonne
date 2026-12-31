@@ -602,6 +602,7 @@ describe('the notes of a reader', () => {
 describe('when the page loads', () => {
   it('only a session that is over signs out', async () => {
     setToken('abc');
+    localStorage.setItem('rayonne_last_libraries', 'kept');
     const me = vi.spyOn(api, 'me').mockRejectedValueOnce(down);
     render(App);
     expect((await screen.findByRole('alert')).textContent).toContain(
@@ -612,10 +613,13 @@ describe('when the page loads', () => {
     await userEvent.click(button('Réessayer'));
     await screen.findByRole('alert');
     expect(getToken()).toBe('abc');
+    expect(localStorage.getItem('rayonne_last_libraries')).toBe('kept');
     me.mockRejectedValueOnce(new ApiError(401, 'signed_out', 'Signed out'));
     await userEvent.click(button('Réessayer'));
     await screen.findByLabelText('Mot de passe');
     expect(getToken()).toBeNull();
+    // Nor what they looked at last, which the next person would find.
+    expect(localStorage.getItem('rayonne_last_libraries')).toBeNull();
   });
 });
 

@@ -194,7 +194,7 @@ async fn list_books(
 
     let page = books::find(&state, &scope, &query).await?;
     let bytes = records::weigh(&state.pool, &page.books).await?;
-    let room = state.comics.list_room(user.id, bytes).await?;
+    let room = state.comics.list_room(user.who(), bytes).await?;
     let found = Found {
         total: page.total,
         limit: page.limit,
@@ -348,7 +348,7 @@ async fn change_books(
         changed.truncate(end.max(1));
     }
     let bytes = weights[..changed.len()].iter().sum();
-    let room = state.comics.list_room(user.id, bytes).await?;
+    let room = state.comics.list_room(user.who(), bytes).await?;
     let records = records::read(&state.pool, &user, &changed).await?;
     let mut records = records.into_iter().peekable();
     let results: Vec<Value> = changes

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::redirect::Policy;
-use reqwest::{header, Client, Response, StatusCode, Url};
+use reqwest::{header, Client, ClientBuilder, IntoUrl, RequestBuilder, Response, StatusCode, Url};
 use serde::de::DeserializeOwned;
 
 /// What tells why a request failed.
@@ -51,22 +51,75 @@ pub async fn reason(mut response: Response) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// Follows the redirections of a public service: to itself, or to another public name with
-/// HTTPS. An answer cannot lead to the servers around this one.
-pub fn to_public_names() -> Policy {
-    Policy::custom(|attempt| {
-        let previous = attempt.previous();
-        if previous.len() > 5 {
-            return attempt.error("too many redirections");
+/// Asks a source, whose address the administrator can choose, and follows its redirections: to
+/// itself, or to another public name with HTTPS. An answer cannot lead to the servers around this
+/// one, whatever the DNS says of this name.
+pub struct Follower {
+    first: Client,
+    others: Client,
+}
+
+const MAX_REDIRECTIONS: usize = 5;
+
+impl Follower {
+    pub fn new(builder: impl Fn() -> ClientBuilder) -> Self {
+        let build = |builder: ClientBuilder| {
+            let builder = builder.redirect(Policy::none());
+            builder.build().expect("an HTTP client")
+        };
+        Self {
+            first: build(builder()),
+            others: build(only_public(builder())),
         }
-        let is_same = previous
-            .last()
-            .is_some_and(|from| is_same_server(from, attempt.url()));
-        match is_same || is_public(attempt.url()) {
-            true => attempt.follow(),
-            false => attempt.stop(),
+    }
+
+    pub fn get(&self, address: impl IntoUrl) -> RequestBuilder {
+        self.first.get(address)
+    }
+
+    /// The answer is that of a redirection when it is not followed.
+    pub async fn send(&self, request: RequestBuilder) -> reqwest::Result<Response> {
+        let mut request = request.build()?;
+        let mut client = &self.first;
+        for _ in 0..MAX_REDIRECTIONS {
+            let again = request.try_clone();
+            let response = client.execute(request).await?;
+            let (Some(to), Some(mut next)) = (redirection(&response), again) else {
+                return Ok(response);
+            };
+            if !is_same_server(response.url(), &to) {
+                if !is_public(&to) {
+                    return Ok(response);
+                }
+                client = &self.others;
+                // It was for the first one.
+                next.headers_mut().remove(header::AUTHORIZATION);
+            }
+            *next.url_mut() = to;
+            request = next;
         }
-    })
+        client.execute(request).await
+    }
+}
+
+/// Where an answer sends to.
+fn redirection(response: &Response) -> Option<Url> {
+    let is_one = matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308);
+    let to = response
+        .headers()
+        .get(header::LOCATION)
+        .filter(|_| is_one)?;
+    response.url().join(to.to_str().ok()?).ok()
+}
+
+/// Never goes to the servers around this one. A proxy looks for the names by itself.
+pub fn only_public(builder: ClientBuilder) -> ClientBuilder {
+    let is_proxy = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    let names = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
+    match names.into_iter().any(is_proxy) {
+        true => builder,
+        false => builder.dns_resolver(Arc::new(PublicNames)),
+    }
 }
 
 fn is_same_server(from: &Url, to: &Url) -> bool {
@@ -250,6 +303,42 @@ mod tests {
     use axum::Router;
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_source_leads_to_itself_but_not_to_the_servers_around() {
+        use axum::http::HeaderMap;
+        use axum::response::Redirect;
+
+        async fn serve(app: Router) -> String {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = format!("http://{}", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            address
+        }
+        let secret = serve(Router::new().route("/", get(|| async { "secret" }))).await;
+        let app = Router::new()
+            .route("/moved", get(|| async { Redirect::temporary("/here") }))
+            .route("/loop", get(|| async { Redirect::temporary("/loop") }))
+            .route("/out", get(|| async move { Redirect::temporary(&secret) }))
+            .route(
+                "/here",
+                get(|sent: HeaderMap| async move {
+                    let key = sent.get(header::AUTHORIZATION);
+                    key.map_or("", |key| key.to_str().unwrap()).to_string()
+                }),
+            );
+        let source = serve(app).await;
+        let follower = Follower::new(Client::builder);
+        let ask = async |path: &str| {
+            let request = follower.get(format!("{source}{path}"));
+            let request = request.header(header::AUTHORIZATION, "Token t");
+            follower.send(request).await.unwrap()
+        };
+        assert_eq!(ask("/moved").await.text().await.unwrap(), "Token t");
+        for path in ["/out", "/loop"] {
+            assert_eq!(ask(path).await.status(), 307, "{path}");
+        }
+    }
 
     #[test]
     fn only_addresses_of_the_internet_are_public() {

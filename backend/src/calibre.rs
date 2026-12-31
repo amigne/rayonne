@@ -569,14 +569,18 @@ impl CalibreLibrary {
     }
 
     /// Same as [`open_chosen`](Self::open_chosen), beside the requests: it can take long.
-    pub async fn open_apart(root: PathBuf) -> Result<Self, AppError> {
+    /// Keeps `held` meanwhile, even for those who leave, and gives it back.
+    pub async fn open_apart<T: Send + 'static>(
+        root: PathBuf,
+        held: T,
+    ) -> Result<(Self, T), AppError> {
         // Of all the people who ask at the same time.
         static READING: Semaphore = Semaphore::const_new(2);
         let place = READING.acquire().await;
         let read = tokio::task::spawn_blocking(move || {
             // It goes on for those who leave.
             let _place = place;
-            Self::open(root)
+            Self::open(root).map(|library| (library, held))
         });
         let read = read.await.map_err(|e| AppError::Internal(e.to_string()))?;
         read.map_err(Self::unreadable)

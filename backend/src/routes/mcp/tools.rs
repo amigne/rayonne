@@ -718,7 +718,7 @@ async fn find(
         has_more =
             offset.saturating_add(page.books.len() as i64) < page.total && !page.books.is_empty();
         let bytes = records::weigh(&state.pool, &page.books).await?;
-        let _room = state.comics.list_room(user.id, bytes).await?;
+        let _room = state.comics.list_room(user.who(), bytes).await?;
         for record in records::read(&state.pool, user, &page.books).await? {
             let brief = serde_json::to_value(&record).map_err(|e| anyhow::anyhow!(e))?;
             documents.push(json!({

@@ -316,7 +316,9 @@ pub async fn add_with(
         });
     }
 
+    let reading = share::to_read(user).await?;
     let (format, meta) = metadata::inspect(format, &filename, data.clone()).await?;
+    drop(reading);
     let title = meta.title.clone();
     let book_id = import::create_book_from_upload(
         &state.pool,
@@ -389,7 +391,9 @@ pub async fn put_format(
     auth::ensure_library_write(&state.pool, &user, library_id).await?;
     let claimed = metadata::supported(&received.claimed)?;
     let (data, filename) = (received.data, received.filename);
+    let reading = share::to_read(&user).await?;
     let (format, _) = metadata::inspect(claimed, &filename, data.clone()).await?;
+    drop(reading);
     audit::detail("format", format);
 
     let sha = sha256(&data).await?;
@@ -1080,7 +1084,7 @@ pub async fn book_cover(
     let key = cover.ok_or_else(|| AppError::rejected("no_cover", "the book has no cover"))?;
     let store = state.store.clone();
     let load = move || Ok(store.load(&key)?);
-    let bytes = state.comics.cover(user.id, load).await?;
+    let bytes = state.comics.cover(user.who(), load).await?;
     Ok(([(header::CONTENT_TYPE, "image/jpeg")], bytes).into_response())
 }
 

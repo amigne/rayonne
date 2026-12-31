@@ -159,7 +159,7 @@ impl<'a> Pixels<'a> {
 }
 
 /// For the images of one file, all together: many can each take as long as they may.
-const MAX_TIME: Duration = Duration::from_secs(3 * 3600);
+const MAX_TIME: Duration = Duration::from_secs(3600);
 
 /// The time that is left for the images of a file.
 pub struct Time(Instant);

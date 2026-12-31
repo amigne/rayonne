@@ -20,7 +20,7 @@ use uuid::Uuid;
 use super::edit::{writable_book, MAX_COVER_BYTES};
 use super::AppState;
 use crate::apart;
-use crate::auth::AuthUser;
+use crate::auth::{share, AuthUser};
 use crate::comic::blocking;
 use crate::error::AppError;
 use crate::inside;
@@ -66,6 +66,7 @@ async fn inside(
     .fetch_all(&state.pool)
     .await?;
 
+    let _reading = share::to_read(&user).await?;
     let place = tokio::time::timeout(PATIENCE, PLACES.acquire()).await;
     let _place = place
         .map_err(|_| AppError::TooFast(5))?
@@ -116,6 +117,7 @@ async fn at_address(
         };
         AppError::rejected(code, message)
     })?;
+    let _reading = share::to_read(&user).await?;
     let Some(image) = apart::cover(&image).await? else {
         return Err(AppError::rejected(
             "image_unreadable",

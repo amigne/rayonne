@@ -83,7 +83,10 @@ pub async fn of_pdf(file: &Content) -> Result<Vec<Found>, PdfError> {
             String::new()
         }
     };
-    Ok(choose(&page_sizes(&sizes), &covered(&pictures), &text))
+    // Thousands of pages can take a while.
+    let work = move || choose(&page_sizes(&sizes), &covered(&pictures), &text);
+    let found = tokio::task::spawn_blocking(work).await;
+    found.map_err(|e| PdfError::File(e.into()))
 }
 
 /// Width and height of each page, in points.
