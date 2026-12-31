@@ -311,7 +311,7 @@ export const messages: Record<Locale, Dict> = {
     'audit_settings.sources': 'Sources de métadonnées',
     modules: 'Modules de sources',
     modules_hint:
-      'Un module est un petit programme, à côté de Rayonne, qui cherche des livres dans un autre catalogue. Il reçoit le type, l’ISBN, le titre, les auteurs, la série et la langue d’un document, et rien d’autre. Celui qui le fait fonctionner répond de son droit d’utiliser ce catalogue.',
+      'Un module est un petit programme, à côté de Rayonne, qui cherche des livres dans un autre catalogue. Il reçoit le type, l’ISBN, le titre, les auteurs, la série avec le numéro et la langue d’un document, et rien d’autre. Celui qui le fait fonctionner répond de son droit d’utiliser ce catalogue.',
     modules_none: 'Aucun module.',
     module_add: 'Ajouter un module',
     module_url: 'Adresse du module',
@@ -1136,6 +1136,8 @@ export const messages: Record<Locale, Dict> = {
     clean_epub_known: 'autre livre, sorti d’ici : la bibliothèque l’a déjà, {to}',
     clean_epub_known_kept:
       'autre livre, gardé car le livre y mène : la bibliothèque l’a déjà, {to}',
+    clean_epub_known_trash:
+      'autre livre, gardé : la bibliothèque ne l’a que dans sa corbeille, qui peut être vidée',
     clean_epub_in_trash: 'autre livre, gardé : le document qui le contient est dans la corbeille',
     clean_epub_unreadable: 'autre livre, gardé : il ne s’ouvre pas, ou il est protégé',
     clean_epub_limit: 'autre livre, gardé : ce fichier en contient trop, ou trop imbriqués',
@@ -2024,7 +2026,7 @@ export const messages: Record<Locale, Dict> = {
     'audit_settings.sources': 'Sources of metadata',
     modules: 'Source modules',
     modules_hint:
-      'A module is a small program, next to Rayonne, that finds books in another catalogue. It gets the type, ISBN, title, authors, series and language of a document, and nothing else. Whoever runs it answers for the right to use this catalogue.',
+      'A module is a small program, next to Rayonne, that finds books in another catalogue. It gets the type, ISBN, title, authors, series with the number and language of a document, and nothing else. Whoever runs it answers for the right to use this catalogue.',
     modules_none: 'No module.',
     module_add: 'Add a module',
     module_url: 'Address of the module',
@@ -2833,6 +2835,8 @@ export const messages: Record<Locale, Dict> = {
     clean_epub_known: 'another book, taken out: the library already has it, {to}',
     clean_epub_known_kept:
       'another book, kept since the book leads to it: the library already has it, {to}',
+    clean_epub_known_trash:
+      'another book, kept: the library only has it in its trash, which can be emptied',
     clean_epub_in_trash: 'another book, kept: the document that holds it is in the trash',
     clean_epub_unreadable: 'another book, kept: it does not open, or is protected',
     clean_epub_limit: 'another book, kept: this file holds too many, or too deep in each other',

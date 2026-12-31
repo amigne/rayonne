@@ -108,6 +108,11 @@ pub async fn restore_book(
     Ok(Json(json!({ "id": book_id })))
 }
 
+/// What the log says of a file that kept the books inside it, because it was in the trash.
+pub fn left_in_trash() -> Value {
+    json!({ "decisions": [{ "code": "epub_in_trash" }] })
+}
+
 /// Takes a book out of the trash of a library. The caller checks the rights.
 pub async fn restore(pool: &sqlx::PgPool, library: Uuid, book: Uuid) -> Result<(), AppError> {
     // The other books that its file holds were left in it: they can be taken out now.
@@ -116,11 +121,12 @@ pub async fn restore(pool: &sqlx::PgPool, library: Uuid, book: Uuid) -> Result<(
            WHERE id = $1 AND library_id = $2 AND deleted_at IS NOT NULL RETURNING id), \
          again AS (UPDATE book_formats f SET clean_key = NULL, clean_tries = 0 FROM back \
            WHERE f.book_id = back.id \
-           AND f.clean_log @> '{\"decisions\": [{\"code\": \"epub_in_trash\"}]}') \
+           AND f.clean_log @> $3) \
          SELECT FROM back",
     )
     .bind(book)
     .bind(library)
+    .bind(left_in_trash())
     .execute(pool)
     .await?;
     // It was restored or deleted for good in the meantime.

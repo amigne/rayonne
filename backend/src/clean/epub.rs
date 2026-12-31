@@ -75,6 +75,7 @@ pub(super) struct Doc {
     pub text: String,
     pub refs: Vec<Ref>,
     pub scripts: Vec<String>,
+    loose: Vec<String>,
     /// Its addresses do not start from its folder.
     pub based: bool,
 }
@@ -82,6 +83,14 @@ pub(super) struct Doc {
 impl Doc {
     pub fn new(name: &str, class: Class, content: &[u8]) -> Self {
         let (text, editable) = match std::str::from_utf8(content) {
+            // UTF-16 that does not say so.
+            Ok(text) if text.contains('\0') => {
+                let encoding = match text.starts_with('\0') {
+                    true => encoding_rs::UTF_16BE,
+                    false => encoding_rs::UTF_16LE,
+                };
+                (encoding.decode(content).0.into_owned(), false)
+            }
             Ok(text) => (text.to_string(), !declares_other(text)),
             // Another encoding, which the start of the file may give.
             Err(_) => (encoding_rs::UTF_8.decode(content).0.into_owned(), false),
@@ -108,6 +117,7 @@ impl Doc {
             text,
             refs: found.refs,
             scripts: found.scripts,
+            loose: found.loose,
             based: found.based,
         }
     }
@@ -120,7 +130,8 @@ impl Doc {
     fn free_texts(&self) -> Vec<String> {
         let whole = matches!(self.class, Class::Script | Class::Other) || self.based;
         let whole = whole.then(|| self.text.to_lowercase());
-        let scripts = self.scripts.iter().map(|s| s.to_lowercase());
+        let scripts = self.scripts.iter().chain(&self.loose);
+        let scripts = scripts.map(|s| s.to_lowercase());
         whole.into_iter().chain(scripts).collect()
     }
 }
@@ -528,6 +539,11 @@ impl Book<'_> {
                 let is_first = properties
                     .split_whitespace()
                     .any(|p| matches!(p, "nav" | "cover-image"));
+                // These only say what is in it.
+                let has_role = properties.split_whitespace().any(|p| {
+                    let content = ["svg", "mathml", "scripted", "remote-resources", "switch"];
+                    !content.contains(&p)
+                });
                 let unusual = tag.attributes.iter().any(|a| {
                     let usual = ["id", "href", "media-type", "properties"];
                     let is_usual = usual.contains(&a.name) || LEADING.contains(&a.name);
@@ -537,9 +553,10 @@ impl Book<'_> {
                     || is_first
                     || is_cover
                     || media_type == "application/x-dtbncx+xml"
+                    || r.value.to_ascii_lowercase().ends_with(".ncx")
                 {
                     Need::Yes
-                } else if unusual || end.is_none() {
+                } else if unusual || has_role || end.is_none() {
                     Need::Maybe
                 } else {
                     Need::No

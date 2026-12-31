@@ -319,6 +319,16 @@ describe('the date of a book', () => {
     expect(sent).toEqual({ pubdate: '1971-01-01', date_precision: 'day' });
   });
 
+  it('is not lost when a day is asked for and not given', async () => {
+    const user = userEvent.setup();
+    const edit = vi.spyOn(api, 'editBook').mockResolvedValue(undefined);
+    render(EditBookDialog, { ...props(), book: record({ pubdate: '2020-05' }) });
+    await pick(user, 'day');
+    expect(field(fr.date_day).required).toBe(true);
+    await user.click(button(fr.save));
+    expect(edit).not.toHaveBeenCalled();
+  });
+
   it('is unknown, even when there was none', async () => {
     const unknown = { pubdate: '' };
     expect(await saved({ pubdate: null }, (user) => pick(user, 'unknown'))).toEqual(unknown);

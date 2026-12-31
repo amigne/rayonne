@@ -289,6 +289,18 @@ async fn years_completed_by_the_former_versions_are_years_again(pool: PgPool) {
     .await
     .unwrap();
 
+    sqlx::query(
+        "WITH b AS (INSERT INTO batches (library_id, sources, language, books) \
+           SELECT library_id, '{}', 'fra', 1 FROM books WHERE id = $1 RETURNING id) \
+         INSERT INTO batch_books (book_id, batch_id, position, answers) \
+         SELECT $1, id, 1, $2 FROM b",
+    )
+    .bind(first)
+    .bind(r#"{"bnf":{"published":"1971-01-01","title":"1971-01-01"}}"#)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
     let migration = include_str!("../../migrations/0004_version_0_1_0.sql");
     let dates = migration.split_once("-- Books and comics can have a month");
     sqlx::raw_sql(dates.unwrap().1.split_once('\n').unwrap().1)
@@ -324,6 +336,11 @@ async fn years_completed_by_the_former_versions_are_years_again(pool: PgPool) {
         answers,
         r#"{"bnf":{"published":"1971","title":"1971-01-01"}}"#
     );
+    let batch: String = sqlx::query_scalar("SELECT answers FROM batch_books")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(batch, answers);
     assert_eq!(before["values"]["pubdate"], "1970");
     assert_eq!(verdict["picks"][0]["among"], years);
 }
@@ -1004,6 +1021,12 @@ async fn the_ai_describes_what_no_source_knows_only_if_asked_to(pool: PgPool) {
     assert_eq!(state["ai"]["unknown"], true);
     assert_eq!(state["ai"]["enabled"], true);
 
+    // It was inside another book: this is not a subject.
+    let id: Uuid = path.rsplit('/').next().unwrap().parse().unwrap();
+    let mut db = app.pool.acquire().await.unwrap();
+    let tag = ["SYSTEM:Embedded".to_string()];
+    let added = crate::import::add_tags(&mut db, library, id, &tag);
+    added.await.unwrap();
     app.post_json(&admin, &settings, json!({})).await;
     work(&app).await;
     let written = (json!("About a man."), json!("ai_alone"));
@@ -1020,7 +1043,7 @@ async fn the_ai_describes_what_no_source_knows_only_if_asked_to(pool: PgPool) {
     assert_eq!(found, expected);
     let book = app.get_json(&admin, &path).await;
     assert_eq!(book["title"], "L'étranger");
-    assert_eq!(book["tags"], json!(["Novel"]));
+    assert_eq!(book["tags"], json!(["Novel", "SYSTEM:Embedded"]));
     {
         let asked = asked.lock().unwrap();
         assert_eq!(asked.len(), 1);
@@ -1040,7 +1063,7 @@ async fn the_ai_describes_what_no_source_knows_only_if_asked_to(pool: PgPool) {
     let book = app.get_json(&admin, &path).await;
     assert_eq!(
         (&book["comments"], &book["tags"]),
-        (&Value::Null, &json!([]))
+        (&Value::Null, &json!(["SYSTEM:Embedded"]))
     );
 
     // Confirmed, it is still marked as written by the AI.

@@ -210,3 +210,8 @@ UPDATE completions c SET answers = regexp_replace(c.answers,
     '"(published|pubdate)":\s*"(\d{4})-01-01"', '"\1":"\2"', 'g')
 FROM books b WHERE b.id = c.book_id AND b.kind NOT IN ('newspaper', 'magazine')
     AND c.answers ~ '"(published|pubdate)":\s*"\d{4}-01-01"';
+-- And to those of a batch that wait for someone.
+UPDATE batch_books w SET answers = regexp_replace(w.answers,
+    '"(published|pubdate)":\s*"(\d{4})-01-01"', '"\1":"\2"', 'g')
+FROM books b WHERE b.id = w.book_id AND b.kind NOT IN ('newspaper', 'magazine')
+    AND w.answers ~ '"(published|pubdate)":\s*"\d{4}-01-01"';

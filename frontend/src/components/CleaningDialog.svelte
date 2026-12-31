@@ -46,7 +46,7 @@
   /** When the simulation that is shown was started: the state is read again and again. */
   const foreseen = $derived(run?.simulation && simulated ? run.started_at : '');
   const simulation = $derived(!!foreseen);
-  const filter = $derived({ kind, book: book?.id, simulation });
+  const filter = $derived({ kind, book: book?.id, simulation, foreseen });
   /** Texts of the last run: another one starts the log again. */
   const about = $derived(
     run?.simulation ? ('cleaning_simulation' as const) : ('cleaning' as const),

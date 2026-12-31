@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::batches::MAX_CHOSEN;
 use super::books::{find_up_to, ListQuery};
 use super::moves::{allowed, move_one, nobody_loses};
-use super::AppState;
+use super::{trash, AppState};
 use crate::audit;
 use crate::auth::rights::Right;
 use crate::auth::{self, AuthUser};
@@ -107,13 +107,17 @@ async fn set_trashed(
     // Always in the same order, so that two requests cannot wait for each other.
     let changed: Vec<Uuid> = sqlx::query_scalar(
         "WITH held AS (SELECT id FROM books WHERE id = ANY($1) AND library_id = $2 \
-           AND (deleted_at IS NULL) = $3 ORDER BY id FOR UPDATE) \
-         UPDATE books b SET deleted_at = CASE WHEN $3 THEN now() END FROM held \
-         WHERE b.id = held.id RETURNING b.id",
+           AND (deleted_at IS NULL) = $3 ORDER BY id FOR UPDATE), \
+         changed AS (UPDATE books b SET deleted_at = CASE WHEN $3 THEN now() END FROM held \
+           WHERE b.id = held.id RETURNING b.id), \
+         again AS (UPDATE book_formats f SET clean_key = NULL, clean_tries = 0 FROM changed \
+           WHERE NOT $3 AND f.book_id = changed.id AND f.clean_log @> $4) \
+         SELECT id FROM changed",
     )
     .bind(books)
     .bind(library)
     .bind(trashed)
+    .bind(trash::left_in_trash())
     .fetch_all(pool)
     .await?;
     if changed.is_empty() {

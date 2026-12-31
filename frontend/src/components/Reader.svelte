@@ -65,6 +65,8 @@
   let startPage = $state(0);
   let comic = $state<ComicPages>();
   let openedPage: number | null = null;
+  /** Where the pages of the PDF are. */
+  let pdfPlace: Place | null = null;
   let settings = $state<ReaderSettings>({ double_page: false, rtl: false });
   // PDFs. The pages are counted from 1 here.
   let pdfFile = $state.raw<PartialFile | null>(null);
@@ -275,6 +277,12 @@
     }
   }
 
+  /** Keeps the place where the reader is, before another one is looked at. */
+  function look(from: Place | null): void {
+    if (from && !(looking && before)) before = from;
+    looking = true;
+  }
+
   /** Follows a link of the EPUB, and keeps the place where it was. */
   async function follow(place: string | null): Promise<void> {
     if (place === null) {
@@ -282,8 +290,7 @@
       return;
     }
     const former = { looking, before };
-    if (epub?.place && !(looking && before)) before = { cfi: epub.place };
-    looking = true;
+    look(epub?.place ? { cfi: epub.place } : null);
     if ((await goToCfi(place)) === 'lost') ({ looking, before } = former);
   }
 
@@ -340,6 +347,7 @@
 
   function onPdfTurn(at: PdfLocation, count: number, moved: boolean, read: boolean): void {
     page = at.page;
+    pdfPlace = { ...at };
     pageCount = count;
     if (moved) looking = false;
     savePos(at, read);
@@ -407,10 +415,13 @@
 
   function goTo(a: Annotation): void {
     if (kind === 'epub' && a.location?.cfi) {
-      void goToCfi(a.location.cfi);
+      void follow(a.location.cfi);
     } else if (kind === 'comic' && typeof a.location?.page === 'number') {
+      look({ page });
+      openedPage = null;
       void comic?.show(a.location.page);
     } else if (kind === 'pdf' && a.location?.page) {
+      look(pdfPlace);
       showPdf(a.location);
     }
   }
@@ -758,6 +769,7 @@
                 location,
               }))}
               onTurn={onPdfTurn}
+              onFollow={() => look(pdfPlace)}
               onSelect={(selected) => (canHighlight = selected)}
               onReload={reload}
             />
