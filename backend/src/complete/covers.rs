@@ -175,7 +175,7 @@ pub async fn found_in_file(db: &mut PgConnection, book: Uuid, key: &str) -> sqlx
     let lacks: Option<bool> = sqlx::query_scalar(
         "SELECT cover_object_key IS NULL AND deleted_at IS NULL AND NOT EXISTS \
          (SELECT FROM book_origins o WHERE o.book_id = b.id AND o.field = 'cover' \
-          AND o.origin = 'person') FROM books b WHERE id = $1 FOR UPDATE",
+          AND o.origin = 'person') FROM books b WHERE id = $1 FOR NO KEY UPDATE",
     )
     .bind(book)
     .fetch_optional(&mut *db)

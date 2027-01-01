@@ -424,7 +424,7 @@ impl Completer {
         let mut tx = self.pool.begin().await?;
         // As every change of a book does, so that they come one after the other.
         let isbn: Option<Option<String>> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT {} FROM books b WHERE b.id = $1 AND b.deleted_at IS NULL FOR UPDATE",
+            "SELECT {} FROM books b WHERE b.id = $1 AND b.deleted_at IS NULL FOR NO KEY UPDATE",
             isbn::OF_BOOK
         )))
         .bind(job.book_id)

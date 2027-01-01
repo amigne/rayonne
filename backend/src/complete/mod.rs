@@ -687,7 +687,7 @@ pub async fn undo(
     library: Uuid,
     book: Uuid,
 ) -> Result<bool, AppError> {
-    sqlx::query("SELECT FROM books WHERE id = $1 FOR UPDATE")
+    sqlx::query("SELECT FROM books WHERE id = $1 FOR NO KEY UPDATE")
         .bind(book)
         .execute(&mut **tx)
         .await?;

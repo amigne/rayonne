@@ -810,6 +810,37 @@ async fn names_in_an_old_encoding_are_not_written_again() {
 }
 
 #[tokio::test]
+async fn names_in_utf_8_are_all_marked_so() {
+    // The first page is written again. The second one, already as small as it can be, is copied.
+    let small = noise(ImageFormat::Jpeg, 1);
+    let mut data = zip(&[
+        ("\u{c9}t\u{e9}/1.bmp", &image(ImageFormat::Bmp, 200, 200)),
+        ("\u{c9}t\u{e9}/2.jpg", &small),
+        ("Thumbs.db", b"a"),
+    ]);
+    // As programs that do not say it: the flag is 8 bytes after the start of an entry in the
+    // list, and 6 after that of a file.
+    let marks = |data: &[u8]| -> Vec<usize> {
+        let starts = |i: &usize| match &data[*i..*i + 4] {
+            b"PK\x01\x02" => Some(i + 9),
+            b"PK\x03\x04" => Some(i + 7),
+            _ => None,
+        };
+        (0..data.len() - 4).filter_map(|i| starts(&i)).collect()
+    };
+    for mark in marks(&data) {
+        data[mark] &= !8;
+    }
+    let (outcome, _) = run("CBZ", &data).await;
+    let Outcome::Cleaned(file) = outcome else {
+        panic!("{outcome:?}")
+    };
+    let marks = marks(&file);
+    assert_eq!(marks.len(), 4);
+    assert!(marks.iter().all(|mark| file[*mark] & 8 != 0));
+}
+
+#[tokio::test]
 async fn a_comic_keeps_its_comment() {
     let page = image(ImageFormat::Png, 200, 200);
     let mut data = zip(&[("1.png", &page), ("Thumbs.db", b"a")]);

@@ -165,7 +165,8 @@ pub async fn purge_book(
     // Locks the book, so that it cannot be restored or get a new cover meanwhile.
     let covers: (Option<String>, Option<String>) = sqlx::query_as(
         "SELECT cover_object_key, previous_cover_key FROM books \
-         WHERE id = $1 AND library_id = $2 AND deleted_at IS NOT NULL FOR UPDATE",
+         WHERE id = $1 AND library_id = $2 AND deleted_at IS NOT NULL \
+         FOR NO KEY UPDATE",
     )
     .bind(book_id)
     .bind(library_id)

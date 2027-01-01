@@ -160,9 +160,12 @@ pub async fn put_file(
     replace: bool,
 ) -> Result<bool, AppError> {
     let mut tx = pool.begin().await?;
-    // One change at a time for a book, which may also have been deleted.
+    // One change at a time for a book, which may also have been deleted. Not `FOR UPDATE`, here and
+    // wherever the files of a book are changed next: a task that writes twice about a file makes
+    // PostgreSQL look at its book again, and would wait for us while we wait for this file.
     sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM books WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        "SELECT id FROM books WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL \
+         FOR NO KEY UPDATE",
     )
     .bind(book_id)
     .bind(library)

@@ -532,7 +532,7 @@
       },
       "Result": {
         "type": "object",
-        "description": "A value of another type makes the whole answer wrong. One that is too long, or that is not a date, a language or an ISBN, is left out.",
+        "description": "A result that has a value of another type is left out. A value that is too long, or that is not a date, a language or an ISBN, is left out.",
         "required": [
           "matched_by",
           "title"

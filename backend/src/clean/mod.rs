@@ -19,6 +19,7 @@ use std::io::{Cursor, Read, Write};
 use flate2::write::DeflateEncoder;
 use flate2::Compression;
 use serde::{Deserialize, Serialize};
+use zip::read::ZipFile;
 use zip::write::ZipWriter;
 use zip::{CompressionMethod, ZipArchive};
 
@@ -342,7 +343,7 @@ fn write(zip: &mut Source, entries: &[Entry], plan: &Plan) -> Result<Vec<u8>, Re
         // Must stay as it is, and first.
         if entry.folder || entry.name == "mimetype" {
             let file = zip.by_index_raw(i).map_err(problem)?;
-            out.raw_copy_file(file).map_err(problem)?;
+            copy(&mut out, file, &entry.name).map_err(problem)?;
             continue;
         }
         let old;
@@ -357,7 +358,7 @@ fn write(zip: &mut Source, entries: &[Entry], plan: &Plan) -> Result<Vec<u8>, Re
         let least = packed.min(content.len()) as u64;
         let file = zip.by_index_raw(i).map_err(problem)?;
         if new.is_none() && file.compressed_size() <= least {
-            out.raw_copy_file(file).map_err(problem)?;
+            copy(&mut out, file, &entry.name).map_err(problem)?;
             continue;
         }
         let method = match packed < content.len() {
@@ -372,6 +373,20 @@ fn write(zip: &mut Source, entries: &[Entry], plan: &Plan) -> Result<Vec<u8>, Re
         out.write_all(content).map_err(|_| Reason::Damaged)?;
     }
     Ok(out.finish().map_err(problem)?.into_inner())
+}
+
+/// Copies a file as it is packed. A name that is in UTF-8 without saying so says it from now on,
+/// as those of the files that are written again: programs would read them in two ways, and mix
+/// the pages.
+fn copy(
+    out: &mut ZipWriter<Cursor<Vec<u8>>>,
+    file: ZipFile<'_, impl Read>,
+    name: &str,
+) -> zip::result::ZipResult<()> {
+    match name.is_ascii() {
+        true => out.raw_copy_file(file),
+        false => out.raw_copy_file_rename(file, name),
+    }
 }
 
 /// What programs and systems leave in archives.
