@@ -35,6 +35,7 @@ struct Progress {
     started_at: String,
     ended_at: Option<String>,
     stopped: bool,
+    simulation: bool,
     files: i64,
     waiting: i64,
     cleaned: i64,
@@ -56,7 +57,7 @@ async fn progress(
            WHERE u.id = c.started_by) AS started_by, \
          to_char(c.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS started_at, \
          to_char(c.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS ended_at, \
-         c.stopped, count(q.*) AS files, \
+         c.stopped, c.simulation, count(q.*) AS files, \
          count(q.*) FILTER (WHERE q.result IS NULL) AS waiting, \
          count(*) FILTER (WHERE q.result = 'cleaned') AS cleaned, \
          count(*) FILTER (WHERE q.result = 'unchanged') AS unchanged, \
@@ -84,6 +85,7 @@ async fn progress(
             "started_at": run.started_at,
             "ended_at": run.ended_at,
             "stopped": run.stopped,
+            "simulation": run.simulation,
             "files": run.files,
             "waiting": run.waiting,
             "cleaned": run.cleaned,
@@ -103,6 +105,9 @@ struct Start {
     /// Only these ones, instead of the whole library.
     #[serde(default)]
     books: Option<Vec<Uuid>>,
+    /// Only says what would be done.
+    #[serde(default)]
+    simulation: bool,
 }
 
 /// Looks at the files again, those that were already cleaned too.
@@ -118,12 +123,13 @@ async fn start(
     }
     let mut tx = state.pool.begin().await?;
     let started = sqlx::query(
-        "INSERT INTO cleanings (library_id, started_by) VALUES ($1, $2) \
+        "INSERT INTO cleanings (library_id, started_by, simulation) VALUES ($1, $2, $3) \
          ON CONFLICT (library_id) DO UPDATE SET started_by = $2, started_at = now(), \
-         ended_at = NULL, stopped = false WHERE cleanings.ended_at IS NOT NULL",
+         ended_at = NULL, stopped = false, simulation = $3 WHERE cleanings.ended_at IS NOT NULL",
     )
     .bind(library_id)
     .bind(user.id)
+    .bind(request.simulation)
     .execute(&mut *tx)
     .await?;
     if started.rows_affected() == 0 {
@@ -143,7 +149,8 @@ async fn start(
          WHERE b.library_id = $1 AND f.object_key IS NOT NULL \
          AND ($2::uuid[] IS NULL OR b.id = ANY($2)) \
          ON CONFLICT (book_id, format) DO UPDATE \
-         SET library_id = EXCLUDED.library_id, result = NULL, saved = 0",
+         SET library_id = EXCLUDED.library_id, result = NULL, saved = 0, tries = 0, \
+         detail = NULL, log = NULL, looked_at = NULL, number = NULL",
     )
     .bind(library_id)
     .bind(&request.books)
@@ -155,6 +162,9 @@ async fn start(
     }
     tx.commit().await?;
     audit::detail("files", files);
+    if request.simulation {
+        audit::detail("simulation", true);
+    }
     Ok(Json(json!({ "files": files })))
 }
 
@@ -203,6 +213,9 @@ struct LogQuery {
     /// All the decisions about each file.
     #[serde(default)]
     whole: bool,
+    /// What the last simulation says, instead of what was done.
+    #[serde(default)]
+    simulation: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -219,7 +232,7 @@ struct Line {
     log: Option<sqlx::types::Json<Log>>,
 }
 
-/// What was decided for each file, the last time that it was looked at.
+/// What was decided for each file, the last time that it was looked at, or by a simulation.
 async fn log(
     State(state): State<AppState>,
     user: AuthUser,
@@ -232,20 +245,31 @@ async fn log(
         .map(|kind| kind.codes().iter().map(|code| code.name()).collect())
         .unwrap_or_default();
     let order = if query.after.is_some() { "ASC" } else { "DESC" };
+    let looks = match query.simulation {
+        true => {
+            "SELECT q.book_id, q.format, q.number, q.looked_at AS at, q.result, q.detail, q.log \
+             FROM cleaning_files q JOIN cleanings c ON c.library_id = q.library_id \
+             WHERE c.library_id = $1 AND c.simulation"
+        }
+        false => {
+            "SELECT book_id, format, clean_number AS number, cleaned_at AS at, \
+             clean_result AS result, clean_detail AS detail, clean_log AS log FROM book_formats"
+        }
+    };
     let mut lines: Vec<Line> = sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT f.clean_number AS number, b.id AS book_id, b.kind, b.title, {ISSUE} AS issue, \
+        "SELECT f.number, b.id AS book_id, b.kind, b.title, {ISSUE} AS issue, \
          f.format, \
-         to_char(f.cleaned_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS at, \
-         f.clean_result AS result, f.clean_detail AS detail, f.clean_log AS log \
-         FROM book_formats f JOIN books b ON b.id = f.book_id \
-         WHERE b.library_id = $1 AND f.clean_number IS NOT NULL AND f.clean_result IS NOT NULL \
+         to_char(f.at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS at, \
+         f.result, f.detail, f.log \
+         FROM ({looks}) f JOIN books b ON b.id = f.book_id \
+         WHERE b.library_id = $1 AND f.number IS NOT NULL AND f.result IS NOT NULL \
          AND ($2::uuid IS NULL OR b.id = $2) \
-         AND ($3::bigint IS NULL OR f.clean_number < $3) \
-         AND ($4::bigint IS NULL OR f.clean_number > $4) \
-         AND ($5::boolean IS NULL OR $5 AND f.clean_result NOT IN ('cleaned', 'unchanged') \
-           OR EXISTS (SELECT FROM jsonb_array_elements(f.clean_log -> 'decisions') d \
+         AND ($3::bigint IS NULL OR f.number < $3) \
+         AND ($4::bigint IS NULL OR f.number > $4) \
+         AND ($5::boolean IS NULL OR $5 AND f.result NOT IN ('cleaned', 'unchanged') \
+           OR EXISTS (SELECT FROM jsonb_array_elements(f.log -> 'decisions') d \
              WHERE d ->> 'code' = ANY($6))) \
-         ORDER BY f.clean_number {order} LIMIT $7"
+         ORDER BY f.number {order} LIMIT $7"
     )))
     .bind(library_id)
     .bind(query.book)
@@ -425,6 +449,27 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn epubs_left_as_damaged_by_the_first_versions_are_looked_at_again(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        for (format, content) in [("EPUB", "a"), ("CBZ", "b")] {
+            app.book(library, format, content.as_bytes()).await;
+        }
+        let left = "UPDATE book_formats SET clean_key = object_key, clean_result = 'damaged'";
+        sqlx::query(left).execute(&app.pool).await.unwrap();
+        // What comes next in this migration was applied already.
+        let migration = include_str!("../../migrations/0004_version_0_1_0.sql");
+        let again = migration.split_inclusive(';').next().unwrap();
+        sqlx::raw_sql(again).execute(&app.pool).await.unwrap();
+        let waiting: Vec<String> =
+            sqlx::query_scalar("SELECT format FROM book_formats WHERE clean_key IS NULL")
+                .fetch_all(&app.pool)
+                .await
+                .unwrap();
+        assert_eq!(waiting, ["EPUB"]);
+    }
+
+    #[sqlx::test]
     async fn a_cleaning_can_be_stopped_and_libraries_take_turns(pool: PgPool) {
         let app = TestApp::new(pool);
         let (large, small) = (app.library().await, app.library().await);
@@ -485,10 +530,14 @@ mod tests {
         let reader = app.member(library, "read", true).await;
         for who in [&writer, &reader, &global, &Token(String::new())] {
             let path = format!("/libraries/{library}/cleaning");
-            for path in [path.clone(), format!("{path}/log")] {
-                let status = app.get(who, &path).await.0;
+            let logs = [format!("{path}/log"), format!("{path}/log?simulation=true")];
+            for path in logs.iter().chain([&path]) {
+                let status = app.get(who, path).await.0;
                 assert!(matches!(status.as_u16(), 401 | 403), "{status}");
             }
+            let simulation = json!({ "simulation": true });
+            let status = app.post(who, &path, simulation).await;
+            assert!(matches!(status.as_u16(), 401 | 403), "{status}");
             for path in [path.clone(), format!("{path}/stop")] {
                 let status = app.post(who, &path, json!({})).await;
                 assert!(matches!(status.as_u16(), 401 | 403), "{status}");

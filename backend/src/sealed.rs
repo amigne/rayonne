@@ -39,7 +39,7 @@ const V2_HEADER_LEN: usize = 1 + RECOVERY_LEN + MASTER_LEN;
 const V3_HEADER_LEN: usize = 1 + MASTER_LEN;
 /// Enough bytes of any object to find its key.
 pub const HEAD_LEN: usize = V2_HEADER_LEN;
-const CHUNK_LEN: usize = 64 * 1024;
+pub const CHUNK_LEN: usize = 64 * 1024;
 
 const MASTER_LABEL: &[u8] = b"rayonne object v2 master";
 const MASTER_LABEL_V3: &[u8] = b"rayonne object v3 master";

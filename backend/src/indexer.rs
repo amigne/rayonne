@@ -15,8 +15,10 @@ use uuid::Uuid;
 use crate::apart::{self, Task};
 use crate::content::Content;
 use crate::contents;
+use crate::error::AppError;
 use crate::isbn;
 use crate::passages;
+use crate::reading_copies::{JOIN, KEY};
 use crate::scans;
 use crate::storage::EncryptedStore;
 use crate::text::{self, Passage, PdfError};
@@ -41,6 +43,8 @@ struct Job {
     book_id: Uuid,
     format: String,
     object_key: String,
+    /// The same, but for a file for Kindle: its version for reading.
+    read_key: String,
 }
 
 impl Indexer {
@@ -81,9 +85,14 @@ impl Indexer {
             || self.next_scan(false).await?)
     }
 
-    /// The content of a file, unless it cannot be read from storage for now.
-    async fn load(&mut self, book: Uuid, object_key: &str) -> Result<Option<Content>> {
-        let (store, key) = (self.store.clone(), object_key.to_string());
+    /// What to read of a file, unless it cannot be read from storage for now.
+    async fn load(
+        &mut self,
+        book: Uuid,
+        object_key: &str,
+        read: String,
+    ) -> Result<Option<Content>> {
+        let (store, key) = (self.store.clone(), read);
         match tokio::task::spawn_blocking(move || store.whole(&key)).await? {
             Ok(bytes) => Ok(Some(bytes)),
             Err(e) => {
@@ -92,6 +101,21 @@ impl Indexer {
                 Ok(None)
             }
         }
+    }
+
+    /// Same, for a file that has a process of its own. It is not a try if it only waited for it.
+    async fn after(&mut self, book: Uuid, object_key: String, error: AppError) -> Result<bool> {
+        if matches!(error, AppError::TooFast(_)) {
+            sqlx::query(
+                "UPDATE book_formats SET index_tries = index_tries - 1 \
+                 WHERE book_id = $1 AND object_key = $2 AND index_tries > 0",
+            )
+            .bind(book)
+            .bind(&object_key)
+            .execute(&self.pool)
+            .await?;
+        }
+        Ok(self.later(book, object_key, error))
     }
 
     /// Leaves a file for a while, when this is not its fault. It counts as a try.
@@ -141,21 +165,21 @@ impl Indexer {
     }
 
     async fn next_contents(&mut self) -> Result<bool> {
-        let job: Option<(Uuid, String, String)> = sqlx::query_as(
-            "SELECT f.book_id, f.format, f.object_key \
-             FROM book_formats f JOIN books b ON b.id = f.book_id \
+        let job: Option<(Uuid, String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT f.book_id, f.format, f.object_key, {KEY} AS read_key \
+             FROM book_formats f JOIN books b ON b.id = f.book_id {JOIN} \
              WHERE f.object_key IS NOT NULL AND f.contents_key IS DISTINCT FROM f.object_key \
-             AND f.format = ANY($1) AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
+             AND (f.format = ANY($1) OR r.object_key IS NOT NULL) AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
              ORDER BY f.index_tries LIMIT 1",
-        )
+        )))
         .bind(&self.formats)
         .bind(&self.unavailable)
         .fetch_optional(&self.pool)
         .await?;
-        let Some((book, format, key)) = job else {
+        let Some((book, format, key, read)) = job else {
             return Ok(false);
         };
-        let Some(bytes) = self.load(book, &key).await? else {
+        let Some(bytes) = self.load(book, &key, read).await? else {
             return Ok(true);
         };
         let chapters = if !self.begin(book, &format, &key).await? {
@@ -176,7 +200,7 @@ impl Indexer {
         } else {
             match apart::read_or_tell(Task::Chapters, &bytes).await {
                 Ok(chapters) => chapters,
-                Err(e) => return Ok(self.later(book, key, e)),
+                Err(e) => return self.after(book, key, e).await,
             }
         };
         let chapters = chapters.unwrap_or_else(|e| {
@@ -201,25 +225,26 @@ impl Indexer {
 
     /// Looks for the ISBN of a book whose text was read, or of a comic.
     async fn next_isbn(&mut self) -> Result<bool> {
-        let job: Option<(Uuid, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT f.book_id, f.format, f.object_key \
-             FROM book_formats f JOIN books b ON b.id = f.book_id \
+        let job: Option<(Uuid, String, String, String)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT f.book_id, f.format, f.object_key, {KEY} AS read_key \
+             FROM book_formats f JOIN books b ON b.id = f.book_id {JOIN} \
              WHERE f.object_key IS NOT NULL AND f.isbn_key IS DISTINCT FROM f.object_key \
              AND (f.format IN ('CBZ', 'CBR') \
-               OR f.format = ANY($1) AND f.text_key = f.object_key \
+               OR (f.format = ANY($1) OR r.object_key IS NOT NULL) AND f.text_key = f.object_key \
                AND (f.scan_key = f.object_key OR NOT f.scan_new) AND NOT {}) \
              AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
              ORDER BY f.index_tries LIMIT 1",
-            scans::ENDS_AWAITED,
-        )))
-        .bind(&self.formats)
-        .bind(&self.unavailable)
-        .fetch_optional(&self.pool)
-        .await?;
-        let Some((book, format, key)) = job else {
+                scans::ENDS_AWAITED,
+            )))
+            .bind(&self.formats)
+            .bind(&self.unavailable)
+            .fetch_optional(&self.pool)
+            .await?;
+        let Some((book, format, key, read)) = job else {
             return Ok(false);
         };
-        let Some(bytes) = self.load(book, &key).await? else {
+        let Some(bytes) = self.load(book, &key, read).await? else {
             return Ok(true);
         };
         if !self.begin(book, &format, &key).await? {
@@ -229,7 +254,7 @@ impl Indexer {
         }
         let declared = match isbn::declared(&format, bytes).await {
             Ok(declared) => declared,
-            Err(e) => return Ok(self.later(book, key, e)),
+            Err(e) => return self.after(book, key, e).await,
         };
         let passages: Vec<(i64, i64, String, bool)> = sqlx::query_as(
             "SELECT * FROM (SELECT row_number() OVER (ORDER BY position), count(*) OVER (), \
@@ -253,13 +278,13 @@ impl Indexer {
     }
 
     async fn next_text(&mut self) -> Result<bool> {
-        let job: Option<Job> = sqlx::query_as(
-            "SELECT f.book_id, f.format, f.object_key \
-             FROM book_formats f JOIN books b ON b.id = f.book_id \
+        let job: Option<Job> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT f.book_id, f.format, f.object_key, {KEY} AS read_key \
+             FROM book_formats f JOIN books b ON b.id = f.book_id {JOIN} \
              WHERE f.object_key IS NOT NULL AND f.text_key IS DISTINCT FROM f.object_key \
-             AND f.format = ANY($1) AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
+             AND (f.format = ANY($1) OR r.object_key IS NOT NULL) AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
              ORDER BY f.index_tries LIMIT 1",
-        )
+        )))
         .bind(&self.formats)
         .bind(&self.unavailable)
         .fetch_optional(&self.pool)
@@ -268,7 +293,10 @@ impl Indexer {
             return Ok(false);
         };
 
-        let Some(bytes) = self.load(job.book_id, &job.object_key).await? else {
+        let Some(bytes) = self
+            .load(job.book_id, &job.object_key, job.read_key.clone())
+            .await?
+        else {
             return Ok(true);
         };
         let begun = self.begin(job.book_id, &job.format, &job.object_key);
@@ -290,7 +318,7 @@ impl Indexer {
         } else {
             match apart::read_or_tell(Task::Text, &bytes).await {
                 Ok(passages) => passages,
-                Err(e) => return Ok(self.later(job.book_id, job.object_key, e)),
+                Err(e) => return self.after(job.book_id, job.object_key, e).await,
             }
         };
         self.save(&job, passages).await?;
@@ -330,22 +358,22 @@ impl Indexer {
     /// Looks for the pages that are only images. Files that were there before this was
     /// possible come last.
     async fn next_scan(&mut self, new: bool) -> Result<bool> {
-        let job: Option<(Uuid, String, String)> = sqlx::query_as(
-            "SELECT f.book_id, f.format, f.object_key \
-             FROM book_formats f JOIN books b ON b.id = f.book_id \
+        let job: Option<(Uuid, String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT f.book_id, f.format, f.object_key, {KEY} AS read_key \
+             FROM book_formats f JOIN books b ON b.id = f.book_id {JOIN} \
              WHERE f.scan_key IS DISTINCT FROM f.object_key AND f.text_key = f.object_key \
-             AND f.format = ANY($1) AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
+             AND (f.format = ANY($1) OR r.object_key IS NOT NULL) AND f.object_key <> ALL($2) AND b.deleted_at IS NULL \
              AND (NOT $3 OR f.scan_new) ORDER BY f.index_tries LIMIT 1",
-        )
+        )))
         .bind(&self.formats)
         .bind(&self.unavailable)
         .bind(new)
         .fetch_optional(&self.pool)
         .await?;
-        let Some((book, format, key)) = job else {
+        let Some((book, format, key, read)) = job else {
             return Ok(false);
         };
-        let Some(bytes) = self.load(book, &key).await? else {
+        let Some(bytes) = self.load(book, &key, read).await? else {
             return Ok(true);
         };
         let found = if !self.begin(book, &format, &key).await? {
@@ -366,7 +394,7 @@ impl Indexer {
         } else {
             match apart::read_or_tell(Task::Pages, &bytes).await {
                 Ok(found) => found,
-                Err(e) => return Ok(self.later(book, key, e)),
+                Err(e) => return self.after(book, key, e).await,
             }
         };
         // The search for its text already told what is wrong with it.
@@ -470,6 +498,31 @@ mod tests {
             location,
             json!({ "spine": 1, "href": "c1.xhtml", "offset": 0 })
         );
+    }
+
+    #[sqlx::test]
+    async fn waiting_for_a_place_is_no_try(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "EPUB", &epub(&[FRENCH])).await;
+        let key: String = sqlx::query_scalar("SELECT object_key FROM book_formats")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        let mut indexer = Indexer::new(app.pool.clone(), app.store.clone());
+        for (error, tries) in [
+            (AppError::TooFast(5), 0),
+            (AppError::Internal("killed".into()), 1),
+            (AppError::TooFast(5), 1),
+        ] {
+            assert!(indexer.begin(book, "EPUB", &key).await.unwrap());
+            assert!(indexer.after(book, key.clone(), error).await.unwrap());
+            let counted: i16 = sqlx::query_scalar("SELECT index_tries FROM book_formats")
+                .fetch_one(&app.pool)
+                .await
+                .unwrap();
+            assert_eq!(counted, tries);
+        }
     }
 
     #[sqlx::test]
@@ -740,6 +793,51 @@ mod tests {
             .unwrap();
         index(&app).await;
         assert_eq!(state(&app, book).await, (true, 0, None));
+    }
+
+    #[sqlx::test]
+    async fn trying_again_looks_for_all_that_the_file_has(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let admin = app.member(library, "admin", false).await;
+        let book = app.book(library, "EPUB", &epub(&[FRENCH])).await;
+        let scan = app.book(library, "PDF", b"x").await;
+        let good = app.book(library, "EPUB", &epub(&[ENGLISH])).await;
+        sqlx::query(
+            "UPDATE book_formats SET text_key = object_key, contents_key = object_key, \
+             isbn_key = object_key, scan_key = object_key, pages_key = object_key, \
+             text_error = CASE WHEN book_id <> $1 THEN 'failed' END",
+        )
+        .bind(good)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        // Its pages were read all the same.
+        sqlx::query("INSERT INTO scans (book_id, format, state) VALUES ($1, 'PDF', 'done')")
+            .bind(scan)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let path = format!("/libraries/{library}/index");
+        assert_eq!(app.post(&admin, &path, json!({})).await, StatusCode::OK);
+        for (book, kept) in [(book, 0), (scan, 1), (good, 4)] {
+            let keys: i32 = sqlx::query_scalar(
+                "SELECT num_nonnulls(text_key, isbn_key, pages_key, scan_key) \
+                 FROM book_formats WHERE book_id = $1",
+            )
+            .bind(book)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+            assert_eq!(keys, kept);
+        }
+        index(&app).await;
+        assert_eq!(state(&app, book).await, (true, 0, None));
+        let scans: i64 = sqlx::query_scalar("SELECT count(*) FROM scans WHERE state = 'done'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        assert_eq!(scans, 1);
     }
 
     #[sqlx::test]

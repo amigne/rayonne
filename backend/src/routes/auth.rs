@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{header, HeaderMap};
+use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
@@ -78,7 +78,12 @@ async fn verify_captcha(state: &AppState, token: Option<&str>) -> Result<(), App
     if token.is_empty() {
         return Err(AppError::rejected("captcha_needed", "a captcha is needed"));
     }
-    let resp = reqwest::Client::new()
+    // The secret only goes to the server that the administrator gave.
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| AppError::Internal(format!("checking the captcha: {e}")))?;
+    let resp = client
         .post(url)
         .timeout(Duration::from_secs(10))
         .form(&[("secret", secret.as_str()), ("response", token)])
@@ -451,15 +456,8 @@ async fn login(
 }
 
 /// Closes the current session.
-async fn logout(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, AppError> {
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|h| h.strip_prefix("Bearer "));
-    let Some(token) = token else {
+async fn logout(State(state): State<AppState>, parts: Parts) -> Result<Json<Value>, AppError> {
+    let Some(token) = auth::authorization(&parts, "Bearer") else {
         audit::skip();
         return Err(AppError::Unauthorized);
     };
@@ -520,11 +518,17 @@ async fn update_me(
 
 #[cfg(test)]
 mod tests {
-    use axum::http::StatusCode;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use axum::body::Body;
+    use axum::http::{header, Request, StatusCode};
+    use axum::response::Redirect;
     use serde_json::json;
     use sqlx::PgPool;
 
-    use crate::test_support::TestApp;
+    use super::*;
+    use crate::test_support::{TestApp, Token, MASTER_KEY};
 
     #[sqlx::test]
     async fn only_small_requests_are_read_before_signing_in(pool: PgPool) {
@@ -539,6 +543,58 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn signing_out_ends_the_session_however_the_header_is_written(pool: PgPool) {
+        let app = TestApp::new(pool);
+        for scheme in ["Bearer", "bearer", "BEARER"] {
+            let someone = app.user().await;
+            assert_eq!(app.get(&someone, "/me").await.0, StatusCode::OK);
+            let request = Request::post("/api/auth/logout")
+                .header(header::AUTHORIZATION, format!("{scheme} {}", someone.0));
+            let nobody = Token(String::new());
+            let (status, ..) = app.exchange(&nobody, request, Body::empty()).await;
+            assert_eq!(status, StatusCode::OK, "{scheme}");
+            let (status, _) = app.get(&someone, "/me").await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{scheme}");
+        }
+    }
+
+    #[sqlx::test]
+    async fn the_secret_of_the_captcha_goes_to_one_server(pool: PgPool) {
+        let seen = Arc::new(AtomicUsize::new(0));
+        let count = seen.clone();
+        let router = Router::new()
+            .route("/check", post(|| async { Redirect::temporary("/other") }))
+            .route(
+                "/other",
+                post(|| async move {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({ "success": true }))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/check", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        let app = TestApp::new(pool);
+        let s = settings::Settings::new(app.pool.clone(), MASTER_KEY);
+        for (name, value) in [
+            (settings::REGISTRATION_MODE, "open"),
+            (settings::CAPTCHA_ENABLED, "true"),
+            (settings::CAPTCHA_VERIFY_URL, &address),
+        ] {
+            s.set_text(name, Some(value)).await.unwrap();
+        }
+        let person = json!({ "email": "a@example.org", "password": "a long enough password",
+            "captcha_token": "answer" });
+        let nobody = Token(String::new());
+        assert!(!app
+            .post(&nobody, "/auth/register", person)
+            .await
+            .is_success());
+        assert_eq!(seen.load(Ordering::SeqCst), 0);
+    }
+
+    #[sqlx::test]
     async fn right_passwords_are_limited_too(pool: PgPool) {
         let app = TestApp::new(pool);
         let anyone = app.user().await;
@@ -549,12 +605,16 @@ mod tests {
             .unwrap();
         let credentials = json!({ "email": "a@b.org", "password": "password" });
         let mut accepted = 0;
-        while app.post(&anyone, "/auth/login", credentials.clone()).await == StatusCode::OK {
+        // Another one is allowed every few seconds: the first refusal counts.
+        let status = loop {
+            let status = app.post(&anyone, "/auth/login", credentials.clone()).await;
+            if status != StatusCode::OK {
+                break status;
+            }
             accepted += 1;
             assert!(accepted < 100);
-        }
+        };
         assert!(accepted >= 20);
-        let status = app.post(&anyone, "/auth/login", credentials).await;
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     }
 

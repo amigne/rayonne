@@ -4,13 +4,28 @@
 //! answers. So these are asked for each time, and only facts are proposed:
 //! neither descriptions nor covers. See docs/metadata.md.
 
-use reqwest::StatusCode;
+use std::sync::LazyLock;
+
+use reqwest::redirect::Policy;
+use reqwest::{Client, ClientBuilder, StatusCode};
 use serde_json::Value;
 
 use super::*;
 use crate::languages;
 
 pub const URL: &str = "https://www.googleapis.com";
+
+/// The key only goes to the server of this address: a redirection is an error.
+static OF_GOOGLE: LazyLock<Client> = LazyLock::new(|| client(outside::only_public(builder())));
+/// The administrator can give the address of another server, even of the local network.
+static OF_ADMIN: LazyLock<Client> = LazyLock::new(|| client(builder()));
+
+fn client(builder: ClientBuilder) -> Client {
+    builder
+        .redirect(Policy::none())
+        .build()
+        .expect("HTTP client")
+}
 
 pub async fn find(url: &str, key: &str, lookup: &Lookup<'_>) -> Result<Option<Found>, Failure> {
     let record = lookup.record;
@@ -49,7 +64,8 @@ async fn search(
 ) -> Result<Value, Failure> {
     let mut parameters = vec![("q", query), ("maxResults", "10"), ("printType", "books")];
     parameters.extend(language.map(|code| ("langRestrict", code)));
-    let response = CLIENT
+    let client = if url == URL { &OF_GOOGLE } else { &OF_ADMIN };
+    let response = client
         .get(format!("{url}/books/v1/volumes"))
         // Not in the address, which can end up in logs.
         .header("x-goog-api-key", key)

@@ -16,7 +16,7 @@
 ## Adding files
 
 1. Open a library that you can write to, then choose **Add**.
-2. Drop your EPUB, PDF, CBZ or CBR files, or choose **Choose files**.
+2. Drop your EPUB, PDF, CBZ, CBR, AZW3, AZW, MOBI or PRC files, or choose **Choose files**.
 
 It is quicker still to drop the files on a library in the bar on the left, or anywhere
 among the books on screen. While you drag them, Rayonne tells where they would go. With
@@ -38,24 +38,30 @@ text as it is. What you write yourself is never changed.
 ### Smaller files
 
 Soon after they are added, Rayonne makes EPUB and CBZ files smaller: it leaves out what is of no
-use, such as copies of the same image, and compresses images better, without any loss. The book
-stays the same, with your reading positions, highlights and notes. Books that were added before an
-update of Rayonne are made smaller too, little by little.
+use, such as files that the book never shows or copies of the same image, and compresses images
+better, without any loss. The book stays the same, with your reading positions, highlights and
+notes. Books that were added before an update of Rayonne are made smaller too, little by little.
 
 Under **Formats**, the record of the book shows the present size of the file. A file that is
-protected, signed or damaged stays as it is, and so do PDF and CBR files. The original of a file
+protected, signed or damaged stays as it is, and so do PDF, CBR and Kindle files. The original of a file
 that was made smaller is not kept.
+
+Some EPUB files hide other whole books. Rayonne takes them out: each one becomes a document of the
+library, with the tag `SYSTEM:Embedded`, unless the library has it already. For the files that were
+there before, start the cleaning yourself, as below.
 
 Administrators of a library can do it again, for example after an update, and see what was
 decided:
 
 1. Choose **Clean the files**, in **Manage** for the whole library, after **Choose documents** for
    some of them, or on the record of a book for this one only.
-2. Start the cleaning. You can close the window: it goes on. **Stop the cleaning** leaves as they
+2. To know first what would change, choose **Simulate**: nothing is touched, and the log says what the
+   cleaning would do.
+3. Start the cleaning. You can close the window: it goes on. **Stop the cleaning** leaves as they
    are the files that were not looked at yet.
-3. The **Cleaning log** says, for each file, what was removed, merged or made smaller, and why the
-   rest was not. **Kept or refused** only shows the latter. **Download the log** saves it as
-   text.
+4. The **Cleaning log** says, for each file, what was removed, merged or made smaller, and why the
+   rest was not. **Kept or refused** only shows the latter, and **Books found in others** the hidden
+   books, with a link to their page. **Download the log** saves it as text.
 
 ### Giving another file to a book
 
@@ -112,6 +118,21 @@ server itself.
 **Edit metadata**, on the page of a book, changes everything in its record, cover
 included. As you type, the authors, series and tags in use in the library are suggested.
 
+Under **Cover**, choose among the images of the document: the one that the file names, its first page
+or its first image. To get others:
+
+- **Search the databases** asks for those of the sources that the administrator turned on;
+- **Pick an image of this device** takes a file of your computer or your phone;
+- **Address of an image** gets it from a public website. You can also drop an image in this
+  frame.
+
+Nothing changes before **Save**. A cover that you chose is never replaced by itself, and **Previous
+cover**, on the page of the book, brings back the one before.
+
+The date of a book or a comic, under **Published**, says what you know: a **Day**, a **Month and
+year** or a **Year** alone. It is always shown as you gave it. Choose **Unknown** when nobody knows it:
+Rayonne then shows none, and no longer looks for one.
+
 **Languages** are chosen by their name, or by a code such as `fr`. A document can have several:
 the first one is that of the search in its text. Only languages that exist can be added. An
 older one marked as _unknown_ stays until you change the languages of the document: remove it then,
@@ -125,8 +146,8 @@ later, Rayonne recognises newspapers and magazines among PDF and EPUB files, if 
 [completes its new documents](#new-books-completed-by-themselves).
 
 - For one document, choose its **Type** in **Edit metadata**.
-- For several, filter them or pick them with **Choose documents**, then choose
-  **Change the type** in **Manage**.
+- For several, filter them or [choose them](browsing.md#choosing-several-books), then choose
+  **Change the type** in **Manage** or in **Actions**.
 
 Your choice stays when you add or replace a file, and nothing else in the record is lost: you
 can change it back.
@@ -206,6 +227,11 @@ before.
 If the administrator of the server has set up an AI, it chooses between the sources that disagree. It
 cannot write a value of its own, except a summary and tags when no source has any. The origin of the
 information tells what it chose, and between which values.
+
+No source knows some books. **Let the AI describe the books that no source knows** allows it to write
+their summary and their tags, if it says that it knows the book. Nothing can confirm what it writes:
+these books are to check, and their page says that an AI wrote the description. This option is off at
+first.
 
 Administrators of a library find **Automatic completion** in **Manage**. There they can turn it off, do
 without the AI, complete the books that were already there, follow the progress, stop it, and undo

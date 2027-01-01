@@ -117,12 +117,17 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         | ("PUT", "/admin/settings/registration" | "/admin/settings/ai")
         | ("PUT", "/admin/settings/sources" | "/admin/settings/absent" | "/admin/settings/smtp")
         | ("PUT", "/admin/settings/mcp")
+        | ("POST", "/admin/settings/modules" | "/admin/settings/modules/test")
+        | ("PATCH" | "DELETE", "/admin/settings/modules/:id")
+        | (_, "/me/hidden" | "/me/hidden/show" | "/me/hidden/hide" | "/me/hidden/open")
+        | (_, "/libraries/:id/hidden")
         | ("POST", "/oauth/request" | "/oauth/decision")
         | ("POST", "/libraries/:id/members")
         | ("DELETE", "/libraries/:id/members/:user_id") => Person,
         (_, path) if path.starts_with("/auth/totp/") => Person,
 
-        ("GET", "/libraries" | "/languages")
+        ("GET", "/libraries" | "/languages" | "/source-modules")
+        | ("GET" | "POST", "/libraries/:id/books/ids")
         | ("GET", "/books" | "/libraries/:id/books" | "/books/:id" | "/books/:id/cover")
         | ("GET", "/books/:id/contents" | "/books/:id/similar")
         | ("GET", "/search" | "/libraries/:id/search")
@@ -145,15 +150,20 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
 
         // Moving a book needs the right to add too.
         ("PATCH", "/books" | "/books/:id")
-        | ("POST", "/books/:id/move")
+        | ("POST", "/books/:id/move" | "/libraries/:id/books/move")
+        | ("GET", "/moves/:id" | "/edits/:id")
+        | ("POST", "/libraries/:id/books/shared" | "/libraries/:id/books/edit" | "/edits/:id/undo")
         | ("PUT", "/books/:id/articles" | "/books/:id/cover" | "/libraries/:id/books/type")
         | ("POST", "/books/:id/cover/previous" | "/books/:id/completion/undo")
+        | ("GET", "/books/:id/covers")
+        | ("POST", "/books/:id/covers/address")
         | ("POST", "/books/:id/confirm" | "/libraries/:id/books/confirm")
         | ("GET" | "POST" | "DELETE", "/books/:id/proposals")
         | ("GET", "/books/:id/proposals/covers/:source/:cover") => With(Edit),
 
         ("GET", "/libraries/:id/trash")
-        | ("POST", "/books/trash" | "/books/:id/trash" | "/books/:id/restore") => With(Trash),
+        | ("POST", "/books/trash" | "/books/:id/trash" | "/books/:id/restore")
+        | ("POST", "/libraries/:id/books/trash" | "/libraries/:id/books/restore") => With(Trash),
         ("DELETE", "/books/:id" | "/books/:id/formats/:format") => With(Delete),
 
         (_, "/books/:id/position" | "/books/:id/status" | "/books/:id/reader-settings")
@@ -185,7 +195,7 @@ pub fn access(method: &Method, path: &str) -> Option<Access> {
         | (_, "/libraries/:id/names/distinct")
         | ("GET", "/admin/users" | "/admin/audit" | "/admin/settings" | "/admin/settings/ai")
         | ("GET", "/admin/settings/sources" | "/admin/settings/absent" | "/admin/settings/smtp")
-        | ("GET", "/admin/settings/mcp" | "/admin/invitations") => {
+        | ("GET", "/admin/settings/mcp" | "/admin/settings/modules" | "/admin/invitations") => {
             Full
         }
         _ => return None,

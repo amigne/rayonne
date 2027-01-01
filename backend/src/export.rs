@@ -176,6 +176,7 @@ const ISSUE_COLUMNS: [(&str, &str, &str); 4] = [
     (
         calibre_marks::DATE,
         "Issue date",
+        // Calibre only has whole days: a book keeps there that only its month or its year is known.
         "issue_date(b.pubdate, b.date_precision)",
     ),
     (calibre_marks::EDITION, "Edition", "b.issue_edition"),
@@ -407,10 +408,14 @@ impl Library {
         }
         columns.push(column);
         for (mark, name, value) in ISSUE_COLUMNS {
+            let has_it = match mark {
+                calibre_marks::DATE => format!("({PERIODICAL} OR b.date_precision IS NOT NULL)"),
+                _ => PERIODICAL.to_string(),
+            };
             let values: Vec<(Uuid, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "SELECT * FROM (SELECT b.id, {value} AS value FROM books b \
                  LEFT JOIN series s ON s.id = b.series_id \
-                 WHERE b.library_id = $1 AND b.deleted_at IS NULL AND {PERIODICAL}) v WHERE value IS NOT NULL"
+                 WHERE b.library_id = $1 AND b.deleted_at IS NULL AND {has_it}) v WHERE value IS NOT NULL"
             )))
             .bind(id)
             .fetch_all(&mut *tx)
@@ -1266,6 +1271,62 @@ tous pour un.</p>');
             assert_eq!((report.new_books, report.duplicate_books), (0, 2));
         }
         std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[sqlx::test]
+    async fn what_is_known_of_a_date_comes_back_from_calibre(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        let dates = ["1971", "1971-03", "1971-01-01", ""];
+        for (i, date) in dates.iter().enumerate() {
+            let book = app.book(library, "EPUB", &[i as u8]).await;
+            let edit = serde_json::json!({ "title": format!("Book {i}"), "pubdate": date });
+            app.patch(&writer, &format!("/books/{book}"), edit).await;
+        }
+        let folder = std::env::temp_dir().join(format!("rayonne-dates-{}", Uuid::new_v4()));
+        export(&app.pool, &app.store, library, &folder)
+            .await
+            .unwrap();
+        // Calibre itself has whole days. One of them is changed there.
+        let calibre = rusqlite::Connection::open(folder.join("metadata.db")).unwrap();
+        let first: String = calibre
+            .query_row(
+                "SELECT pubdate FROM books WHERE title = 'Book 1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(first.starts_with("1971-03-01"));
+        drop(calibre);
+        for changed in [false, true] {
+            if changed {
+                let calibre = rusqlite::Connection::open(folder.join("metadata.db")).unwrap();
+                calibre
+                    .execute_batch(
+                        "DROP TRIGGER IF EXISTS books_update_trg; UPDATE books \
+                         SET pubdate = '1972-05-06 00:00:00+00:00' WHERE title = 'Book 0'",
+                    )
+                    .unwrap();
+            }
+            let other = app.library().await;
+            let source = CalibreLibrary::open(&folder).unwrap();
+            crate::import::import(&app.pool, &app.store, other, &source)
+                .await
+                .unwrap();
+            let known: Vec<Option<String>> = sqlx::query_scalar(
+                "SELECT issue_date(pubdate, date_precision) FROM books \
+                 WHERE library_id = $1 ORDER BY title",
+            )
+            .bind(other)
+            .fetch_all(&app.pool)
+            .await
+            .unwrap();
+            let known: Vec<&str> = known.iter().map(|d| d.as_deref().unwrap_or("")).collect();
+            let expected = if changed { "1972-05-06" } else { "1971" };
+            assert_eq!(known, [expected, "1971-03", "1971-01-01", ""]);
+        }
+        std::fs::remove_dir_all(&folder).ok();
     }
 
     #[sqlx::test]

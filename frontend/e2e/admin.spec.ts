@@ -14,7 +14,7 @@ async function administration(page: Page, language: 'fr' | 'en'): Promise<Person
 
 test('the administration shows one tab at a time', async ({ page, language }) => {
   const admin = await administration(page, language);
-  await expect(page.getByRole('tab')).toHaveCount(9);
+  await expect(page.getByRole('tab')).toHaveCount(10);
   // The server of the tests has no recovery key.
   await expect(page.getByRole('note')).toHaveText(admin.t('no_recovery_key'));
   await expect(page.getByRole('tablist')).toHaveCount(3);
@@ -25,6 +25,7 @@ test('the administration shows one tab at a time', async ({ page, language }) =>
     ['invitations', 'invitations'],
     ['registration', 'registration'],
     ['sources', 'src_settings'],
+    ['shops', 'shops'],
     ['absent', 'absent_settings'],
     ['ai', 'ai_settings'],
     ['assistants', 'mcp'],

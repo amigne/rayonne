@@ -20,7 +20,13 @@ export default defineConfig<Options>({
     // Movements, drags and scrolling are not played the same way by all browsers.
     {
       name: 'firefox',
-      testMatch: ['shelves.spec.ts', 'drag.spec.ts', 'reload.spec.ts'],
+      testMatch: [
+        'shelves.spec.ts',
+        'drag.spec.ts',
+        'reload.spec.ts',
+        'choosing.spec.ts',
+        'hidden.spec.ts',
+      ],
       use: { ...devices['Desktop Firefox'], language: 'en', locale: 'en' },
     },
     { name: 'mobile', use: { ...devices['Pixel 7'], language: 'fr', locale: 'fr' } },

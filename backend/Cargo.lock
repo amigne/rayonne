@@ -2131,7 +2131,7 @@ dependencies = [
 
 [[package]]
 name = "rayonne"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -2147,8 +2147,11 @@ dependencies = [
  "hex",
  "hmac 0.12.1",
  "html-escape",
+ "http-body",
  "http-body-util",
  "httpdate",
+ "hyper",
+ "hyper-util",
  "image",
  "lettre",
  "memchr",

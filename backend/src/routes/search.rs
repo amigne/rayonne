@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::books::book_library;
 use super::AppState;
-use crate::auth::{self, AuthUser};
+use crate::auth::{self, share::Who, AuthUser};
 use crate::embed::{self, Embedder};
 use crate::error::AppError;
 use crate::excerpt;
@@ -24,6 +24,7 @@ use crate::filters::Scope;
 use crate::issues::{ISSUE, PERIODICAL};
 use crate::kind::Kind;
 use crate::ratelimit::TokenRate;
+use crate::reading_copies;
 use crate::text::visible_chars;
 use crate::vectors;
 use crate::words::{self, Turn, Words};
@@ -44,6 +45,8 @@ struct IndexCounts {
     texts_done: i64,
     vectors_done: i64,
     failures: i64,
+    copies: i64,
+    copies_size: i64,
 }
 
 /// Progress and problems of the background work on a library.
@@ -53,7 +56,7 @@ async fn index_state(
     Path(library_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
-    let counts: IndexCounts = sqlx::query_as(
+    let counts: IndexCounts = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT \
            (SELECT count(*) FROM books WHERE library_id = $1 AND deleted_at IS NULL) AS books, \
            (SELECT count(*) FROM books b JOIN book_embeddings e ON e.book_id = b.id \
@@ -65,11 +68,14 @@ async fn index_state(
            count(*) FILTER (WHERE f.text_error IS NOT NULL OR f.vectors_error IS NOT NULL) \
              + (SELECT count(*) FROM books b JOIN book_embeddings e ON e.book_id = b.id \
                 WHERE b.library_id = $1 AND b.deleted_at IS NULL AND e.error IS NOT NULL) \
-             AS failures \
+             AS failures, \
+           count(r.object_key) AS copies, COALESCE(sum(r.size), 0)::bigint AS copies_size \
          FROM book_formats f JOIN books b ON b.id = f.book_id \
+         LEFT JOIN reading_copies r ON r.book_id = f.book_id AND r.format = f.format \
          WHERE b.library_id = $1 AND b.deleted_at IS NULL AND f.object_key IS NOT NULL \
-         AND f.format IN ('EPUB', 'PDF')",
-    )
+         AND f.format IN {}",
+        reading_copies::with_text(),
+    )))
     .bind(library_id)
     .fetch_one(&state.pool)
     .await?;
@@ -106,6 +112,8 @@ async fn index_state(
         "passages": embedder.as_ref().is_some_and(Embedder::is_local),
         "error": embedder.as_ref().and(error),
         "books": { "done": counts.books_done, "total": counts.books },
+        // Versions for reading of the files for Kindle, and the space that they take.
+        "copies": { "files": counts.copies, "size": counts.copies_size },
         "texts": { "done": counts.texts_done, "total": counts.files },
         "vectors": { "done": counts.vectors_done, "total": counts.files },
         "failure_count": counts.failures,
@@ -146,11 +154,25 @@ async fn index_library(
     .bind(request.all)
     .execute(&mut *tx)
     .await?;
-    // Locks the files first, like the background work.
+    // A file for Kindle that could not be read is opened again.
+    sqlx::query(
+        "DELETE FROM reading_copies r USING books b WHERE b.id = r.book_id \
+         AND b.library_id = $1 AND r.reason = 'failed'",
+    )
+    .bind(library_id)
+    .execute(&mut *tx)
+    .await?;
+    // Locks the files first, like the background work. What was looked for in a file whose text
+    // could not be read was not found either, except the pages of a scan that were read since.
     sqlx::query(
         "UPDATE book_formats f SET vectors_key = NULL, vectors_error = NULL, text_error = NULL, \
          contents_key = CASE WHEN $2 THEN NULL ELSE f.contents_key END, \
-         text_key = CASE WHEN $2 OR f.text_error IS NOT NULL THEN NULL ELSE f.text_key END \
+         text_key = CASE WHEN $2 OR f.text_error IS NOT NULL THEN NULL ELSE f.text_key END, \
+         isbn_key = CASE WHEN f.text_error IS NOT NULL THEN NULL ELSE f.isbn_key END, \
+         pages_key = CASE WHEN f.text_error IS NOT NULL THEN NULL ELSE f.pages_key END, \
+         scan_key = CASE WHEN f.text_error IS NOT NULL AND NOT EXISTS ( \
+           SELECT FROM scans s WHERE s.book_id = f.book_id AND s.format = f.format) \
+           THEN NULL ELSE f.scan_key END \
          FROM books b WHERE b.id = f.book_id AND b.library_id = $1 \
          AND ($2 OR f.text_error IS NOT NULL OR f.vectors_error IS NOT NULL)",
     )
@@ -511,7 +533,7 @@ fn best_passages(book: Uuid, rankings: [&Ranking; 2]) -> Vec<&Hit> {
 
 async fn present(
     state: &AppState,
-    person: Uuid,
+    person: Who,
     books: &[Uuid],
     query: &str,
     words: &Ranking,

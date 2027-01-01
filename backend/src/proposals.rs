@@ -57,7 +57,7 @@ pub async fn record(pool: &PgPool, book_id: Uuid) -> Result<Record, AppError> {
          (SELECT name FROM series s WHERE s.id = b.series_id) AS series, \
          CASE WHEN b.series_id IS NOT NULL THEN b.series_index::float8 END AS number, \
          (SELECT name FROM publishers p WHERE p.id = b.publisher_id) AS publisher, \
-         to_char(b.pubdate AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS published, \
+         issue_date(b.pubdate, NULLIF(b.date_precision, 'week')) AS published, \
          COALESCE((SELECT array_agg(l.code ORDER BY bl.position) FROM book_languages bl \
            JOIN languages l ON l.id = bl.language_id WHERE bl.book_id = b.id), '{{}}') AS languages, \
          COALESCE((SELECT array_agg(t.name ORDER BY t.name) FROM book_tags bt \
@@ -122,10 +122,7 @@ pub async fn check(
             .and_then(|date| sources::date(&date))
             .filter(|date| match &record.published {
                 // A year alone does not question a whole date in this year.
-                Some(current) => {
-                    let known = date.trim_end_matches("-01");
-                    sure && !current.starts_with(known)
-                }
+                Some(current) => sure && !current.starts_with(&**date),
                 None => true,
             }),
         languages: facts

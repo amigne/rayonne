@@ -268,8 +268,7 @@ impl Drop for Turn {
 /// A remote library, downloaded to a temporary folder. It is removed with this.
 pub struct Fetched {
     pub library: CalibreLibrary,
-    _folder: TempDir,
-    _turn: Turn,
+    _held: (TempDir, Turn),
 }
 
 /// Downloads what a report needs.
@@ -280,30 +279,30 @@ pub async fn fetch(
 ) -> Result<Fetched, AppError> {
     let turn = Turn::take(user)?;
     let base = https_url(&source.url)?;
-    let download = fetch_from(&base, source, local_hosts, MAX_DATABASE_BYTES);
-    let (library, folder) = tokio::time::timeout(MAX_DURATION, download)
+    let download = fetch_from(&base, source, local_hosts, MAX_DATABASE_BYTES, turn);
+    let (library, held) = tokio::time::timeout(MAX_DURATION, download)
         .await
         .map_err(|_| too_large())??;
     Ok(Fetched {
         library,
-        _folder: folder,
-        _turn: turn,
+        _held: held,
     })
 }
 
-pub async fn fetch_from(
+/// Keeps `turn` until the library is read, even if the person leaves.
+pub async fn fetch_from<T: Send + 'static>(
     base: &Url,
     source: &WebDavSource,
     local_hosts: &[String],
     limit: u64,
-) -> Result<(CalibreLibrary, TempDir), AppError> {
+    turn: T,
+) -> Result<(CalibreLibrary, (TempDir, T)), AppError> {
     let client = connect(base, local_hosts).await?;
     let folder = TempDir::new()?;
     let url = file_url(base, &source.remote_path, "metadata.db");
     let path = folder.path().join("metadata.db");
     download(&client, url, source, &path, limit).await?;
-    let library = CalibreLibrary::open_apart(folder.path().to_path_buf()).await?;
-    Ok((library, folder))
+    CalibreLibrary::open_apart(folder.path().to_path_buf(), (folder, turn)).await
 }
 
 fn no_library() -> AppError {
@@ -445,10 +444,10 @@ mod tests {
         let base = Url::parse(&format!("http://localhost:{port}")).unwrap();
         let source = source("https://example.org");
         let allowed = hosts("localhost");
-        let get = |local, limit| fetch_from(&base, &source, local, limit);
+        let get = |local, limit| fetch_from(&base, &source, local, limit, ());
         // As Calibre 9 leaves it.
         crate::export::tests::upgrade_to_calibre_9(&root);
-        let (library, folder) = get(&allowed, 1_000_000).await.unwrap();
+        let (library, (folder, ())) = get(&allowed, 1_000_000).await.unwrap();
         assert_eq!(library.books[0].isbn.as_deref(), Some("9782070000000"));
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
         assert_eq!(code(get(&[], 1_000_000).await), "webdav_unreachable");

@@ -3,6 +3,7 @@
 //! Authentication: Bearer (session or API token), or Basic with a personal API token as
 //! password, which is what reading applications use.
 
+use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
@@ -16,6 +17,7 @@ use uuid::Uuid;
 
 use super::AppState;
 use crate::auth::{self, ReaderUser};
+use crate::comic::Sent;
 use crate::error::AppError;
 use crate::issues::{ISSUE, PERIODICAL};
 use crate::kind::Kind;
@@ -31,6 +33,11 @@ pub fn routes() -> Router<AppState> {
 
 /// Books in a page of the feed of a library.
 const PAGE: i64 = 100;
+/// What is said of a book. The rest is on its page.
+const MAX_SUMMARY_CHARS: i32 = 5000;
+const MAX_NAMES: i64 = 20;
+/// More than a page takes with these limits, and with the longest names and titles.
+const MAX_PAGE_BYTES: i64 = 16 << 20;
 
 /// Text for XML, without the characters that it refuses.
 fn esc(s: &str) -> String {
@@ -47,10 +54,10 @@ fn esc(s: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-fn atom(body: String) -> Response {
+fn atom(body: impl Into<Body>) -> Response {
     (
         [(header::CONTENT_TYPE, "application/atom+xml;charset=utf-8")],
-        body,
+        body.into(),
     )
         .into_response()
 }
@@ -69,8 +76,8 @@ fn content_type(format: &str) -> &'static str {
         "PDF" => "application/pdf",
         "CBZ" => "application/vnd.comicbook+zip",
         "CBR" => "application/vnd.comicbook-rar",
-        "MOBI" => "application/x-mobipocket-ebook",
-        "AZW3" => "application/vnd.amazon.ebook",
+        "MOBI" | "PRC" => "application/x-mobipocket-ebook",
+        "AZW3" | "AZW" => "application/vnd.amazon.ebook",
         "TXT" => "text/plain",
         _ => "application/octet-stream",
     }
@@ -155,16 +162,19 @@ async fn library_feed(
         .await?
         .ok_or_else(|| AppError::rejected("library_not_found", "no such library"))?;
 
+    let room = state.comics.list_room(user.who(), MAX_PAGE_BYTES).await?;
     let page = query.page.unwrap_or(1).clamp(1, i64::MAX / PAGE);
     // One more tells whether there is another page.
     let mut books: Vec<FeedBook> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT b.id, b.kind, CASE WHEN {PERIODICAL} THEN {ISSUE} END AS issue, b.title, b.comments, b.has_cover, \
+        "SELECT b.id, b.kind, CASE WHEN {PERIODICAL} THEN {ISSUE} END AS issue, b.title, \
+         left(b.comments, $4) || CASE WHEN length(b.comments) > $4 THEN '…' ELSE '' END AS comments, \
+         b.has_cover, \
          to_char(b.last_modified AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS updated, \
-         COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
-           JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id AND ba.main \
-         AND b.kind NOT IN ('newspaper', 'magazine')), '{{}}') AS authors, \
+         ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
+               WHERE ba.book_id = b.id AND ba.main AND b.kind NOT IN ('newspaper', 'magazine') \
+               ORDER BY ba.position LIMIT $5) AS authors, \
          ARRAY(SELECT a.name FROM book_authors bo JOIN authors a ON a.id = bo.author_id \
-               WHERE bo.book_id = b.id AND NOT bo.main ORDER BY bo.position) AS others, \
+               WHERE bo.book_id = b.id AND NOT bo.main ORDER BY bo.position LIMIT $5) AS others, \
          ARRAY(SELECT f.format FROM book_formats f WHERE f.book_id = b.id ORDER BY f.format) AS formats \
          FROM books b WHERE b.library_id = $1 AND b.deleted_at IS NULL \
          ORDER BY b.title, b.id LIMIT $2 OFFSET $3"
@@ -172,6 +182,8 @@ async fn library_feed(
     .bind(library_id)
     .bind(PAGE + 1)
     .bind((page - 1) * PAGE)
+    .bind(MAX_SUMMARY_CHARS)
+    .bind(MAX_NAMES)
     .fetch_all(&state.pool)
     .await?;
 
@@ -261,7 +273,7 @@ async fn library_feed(
         x.push_str("</entry>\n");
     }
     x.push_str("</feed>\n");
-    Ok(atom(x))
+    Ok(atom(Sent::keep(x.into_bytes(), room).body()))
 }
 
 #[cfg(test)]
@@ -271,6 +283,33 @@ mod tests {
 
     use super::PAGE;
     use crate::test_support::TestApp;
+
+    #[sqlx::test]
+    async fn long_texts_are_cut(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let reader = app.member(library, "read", true).await;
+        sqlx::query(
+            "WITH b AS (INSERT INTO books (library_id, title, comments) VALUES \
+               ($1, 'Long', repeat(chr(34), 500000)), ($1, 'Short', 'All of it') RETURNING id, title), \
+             a AS (INSERT INTO authors (library_id, name) \
+               SELECT $1, 'Name ' || n FROM generate_series(1, 50) n RETURNING id) \
+             INSERT INTO book_authors (book_id, author_id, position, main) \
+             SELECT b.id, a.id, row_number() OVER (), true FROM a, b WHERE b.title = 'Long'",
+        )
+        .bind(library)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let path = format!("/opds/libraries/{library}");
+        let (status, body) = app.get(&reader, &path).await;
+        assert_eq!(status, StatusCode::OK);
+        let feed = String::from_utf8(body).unwrap();
+        assert!(feed.len() < 40_000, "{}", feed.len());
+        assert_eq!(feed.matches("&quot;").count(), 5000);
+        assert!(feed.contains("&quot;…</summary>") && feed.contains(">All of it</summary>"));
+        assert_eq!(feed.matches("<author>").count(), 20);
+    }
 
     #[sqlx::test]
     async fn a_large_library_has_pages_of_valid_xml(pool: PgPool) {

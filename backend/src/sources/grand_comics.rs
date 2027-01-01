@@ -408,6 +408,9 @@ fn stories(issue: &Value) -> impl Iterator<Item = &Value> {
     all.filter(|story| story["type"]["name"] == "comic story")
 }
 
+/// In each role: a record cannot have more.
+const MAX_NAMES: usize = 500;
+
 /// The people of all the stories, each one once in a role.
 fn people(issue: &Value) -> Roles {
     let mut roles = Roles::new();
@@ -423,7 +426,7 @@ fn people(issue: &Value) -> Roles {
                 role => role,
             };
             let names: &mut Vec<String> = roles.entry(role).or_default();
-            if !names.contains(&name) {
+            if names.len() < MAX_NAMES && !names.contains(&name) {
                 names.push(name);
             }
         }

@@ -95,6 +95,21 @@
     }, 200);
   }
 
+  let pressed = false;
+  let left = false;
+  /** Not during a click: the new value would move the button away from the pointer. */
+  function onBlur(): void {
+    if (pressed) left = true;
+    else commit();
+  }
+  function onRelease(): void {
+    pressed = false;
+    if (!left) return;
+    left = false;
+    // The click comes first.
+    setTimeout(commit);
+  }
+
   function onKeydown(e: KeyboardEvent): void {
     if (e.key === 'Enter') {
       // Never submits the form: picking a suggestion already empties the input.
@@ -106,6 +121,12 @@
     }
   }
 </script>
+
+<svelte:window
+  onpointerdowncapture={() => (pressed = true)}
+  onpointerupcapture={onRelease}
+  onpointercancelcapture={onRelease}
+/>
 
 <div class="field">
   <label for={id}>{label}</label>
@@ -133,7 +154,7 @@
     oninput={onInput}
     onkeydown={onKeydown}
     onfocus={onFocus}
-    onblur={commit}
+    onblur={onBlur}
     aria-invalid={refusal && refused ? 'true' : undefined}
     aria-describedby={refusal && refused ? `${id}-refusal` : undefined}
     placeholder={$t('add_value')}

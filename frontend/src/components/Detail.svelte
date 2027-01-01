@@ -5,6 +5,7 @@
   import { coverVersions } from '../lib/books.svelte';
   import { dialogs } from '../lib/dialogs.svelte';
   import { draggedFormat, dropped, hasFiles } from '../lib/drop';
+  import { readerOf } from '../lib/formats';
   import type { Status } from '../lib/browse.svelte';
   import { holdPage, keepFocus } from '../lib/focus';
   import {
@@ -15,7 +16,6 @@
     fill,
     inSeries,
     issueDate,
-    locale,
     shownTitle,
     t,
     tFor,
@@ -35,6 +35,7 @@
   import ChipSelect from './ChipSelect.svelte';
   import Contents from './Contents.svelte';
   import Cover from './Cover.svelte';
+  import Menu from './Menu.svelte';
   import EditBookDialog from './EditBookDialog.svelte';
   import Appreciation from './Appreciation.svelte';
   import Origins from './Origins.svelte';
@@ -45,6 +46,7 @@
 
   let {
     bookId,
+    justRead,
     onRead,
     onClose,
     onChanged,
@@ -52,6 +54,8 @@
     onPublication,
   }: {
     bookId: string;
+    /** The format that was read until now, which the server may not know yet. */
+    justRead?: string;
     onRead: (id: string, format: string, at?: Destination) => void;
     onClose: () => void;
     /** The book is no longer as the list behind shows it. */
@@ -119,8 +123,6 @@
   const MOVE = 'M4 5h7v14H4zM14 12h7M18 8l4 4-4 4';
   const DOWNLOAD = 'M12 3v11M8 10l4 4 4-4M5 20h14';
 
-  const readable = new Set(['EPUB', 'PDF', 'CBZ', 'CBR']);
-
   /** The book on screen, still known while the drawer closes. */
   let latest = '';
   $effect(() => {
@@ -160,6 +162,7 @@
     book = null;
     allTags = false;
     allText = false;
+    picked = '';
     // Its dialogs are about the book before.
     editing = false;
     completing = false;
@@ -320,7 +323,15 @@
 
   /** The formats the reader can open, in the order the server gives them. */
   const openable = $derived(
-    (book?.formats ?? []).filter((f) => readable.has(f.format.toUpperCase())),
+    (book?.formats ?? []).filter((f) => readerOf(f.format) && !f.unreadable),
+  );
+  /** The one chosen in the menu of the button that reads. */
+  let picked = $state('');
+  /** What this button opens: the format last read, or the first one. */
+  const chosen = $derived(
+    [picked, justRead, book?.last_format]
+      .map((format) => openable.find((f) => f.format === format))
+      .find(Boolean) ?? openable[0],
   );
   const description = $derived(paragraphs(book?.comments ?? ''));
   const tags = $derived(book?.tags ?? []);
@@ -328,8 +339,6 @@
   const shownTags = $derived(
     allTags || tags.length <= SOME_TAGS + 1 ? tags : tags.slice(0, SOME_TAGS),
   );
-  // Publication days are the same everywhere.
-  const day = $derived(new Intl.DateTimeFormat($locale, { dateStyle: 'long', timeZone: 'UTC' }));
 
   $effect(() => {
     void description;
@@ -422,10 +431,33 @@
 
       <div class="actions">
         {#if openable.length}
-          <button class="action action--read" onclick={() => read(openable[0].format)}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" /></svg>
-            {$t('read')}{openable.length > 1 ? ` · ${openable[0].format}` : ''}
-          </button>
+          {const several = $derived(openable.length > 1)}
+          <div class={['read', several && 'read--several']}>
+            <button
+              class="action action--read"
+              onclick={() => read(chosen.format)}
+              aria-label={several ? `${$t('read')}, ${chosen.format}` : undefined}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" /></svg>
+              {$t('read')}{several ? ` · ${chosen.format}` : ''}
+            </button>
+            {#if several}
+              <Menu
+                label={$t('read_choose')}
+                title={$t('read_choose')}
+                class="read__choose"
+                items={openable.map(({ format }) => ({
+                  label: format,
+                  run: () => (picked = format),
+                  chosen: format === chosen.format,
+                }))}
+              >
+                {#snippet trigger()}
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-7 9z" /></svg>
+                {/snippet}
+              </Menu>
+            {/if}
+          </div>
         {/if}
         {#if book.can_write}
           {@render icon($t('edit_metadata'), PENCIL, () => (editing = true))}
@@ -436,6 +468,19 @@
           {@render icon($t('move_to_trash'), BIN, moveToTrash, trashing)}
         {/if}
       </div>
+
+      {#if book.offers?.length}
+        <div class="find">
+          <Menu
+            label={$t('find_on')}
+            class="ghost small"
+            start
+            items={book.offers.map(({ name, url }) => ({ label: name, href: url }))}
+          >
+            {#snippet trigger()}{$t('find_on')}{/snippet}
+          </Menu>
+        </div>
+      {/if}
 
       {#if book.can_write}
         {#if book.completion.state === 'waiting'}
@@ -528,7 +573,7 @@
         {#if book.pubdate && !issue}
           <div>
             <dt>{$t('published')}</dt>
-            <dd>{day.format(new Date(book.pubdate.slice(0, 10)))}</dd>
+            <dd>{$issueDate(book.pubdate)}</dd>
           </div>
         {/if}
         {#if (book.languages ?? []).length}
@@ -572,6 +617,13 @@
       {#if description.length}
         <section>
           <h3>{$t('comments')}</h3>
+          {#if ['ai', 'ai_alone'].includes(book.completion.origins.comments?.origin ?? '')}
+            <p class="muted by-ai">
+              {$t('written_by_ai')}{#if !book.completion.origins.comments?.confirmed}{$t(
+                  'written_by_ai_check',
+                )}{/if}
+            </p>
+          {/if}
           <div class={['blurb', !allText && 'cut', long && 'long']} bind:this={blurb}>
             {#each description as text, i (i)}<p>{text}</p>{/each}
           </div>
@@ -610,6 +662,9 @@
                 {/if}
                 {#if book.can_download}
                   {@render icon(`${$t('download')} ${f.format}`, DOWNLOAD, () => download(f))}
+                {/if}
+                {#if f.unreadable}
+                  <p class="muted unreadable">{$t(`file_${f.unreadable}`)}</p>
                 {/if}
               </li>
             {/each}
@@ -652,6 +707,10 @@
     onClose={() => {
       cleaning = false;
       void onFilesChanged();
+    }}
+    onOpen={(id) => {
+      cleaning = false;
+      if (id !== bookId) open(id);
     }}
   />
 {/if}
@@ -836,6 +895,10 @@
   .action--icon:hover:not(:disabled) {
     color: var(--accent);
   }
+  .read {
+    display: flex;
+    flex: 1;
+  }
   .action--read {
     flex: 1;
     background: var(--accent);
@@ -851,6 +914,59 @@
     background: var(--accent-strong);
     border-color: var(--accent-strong);
     color: var(--accent-ink);
+  }
+
+  /* The menu starts with the whole button: from its triangle, it would leave a phone. */
+  .read--several {
+    position: relative;
+  }
+  .read--several :global(.anchor) {
+    position: static;
+  }
+  .read--several :global(.menu) {
+    right: auto;
+    left: 0;
+  }
+  @media (max-width: 480px) {
+    .actions:has(.read--several) {
+      flex-wrap: wrap;
+    }
+    .read--several {
+      flex-basis: 100%;
+    }
+  }
+  .read--several > .action--read {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  /* The menu draws this one. */
+  .read :global(.read__choose) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 100%;
+    padding: 0;
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: var(--accent);
+    border-left-color: var(--accent-ink);
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
+  .read :global(.read__choose:hover) {
+    background: var(--accent-strong);
+    color: var(--accent-ink);
+  }
+  .read :global(.read__choose svg) {
+    width: 1rem;
+    height: 1rem;
+    fill: currentColor;
+  }
+
+  .find {
+    display: flex;
+    margin-top: var(--space-3);
   }
 
   .waiting {
@@ -977,6 +1093,7 @@
   }
   .files li {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-4);
     min-height: 2.6rem;
@@ -986,6 +1103,10 @@
   .file {
     flex: 1;
     font-weight: var(--weight-medium);
+  }
+  .unreadable {
+    flex: 1 0 100%;
+    margin: 0 0 var(--space-3);
   }
   .size {
     color: var(--muted);

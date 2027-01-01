@@ -3,13 +3,14 @@
 //! domain that it comes from, and nothing else.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::{header, redirect, Url};
 use serde::Deserialize;
+
+use crate::outside::PublicNames;
 
 /// Such documents have less than one kilobyte.
 const MAX_BYTES: usize = 64 * 1024;
@@ -140,60 +141,6 @@ fn is_name(host: &str) -> bool {
     host.parse::<IpAddr>().is_err()
 }
 
-/// Whether an address is on the Internet. Otherwise, someone could make the server ask the
-/// machines around it.
-fn is_public(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => is_public_v4(ip),
-        IpAddr::V6(ip) => is_public_v6(ip),
-    }
-}
-
-fn is_public_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, c, _] = ip.octets();
-    !(ip.is_private()
-        || ip.is_loopback()
-        || ip.is_link_local()
-        || ip.is_documentation()
-        || a == 0
-        || a >= 224
-        || (a == 100 && (64..128).contains(&b))
-        || (a == 192 && b == 0 && c == 0)
-        || (a == 192 && b == 88 && c == 99)
-        || (a == 198 && (18..20).contains(&b)))
-}
-
-fn is_public_v6(ip: Ipv6Addr) -> bool {
-    let parts = ip.segments();
-    // Networks without IPv4 reach it with these.
-    if parts[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
-        let [.., a, b, c, d] = ip.octets();
-        return is_public_v4(Ipv4Addr::new(a, b, c, d));
-    }
-    let is_global = parts[0] & 0xe000 == 0x2000;
-    let is_special = (parts[0] == 0x2001 && (parts[1] < 0x200 || parts[1] == 0xdb8))
-        || parts[0] == 0x2002
-        || (parts[0] == 0x3fff && parts[1] < 0x1000);
-    is_global && !is_special
-}
-
-/// Finds the addresses of a name, and only gives those of the Internet. The connection uses
-/// what is given here: a second answer of the DNS cannot change it.
-struct Public;
-
-impl Resolve for Public {
-    fn resolve(&self, name: Name) -> Resolving {
-        Box::pin(async move {
-            let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
-            let public: Vec<SocketAddr> = found.filter(|found| is_public(found.ip())).collect();
-            if public.is_empty() {
-                return Err("this name has no address on the Internet".into());
-            }
-            Ok(Box::new(public.into_iter()) as Addrs)
-        })
-    }
-}
-
 /// Gets the documents of assistants, and keeps them for a while.
 pub struct Clients {
     http: reqwest::Client,
@@ -205,7 +152,7 @@ pub struct Clients {
 impl Clients {
     pub fn new(known: HashMap<String, String>) -> Self {
         let http = reqwest::Client::builder()
-            .dns_resolver(Arc::new(Public))
+            .dns_resolver(Arc::new(PublicNames))
             // A proxy would look for the name by itself.
             .no_proxy()
             .https_only(true)
@@ -294,48 +241,6 @@ mod tests {
 
     fn read(document: serde_json::Value) -> Result<Client, String> {
         Client::read(&address(ID).unwrap(), document.to_string().as_bytes())
-    }
-
-    #[test]
-    fn only_addresses_of_the_internet_are_public() {
-        for ip in [
-            "0.0.0.0",
-            "10.1.2.3",
-            "100.64.0.1",
-            "127.0.0.1",
-            "169.254.169.254",
-            "172.16.0.1",
-            "192.0.0.8",
-            "192.168.1.1",
-            "198.18.0.1",
-            "203.0.113.5",
-            "224.0.0.1",
-            "255.255.255.255",
-            "::",
-            "::1",
-            "::ffff:10.0.0.1",
-            "::ffff:93.184.216.34",
-            "64:ff9b::a00:1",
-            "64:ff9b:1::1",
-            "2001::1",
-            "2001:db8::1",
-            "2002:a00:1::1",
-            "fc00::1",
-            "fe80::1",
-            "ff02::1",
-        ] {
-            assert!(!is_public(ip.parse().unwrap()), "{ip}");
-        }
-        for ip in [
-            "93.184.216.34",
-            "100.128.0.1",
-            "172.32.0.1",
-            "2606:4700::1",
-            "2001:4860::8",
-            "64:ff9b::5db8:d822",
-        ] {
-            assert!(is_public(ip.parse().unwrap()), "{ip}");
-        }
     }
 
     #[tokio::test]

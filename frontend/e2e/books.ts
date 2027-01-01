@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
+import { randomBytes } from 'node:crypto';
 
 /** What a browser needs to choose a file. */
 export interface Sample {
@@ -22,7 +23,7 @@ export function zip(files: [string, string | Buffer][]): Buffer {
     fields.writeUInt32LE(crc32(content), 10);
     fields.writeUInt32LE(content.length, 14);
     fields.writeUInt32LE(content.length, 18);
-    fields.writeUInt16LE(name.length, 22);
+    fields.writeUInt16LE(Buffer.byteLength(name), 22);
     const local = Buffer.concat([Buffer.from('PK\x03\x04'), fields, Buffer.from(name), content]);
 
     const place = Buffer.alloc(14);
@@ -44,7 +45,7 @@ export function zip(files: [string, string | Buffer][]): Buffer {
 }
 
 /** A PNG image of one colour. */
-function png(width: number, height: number, colour: [number, number, number]): Buffer {
+export function png(width: number, height: number, colour: [number, number, number]): Buffer {
   const chunk = (type: string, data: Buffer): Buffer => {
     const body = Buffer.concat([Buffer.from(type), data]);
     const out = Buffer.alloc(body.length + 8);
@@ -176,8 +177,48 @@ export function linked(title: string): Sample {
   };
 }
 
+/** An EPUB with an image of 1 MB in each chapter, that nothing can make smaller. */
+export function illustrated(title: string, chapters: number): Sample {
+  const page = (n: number): string =>
+    `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${title}</title></head><body><h1>Chapter ${n}</h1><p><img src="${n}.png" alt="Plate ${n}"/></p></body></html>`;
+  const numbers = Array.from({ length: chapters }, (_, i) => i + 1);
+  const items = numbers.map(
+    (n) => `<item id="c${n}" href="c${n}.xhtml" media-type="application/xhtml+xml"/>
+<item id="p${n}" href="${n}.png" media-type="image/png"/>`,
+  );
+  const sample = epub(title, 'George Eliot');
+  return {
+    ...sample,
+    buffer: zip([
+      ['mimetype', 'application/epub+zip'],
+      [
+        'META-INF/container.xml',
+        `<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>
+<rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+      ],
+      [
+        'book.opf',
+        `<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">${title}</dc:identifier>
+<dc:title>${title}</dc:title><dc:creator>George Eliot</dc:creator><dc:language>en</dc:language></metadata>
+<manifest>${items.join('')}</manifest>
+<spine>${numbers.map((n) => `<itemref idref="c${n}"/>`).join('')}</spine></package>`,
+      ],
+      ...numbers.flatMap((n): [string, string | Buffer][] => [
+        [`c${n}.xhtml`, page(n)],
+        // What follows the image is not shown.
+        [`${n}.png`, Buffer.concat([png(200, 100, [20 * n, 90, 160]), randomBytes(1 << 20)])],
+      ]),
+    ]),
+  };
+}
+
 /** A PDF with one line per page: "Sheet 1", "Sheet 2"… */
-export function pdf(title: string, pages = 4): Sample {
+/**
+ * `linked` puts a link on the first page, to the one before the last: a tall screen shows both, and
+ * tells the number of the first.
+ */
+export function pdf(title: string, pages = 4, linked = false): Sample {
   const numbers = Array.from({ length: pages }, (_, i) => i);
   const objects = [
     '<</Type/Catalog/Pages 2 0 R>>',
@@ -188,7 +229,11 @@ export function pdf(title: string, pages = 4): Sample {
       const text = `BT /F1 24 Tf 50 700 Td (Sheet ${n + 1}) Tj ET`;
       return [
         `<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents ${6 + 2 * n} 0 R` +
-          '/Resources<</Font<</F1 3 0 R>>>>>>',
+          '/Resources<</Font<</F1 3 0 R>>>>' +
+          (linked && n === 0
+            ? `/Annots[<</Type/Annot/Subtype/Link/Rect[50 500 300 560]/Border[0 0 0]/Dest[${1 + 2 * pages} 0 R/Fit]>>]`
+            : '') +
+          '>>',
         `<</Length ${text.length}>>stream\n${text}\nendstream`,
       ];
     }),

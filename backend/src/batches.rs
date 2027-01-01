@@ -411,7 +411,7 @@ pub async fn ask_all(
             },
             Err(e) => return Err(e),
         };
-        answers.insert(source.to_string(), answer);
+        answers.insert(source, answer);
     }
     Ok((usage, problem))
 }
@@ -419,9 +419,12 @@ pub async fn ask_all(
 async fn find_all(
     sources: Vec<&Source>,
     lookup: &Lookup<'_>,
-) -> Vec<(&'static str, Result<Option<Found>, AppError>)> {
+) -> Vec<(String, Result<Option<Found>, AppError>)> {
     let asked = sources.into_iter();
-    join_all(asked.map(|source| async move { (source.id(), source.find(lookup).await) })).await
+    join_all(
+        asked.map(|source| async move { (source.id().to_string(), source.find(lookup).await) }),
+    )
+    .await
 }
 
 /// What the sources found, compared with the book and the library as they are

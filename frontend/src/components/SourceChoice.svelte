@@ -14,11 +14,12 @@
   /** The sources to ask first about a book in these languages: a national library
    *  knows best the books of its own. */
   export function firstAsked(
-    sources: { id: string; language: string | null }[],
+    sources: { id: string; languages: string[] }[],
     languages: string[],
   ): string[] {
     const own = sources.filter(
-      ({ language }) => !language || !languages.length || languages.includes(language),
+      ({ languages: known }) =>
+        !known.length || !languages.length || known.some((code) => languages.includes(code)),
     );
     return (own.length ? own : sources).map((source) => source.id);
   }

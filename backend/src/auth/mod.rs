@@ -1,8 +1,10 @@
 pub mod bootstrap;
+pub mod hidden;
 pub mod rights;
 pub mod share;
 pub mod totp_secret;
 
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -214,9 +216,18 @@ pub struct AuthUser {
     pub limits: Option<Limits>,
     /// Hash of the token of their session, for someone who signed in.
     pub session: Option<String>,
+    /// The libraries that they hide, and that are not shown now. For them, these do not exist.
+    pub hidden: Vec<uuid::Uuid>,
+    /// See [`Self::only_libraries`].
+    reached: Option<Vec<uuid::Uuid>>,
 }
 
 impl AuthUser {
+    /// Whose share of the server they use: their programs have another one.
+    pub fn who(&self) -> share::Who {
+        (self.id, self.limits.is_some())
+    }
+
     /// Names them in the entry of the audit log.
     pub fn told(&self) {
         audit::actor(self.id, &self.email);
@@ -238,10 +249,10 @@ impl AuthUser {
         }
     }
 
-    /// The only libraries that the token reaches, or none if it reaches all those of its
-    /// owner. For queries: `$1::uuid[] IS NULL OR library_id = ANY($1)`.
+    /// The only libraries that the token reaches, or that are not hidden now. None if all those
+    /// of its owner are reached. For queries: `$1::uuid[] IS NULL OR library_id = ANY($1)`.
     pub fn only_libraries(&self) -> Option<&[uuid::Uuid]> {
-        self.limits.as_ref()?.libraries.as_deref()
+        self.reached.as_deref()
     }
 }
 
@@ -252,20 +263,31 @@ struct AuthRow {
     is_global_admin: bool,
 }
 
+#[derive(sqlx::FromRow)]
+struct SessionRow {
+    #[sqlx(flatten)]
+    user: AuthRow,
+    #[sqlx(flatten)]
+    reach: hidden::Reach,
+}
+
 /// Finds who a session token belongs to.
 async fn session_user(pool: &sqlx::PgPool, token: &str) -> Result<Option<AuthUser>, AppError> {
     let hash = token_hash(token);
-    let row: Option<AuthRow> = sqlx::query_as(
-        "SELECT u.id, u.email::text AS email, u.is_global_admin \
+    let row: Option<SessionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT u.id, u.email::text AS email, u.is_global_admin, {} \
          FROM sessions s JOIN users u ON u.id = s.user_id \
          WHERE s.token_hash = $1 AND s.expires_at > now() AND u.deactivated_at IS NULL",
-    )
+        hidden::columns(true)
+    )))
     .bind(&hash)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|row| AuthUser {
-        session: Some(hash),
-        ..row.signed_in()
+    Ok(row.map(|row| {
+        let mut user = row.user.signed_in();
+        user.session = Some(hash);
+        row.reach.limit(&mut user);
+        user
     }))
 }
 
@@ -277,6 +299,8 @@ struct TokenRow {
     name: String,
     rights: Option<Vec<String>>,
     libraries: Option<Vec<uuid::Uuid>>,
+    #[sqlx(flatten)]
+    reach: hidden::Reach,
 }
 
 /// Finds who a personal API token belongs to, unless it is over. Refuses what the token
@@ -348,14 +372,15 @@ async fn valid_token(
     hash: Option<&str>,
     id: Option<uuid::Uuid>,
 ) -> sqlx::Result<Option<TokenRow>> {
-    sqlx::query_as(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT u.id, u.email::text AS email, u.is_global_admin, t.id AS token, t.name, t.rights, \
          CASE WHEN NOT t.all_libraries THEN ARRAY(SELECT l.library_id \
-           FROM api_token_libraries l WHERE l.token_id = t.id ORDER BY 1) END AS libraries \
+           FROM api_token_libraries l WHERE l.token_id = t.id ORDER BY 1) END AS libraries, {} \
          FROM api_tokens t JOIN users u ON u.id = t.user_id \
          WHERE (t.token_hash = $1 OR t.id = $2) AND NOT t.revoked AND u.deactivated_at IS NULL \
          AND (t.expires_at IS NULL OR t.expires_at > now())",
-    )
+        hidden::columns(false)
+    )))
     .bind(hash)
     .bind(id)
     .fetch_optional(pool)
@@ -395,6 +420,73 @@ pub async fn still(pool: &sqlx::PgPool, user: &AuthUser) -> Result<(), AppError>
     }
 }
 
+/// Checks the rights again while something long is sent.
+pub struct Again {
+    often: Duration,
+    checked: Instant,
+    next: Instant,
+}
+
+impl Again {
+    /// Without an answer of the database, what was allowed goes on for this long.
+    const UNKNOWN: Duration = Duration::from_secs(600);
+    const RETRY: Duration = Duration::from_secs(10);
+
+    pub fn every(often: Duration) -> Self {
+        let now = Instant::now();
+        Self {
+            often,
+            checked: now,
+            next: now + often,
+        }
+    }
+
+    /// Runs `check` if it is time to. Only a refusal, or a database that is absent for long,
+    /// stops what is sent.
+    pub async fn check(
+        &mut self,
+        check: impl Future<Output = Result<(), AppError>>,
+    ) -> Result<(), AppError> {
+        if Instant::now() < self.next {
+            return Ok(());
+        }
+        match check.await {
+            Ok(()) => *self = Self::every(self.often),
+            Err(AppError::Database(e)) if self.checked.elapsed() < self.often + Self::UNKNOWN => {
+                tracing::warn!(error = %e, "the rights of a reader could not be checked again");
+                self.next = Instant::now() + Self::RETRY.min(self.often);
+            }
+            Err(refusal) => return Err(refusal),
+        }
+        Ok(())
+    }
+}
+
+/// Refuses who can no longer read a library, as [`still`], but other libraries of a token do not
+/// matter. A library that is hidden again after its few minutes does not stop what was asked for
+/// meanwhile. Returns whether its files can be downloaded.
+pub async fn still_reads(
+    pool: &sqlx::PgPool,
+    user: &AuthUser,
+    library: uuid::Uuid,
+) -> Result<bool, AppError> {
+    let can_download = match &user.limits {
+        Some(limits) => {
+            let now = token_owner(pool, limits.token).await?;
+            let now = now.ok_or(AppError::Unauthorized)?;
+            if now.limits.as_ref().map(|l| &l.rights) != Some(&limits.rights) {
+                return Err(AppError::Unauthorized);
+            }
+            library_access(pool, &now, library).await?.1
+        }
+        None => {
+            still(pool, user).await?;
+            library_access(pool, user, library).await?.1
+        }
+    };
+    Ok(can_download)
+}
+
 impl TokenRow {
     fn limited(self) -> AuthUser {
         let mut user = self.owner.signed_in();
@@ -405,6 +497,7 @@ impl TokenRow {
             libraries: self.libraries,
             name: self.name,
         });
+        self.reach.limit(&mut user);
         user.told();
         user
     }
@@ -419,6 +512,8 @@ impl AuthRow {
             is_global_admin: self.is_global_admin,
             limits: None,
             session: None,
+            hidden: Vec::new(),
+            reached: None,
         }
     }
 }

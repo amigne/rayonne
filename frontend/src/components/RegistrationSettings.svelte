@@ -13,6 +13,8 @@
   let busy = $state(false);
   let saved = $state(false);
   let error = $state('');
+  /** What the server had: only what is changed here is sent, for someone else's changes to stay. */
+  let before = { mode: '', captcha_enabled: false, captcha_site_key: '' };
   const draft = follow(() => [open, captcha, siteKey, secret]);
 
   function show(s: Registration): void {
@@ -21,9 +23,16 @@
     siteKey = s.captcha_site_key ?? '';
     secretSet = s.captcha_secret_set;
     secret = '';
+    before = current();
     loaded = true;
     draft.saved();
   }
+
+  const current = (): typeof before => ({
+    mode: open ? 'open' : 'locked',
+    captcha_enabled: captcha,
+    captcha_site_key: siteKey,
+  });
 
   function fail(e: unknown): void {
     error = $explain(e);
@@ -39,11 +48,10 @@
     saved = false;
     error = '';
     try {
-      const change: Record<string, string | boolean> = {
-        mode: open ? 'open' : 'locked',
-        captcha_enabled: captcha,
-        captcha_site_key: siteKey,
-      };
+      const changed = Object.entries(current()).filter(
+        ([name, value]) => before[name as keyof typeof before] !== value,
+      );
+      const change: Record<string, string | boolean> = Object.fromEntries(changed);
       if (secret) change.captcha_secret = secret;
       show(await api.adminSetRegistration(change));
       saved = true;

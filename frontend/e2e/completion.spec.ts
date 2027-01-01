@@ -59,20 +59,36 @@ test('a new book is completed, checked and confirmed', async ({ person, page }) 
 test('the AI can be left out, and its choices are shown', async ({ person, page }) => {
   // There is no AI here: this stands in for what the server says of one.
   let enabled = true;
+  let unknown = false;
   await page.route('**/api/libraries/*/completion', async (route) => {
     if (route.request().method() === 'PUT') {
-      enabled = (route.request().postDataJSON() as { ai: boolean }).ai;
-      return route.fulfill({ json: { enabled: true, ai: enabled } });
+      const change = route.request().postDataJSON() as { ai?: boolean; unknown?: boolean };
+      enabled = change.ai ?? enabled;
+      unknown = change.unknown ?? unknown;
+      return route.fulfill({ json: { enabled: true, ai: enabled, unknown } });
     }
     const response = await route.fetch();
     const ai = { model: 'small', server: 'ai.example.org', tokens: 2000, dollars: 0.5 };
     const json = (await response.json()) as object;
-    return route.fulfill({ json: { ...json, ai: { ...ai, enabled, measured: true, left: 10 } } });
+    const state = { ...ai, enabled, unknown, measured: true, left: 10 };
+    return route.fulfill({ json: { ...json, ai: state } });
   });
   await page.route('**/api/books/*', async (route) => {
     const response = await route.fetch();
-    const json = (await response.json()) as { completion: { origins: object } };
+    const json = (await response.json()) as {
+      comments: string;
+      completion: { origins: object; doubts: object[] };
+    };
+    json.comments = 'About someone.';
+    json.completion.doubts = [{ field: 'comments', reason: 'ai_alone', choices: [] }];
     json.completion.origins = {
+      comments: {
+        origin: 'ai_alone',
+        sources: [],
+        at: '2026-12-26T10:00:00Z',
+        confirmed: false,
+        among: null,
+      },
       publisher: {
         origin: 'source',
         sources: ['dnb'],
@@ -95,8 +111,15 @@ test('the AI can be left out, and its choices are shown', async ({ person, page 
   await expect(choice).toBeChecked();
   await expect(settings).toContainText('small (ai.example.org)');
   await expect(settings).toContainText(person.t('completion_cost'));
+  // Books that no source knows are only described if someone wants it.
+  const alone = settings.getByLabel(person.t('completion_unknown'));
+  await expect(alone).not.toBeChecked();
+  await alone.click();
+  await expect(alone).toBeChecked();
+  await expect(choice).toBeEnabled();
   await choice.click();
   await expect(choice).not.toBeChecked();
+  await expect(alone).toBeHidden();
   await expect(settings).not.toContainText(person.t('completion_cost'));
   await expect(choice).toBeEnabled();
   await page.keyboard.press('Escape');
@@ -107,6 +130,14 @@ test('the AI can be left out, and its choices are shown', async ({ person, page 
   await expect(origins).toContainText(person.t('origin_chosen_by_ai'));
   await expect(origins).toContainText('Gallimard – Bibliothèque nationale de France');
   await expect(origins).toContainText('Folio – ');
+  await expect(origins).toContainText(person.t('origin_ai_alone'));
+  await expect(record.locator('.by-ai')).toHaveText(
+    person.t('written_by_ai') + person.t('written_by_ai_check'),
+  );
+  const doubt = record.getByRole('group', { name: person.t('comments'), exact: true });
+  await expect(doubt).toContainText(person.t('check_reason_ai_alone'));
+  await expect(doubt.getByLabel('About someone.')).toBeChecked();
+  await expect(doubt.getByLabel(person.t('src_empty'))).not.toBeChecked();
   expect(person.refused).toEqual([]);
 });
 

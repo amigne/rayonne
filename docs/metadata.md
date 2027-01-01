@@ -71,6 +71,10 @@ With `RAYONNE_AI_PROVIDER` and the variables that go with it, the AI takes part.
 title and authors of these books to the sources, and what they answer to the AI, which can cost money.
 The choices of an AI have not been measured yet (December 2026), only the fixed rules.
 
+A date says only what is known: a day, a month or a year alone. Files, sources and the AI are read this
+way, and nothing is completed with "01". A date that says more completes one of the same year or month
+that says less, and never the contrary. A date that someone set to "Unknown" stays empty.
+
 A doubtful value marks the book as "To check". The mark is only shown to those who can edit the book,
 and never leaves the server: exports do not have it. Its page tells why, with the
 values of each source, for someone to choose one, write another, and confirm. The reasons are:
@@ -138,10 +142,32 @@ A cover is not good enough when one of these is true (`cover::flaw`):
   in any alphabet. They are not stored: a real cover replaces them as soon as there is one, and
   neither exports to Calibre nor reading apps get them, since those make their own.
 - When someone writes the ISBN of a book without a cover, the sources are asked again.
-- When someone corrects the ISBN or the type of a document that still waits, what the sources and the
+- When someone corrects the ISBN, the title, the authors or the type of a document that still waits, what the sources and the
   AI said of the former one is forgotten, and they are asked again.
 - The covers of the BnF are not used. The licence of its records does not say that it applies to
   images, which can belong to publishers.
+
+#### Choosing a cover
+
+*Edit metadata* offers the images that can be the cover of a document, each with its source. Nothing
+is saved before the form is.
+
+| Source | Which image |
+|---|---|
+| EPUB, and files for Kindle | the cover that the package names, and the first image that a reader sees |
+| Comic | the page of the type `FrontCover` in `ComicInfo.xml`, and the first page |
+| PDF | the first page, and the first image inside it, unless this image is the page itself |
+| Sources | Open Library and the source modules, once the person asks for them |
+| Address | an image of a public website |
+
+- An image that only is an ornament does not count as the first one: its shorter side has less than 150
+  pixels, or its longer side less than 200. The same image is offered once.
+- Images are taken out of files in the separate process that reads files (`backend/src/inside.rs`).
+- For an address (`outside::Visitor`), only `http` and `https` on their usual ports are accepted, for a
+  server that has a public name. This is checked again at each redirect, and the connection uses the
+  addresses that were checked: neither a redirect nor the DNS can lead to the network of the server.
+  There are no cookies and no passwords. It takes 15 seconds at most, and each person can ask for 60
+  addresses in an hour.
 
 ### When the AI chooses
 
@@ -158,6 +184,7 @@ administrators of a library can do without it, in the same place.
 - It writes a summary and tags when no source has any, for books that at least one source knows.
   They are marked as written by an AI. It takes the tags that the library uses first.
 - It is asked once for each book, and only if there is something to choose or to write.
+- It says nothing of a book that no source knows, unless the library asks for it: see below.
 - When there is no AI, when it does not answer, or when its [monthly limit](#limits-of-the-ai) is
   reached, the rules are enough and the book does not wait. Tokens count for the person who started
   the work, or only for the whole server when a book was just added.
@@ -165,6 +192,27 @@ administrators of a library can do without it, in the same place.
   is the choice of another value of the list, or a wrong summary.
 
 The page of the book tells which values the AI chose, and between which.
+
+### Books that no source knows
+
+No source knows some books and comics: small publishers, old editions, self-published works. The
+administrators of a library can let the AI write their summary and their tags, with "Let the AI
+describe the books that no source knows", in "Automatic completion". It is off at first, and needs
+the AI of the option above.
+
+- **Nothing can confirm what it writes.** The AI must first say whether it knows this very book. If
+  it does not, or is not sure, nothing is written.
+- It only writes the summary and the tags, never a title, a date, a publisher or an ISBN.
+- It is asked once all the sources answered that they do not know the book. When one of them is out
+  of order, the book waits as the others do; if it never answers, the AI is not asked.
+- It is not asked without an author, when the title is only the name of the file, nor about what can
+  be an issue of a newspaper or a magazine.
+- These values are to check, with a reason of their own. The page of the book says that an AI wrote
+  the description, also once someone confirmed it.
+- When a source knows the book later, what it says replaces what the AI wrote and nobody confirmed.
+  Undoing the completion of the book removes it too.
+- Each book counts within the [monthly limits](#limits-of-the-ai). The estimate shown before
+  completing books that are already there includes them, since it counts a question for each book.
 
 ## Many books at once
 
@@ -336,6 +384,7 @@ and would give one with the same title. The AI is not asked for authors nor for 
   its name and its language, and Wikidata its ISSN.
   Recommendations also ask Open Library about authors and tags, see
   [recommendations.md](recommendations.md#what-is-sent).
+- To source modules: the type, ISBN, title, authors, series, number and language.
 - To the AI: the type, title, authors, series, publisher, date, languages, tags, ISBN
   and description, and the most used tags of the library. For an issue of a newspaper or a magazine,
   also the names of its files and their metadata.
@@ -454,7 +503,11 @@ their account. Doing it well means registering Rayonne with Hardcover and having
 each user sign in there (OAuth). The data itself could be used: Hardcover claims
 no rights over it, except that of its users, which public sites may not use.
 
-To add a source, see `backend/src/sources/mod.rs`.
+**Other catalogues** can be connected with [source modules](source-modules.md), programs apart from
+Rayonne that the administrator adds. They follow the same rules as the sources above, and take part in
+automatic completion only if their terms and the administrator allow it.
+
+To add a source to Rayonne itself, see `backend/src/sources/mod.rs`.
 
 ## AI provider
 

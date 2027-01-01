@@ -9,6 +9,7 @@ pub mod job;
 pub mod judge;
 #[cfg(test)]
 pub(crate) mod tests;
+pub mod together;
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -20,8 +21,8 @@ use uuid::Uuid;
 
 use crate::ai::Usage;
 use crate::error::AppError;
-use crate::issues::{IssueEdit, PERIODICAL};
-use crate::metadata::is_date;
+use crate::import::{self, EMBEDDED};
+use crate::issues::{read_date, IssueEdit};
 use crate::names;
 use crate::roles;
 use crate::routes::edit::{self, BookEdit, Taken};
@@ -49,8 +50,7 @@ pub async fn current(db: &mut PgConnection, book: Uuid) -> sqlx::Result<Values> 
          'series', (SELECT jsonb_build_object('name', s.name, 'index', b.series_index) \
            FROM series s WHERE s.id = b.series_id), \
          'publisher', (SELECT p.name FROM publishers p WHERE p.id = b.publisher_id), \
-         'pubdate', issue_date(b.pubdate, \
-           CASE WHEN {PERIODICAL} THEN b.date_precision END), \
+         'pubdate', issue_date(b.pubdate, b.date_precision), \
          'languages', COALESCE((SELECT jsonb_agg(v.code ORDER BY l.position) \
            FROM book_languages l JOIN languages v ON v.id = l.language_id \
            WHERE l.book_id = b.id), '[]'), \
@@ -68,6 +68,12 @@ pub async fn current(db: &mut PgConnection, book: Uuid) -> sqlx::Result<Values> 
     let mut values = values.0;
     values.retain(|_, value| !is_empty(value));
     Ok(values)
+}
+
+/// Whether it was inside another book, which its tags say.
+fn is_embedded(values: &Values) -> bool {
+    let tags = values.get(&Field::Tags).and_then(Value::as_array);
+    tags.is_some_and(|tags| tags.iter().any(|tag| tag == EMBEDDED))
 }
 
 fn is_empty(value: &Value) -> bool {
@@ -194,9 +200,11 @@ pub async fn edit_by_person(
     let before = current(&mut *db, book).await?;
     edit::apply(&mut *db, library, book, change).await?;
     let after = current(&mut *db, book).await?;
+    // Someone says that nobody knows it: the sources are not asked for it any more.
+    let is_unknown = |field| field == Field::Pubdate && change.empties_date();
     let changed: Vec<Field> = Field::ALL
         .into_iter()
-        .filter(|field| before.get(field) != after.get(field))
+        .filter(|field| before.get(field) != after.get(field) || is_unknown(*field))
         .collect();
     if !changed.is_empty() {
         set_origin(&mut *db, book, &changed, Origin::Person, &[]).await?;
@@ -217,8 +225,11 @@ pub async fn edit_by_person(
     } else if change.kind().is_some() {
         told_type(&mut *db, book).await?;
     }
-    if changed.contains(&Field::Isbn) {
+    let names_it = [Field::Isbn, Field::Title, Field::Authors];
+    if changed.iter().any(|field| names_it.contains(field)) {
         ask_again(&mut *db, &[book]).await?;
+    }
+    if changed.contains(&Field::Isbn) {
         // The cover can now be found.
         sqlx::query(
             "UPDATE completions c SET state = 'waiting', queued_at = now(), ended_at = NULL, \
@@ -497,6 +508,9 @@ async fn write(
         issue.frequency = Some(frequency.name().to_string());
     }
     edit::apply(&mut *tx, library, book, &change).await?;
+    if change.tags.is_some() && is_embedded(&old) {
+        import::add_tags(&mut *tx, library, book, &[EMBEDDED.to_string()]).await?;
+    }
     let new = current(&mut *tx, book).await?;
     let fields: Vec<Field> = Field::ALL
         .into_iter()
@@ -656,11 +670,10 @@ fn fill(edit: &mut BookEdit, field: Field, value: &Value) {
         Field::Publisher => edit.publisher = text(),
         Field::Number => edit.issue.get_or_insert_with(IssueEdit::default).number = text(),
         Field::Edition => edit.issue.get_or_insert_with(IssueEdit::default).edition = text(),
-        Field::Pubdate => match value.as_str().filter(|date| !is_date(date)) {
-            // A week or a month, for an issue.
-            Some(_) => edit.issue.get_or_insert_with(IssueEdit::default).date = text(),
-            None => edit.pubdate = text(),
-        },
+        Field::Pubdate => {
+            edit.date_precision = value.as_str().and_then(read_date).map(|date| date.1);
+            edit.pubdate = text();
+        }
         Field::Languages => edit.languages = list(),
         Field::Comments => edit.comments = text(),
         Field::Tags => edit.tags = list(),
@@ -674,7 +687,7 @@ pub async fn undo(
     library: Uuid,
     book: Uuid,
 ) -> Result<bool, AppError> {
-    sqlx::query("SELECT FROM books WHERE id = $1 FOR UPDATE")
+    sqlx::query("SELECT FROM books WHERE id = $1 FOR NO KEY UPDATE")
         .bind(book)
         .execute(&mut **tx)
         .await?;
@@ -707,7 +720,10 @@ pub async fn undo(
     let is_ours = |field: &Field| {
         let origin = origins.get(field).filter(|o| !o.confirmed);
         let origin = origin.map(|o| o.origin);
-        matches!(origin, Some(Origin::Source | Origin::Ai | Origin::File))
+        matches!(
+            origin,
+            Some(Origin::Source | Origin::Ai | Origin::AiAlone | Origin::File)
+        )
     };
     let mut fields: HashSet<Field> = before.values.keys().copied().filter(is_ours).collect();
     // These two only make sense together.

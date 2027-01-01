@@ -58,10 +58,26 @@ The global administrator chooses, in the administration screen:
 - **The largest share** of absent books among all those suggested: 25 % at first.
   It is never exceeded, so with few other suggestions there may be none. With 0,
   sources are not asked.
-- **Where to find them**: Kobo and Amazon at first. A site is the address of a
-  search, in which `{query}` is replaced with the title and the author. `{title}`,
-  `{author}` and `{isbn}` exist too. Any site can be added, changed, turned off or
-  removed.
+- **The sites where they can be found**, under *Bookshops*. They serve for the books
+  of the libraries too, on the page of each one, even when the share is 0.
+
+### Links to bookshops
+
+Kobo, amazon.fr, amazon.de and amazon.com are there at first. Any site can be added,
+changed, turned off or removed. A site is the address of a search, with blanks:
+`{query}`, `{title}`, `{author}` and `{isbn}`. The link is the first of these that can
+be made:
+
+1. on a site of Amazon, the page of the book, when it has the identifier of this site
+   that Calibre keeps: `amazon` for amazon.com, `amazon_fr`, `amazon_uk` and so on for
+   the others. Its form is checked: 10 letters or digits;
+2. a search for the ISBN, which replaces `{query}` and `{isbn}`;
+3. a search for the title and the first author. They replace `{query}`, and `{isbn}` too
+   when it is the only blank and comes after a `?`. A site whose address has `{isbn}`
+   elsewhere has no link for a book without an ISBN.
+
+Sites in the language of the book come first. The others keep the order chosen by the
+administrator. That of absent books is not known.
 
 ### What is sent
 

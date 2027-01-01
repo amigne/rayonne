@@ -47,7 +47,7 @@ async fn recommendations(
     let turn = Turn::take(scope.person).await?;
     let pool = state.pool.clone();
     let search = async move {
-        let (user, libraries) = (scope.user, &scope.libraries);
+        let (user, libraries) = (scope.user, (&*scope.libraries, &*scope.hidden));
         let found = taste::suggest(&pool, user, libraries, limit, outside.as_ref()).await;
         Ok(found?)
     };
@@ -67,8 +67,9 @@ async fn look_outside(
     if let Some(outside) = Outside::new(&state.settings).await? {
         let turn = Turn::take(scope.person).await?;
         let pool = state.pool.clone();
-        let search =
-            async move { Ok(taste::questions(&pool, scope.user, &scope.libraries).await?) };
+        let search = async move {
+            Ok(taste::questions(&pool, scope.user, (&scope.libraries, &scope.hidden)).await?)
+        };
         let questions = turn.run(search).await?;
         outside.ask(&state.pool, &state.pace, &questions).await?;
     }
@@ -79,7 +80,7 @@ async fn look_outside(
 /// does not see who looks at it.
 async fn cover(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     Path((source, cover)): Path<(String, String)>,
 ) -> Result<Response, AppError> {
     let outside = Outside::new(&state.settings).await?;
@@ -90,7 +91,7 @@ async fn cover(
             format!("{source} is not used"),
         ));
     };
-    proposals::image(&source, &cover).await
+    proposals::image(&state, &user, &source, &cover).await
 }
 
 /// Absent books that one person refused.
@@ -565,7 +566,9 @@ mod tests {
         assert_eq!(saga["because"]["id"], json!(first));
         let offers = json!([
             { "name": "Kobo", "url": "https://www.kobo.com/search?query=Le%20Milieu%20Ann%20Lee" },
-            { "name": "Amazon", "url": "https://www.amazon.com/s?k=Le%20Milieu%20Ann%20Lee" } ]);
+            { "name": "Amazon.fr", "url": "https://www.amazon.fr/s?k=Le%20Milieu%20Ann%20Lee" },
+            { "name": "Amazon.de", "url": "https://www.amazon.de/s?k=Le%20Milieu%20Ann%20Lee" },
+            { "name": "Amazon.com", "url": "https://www.amazon.com/s?k=Le%20Milieu%20Ann%20Lee" } ]);
         assert_eq!(saga["offers"], offers);
         let cover = format!(
             "/recommendations/covers/open_library/{}",

@@ -90,6 +90,24 @@ test('files are made smaller after they are added', async ({ person }) => {
   await expect(record.locator('.files .size')).toContainText(person.t('kilobytes'));
 });
 
+test('a book hidden in another one gets its own page', async ({ person }) => {
+  await person.createLibrary(unique('Novels'));
+  const hidden = epub('Sanditon', 'Jane Austen').buffer;
+  await person.addBooks(epub('Emma', 'Jane Austen', 4, '', [['forgotten.dat', hidden]]));
+  await person.menu('manage', 'cleaning');
+  const dialog = person.dialog(person.t('cleaning'));
+  const files = dialog.locator('.log > li').filter({ hasText: 'forgotten.dat' });
+  await expect(files).toHaveCount(1, { timeout: 45_000 });
+  await expect(files).toContainText(person.t('clean_epub_taken').split('{')[0].trim());
+  await dialog
+    .getByLabel(person.t('cleaning_kind'))
+    .selectOption({ label: person.t('cleaning_kind_epubs') });
+  await files.getByRole('button', { name: person.t('cleaning_open') }).click();
+  const record = person.dialog('Sanditon');
+  await expect(record.getByRole('heading', { name: 'Sanditon' })).toBeVisible();
+  await expect(record).toContainText('SYSTEM:Embedded');
+});
+
 test('an owner cleans files again and reads what was decided', async ({ person }) => {
   const { page } = person;
   await person.createLibrary(unique('Novels'));
@@ -116,6 +134,27 @@ test('an owner cleans files again and reads what was decided', async ({ person }
   const saved = page.waitForEvent('download');
   await dialog.getByRole('button', { name: person.t('cleaning_download') }).click();
   expect((await saved).suggestedFilename()).toBe(`${person.t('cleaning_log_file')}.txt`);
+  await dialog.getByRole('button', { name: person.t('close') }).click();
+
+  // A simulation has a log of its own, and the other one stays.
+  await person.menu('manage', 'cleaning');
+  await dialog.getByRole('button', { name: person.t('cleaning_simulate') }).click();
+  await expect(dialog.getByText(person.t('cleaning_simulation_done'))).toBeVisible({
+    timeout: 45_000,
+  });
+  const shown = dialog.getByRole('combobox', { name: person.t('cleaning_shown'), exact: true });
+  await expect(files).toHaveCount(2);
+  await expect(files.filter({ hasText: 'Emma' })).toContainText(person.t('clean_result_unchanged'));
+  // It stays on screen when it is read again.
+  const line = (await files.first().elementHandle())!;
+  for (let i = 0; i < 2; i++) {
+    await page.waitForResponse((answer) => answer.url().includes('/cleaning/log'));
+  }
+  await expect(files).toHaveCount(2);
+  expect(await line.evaluate((e) => e.isConnected)).toBe(true);
+  await shown.selectOption({ label: person.t('cleaning_log') });
+  await expect(dialog.getByRole('heading', { name: person.t('cleaning_log') })).toBeVisible();
+  await expect(files).toHaveCount(2);
   await dialog.getByRole('button', { name: person.t('close') }).click();
 
   // From a record, with the log of this book only.

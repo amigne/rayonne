@@ -30,7 +30,28 @@ export function bySection<T extends { section: string | null }>(articles: T[]): 
 export const isPeriodical = (type: DocumentType): boolean => periodicals.includes(type);
 
 /** What a date tells. */
-export type DateKind = 'day' | 'week' | 'month' | 'year';
+export type DateKind = 'day' | 'week' | 'month' | 'year' | 'unknown';
+
+/** Those that a book or a comic can have. The week is only for issues. */
+export const bookDates: DateKind[] = ['day', 'month', 'year', 'unknown'];
+
+/** A date as a book has it, once it is no longer an issue: a week counts in the month that has
+ *  most of its days, as on the server. */
+export function bookDate(date: string): string {
+  if (!date || dateKind(date) !== 'week') return date.slice(0, 10);
+  const { week, year } = dateParts(date);
+  const fourth = new Date(0);
+  fourth.setUTCFullYear(year!, 0, 4);
+  // From the Thursday of the first week, which has January 4.
+  const day = 4 - (fourth.getUTCDay() || 7) + 4 + (week! - 1) * 7;
+  fourth.setUTCFullYear(year!, 0, day);
+  return fourth.toISOString().slice(0, 7);
+}
+
+/** The date of a book, as a change of it. A whole day is said to be one: the first day of the
+ *  month or of the year that the book has can then replace them. */
+export const dateChange = (date: string): { pubdate: string; date_precision?: 'day' } =>
+  date && dateKind(date) === 'day' ? { pubdate: date, date_precision: 'day' } : { pubdate: date };
 
 /** The dates that a publication can have, the usual one first. */
 export function dateKinds(frequency: Frequency | null): DateKind[] {
@@ -73,6 +94,7 @@ export function dateParts(date: string): DateParts {
 
 /** A date as the server takes it, or '' while a part is missing. */
 export function writeDate(kind: DateKind, { day, week, month, year }: DateParts): string {
+  if (kind === 'unknown') return '';
   if (kind === 'day') return day;
   if (!year) return '';
   const start = `${year}`.padStart(4, '0');

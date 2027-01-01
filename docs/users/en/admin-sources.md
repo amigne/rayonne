@@ -3,6 +3,7 @@
 - [Public sources](#public-sources)
 - [AI](#ai)
 - [Search by meaning](#search-by-meaning)
+- [Links to bookshops](#links-to-bookshops)
 - [Suggestions of absent books](#suggestions-of-absent-books)
 
 These settings are in the account menu, under **Administration**, in tabs. All are optional. Keys are
@@ -29,7 +30,23 @@ token of an account there, about 450 are. The others wait for their turn, and no
 [How to get a token](../../metadata.md#public-sources): never give the password. Its data are under a
 licence, CC BY-SA 4.0, that asks to name it when you share them.
 
-Except Google Books, they are also asked by themselves about each new document, unless the administrators
+### Source modules
+
+A module is a small program, next to Rayonne, that finds books in another catalogue.
+[How to write or install one](../../source-modules.md).
+
+1. Choose **Add a module** and give its address, with its key if it needs one.
+2. **Test** shows its name and what it provides, or why it does not answer.
+3. Choose whether to **Also complete new documents with it**. A module whose answers may not be
+   kept is only asked by hand.
+4. Choose **Save**. Its values have its name in the records.
+
+Whoever runs a module answers for the right to use this catalogue. **Ask this module** turns it off
+without removing it.
+
+### Asking by themselves
+
+Except Google Books, the public sources are also asked by themselves about each new document, unless the administrators
 of its library turn off **Automatic completion**, in **Manage**. Without any source, nothing is asked.
 
 ## AI
@@ -62,9 +79,23 @@ Without this local server, a key under **Search by meaning** has Voyage do the c
 It receives the records and what people search for, and the search is then limited to the
 records.
 
+## Links to bookshops
+
+Under **Bookshops**, choose the sites that **Find on…** offers on the page of a book. Kobo and
+the sites of Amazon in French, in German and in English are there at first.
+
+1. Under **Amazon site to add**, choose another country, then **Add**. For any other site, choose
+   **Add another site** and give the address of its search.
+2. **First for books in** gives the languages of a site: it then comes first for these books. The
+   others keep the order of the list.
+3. Turn off or remove the sites that nobody needs, then **Save**. Without any site, books have no
+   such links.
+
+A site is only contacted when someone follows a link. Rayonne reads nothing there.
+
 ## Suggestions of absent books
 
-Under **Books outside the library**, choose the largest share of absent books among the suggestions,
-and the sites where to look for them. With 0, these suggestions are off.
+Under **Books outside the library**, choose the largest share of absent books among the suggestions.
+Their links lead to the sites chosen under **Bookshops**. With 0, these suggestions are off.
 
 [More about sources and AI](../../metadata.md) and [about search](../../search.md).

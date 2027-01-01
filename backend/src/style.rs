@@ -175,7 +175,9 @@ pub fn title(raw: &str, language: Option<&str>, authors: &[String]) -> Title {
 
 /// Removes one thing that is not the title at one of its ends, if there is one.
 fn strip(title: &mut Title, authors: &[String]) {
-    const EXTENSIONS: [&str; 7] = [".epub", ".pdf", ".mobi", ".azw3", ".cbz", ".cbr", ".kepub"];
+    const EXTENSIONS: [&str; 9] = [
+        ".epub", ".pdf", ".mobi", ".prc", ".azw3", ".azw", ".cbz", ".cbr", ".kepub",
+    ];
     let is_author = |text: &str| {
         let sorted = |name: &str| {
             let mut words = words(name);

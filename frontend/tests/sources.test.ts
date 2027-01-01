@@ -9,9 +9,9 @@ import { api, type Answer, type BookRecord } from '../src/lib/api';
 
 it('asks the library of the language of the book first', () => {
   const sources = [
-    { id: 'open_library', language: null },
-    { id: 'bnf', language: 'fra' },
-    { id: 'dnb', language: 'deu' },
+    { id: 'open_library', languages: [] },
+    { id: 'bnf', languages: ['fra'] },
+    { id: 'dnb', languages: ['deu'] },
   ];
   expect(firstAsked(sources, ['fra'])).toEqual(['open_library', 'bnf']);
   expect(firstAsked(sources, [])).toEqual(['open_library', 'bnf', 'dnb']);
@@ -84,4 +84,18 @@ it('saves the roles that a library gives', async () => {
   // The server names where they come from.
   const taken = [{ source: 'bnf', url: undefined, fields: ['roles'] }];
   expect(edit).toHaveBeenCalledWith('b', { roles, taken });
+});
+
+it('shows tags apart when marks make them other words, and the same one once', () => {
+  const book = { id: 'b', library_id: 'l', type: 'book', authors: [], tags: [], languages: [] };
+  const tags = ['バス', 'パス', 'Été', 'ete'];
+  const answer = { matched: null, cover: null, proposals: { tags } };
+  render(ProposalReview, {
+    book: { ...book, identifiers: [] } as unknown as BookRecord,
+    sources: [{ id: 'bnf', name: 'BnF' }],
+    states: { bnf: { asking: false, answer: answer as unknown as Answer } },
+    onSaved: vi.fn(),
+  });
+  for (const tag of ['バス', 'パス', 'Été']) expect(screen.getByText(tag)).toBeTruthy();
+  expect(screen.queryByText('ete')).toBeNull();
 });

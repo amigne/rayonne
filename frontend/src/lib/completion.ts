@@ -1,8 +1,9 @@
 import { derived } from 'svelte/store';
 import type { BookRecord } from './api';
 import { issueDate, t, tFor } from './i18n';
-import { isPeriodical } from './issues';
+import { bookDate, dateChange, isPeriodical } from './issues';
 import { languageName } from './languages';
+import { modules } from './modules';
 import { roles, type Roles } from './people';
 
 /** What can be doubtful in a book. `record` is about the book as a whole. */
@@ -37,7 +38,8 @@ export interface Doubt {
 }
 
 export interface Provenance {
-  origin: 'file' | 'source' | 'ai' | 'person';
+  /** `ai_alone` is what the AI wrote about a document that no source knows. */
+  origin: 'file' | 'source' | 'ai' | 'ai_alone' | 'person';
   /** Identifiers of the sources. */
   sources: string[];
   at: string;
@@ -74,6 +76,8 @@ export interface CompletionState {
     model: string;
     server: string;
     enabled: boolean;
+    /** Whether it writes about the books that no source knows. */
+    unknown: boolean;
     /** For a book that it is asked about. */
     tokens: number;
     dollars: number | null;
@@ -111,17 +115,32 @@ const PLACES: Record<string, string> = {
   first_page: 'check_from_page',
 };
 
+interface License {
+  name: string;
+  /** Null if it has no page. */
+  url: string | null;
+}
+
 /** Of the sources that ask to be named with it. */
-export const LICENSES: Record<string, { name: string; url: string } | undefined> = {
+const LICENSES: Record<string, License | undefined> = {
   grand_comics: { name: 'CC BY-SA 4.0', url: 'https://creativecommons.org/licenses/by-sa/4.0/' },
 };
 
+/** Those above, and what the source modules ask to show. */
+export const licenses = derived(modules, ($modules) => {
+  const all = { ...LICENSES };
+  for (const [id, module] of Object.entries($modules)) {
+    if (module?.attribution)
+      all[id] = { name: module.attribution.text, url: module.attribution.url };
+  }
+  return all;
+});
+
 /** Names of sources, or of the file. */
-export const sourceNames = derived(
-  t,
-  ($t) => (sources: string[]) =>
-    sources.map((id) => (PLACES[id] ? $t(PLACES[id]) : (SOURCES[id] ?? id))).join(', '),
-);
+export const sourceNames = derived([t, modules], ([$t, $modules]) => (sources: string[]) => {
+  const name = (id: string) => SOURCES[id] ?? $modules[id]?.name ?? id;
+  return sources.map((id) => (PLACES[id] ? $t(PLACES[id]) : name(id))).join(', ');
+});
 
 /** The label of each field, as elsewhere on the page of a book. */
 export const FIELD_LABELS: Record<CheckedField, string> = {
@@ -147,6 +166,25 @@ export const fieldLabel = derived(
   ($tFor) => (book: BookRecord, field: CheckedField) => $tFor(FIELD_LABELS[field], book.type),
 );
 
+/** What a source module can give, by the names of its contract. */
+const MODULE_FIELDS: Record<string, CheckedField | undefined> = {
+  title: 'title',
+  authors: 'authors',
+  summary: 'comments',
+  tags: 'tags',
+  series: 'series',
+  publisher: 'publisher',
+  published: 'pubdate',
+  language: 'languages',
+  isbn: 'isbn',
+  cover: 'cover',
+};
+
+export const fieldNames = derived(t, ($t) => (fields: string[]) => {
+  const known = fields.flatMap((field) => MODULE_FIELDS[field] ?? []);
+  return known.map((field) => $t(FIELD_LABELS[field])).join(', ');
+});
+
 /** Why someone should look at a value. */
 export const reasonText = derived(t, ($t) => (book: BookRecord, reason: string): string => {
   const own = `check_reason_issue_${reason}`;
@@ -170,7 +208,7 @@ export function currentValue(book: BookRecord, field: CheckedField): FieldValue 
       return book.issue[field];
     case 'pubdate':
       if (isPeriodical(book.type)) return book.issue.date;
-      return book.pubdate?.slice(0, 10) ?? null;
+      return book.pubdate ? bookDate(book.pubdate) : null;
     case 'isbn':
       return book.isbn || (book.identifiers.find(({ type }) => type === 'isbn')?.val ?? null);
     case 'roles':
@@ -281,6 +319,8 @@ export function editFor(
       issue[field] = value ?? '';
     } else if (field === 'pubdate' && isPeriodical(book.type)) {
       issue.date = value ?? '';
+    } else if (field === 'pubdate') {
+      Object.assign(edit, dateChange((value as string | null) ?? ''));
     } else if (field === 'isbn') {
       const others = book.identifiers.filter(({ type }) => type !== 'isbn');
       edit.identifiers = value ? [...others, { type: 'isbn', val: value }] : others;

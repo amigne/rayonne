@@ -19,7 +19,7 @@ use crate::db;
 use crate::discarded;
 use crate::error::AppError;
 use crate::isbn;
-use crate::issues;
+use crate::issues::{self, read_date, Precision};
 use crate::kind::Kind;
 use crate::languages;
 use crate::metadata::ExtractedMeta;
@@ -30,12 +30,25 @@ use crate::routes::books::Given;
 use crate::storage::EncryptedStore;
 use crate::style::title_sort;
 
-/// Adds a book from an uploaded file and its metadata. Returns its id.
+/// The tag of the books that were inside others.
+pub const EMBEDDED: &str = "SYSTEM:Embedded";
+
+/// Where a file comes from that was inside that of a book.
+#[derive(Clone, Copy)]
+pub struct Embedded {
+    pub holder: Uuid,
+    /// The book from which all those inside each other come.
+    pub root: Uuid,
+    pub depth: i16,
+}
+
+/// Adds a book from the file that someone sent, or that was inside another, and its metadata.
+/// Returns its id.
 #[allow(clippy::too_many_arguments)]
 pub async fn create_book_from_upload(
     pool: &PgPool,
     store: &Arc<EncryptedStore>,
-    person: &AuthUser,
+    from: Result<&AuthUser, Embedded>,
     library_id: Uuid,
     meta: &ExtractedMeta,
     format: &str,
@@ -55,12 +68,25 @@ pub async fn create_book_from_upload(
     let [cover, chosen] = images;
     let add = async || {
         let mut tx = pool.begin().await?;
+        if let Err(from) = from {
+            // Nothing is taken out of a book in the trash.
+            sqlx::query_scalar::<_, Uuid>(
+                "SELECT id FROM books WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL \
+                 FOR SHARE",
+            )
+            .bind(from.holder)
+            .bind(library_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::rejected("book_not_found", "no such book"))?;
+        }
         let kind = Kind::of_formats([format]);
         let book_id = insert_upload(&mut tx, library_id, meta, kind, cover.as_deref()).await?;
         sqlx::query(
             "INSERT INTO book_formats \
-             (book_id, format, original_name, file_size, object_key, sha256) \
-             VALUES ($1, $2, $3, $4, $5, $6)",
+             (book_id, format, original_name, file_size, object_key, sha256, embedded_root, \
+              embedded_depth) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(book_id)
         .bind(format)
@@ -68,8 +94,13 @@ pub async fn create_book_from_upload(
         .bind(size)
         .bind(&file)
         .bind(&sha)
+        .bind(from.err().map(|from| from.root))
+        .bind(from.err().map_or(0, |from| from.depth))
         .execute(&mut *tx)
         .await?;
+        if from.is_err() {
+            add_tags(&mut tx, library_id, book_id, &[EMBEDDED.to_string()]).await?;
+        }
         let images = [&cover, &chosen].into_iter().flatten();
         for key in images.chain([&file]) {
             discarded::kept(&mut tx, key).await?;
@@ -85,7 +116,11 @@ pub async fn create_book_from_upload(
         tx.commit().await?;
         Ok(book_id)
     };
-    let place = share::to_write(person).await?;
+    let place = match from {
+        Ok(person) => Some(share::to_write(person).await?),
+        // One at a time.
+        Err(_) => None,
+    };
     let mut added: Result<Uuid, AppError> = add().await;
     for _ in 1..db::TRIES {
         // Two books with the same names, in another order, wait for each other.
@@ -100,7 +135,7 @@ pub async fn create_book_from_upload(
         let keys: Vec<&str> = keys.into_iter().flatten().collect();
         // They will be removed later in any case.
         if discarded::unused(pool, &keys).await.is_ok() {
-            discarded::remove(pool, store).await.ok();
+            discarded::remove_some(pool, store).await.ok();
         }
     }
     added
@@ -125,9 +160,12 @@ pub async fn put_file(
     replace: bool,
 ) -> Result<bool, AppError> {
     let mut tx = pool.begin().await?;
-    // One change at a time for a book, which may also have been deleted.
+    // One change at a time for a book, which may also have been deleted. Not `FOR UPDATE`, here and
+    // wherever the files of a book are changed next: a task that writes twice about a file makes
+    // PostgreSQL look at its book again, and would wait for us while we wait for this file.
     sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM books WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        "SELECT id FROM books WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL \
+         FOR NO KEY UPDATE",
     )
     .bind(book_id)
     .bind(library)
@@ -169,7 +207,8 @@ pub async fn put_file(
          ON CONFLICT (book_id, format) DO UPDATE SET original_name = EXCLUDED.original_name, \
          file_size = EXCLUDED.file_size, object_key = EXCLUDED.object_key, \
          sha256 = EXCLUDED.sha256, clean_tries = 0, clean_result = NULL, clean_detail = NULL, \
-         clean_log = NULL, isbns = NULL, cleaned_at = NULL, clean_number = NULL, original_sha256 = NULL, original_size = NULL",
+         clean_log = NULL, isbns = NULL, cleaned_at = NULL, clean_number = NULL, original_sha256 = NULL, original_size = NULL, \
+         embedded_root = NULL, embedded_depth = 0",
     )
     .bind(book_id)
     .bind(file.format)
@@ -222,23 +261,26 @@ async fn insert_upload(
     let tags = meta.tags.iter().map(String::as_str);
     let known = Spellings::load(&mut *db, Field::Tags, library_id, tags).await?;
     let tags = spell(known, &meta.tags);
+    let (published, precision) = meta.pubdate.as_deref().and_then(read_date).unzip();
     let book_id: Uuid = sqlx::query_scalar(
         "INSERT INTO books (library_id, title, title_sort, author_sort, publisher_id, series_id, series_index, pubdate, \
-         comments, cover_object_key, has_cover, added_at, last_modified, kind) \
+         comments, cover_object_key, has_cover, added_at, last_modified, kind, title_is_file_name, date_precision) \
          VALUES ($1, $2, $9, NULLIF($10, ''), $3, $4, COALESCE($5, 1), \
-         $6::timestamp AT TIME ZONE 'UTC', $7, $8, $8 IS NOT NULL, now(), now(), $11) RETURNING id",
+         $6::timestamp AT TIME ZONE 'UTC', $7, $8, $8 IS NOT NULL, now(), now(), $11, $12, $13) RETURNING id",
     )
     .bind(library_id)
     .bind(&meta.title)
     .bind(linked[0])
     .bind(linked[1])
     .bind(meta.series_index)
-    .bind(&meta.pubdate)
+    .bind(published)
     .bind(&meta.description)
     .bind(cover)
     .bind(title_sort(&meta.title, meta.language.as_deref()))
     .bind(roles::sort_key(&authors))
     .bind(kind)
+    .bind(meta.title_is_file_name)
+    .bind(precision.and_then(Precision::stored))
     .fetch_one(&mut *db)
     .await?;
 
@@ -650,6 +692,7 @@ pub async fn import_book(
         issues::import(&mut *db, book_id, kind, name, &book.title, issue).await?;
         articles::store(&mut *db, book_id, &book.articles).await?;
     } else {
+        issues::import_precision(&mut *db, book_id, book.issue.date.as_deref()).await?;
         let mut seen = HashSet::new();
         let authors = book.authors.iter().filter(|name| seen.insert(*name));
         let authors = roles::with_main(authors.cloned().collect(), &book.roles);

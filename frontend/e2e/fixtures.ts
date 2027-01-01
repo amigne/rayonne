@@ -153,6 +153,8 @@ export class Person {
   async share(email: string, role: Role): Promise<void> {
     await this.menu('manage', 'share_access');
     const dialog = this.dialog(this.t('share_library'));
+    // The form moves when the list arrives.
+    await expect(dialog.getByRole('listitem').first()).toBeVisible();
     await dialog.getByLabel(this.t('account_email')).fill(email);
     await dialog.locator('form select').selectOption({ label: this.t(role) });
     await dialog.getByRole('button', { name: this.t('add_member'), exact: true }).click();
@@ -189,6 +191,11 @@ export const test = base.extend<Fixtures & Options>({
   // Only known once the server runs.
   // eslint-disable-next-line no-empty-pattern
   baseURL: async ({}, use) => use(process.env.E2E_URL),
+  page: async ({ page }, use) => {
+    await use(page);
+    // A test can end while one of its routes still waits for the server.
+    if (!page.isClosed()) await page.unrouteAll({ behavior: 'ignoreErrors' });
+  },
   newAccount: async ({ request, baseURL }, use) => use(() => createAccount(request, baseURL!)),
   newPerson: async ({ browser, language }, use) => {
     const contexts: BrowserContext[] = [];

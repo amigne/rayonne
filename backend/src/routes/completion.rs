@@ -57,11 +57,12 @@ async fn progress(
     Path(library): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library).await?;
-    let (enabled, with_ai): (bool, bool) =
-        sqlx::query_as("SELECT completes, completes_with_ai FROM libraries WHERE id = $1")
-            .bind(library)
-            .fetch_one(&state.pool)
-            .await?;
+    let (enabled, with_ai, with_unknown): (bool, bool, bool) = sqlx::query_as(
+        "SELECT completes, completes_with_ai, completes_unknown FROM libraries WHERE id = $1",
+    )
+    .bind(library)
+    .fetch_one(&state.pool)
+    .await?;
     let waiting: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM completions c JOIN books b ON b.id = c.book_id \
          WHERE b.library_id = $1 AND c.state = 'waiting' AND b.deleted_at IS NULL",
@@ -107,6 +108,8 @@ async fn progress(
             "model": model.name,
             "server": model.recipient(),
             "enabled": with_ai,
+            // Whether it writes about the books that no source knows.
+            "unknown": with_unknown,
             // For each book, if it is asked about it.
             "tokens": usage.input + usage.output,
             "dollars": price.map(|price| price.of(usage)),
@@ -144,6 +147,9 @@ struct Switch {
     /// Whether the AI takes part.
     #[serde(default)]
     ai: Option<bool>,
+    /// Whether it writes about the books that no source knows.
+    #[serde(default)]
+    unknown: Option<bool>,
 }
 
 async fn switch(
@@ -153,14 +159,16 @@ async fn switch(
     Json(change): Json<Switch>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library).await?;
-    let (enabled, ai): (bool, bool) = sqlx::query_as(
+    let (enabled, ai, unknown): (bool, bool, bool) = sqlx::query_as(
         "UPDATE libraries SET completes = COALESCE($2, completes), \
-         completes_with_ai = COALESCE($3, completes_with_ai) WHERE id = $1 \
-         RETURNING completes, completes_with_ai",
+         completes_with_ai = COALESCE($3, completes_with_ai), \
+         completes_unknown = COALESCE($4, completes_unknown) WHERE id = $1 \
+         RETURNING completes, completes_with_ai, completes_unknown",
     )
     .bind(library)
     .bind(change.enabled)
     .bind(change.ai)
+    .bind(change.unknown)
     .fetch_one(&state.pool)
     .await?;
     if change.enabled == Some(false) {
@@ -169,7 +177,10 @@ async fn switch(
     let on = |is_on| if is_on { "on" } else { "off" };
     audit::detail("state", on(enabled));
     audit::detail("ai", on(ai));
-    Ok(Json(json!({ "enabled": enabled, "ai": ai })))
+    audit::detail("unknown", on(unknown));
+    Ok(Json(
+        json!({ "enabled": enabled, "ai": ai, "unknown": unknown }),
+    ))
 }
 
 /// Which books, among those of the filters in the address.

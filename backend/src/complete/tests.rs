@@ -204,6 +204,148 @@ async fn record(app: &TestApp, who: &Token, path: &str) -> Vec<String> {
 }
 
 #[sqlx::test]
+async fn a_date_that_nobody_knows_stays_unknown(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    shelves(&app, &[STRANGER]).await;
+    let path = add(&app, &writer, library, &epub("etranger", &with_isbn())).await;
+    // It had none already.
+    assert_eq!(app.get_json(&writer, &path).await["pubdate"], Value::Null);
+    app.patch(&writer, &path, json!({ "pubdate": "" })).await;
+    work(&app).await;
+    let book = app.get_json(&writer, &path).await;
+    assert_eq!(book["publisher"], "Gallimard");
+    assert_eq!(book["pubdate"], Value::Null);
+}
+
+/// What the update from 0.0.2 makes of dates completed with a first of January.
+#[sqlx::test]
+async fn years_completed_by_the_former_versions_are_years_again(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let choices = json!([{ "value": "1971-01-01", "sources": ["bnf"] },
+        { "value": "1972-03-01", "sources": ["dnb"] }]);
+    let cases = [
+        // From Calibre: nobody knows.
+        ("book", "1971-01-01", None, false, "1971"),
+        ("comic", "1971-01-01", Some("file"), false, "1971"),
+        ("book", "1971-01-01", Some("source"), false, "1971"),
+        ("book", "1971-01-01", Some("person"), false, "1971-01-01"),
+        ("book", "1971-01-01", Some("source"), true, "1971-01-01"),
+        ("book", "1971-03-01", Some("source"), false, "1971-03-01"),
+        ("magazine", "1971-01-01", Some("file"), false, "1971-01-01"),
+    ];
+    let mut ids = Vec::new();
+    for (i, (kind, date, origin, confirmed, _)) in cases.iter().enumerate() {
+        let id = app.book(library, "PDF", &[i as u8]).await;
+        ids.push(id);
+        sqlx::query(
+            "UPDATE books SET kind = $2, date_precision = NULL, \
+             pubdate = $3::timestamp AT TIME ZONE 'UTC' WHERE id = $1",
+        )
+        .bind(id)
+        .bind(kind)
+        .bind(date)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        if let Some(origin) = origin {
+            sqlx::query(
+                "INSERT INTO book_origins (book_id, field, origin, confirmed, among) \
+                 VALUES ($1, 'pubdate', $2, $3, $4)",
+            )
+            .bind(id)
+            .bind(origin)
+            .bind(confirmed)
+            .bind(&choices)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        }
+    }
+    let first = ids[2];
+    sqlx::query("DELETE FROM completions")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO completions (book_id, answers, before, verdict) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(first)
+    .bind(r#"{"bnf":{"published":"1971-01-01","title":"1971-01-01"}}"#)
+    .bind(json!({ "values": { "pubdate": "1970-01-01" }, "origins": { "pubdate": null } }))
+    .bind(json!({ "picks": [{ "field": "pubdate", "among": choices }] }))
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO book_doubts (book_id, field, reason, choices) \
+         VALUES ($1, 'pubdate', 'disagree', $2)",
+    )
+    .bind(first)
+    .bind(&choices)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "WITH b AS (INSERT INTO batches (library_id, sources, language, books) \
+           SELECT library_id, '{}', 'fra', 1 FROM books WHERE id = $1 RETURNING id) \
+         INSERT INTO batch_books (book_id, batch_id, position, answers) \
+         SELECT $1, id, 1, $2 FROM b",
+    )
+    .bind(first)
+    .bind(r#"{"bnf":{"published":"1971-01-01","title":"1971-01-01"}}"#)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let migration = include_str!("../../migrations/0004_version_0_1_0.sql");
+    let dates = migration.split_once("-- Books and comics can have a month");
+    sqlx::raw_sql(dates.unwrap().1.split_once('\n').unwrap().1)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    for (id, case) in ids.iter().zip(&cases) {
+        let (date, day): (String, String) = sqlx::query_as(
+            "SELECT issue_date(pubdate, date_precision), issue_date(pubdate, NULL) \
+             FROM books WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!((&*date, &*day), (case.4, case.1), "{case:?}");
+    }
+    let mut years = choices.clone();
+    years[0]["value"] = json!("1971");
+    let (among, doubt): (Value, Value) = sqlx::query_as(
+        "SELECT o.among, d.choices FROM book_origins o JOIN book_doubts d USING (book_id)",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!((&among, &doubt), (&years, &years));
+    let (answers, before, verdict): (String, Value, Value) =
+        sqlx::query_as("SELECT answers, before, verdict FROM completions")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        answers,
+        r#"{"bnf":{"published":"1971","title":"1971-01-01"}}"#
+    );
+    let batch: String = sqlx::query_scalar("SELECT answers FROM batch_books")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(batch, answers);
+    assert_eq!(before["values"]["pubdate"], "1970");
+    assert_eq!(verdict["picks"][0]["among"], years);
+}
+
+#[sqlx::test]
 async fn a_new_book_is_completed_and_can_be_put_back(pool: PgPool) {
     let app = TestApp::new(pool);
     let library = app.library().await;
@@ -221,7 +363,7 @@ async fn a_new_book_is_completed_and_can_be_put_back(pool: PgPool) {
     assert_eq!(book["title_sort"], "Étranger, L'");
     assert_eq!(book["publisher"], "Gallimard");
     assert_eq!(book["languages"], json!(["fra"]));
-    assert!(book["pubdate"].as_str().unwrap().starts_with("1971-01-01"));
+    assert_eq!(book["pubdate"], "1971");
     let completion = &book["completion"];
     assert_eq!(completion["state"], "done");
     assert_eq!(completion["doubts"], json!([]));
@@ -545,6 +687,37 @@ async fn what_was_said_of_the_former_isbn_is_forgotten(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn what_was_said_of_the_former_title_is_forgotten(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    let shelves = shelves(&app, &[FOLIO]).await;
+    *shelves.busy.lock().unwrap() = true;
+    let path = add(&app, &writer, library, &epub("L'étranger", "")).await;
+    work(&app).await;
+    let waiting = "SELECT answers = '{}' FROM completions WHERE state = 'waiting'";
+    let empty = || async {
+        sqlx::query_scalar::<_, bool>(waiting)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap()
+    };
+    assert!(!empty().await);
+    // Nothing that names the book changed.
+    let other = json!({ "comments": "Mine" });
+    assert_eq!(app.patch(&writer, &path, other).await, StatusCode::OK);
+    assert!(!empty().await);
+    let title = json!({ "title": "Something else" });
+    assert_eq!(app.patch(&writer, &path, title).await, StatusCode::OK);
+    assert!(empty().await);
+    *shelves.busy.lock().unwrap() = false;
+    work(&app).await;
+    let book = app.get_json(&writer, &path).await;
+    assert_eq!(book["title"], "Something else");
+    assert!(book["publisher"].is_null(), "{book}");
+}
+
+#[sqlx::test]
 async fn an_isbn_only_among_the_identifiers_is_that_of_the_book(pool: PgPool) {
     let app = TestApp::new(pool);
     let library = app.library().await;
@@ -808,6 +981,190 @@ async fn the_ai_settles_nothing_about_another_edition(pool: PgPool) {
     let asked = asked.lock().unwrap();
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0]["choices"], json!({}));
+}
+
+/// What the page of a book says of its description: the text, and where it comes from.
+async fn summary(app: &TestApp, who: &Token, path: &str) -> (Value, Value) {
+    let book = app.get_json(who, path).await;
+    let origin = book["completion"]["origins"]["comments"]["origin"].clone();
+    (book["comments"].clone(), origin)
+}
+
+#[sqlx::test]
+async fn the_ai_describes_what_no_source_knows_only_if_asked_to(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    let reader = app.member(library, "read_write", false).await;
+    let shelves = shelves(&app, &[]).await;
+    let settings = format!("/libraries/{library}/completion");
+    let answer = json!({ "known": true, "summary": "About a man.", "tags": ["Novel"],
+        "title": "Invented" });
+    let asked = model(&app, answer).await;
+    let count = || asked.lock().unwrap().len();
+
+    // Off at first.
+    let path = add(&app, &admin, library, &epub("L'étranger", CAMUS)).await;
+    work(&app).await;
+    assert_eq!(
+        summary(&app, &admin, &path).await,
+        (Value::Null, Value::Null)
+    );
+    assert_eq!(count(), 0);
+    let state = app.get_json(&admin, &settings).await;
+    assert_eq!(state["ai"]["unknown"], false);
+    let on = json!({ "unknown": true });
+    let refused = app.put_json(&reader, &settings, on.clone()).await;
+    assert_eq!(refused, StatusCode::FORBIDDEN);
+    app.put_json(&admin, &settings, on).await;
+    let state = app.get_json(&admin, &settings).await;
+    assert_eq!(state["ai"]["unknown"], true);
+    assert_eq!(state["ai"]["enabled"], true);
+
+    // It was inside another book: this is not a subject.
+    let id: Uuid = path.rsplit('/').next().unwrap().parse().unwrap();
+    let mut db = app.pool.acquire().await.unwrap();
+    let tag = ["SYSTEM:Embedded".to_string()];
+    let added = crate::import::add_tags(&mut db, library, id, &tag);
+    added.await.unwrap();
+    app.post_json(&admin, &settings, json!({})).await;
+    work(&app).await;
+    let written = (json!("About a man."), json!("ai_alone"));
+    assert_eq!(summary(&app, &admin, &path).await, written);
+    let doubts = [
+        ("record", "not_found"),
+        ("comments", "ai_alone"),
+        ("tags", "ai_alone"),
+    ];
+    let mut found = to_check(&app, &admin, &path).await;
+    found.sort();
+    let mut expected = pairs(&doubts);
+    expected.sort();
+    assert_eq!(found, expected);
+    let book = app.get_json(&admin, &path).await;
+    assert_eq!(book["title"], "L'étranger");
+    assert_eq!(book["tags"], json!(["Novel", "SYSTEM:Embedded"]));
+    {
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["record"]["title"], "L'étranger");
+        assert_eq!(asked[0]["choices"], json!({}));
+    }
+
+    // Once for each book. It is still to check.
+    app.post_json(&admin, &settings, json!({})).await;
+    work(&app).await;
+    assert_eq!(count(), 1);
+    assert_eq!(to_check(&app, &admin, &path).await.len(), 3);
+
+    // Undone, it goes away.
+    let undo = format!("{path}/completion/undo");
+    assert_eq!(app.post(&admin, &undo, json!({})).await, StatusCode::OK);
+    let book = app.get_json(&admin, &path).await;
+    assert_eq!(
+        (&book["comments"], &book["tags"]),
+        (&Value::Null, &json!(["SYSTEM:Embedded"]))
+    );
+
+    // Confirmed, it is still marked as written by the AI.
+    app.post_json(&admin, &settings, json!({})).await;
+    work(&app).await;
+    let confirm = format!("{path}/confirm");
+    app.post_json(&admin, &confirm, json!({})).await;
+    assert_eq!(to_check(&app, &admin, &path).await, []);
+    assert_eq!(summary(&app, &admin, &path).await, written);
+
+    // What a source says later takes the place of what nobody confirmed.
+    let other = add(&app, &admin, library, &epub("La peste", CAMUS)).await;
+    work(&app).await;
+    assert_eq!(summary(&app, &admin, &other).await, written);
+    shelves.entries.lock().unwrap().push(Entry {
+        title: "La peste",
+        ..STRANGER
+    });
+    // Its answer was kept: it is asked again once that is over.
+    sqlx::query("DELETE FROM source_answers")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    app.post_json(&admin, &settings, json!({})).await;
+    work(&app).await;
+    let doubts = to_check(&app, &admin, &other).await;
+    assert!(
+        doubts.iter().all(|(_, why)| why != "ai_alone"),
+        "{doubts:?}"
+    );
+}
+
+#[sqlx::test]
+async fn the_ai_is_not_asked_to_guess(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    let shelves = shelves(&app, &[]).await;
+    let settings = format!("/libraries/{library}/completion");
+    app.put_json(&admin, &settings, json!({ "unknown": true }))
+        .await;
+    let known = json!({ "known": true, "summary": "S", "tags": ["T"] });
+    let asked = model(&app, known.clone()).await;
+    let nothing = (Value::Null, Value::Null);
+
+    // Without an author, or with the name of the file for a title.
+    let nobody = add(&app, &admin, library, &epub("Notes", "")).await;
+    let unnamed = add(&app, &admin, library, &epub("", CAMUS)).await;
+    work(&app).await;
+    assert_eq!(app.get_json(&admin, &unnamed).await["title"], "a");
+    // As those that were added before: the name of the file tells.
+    sqlx::query("UPDATE books SET title_is_file_name = NULL")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    app.post_json(&admin, &settings, json!({})).await;
+    work(&app).await;
+    // No source answered: one of them may know it.
+    *shelves.busy.lock().unwrap() = true;
+    let late = add(&app, &admin, library, &epub("La chute", CAMUS)).await;
+    for _ in 0..12 {
+        work(&app).await;
+        sqlx::query("UPDATE completions SET resume_at = NULL")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
+    assert!(to_check(&app, &admin, &late)
+        .await
+        .contains(&("record".to_string(), "unanswered".to_string())));
+    *shelves.busy.lock().unwrap() = false;
+    for path in [&nobody, &unnamed, &late] {
+        assert_eq!(summary(&app, &admin, path).await, nothing, "{path}");
+    }
+    assert_eq!(asked.lock().unwrap().len(), 0);
+
+    // It is not sure: what it says all the same is left out, and it is not asked again.
+    let unsure = json!({ "known": false, "summary": "S", "tags": ["T"] });
+    let asked = model(&app, unsure).await;
+    let path = add(&app, &admin, library, &epub("Le livre inventé", CAMUS)).await;
+    work(&app).await;
+    app.post_json(&admin, &settings, json!({})).await;
+    work(&app).await;
+    assert_eq!(summary(&app, &admin, &path).await, nothing);
+    let own = pairs(&[("record", "not_found")]);
+    assert_eq!(to_check(&app, &admin, &path).await, own);
+    // Also about the one that got no answer before.
+    assert_eq!(asked.lock().unwrap().len(), 2);
+
+    // The limit is reached: the book does not wait.
+    let asked = model(&app, known).await;
+    let s = Settings::new(app.pool.clone(), MASTER_KEY);
+    let limits = json!({ "user": null, "server": 10 }).to_string();
+    s.set_text(settings::AI_LIMITS, Some(&limits))
+        .await
+        .unwrap();
+    let path = add(&app, &admin, library, &epub("Noces", CAMUS)).await;
+    work(&app).await;
+    assert_eq!(summary(&app, &admin, &path).await, nothing);
+    assert_eq!(to_check(&app, &admin, &path).await, own);
+    assert_eq!(asked.lock().unwrap().len(), 0);
 }
 
 /// A comic that says this of itself.

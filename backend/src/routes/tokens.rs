@@ -188,13 +188,15 @@ async fn list_tokens(
         "SELECT id, name, client_id, to_json(created_at)#>>'{{}}' AS created_at, \
          to_json(last_used_at)#>>'{{}}' AS last_used_at, revoked, rights, \
          CASE WHEN NOT all_libraries THEN ARRAY(SELECT l.library_id \
-           FROM api_token_libraries l WHERE l.token_id = t.id ORDER BY 1) END AS libraries, \
+           FROM api_token_libraries l WHERE l.token_id = t.id AND l.library_id <> ALL($2) \
+           ORDER BY 1) END AS libraries, \
          to_json(expires_at)#>>'{{}}' AS expires_at, \
          COALESCE(expires_at <= now(), false) AS ended, \
          COALESCE(expires_at <= now() + interval '{SOON}', false) AS ends_soon \
          FROM api_tokens t WHERE user_id = $1 AND {CONNECTED} ORDER BY t.created_at DESC"
     )))
     .bind(user.id)
+    .bind(&user.hidden)
     .fetch_all(&state.pool)
     .await?;
     let tokens: Vec<Value> = rows
@@ -301,10 +303,12 @@ async fn reduce_token(
             // Its owner may have lost some of them since, which does not prevent this.
             Some(_) if !wanted.is_empty() => {
                 sqlx::query(
-                    "DELETE FROM api_token_libraries WHERE token_id = $1 AND library_id <> ALL($2)",
+                    "DELETE FROM api_token_libraries WHERE token_id = $1 AND library_id <> ALL($2) \
+                     AND library_id <> ALL($3)",
                 )
                 .bind(id)
                 .bind(wanted)
+                .bind(&user.hidden)
                 .execute(&mut *tx)
                 .await?;
             }

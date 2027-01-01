@@ -108,6 +108,8 @@ pub enum Origin {
     File,
     Source,
     Ai,
+    /// Written by the AI about a document that no source knows.
+    AiAlone,
     Person,
 }
 
@@ -134,6 +136,8 @@ pub struct Case {
     pub unanswered: bool,
     /// The title of an issue is already made from the rest.
     pub title_built: bool,
+    /// The title is only the name of the file.
+    pub title_is_file_name: bool,
     /// What the file of an issue says of it, for the AI.
     pub about: Option<Value>,
 }
@@ -162,6 +166,8 @@ pub enum Reason {
     Order,
     /// The library already has this issue.
     Duplicate,
+    /// The AI wrote it, and no source knows the document.
+    AiAlone,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -387,7 +393,12 @@ impl Case {
         };
         // They tell about the book whatever its edition, and cannot be compared.
         if matches!(field, Field::Comments | Field::Tags) {
-            if current.is_none() && !suspect {
+            // What the AI wrote was only for want of a source.
+            let is_from_ai = matches!(
+                self.origins.get(&field),
+                Some((Origin::Ai | Origin::AiAlone, false))
+            );
+            if (current.is_none() || is_from_ai) && !suspect {
                 change(first, vec![first.source.to_string()]);
             }
             return;
@@ -431,7 +442,8 @@ impl Case {
                 (false, false) => several || others.is_empty() && agrees(best),
             };
         // What the file says is better than what may be about another book.
-        let keeps = current.is_some() && (suspect || !exact && !several);
+        let of_another = field.is_of_edition() && !agrees(best);
+        let keeps = current.is_some() && (suspect || !exact && (!several || of_another));
         if !keeps {
             let sources = best.members.iter().map(|m| m.source.to_string());
             change(&best.best(field, current), sources.collect());
@@ -448,7 +460,13 @@ impl Case {
             .collect();
         if let Some(current) = current {
             match choices.iter_mut().find(|c| same(field, &c.value, current)) {
-                Some(choice) => choice.sources.push(FILE.to_string()),
+                Some(choice) => {
+                    // To choose it takes nothing away, such as the day of a date.
+                    if is_alike(field, current, &choice.value) {
+                        choice.value = current.clone();
+                    }
+                    choice.sources.push(FILE.to_string());
+                }
                 None => choices.push(Choice {
                     value: current.clone(),
                     sources: vec![FILE.to_string()],
@@ -480,7 +498,8 @@ impl<'a> Group<'a> {
         let detail = |value: &Value| match field {
             // A subtitle, a whole date, a number in the series.
             Field::Title => usize::from(has_subtitle(value)),
-            Field::Pubdate => usize::from(!text(value).ends_with("-01-01")),
+            // A day says more than a month, and a month than a year.
+            Field::Pubdate => text(value).len(),
             Field::Series => usize::from(value["index"].is_number()),
             _ => 0,
         };
@@ -525,6 +544,11 @@ fn is_alike(field: Field, current: &Value, other: &Value) -> bool {
                 && (other["index"].is_null() || current["index"] == other["index"])
         }
         Field::Languages => same(field, current, other),
+        // What says less of the same year does not replace what says more.
+        Field::Pubdate => {
+            current == other
+                || same(field, current, other) && text(other).len() < text(current).len()
+        }
         _ => current == other,
     }
 }
@@ -676,15 +700,11 @@ mod tests {
     #[test]
     fn a_source_with_the_same_isbn_is_enough() {
         let own = json!({ "title": "etranger-camus", "isbn": "9782070360024" });
-        let decision = case(
-            own,
-            vec![said("bnf", true, whole("Gallimard", "1971-01-01"))],
-        )
-        .decide();
+        let decision = case(own, vec![said("bnf", true, whole("Gallimard", "1971"))]).decide();
         assert_eq!(
             changed(&decision),
             json!({ "title": "L'Étranger", "authors": ["Albert Camus"],
-                "publisher": "Gallimard", "pubdate": "1971-01-01", "languages": ["fra"] })
+                "publisher": "Gallimard", "pubdate": "1971", "languages": ["fra"] })
         );
         assert_eq!(decision.doubts, []);
         assert_eq!(decision.changes[0].sources, ["bnf"]);
@@ -694,7 +714,7 @@ mod tests {
     fn sources_that_disagree_make_a_doubt() {
         let own = json!({ "title": "L'Étranger", "isbn": "9782070360024" });
         let answers = vec![
-            said("open_library", true, whole("Folio", "1972-01-01")),
+            said("open_library", true, whole("Folio", "1972")),
             said("bnf", true, whole("Gallimard", "1972-03-04")),
         ];
         let decision = case(own.clone(), answers.clone()).decide();
@@ -705,18 +725,40 @@ mod tests {
         assert_eq!(choices[1].value, "Gallimard");
         assert_eq!(choices[1].sources, ["bnf"]);
         // Two against one.
-        let third = said("dnb", true, whole("Éditions Gallimard", "1972-01-01"));
+        let third = said("dnb", true, whole("Éditions Gallimard", "1972"));
         let decision = case(own, [answers, vec![third]].concat()).decide();
         assert_eq!(doubted(&decision), []);
         assert_eq!(changed(&decision)["publisher"], "Gallimard");
     }
 
     #[test]
+    fn the_date_that_says_more_is_kept() {
+        let decided = |own: Value, answers: &[&str]| {
+            let mut book = json!({ "title": "L'Étranger", "isbn": "9782070360024" });
+            book["pubdate"] = own;
+            let sources = ["bnf", "dnb", "open_library"];
+            let given = sources.iter().zip(answers);
+            let given = given.map(|(id, date)| said(id, true, whole("Gallimard", date)));
+            let mut case = case(book, given.collect());
+            case.origins.insert(Field::Pubdate, (Origin::File, false));
+            changed(&case.decide())["pubdate"].clone()
+        };
+        // Each one completes a year alone, and nothing replaces a day of the same year.
+        for more in ["1971-03", "1971-03-04", "1971-01-01"] {
+            assert_eq!(decided(json!("1971"), &[more]), more);
+            assert_eq!(decided(json!(more), &["1971"]), Value::Null);
+            assert_eq!(decided(Value::Null, &["1971", more]), more);
+        }
+        assert_eq!(decided(json!("1971-03-04"), &["1971-03"]), Value::Null);
+        assert_eq!(decided(Value::Null, &["1971"]), "1971");
+    }
+
+    #[test]
     fn a_match_by_title_is_never_sure_of_the_edition() {
         let own = json!({ "title": "L'Étranger", "authors": ["Albert Camus"] });
         let answers = vec![
-            said("open_library", false, whole("Gallimard", "1971-01-01")),
-            said("bnf", false, whole("Gallimard", "1971-01-01")),
+            said("open_library", false, whole("Gallimard", "1971")),
+            said("bnf", false, whole("Gallimard", "1971")),
         ];
         let decision = case(own, answers.clone()).decide();
         assert_eq!(
@@ -738,6 +780,20 @@ mod tests {
         let decision = case(own.clone(), answers[..1].to_vec()).decide();
         assert_eq!(doubted(&decision), [("isbn", Reason::Edition)]);
         assert_eq!(decision.changes, []);
+        // Also when several sources agree about another one.
+        let decision = case(own.clone(), answers.clone()).decide();
+        assert_eq!(doubted(&decision), [("isbn", Reason::Edition)]);
+        assert_eq!(decision.changes, []);
+        // They can say more of the same date.
+        let mut year = own.clone();
+        year["pubdate"] = json!("2010");
+        let day = vec![
+            said("open_library", false, whole("Gallimard", "2010-05-05")),
+            said("bnf", false, whole("Gallimard", "2010-05-05")),
+        ];
+        let changes = changed(&case(year, day).decide());
+        assert_eq!(changes["pubdate"], "2010-05-05");
+        assert_eq!(changes["publisher"], Value::Null);
         // The translation is another book.
         let mut translation = answers[0].clone();
         translation.values.insert(Field::Languages, json!(["eng"]));
@@ -784,10 +840,7 @@ mod tests {
     #[test]
     fn what_people_wrote_or_brought_is_kept() {
         let own = json!({ "title": "Mine", "authors": ["A. Camus"], "publisher": "Old" });
-        let mut case = case(
-            own,
-            vec![said("bnf", true, whole("Gallimard", "1971-01-01"))],
-        );
+        let mut case = case(own, vec![said("bnf", true, whole("Gallimard", "1971"))]);
         case.origins.insert(Field::Title, (Origin::Person, false));
         // Confirmed.
         case.origins.insert(Field::Authors, (Origin::File, true));
@@ -803,7 +856,7 @@ mod tests {
     #[test]
     fn an_isbn_of_another_book_is_noticed() {
         let own = json!({ "title": "Dune", "authors": ["Frank Herbert"], "isbn": "9782070360024" });
-        let answer = said("bnf", true, whole("Gallimard", "1971-01-01"));
+        let answer = said("bnf", true, whole("Gallimard", "1971"));
         let decision = case(own.clone(), vec![answer.clone()]).decide();
         let changes = changed(&decision);
         assert_eq!(changes["title"], Value::Null);
@@ -812,14 +865,14 @@ mod tests {
         assert!(doubts.contains(&("title", Reason::Disagree)));
         assert!(doubts.contains(&("publisher", Reason::Edition)));
         // Even if two sources say so: the ISBN of the file can be wrong.
-        let again = said("dnb", true, whole("Gallimard", "1971-01-01"));
+        let again = said("dnb", true, whole("Gallimard", "1971"));
         let decision = case(own, vec![answer.clone(), again]).decide();
         assert_eq!(changed(&decision)["title"], Value::Null);
         assert!(doubted(&decision).contains(&("title", Reason::Disagree)));
         // Another book of the same author, when a source knows the one of the file.
         let own = json!({ "title": "La Peste", "authors": ["Albert Camus"],
             "isbn": "9782070360024" });
-        let mut plague = whole("Gallimard", "1972-01-01");
+        let mut plague = whole("Gallimard", "1972");
         plague["title"] = json!("La Peste");
         let decision = case(own, vec![answer, said("dnb", false, plague)]).decide();
         assert_eq!(changed(&decision)["title"], Value::Null);

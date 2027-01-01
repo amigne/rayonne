@@ -17,14 +17,14 @@
 
    ```bash
    mkdir rayonne && cd rayonne
-   curl -fO https://raw.githubusercontent.com/amigne/rayonne/v0.0.2/docker-compose.yml
+   curl -fO https://raw.githubusercontent.com/amigne/rayonne/v0.1.0/docker-compose.yml
    ```
 
 2. Create the configuration, with this version and a new master key:
 
    ```bash
    (umask 077; set -C; echo "RAYONNE_MASTER_KEY=$(openssl rand -hex 32)" > .env) &&
-     echo "RAYONNE_VERSION=0.0.2" >> .env
+     echo "RAYONNE_VERSION=0.1.0" >> .env
    ```
 
 3. Add your account to `.env`. Choose a password of at least 8 characters, and
@@ -57,6 +57,7 @@ Rayonne answers over HTTP. Put a proxy that adds HTTPS in front of it. With
 ```
 books.example.org {
     reverse_proxy localhost:8080
+    header Strict-Transport-Security "max-age=31536000"
 }
 ```
 

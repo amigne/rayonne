@@ -19,6 +19,7 @@ use std::io::{Cursor, Read, Write};
 use flate2::write::DeflateEncoder;
 use flate2::Compression;
 use serde::{Deserialize, Serialize};
+use zip::read::ZipFile;
 use zip::write::ZipWriter;
 use zip::{CompressionMethod, ZipArchive};
 
@@ -41,6 +42,8 @@ pub enum Reason {
     Signed,
     Damaged,
     TooLarge,
+    /// They are in an old encoding, which nobody tells: they cannot be written again as they are.
+    Names,
     /// It took too long or too much memory, or the program stopped on an error.
     Failed,
     /// The new file was not the same book. Says what differs, and where.
@@ -56,6 +59,7 @@ impl Reason {
             Self::Signed => "signed",
             Self::Damaged => "damaged",
             Self::TooLarge => "too_large",
+            Self::Names => "names",
             Self::Failed => "failed",
             Self::Refused(..) => "refused",
         }
@@ -70,6 +74,34 @@ pub enum Outcome {
     Left(Reason),
 }
 
+/// An EPUB file inside another one: another book.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Hidden {
+    /// Its place in the archive.
+    pub index: usize,
+    pub name: String,
+    /// Size in the archive.
+    pub packed: u64,
+    /// It is not removed: something leads to it, or it was asked to stay.
+    pub stays: bool,
+}
+
+/// The EPUB files inside others that must stay there.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Kept {
+    pub all: bool,
+    /// Their places in the archive.
+    pub some: Vec<usize>,
+    /// Only finds the EPUB files, and cleans nothing.
+    pub just_look: bool,
+}
+
+/// What became of a file, what was decided for its parts, and the other books in it.
+pub type Cleaning = (Outcome, Log, Vec<Hidden>);
+
+/// EPUB files that can be taken out of one file at once. The others stay.
+pub const MAX_HIDDEN: usize = 100;
+
 type Source<'a> = ZipArchive<Cursor<&'a [u8]>>;
 
 struct Entry {
@@ -77,6 +109,8 @@ struct Entry {
     /// In the archive.
     packed: u64,
     folder: bool,
+    /// Its name is not in UTF-8.
+    is_encoded: bool,
 }
 
 /// What becomes of the files of an archive that do not stay as they are.
@@ -85,6 +119,7 @@ struct Plan {
     changes: HashMap<usize, Change>,
     /// Size of the new images, which are kept until the new archive is written.
     images: usize,
+    hidden: Vec<Hidden>,
 }
 
 /// Of all the new images of an archive. What an image has besides its pixels can be
@@ -114,44 +149,50 @@ enum Change {
 
 /// What [`clean`] gives, from one process to the other: the length of a text in JSON, this
 /// text, then the new file.
-pub fn pack(outcome: Outcome, log: Log) -> serde_json::Result<Vec<u8>> {
+pub fn pack((outcome, log, hidden): Cleaning) -> serde_json::Result<Vec<u8>> {
     let (file, reason) = match outcome {
         Outcome::Cleaned(file) => (file, None),
         Outcome::Unchanged => (Vec::new(), None),
         Outcome::Left(reason) => (Vec::new(), Some(reason)),
     };
-    let text = serde_json::to_vec(&(reason, log))?;
+    let text = serde_json::to_vec(&(reason, log, hidden))?;
     let length = (text.len() as u64).to_le_bytes();
     Ok([&length[..], &text, &file].concat())
 }
 
 /// The other way. `None` if something is missing.
-pub fn unpack(mut answer: Vec<u8>) -> Option<(Outcome, Log)> {
+pub fn unpack(mut answer: Vec<u8>) -> Option<Cleaning> {
     let (length, rest) = answer.split_first_chunk()?;
     let length = usize::try_from(u64::from_le_bytes(*length)).ok()?;
-    let (reason, log) = serde_json::from_slice(rest.get(..length)?).ok()?;
+    let (reason, log, hidden) = serde_json::from_slice(rest.get(..length)?).ok()?;
     answer.drain(..8 + length);
     let outcome = match reason {
         Some(reason) => Outcome::Left(reason),
         None if answer.is_empty() => Outcome::Unchanged,
         None => Outcome::Cleaned(answer),
     };
-    Some((outcome, log))
+    Some((outcome, log, hidden))
 }
 
 /// Cleans a file, whose format is the one it is known by. This can take much memory, and
 /// even stop the program: see [`crate::apart::clean`].
-pub fn clean(format: &str, data: &[u8]) -> (Outcome, Log) {
-    let mut log = Log::default();
-    let outcome = match work(format, data, &mut log) {
+pub fn clean(format: &str, data: &[u8], kept: &Kept) -> Cleaning {
+    let (mut log, mut hidden) = (Log::default(), Vec::new());
+    let outcome = match work(format, data, kept, &mut log, &mut hidden) {
         Ok(Some(file)) => Outcome::Cleaned(file),
         Ok(None) => Outcome::Unchanged,
         Err(reason) => Outcome::Left(reason),
     };
-    (outcome, log)
+    (outcome, log, hidden)
 }
 
-fn work(format: &str, data: &[u8], log: &mut Log) -> Result<Option<Vec<u8>>, Reason> {
+fn work(
+    format: &str,
+    data: &[u8],
+    kept: &Kept,
+    log: &mut Log,
+    hidden: &mut Vec<Hidden>,
+) -> Result<Option<Vec<u8>>, Reason> {
     if !matches!(format, "EPUB" | "CBZ") || !data.starts_with(b"PK") {
         return Err(Reason::Format);
     }
@@ -172,10 +213,17 @@ fn work(format: &str, data: &[u8], log: &mut Log) -> Result<Option<Vec<u8>>, Rea
         return Err(Reason::Damaged);
     }
     let entries = entries(&mut zip)?;
-    let plan = match format {
-        "EPUB" => epub::plan(&mut zip, &entries, log)?,
+    if entries.iter().any(|e| e.is_encoded) {
+        return Err(Reason::Names);
+    }
+    let mut plan = match format {
+        "EPUB" => epub::plan(&mut zip, &entries, kept, log)?,
         _ => comic(&mut zip, &entries, log)?,
     };
+    *hidden = std::mem::take(&mut plan.hidden);
+    if kept.just_look {
+        return Ok(None);
+    }
     let file = write(&mut zip, &entries, &plan)?;
     if file.len() >= data.len() {
         return Ok(None);
@@ -213,6 +261,7 @@ fn entries(zip: &mut Source) -> Result<Vec<Entry>, Reason> {
             name: file.name().map_err(|_| Reason::Damaged)?.into_owned(),
             packed: file.compressed_size(),
             folder: file.is_dir(),
+            is_encoded: std::str::from_utf8(file.name_raw()).is_err(),
         });
     }
     Ok(entries)
@@ -229,6 +278,36 @@ fn read(zip: &mut Source, index: usize) -> Result<Vec<u8>, Reason> {
         return Err(Reason::TooLarge);
     }
     Ok(content)
+}
+
+/// Whether a file is an EPUB, whatever its name.
+fn is_epub(content: &[u8]) -> bool {
+    if !content.starts_with(b"PK") {
+        return false;
+    }
+    // It comes first and as it is, even in a file that cannot be opened.
+    const START: &[u8] = b"mimetypeapplication/epub+zip";
+    if content.get(30..).is_some_and(|c| c.starts_with(START)) {
+        return true;
+    }
+    let Ok(mut zip) = open_zip(content) else {
+        return false;
+    };
+    let mimetype = zip.index_for_name("mimetype");
+    let mimetype = mimetype.and_then(|i| {
+        let mut start = Vec::new();
+        let file = zip.by_index(i).ok()?;
+        file.take(100).read_to_end(&mut start).ok()?;
+        Some(start)
+    });
+    mimetype.is_some_and(|text| text.trim_ascii() == b"application/epub+zip")
+        || zip.index_for_name("META-INF/container.xml").is_some()
+}
+
+/// The EPUB file that is at this place in another one.
+pub fn hidden(data: &[u8], index: usize) -> Result<Vec<u8>, AppError> {
+    let mut zip = open_zip(data)?;
+    read(&mut zip, index).map_err(|_| crate::archive::damaged())
 }
 
 /// Size of a content once compressed.
@@ -253,6 +332,8 @@ fn deflated(data: &[u8]) -> usize {
 fn write(zip: &mut Source, entries: &[Entry], plan: &Plan) -> Result<Vec<u8>, Reason> {
     let mut out = ZipWriter::new(Cursor::new(Vec::new()));
     let problem = |_| Reason::Damaged;
+    // Some programs describe a comic there.
+    out.set_raw_comment(zip.comment().into()).map_err(problem)?;
     for (i, entry) in entries.iter().enumerate() {
         let (name, new) = match plan.changes.get(&i) {
             Some(Change::Remove | Change::Merge(_)) => continue,
@@ -262,7 +343,7 @@ fn write(zip: &mut Source, entries: &[Entry], plan: &Plan) -> Result<Vec<u8>, Re
         // Must stay as it is, and first.
         if entry.folder || entry.name == "mimetype" {
             let file = zip.by_index_raw(i).map_err(problem)?;
-            out.raw_copy_file(file).map_err(problem)?;
+            copy(&mut out, file, &entry.name).map_err(problem)?;
             continue;
         }
         let old;
@@ -277,7 +358,7 @@ fn write(zip: &mut Source, entries: &[Entry], plan: &Plan) -> Result<Vec<u8>, Re
         let least = packed.min(content.len()) as u64;
         let file = zip.by_index_raw(i).map_err(problem)?;
         if new.is_none() && file.compressed_size() <= least {
-            out.raw_copy_file(file).map_err(problem)?;
+            copy(&mut out, file, &entry.name).map_err(problem)?;
             continue;
         }
         let method = match packed < content.len() {
@@ -292,6 +373,20 @@ fn write(zip: &mut Source, entries: &[Entry], plan: &Plan) -> Result<Vec<u8>, Re
         out.write_all(content).map_err(|_| Reason::Damaged)?;
     }
     Ok(out.finish().map_err(problem)?.into_inner())
+}
+
+/// Copies a file as it is packed. A name that is in UTF-8 without saying so says it from now on,
+/// as those of the files that are written again: programs would read them in two ways, and mix
+/// the pages.
+fn copy(
+    out: &mut ZipWriter<Cursor<Vec<u8>>>,
+    file: ZipFile<'_, impl Read>,
+    name: &str,
+) -> zip::result::ZipResult<()> {
+    match name.is_ascii() {
+        true => out.raw_copy_file(file),
+        false => out.raw_copy_file_rename(file, name),
+    }
 }
 
 /// What programs and systems leave in archives.

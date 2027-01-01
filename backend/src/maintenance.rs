@@ -13,6 +13,7 @@ use sqlx::PgPool;
 use crate::auth::totp_secret;
 use crate::config::Config;
 use crate::master_key;
+use crate::outlines;
 use crate::routes::passwords;
 use crate::running;
 use crate::sealed::{Key, RecoveryPrivateKey};
@@ -25,6 +26,8 @@ Without a command, starts the server.
 
 Commands:
   worker                 Index the books, for a server with RAYONNE_WORKER=external
+  check-module ADDRESS   Check that a source module follows the contract
+                         (see docs/source-modules.md)
   password-link EMAIL    Give a link that lets this person choose a new password
   generate-recovery-key  Create a recovery key pair (run it on another computer)
   upgrade-files          Make the files stored so far recoverable
@@ -132,6 +135,7 @@ async fn upgrade_files() -> Result<()> {
         "RAYONNE_RECOVERY_PUBLIC_KEY is not set"
     );
     let _alone = running::alone(&pool).await?;
+    crate::migrations::run(&pool).await?;
     master_key::verify(&pool, &store, &config.master_key, true).await?;
     for_each_file(&pool, store, |store, file| store.upgrade(&file.name))
         .await?
@@ -179,6 +183,7 @@ async fn rotate(pool: &PgPool, store: Arc<EncryptedStore>, old: &Key, new: Key) 
     let imports = crate::imports::change_master(pool, old, &new).await?;
     println!("Imports in progress protected with the new key: {imports}");
     print_lost(pool, &new).await?;
+    outlines::forget(pool).await?;
     let mut report = for_each_file(pool, store.clone(), move |store, file| {
         store.change_master(&file.name, &new)
     })
@@ -242,6 +247,7 @@ async fn recover(
     if !is_known {
         master_key::begin_change(pool, new, None).await?;
     }
+    outlines::forget(pool).await?;
     let mut report = for_each_file(pool, store.clone(), move |store, file| {
         store.recover(&file.name, &private, file.sha256.as_deref())
     })
@@ -312,6 +318,8 @@ async fn for_each_file(
          SELECT previous_cover_key, NULL FROM books WHERE previous_cover_key IS NOT NULL \
          UNION ALL \
          SELECT object_key, NULL FROM scan_copies WHERE object_key IS NOT NULL \
+         UNION ALL \
+         SELECT object_key, NULL FROM reading_copies WHERE object_key IS NOT NULL \
          UNION ALL \
          SELECT catalogue_key, NULL FROM imports \
          WHERE catalogue_key IS NOT NULL AND books_total IS NOT NULL \

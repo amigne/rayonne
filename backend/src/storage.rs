@@ -197,6 +197,16 @@ pub struct Part {
     pub total: u64,
 }
 
+/// An object whose parts can be read, once its header was: each part then takes one request.
+pub struct Pieces {
+    name: String,
+    key: Key,
+    header: usize,
+    object_len: u64,
+    /// Size of the whole content.
+    pub len: u64,
+}
+
 /// Encrypts and decrypts around a backend.
 pub struct EncryptedStore {
     backend: Box<dyn ObjectStore>,
@@ -298,24 +308,46 @@ impl EncryptedStore {
     /// Decrypts only some bytes of an object. Returns nothing for objects
     /// encrypted in one piece (version 1), which can only be read whole.
     pub fn open_range(&self, name: &str, range: Range<u64>) -> Result<Option<Part>> {
-        let read = || -> Result<Option<Part>> {
-            let (head, len) = self.head(name)?;
+        let Some(pieces) = self.pieces(name)? else {
+            return Ok(None);
+        };
+        Ok(Some(Part {
+            plain: self.piece(&pieces, range)?,
+            total: pieces.len,
+        }))
+    }
+
+    /// What it takes to read parts of an object, or nothing if it can only be read whole.
+    pub fn pieces(&self, name: &str) -> Result<Option<Pieces>> {
+        let read = || -> Result<Option<Pieces>> {
+            let (head, object_len) = self.head(name)?;
             let Some(header) = sealed::header_len(&head) else {
                 return Ok(None);
             };
-            let key = sealed::key_from_master(&self.master, name, &head)?;
-            let section = sealed::Section::new(header, len, range)?;
-            let object: Box<dyn Read + Send> = if section.object.is_empty() {
-                Box::new(std::io::empty())
-            } else {
-                self.backend.get_range(name, section.object.clone())?.0
-            };
-            Ok(Some(Part {
-                plain: section.open(key, object)?,
-                total: section.len,
+            Ok(Some(Pieces {
+                name: name.to_string(),
+                key: sealed::key_from_master(&self.master, name, &head)?,
+                header,
+                object_len,
+                len: sealed::Section::new(header, object_len, 0..0)?.len,
             }))
         };
         read().with_context(|| format!("object {name}"))
+    }
+
+    /// Decrypts a part of an object, which is cut at its end.
+    pub fn piece(&self, pieces: &Pieces, range: Range<u64>) -> Result<Plain> {
+        let read = || {
+            let section = sealed::Section::new(pieces.header, pieces.object_len, range)?;
+            let object: Box<dyn Read + Send> = if section.object.is_empty() {
+                Box::new(std::io::empty())
+            } else {
+                let object = section.object.clone();
+                self.backend.get_range(&pieces.name, object)?.0
+            };
+            section.open(pieces.key, object)
+        };
+        read().with_context(|| format!("object {}", pieces.name))
     }
 
     /// The first bytes of an object, and its size.

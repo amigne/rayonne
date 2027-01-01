@@ -158,6 +158,7 @@ async fn is_named(pool: &PgPool, key: &str) -> bool {
         "SELECT EXISTS (SELECT FROM book_formats WHERE object_key = $1) \
          OR EXISTS (SELECT FROM books WHERE cover_object_key = $1 OR previous_cover_key = $1) \
          OR EXISTS (SELECT FROM scan_copies WHERE object_key = $1) \
+         OR EXISTS (SELECT FROM reading_copies WHERE object_key = $1) \
          OR EXISTS (SELECT FROM imports WHERE catalogue_key = $1)",
     );
     named.bind(key).fetch_one(pool).await.unwrap_or(true)

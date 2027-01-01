@@ -1,6 +1,6 @@
 // Dialogs stay until their request ends, and tell what became of it.
-import { render, screen, waitFor, within } from '@testing-library/svelte';
-import userEvent from '@testing-library/user-event';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AccountList from '../src/components/AccountList.svelte';
 import CompletionDialog from '../src/components/CompletionDialog.svelte';
@@ -10,6 +10,7 @@ import Modal from '../src/components/Modal.svelte';
 import NamesDialog from '../src/components/NamesDialog.svelte';
 import NewLibraryDialog from '../src/components/NewLibraryDialog.svelte';
 import ProposalReview from '../src/components/ProposalReview.svelte';
+import TrashDialog from '../src/components/TrashDialog.svelte';
 import { api, type BookRecord } from '../src/lib/api';
 import { messages } from '../src/lib/i18n';
 import { html } from './text';
@@ -142,6 +143,7 @@ describe('a dialog that follows a work', () => {
       books: all,
       texts: all,
       vectors: all,
+      copies: { files: 0, size: 0 },
       failure_count: 2,
       failures: [
         { ...failure, reason: 'text' },
@@ -195,6 +197,7 @@ const record = (more: object): BookRecord =>
     custom: [],
     custom_columns: [],
     sources: [],
+    completion: { origins: {}, doubts: [] },
     ...more,
   }) as unknown as BookRecord;
 
@@ -272,7 +275,7 @@ describe('the form of a document', () => {
     }
     expect(drawn).toHaveLength(2);
     draw(1, 'second');
-    await screen.findByAltText(fr.new_cover);
+    await screen.findByRole('radio', { name: fr.new_cover });
     draw(0, 'first');
     await user.type(field(fr.book_title), ' 2');
     await user.click(button(fr.save));
@@ -280,6 +283,61 @@ describe('the form of a document', () => {
     expect(replace.mock.calls[0]![1].size).toBe('second'.length);
     expect(screen.queryAllByRole('alert')).not.toEqual([]);
     expect(calls.onSaved).not.toHaveBeenCalled();
+  });
+});
+
+describe('the date of a book', () => {
+  const props = () => ({ onClose: vi.fn(), onSaved: vi.fn(), onEdited: vi.fn() });
+  const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
+  async function saved(change: Partial<BookRecord>, act: (user: UserEvent) => Promise<void>) {
+    const user = userEvent.setup();
+    const edit = vi.spyOn(api, 'editBook').mockResolvedValue(undefined);
+    const calls = props();
+    render(EditBookDialog, { ...calls, book: record(change) });
+    await act(user);
+    await user.click(button(fr.save));
+    await waitFor(() => expect(calls.onSaved).toHaveBeenCalled());
+    return edit.mock.calls[0]?.[1] ?? null;
+  }
+  const pick = (user: UserEvent, kind: string) =>
+    user.selectOptions(field(fr.date_kind), fr[`date_${kind}` as 'date_day']);
+
+  it('is less than a day, and starts with what is known', async () => {
+    const sent = await saved({ pubdate: '1971-03-04' }, async (user) => {
+      expect(field(fr.date_day).value).toBe('1971-03-04');
+      expect(within(field(fr.date_kind)).queryByText(fr.date_week)).toBeNull();
+      await pick(user, 'month');
+    });
+    expect(sent).toEqual({ pubdate: '1971-03' });
+  });
+
+  it('is a whole day when someone says so', async () => {
+    const sent = await saved({ pubdate: '1971' }, async (user) => {
+      expect(field(fr.year).value).toBe('1971');
+      await pick(user, 'day');
+      await fireEvent.input(field(fr.date_day), { target: { value: '1971-01-01' } });
+    });
+    expect(sent).toEqual({ pubdate: '1971-01-01', date_precision: 'day' });
+  });
+
+  it('is not lost when a day is asked for and not given', async () => {
+    const user = userEvent.setup();
+    const edit = vi.spyOn(api, 'editBook').mockResolvedValue(undefined);
+    render(EditBookDialog, { ...props(), book: record({ pubdate: '2020-05' }) });
+    await pick(user, 'day');
+    expect(field(fr.date_day).required).toBe(true);
+    await user.click(button(fr.save));
+    expect(edit).not.toHaveBeenCalled();
+  });
+
+  it('is unknown, even when there was none', async () => {
+    const unknown = { pubdate: '' };
+    expect(await saved({ pubdate: null }, (user) => pick(user, 'unknown'))).toEqual(unknown);
+  });
+
+  it('stays as it was when nobody changes it', async () => {
+    const title = (user: UserEvent) => user.type(field(fr.book_title), '!');
+    expect(await saved({ pubdate: '1971' }, title)).not.toHaveProperty('pubdate');
   });
 });
 
@@ -300,4 +358,45 @@ it('the volumes 1.5 and 15 of a series are two proposals', () => {
   const series = screen.getByRole('group', { name: fr.series });
   expect(within(series).queryByLabelText('Dune #1.5')).not.toBeNull();
   expect(within(series).queryByLabelText('Dune #15')).not.toBeNull();
+});
+
+it('the date of a source says only what the source knows', async () => {
+  const user = userEvent.setup();
+  const edit = vi.spyOn(api, 'editBook').mockResolvedValue(undefined);
+  render(ProposalReview, {
+    book: record({}),
+    sources: [{ id: 'a', name: 'A' }],
+    states: {
+      a: {
+        asking: false,
+        answer: { matched: null, cover: null, proposals: { pubdate: '1971-03' } },
+      },
+    },
+    onSaved: vi.fn(),
+  });
+  await user.click(screen.getByLabelText('mars 1971'));
+  expect(screen.getByLabelText<HTMLInputElement>(fr.year).value).toBe('1971');
+  await user.selectOptions(screen.getByLabelText(fr.date_kind), fr.date_year);
+  await user.click(button(`${fr.src_save} (1)`));
+  await waitFor(() => expect(edit).toHaveBeenCalled());
+  expect(edit.mock.calls[0]![1]).toMatchObject({ pubdate: '1971' });
+});
+
+it('a large trash comes in parts', async () => {
+  const book = (id: string) => ({ id, title: id, authors: [], deleted_at: '2026-12-30T00:00:00Z' });
+  const trash = vi
+    .spyOn(api, 'trash')
+    .mockResolvedValueOnce({ books: [book('One'), book('Two')], more: true } as never)
+    // Someone else moved another book there in the meantime.
+    .mockResolvedValueOnce({ books: [book('Two'), book('Three')], more: false } as never);
+  const user = userEvent.setup();
+  render(TrashDialog, { libraryId: 'l', canPurge: false, onClose: vi.fn(), onRestored: vi.fn() });
+  await user.click(await screen.findByRole('button', { name: fr.show_more }));
+  await screen.findByText('Three');
+  expect(trash.mock.calls).toEqual([
+    ['l', 0],
+    ['l', 2],
+  ]);
+  expect(screen.getAllByRole('listitem')).toHaveLength(3);
+  expect(screen.queryByRole('button', { name: fr.show_more })).toBeNull();
 });

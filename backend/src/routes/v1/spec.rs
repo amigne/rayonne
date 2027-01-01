@@ -47,6 +47,11 @@ pub fn parameters(method: &Method, path: &str) -> &'static BTreeSet<String> {
         known
     });
     static NONE: BTreeSet<String> = BTreeSet::new();
+    // As for its rights.
+    let method = match *method {
+        Method::HEAD => &Method::GET,
+        _ => method,
+    };
     let route = (method.to_string(), below_api(path).to_string());
     KNOWN.get(&route).unwrap_or(&NONE)
 }
@@ -156,6 +161,7 @@ fn schemas() -> Value {
             "issue": issue_read,
             "publisher": maybe("string", "Its name"),
             "pubdate": { "type": ["string", "null"], "format": "date", "description": "First day of what is known: a year counts from 1 January" },
+            "date_precision": { "type": ["string", "null"], "enum": ["day", "week", "month", "year", null], "description": "How much of `pubdate` is known. The week is only for issues. Null without a date" },
             "languages": list(names(), "As ISO 639-3 codes, such as fra, the main one first"),
             "tags": list(names(), "In the order of the alphabet"),
             "identifiers": identifiers(),
@@ -184,7 +190,8 @@ fn schemas() -> Value {
             "series_index": { "type": "number", "description": "Place in the series" },
             "issue": issue(),
             "publisher": text("Its name"),
-            "pubdate": text("YYYY-MM-DD"),
+            "pubdate": text("YYYY-MM-DD, or only what is known: YYYY-MM or YYYY. Empty when nobody knows it: the server does not look for it any more. A whole day that is the first one of what the book has leaves its precision as it is, without `date_precision`"),
+            "date_precision": { "type": "string", "enum": ["day", "month", "year"], "description": "How much is known of `pubdate`, given with it as a whole day" },
             "languages": list(names(), "As ISO 639 codes, or names in English or French. The main one first"),
             "tags": list(names(), "They replace those that the book has"),
             "identifiers": identifiers(),
@@ -216,7 +223,7 @@ fn book() -> Value {
         "id": BOOK, "library_id": LIBRARY, "version": "64a7f2b81c3d0",
         "type": "book", "title": "Le Comte de Monte-Cristo", "title_sort": "Comte de Monte-Cristo, Le",
         "authors": ["Alexandre Dumas"], "roles": {}, "series": null, "series_index": 1.0, "issue": null,
-        "publisher": "Pétion", "pubdate": "1845-01-01", "languages": ["fra"], "tags": ["Aventure"],
+        "publisher": "Pétion", "pubdate": "1845-01-01", "date_precision": "year", "languages": ["fra"], "tags": ["Aventure"],
         "identifiers": [{ "type": "isbn", "val": "9782070405374" }], "comments": null, "custom": {},
         "has_cover": true,
         "files": [{
@@ -290,6 +297,7 @@ fn routes() -> Vec<Route> {
         "issn_invalid",
         "names_invalid",
         "name_too_long",
+        "identifier_twice",
         "publication_needed",
         "frequency_unknown",
         "column_not_found",
@@ -366,7 +374,7 @@ fn routes() -> Vec<Route> {
                 "unsupported_archive", "archive_limits", "cover_not_jpeg", "title_needed", "date_invalid",
                 "book_language_unknown", "issue_date_invalid", "issue_date_unsuitable", "issn_invalid",
                 "publication_needed", "frequency_unknown", "column_not_found", "column_single", "column_value",
-                "names_invalid", "name_too_long", "too_large",
+                "names_invalid", "name_too_long", "identifier_twice", "too_large",
             ],
         },
         Route {

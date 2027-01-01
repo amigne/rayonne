@@ -18,6 +18,7 @@ use crate::apart;
 use crate::content::Content;
 use crate::passages;
 use crate::poppler::PdfError;
+use crate::reading_copies::{JOIN, KEY};
 use crate::storage::EncryptedStore;
 use crate::text::visible_chars;
 
@@ -50,6 +51,7 @@ struct Job {
     book_id: Uuid,
     format: String,
     object_key: String,
+    read_key: String,
     language: Option<String>,
     /// Codes of the languages of the record.
     codes: Vec<String>,
@@ -205,18 +207,18 @@ impl Reader {
         let Some(engine) = self.engine.clone() else {
             return Ok(false);
         };
-        let job: Option<Job> = sqlx::query_as(
-            "SELECT s.book_id, s.format, f.object_key, s.language, \
+        let job: Option<Job> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT s.book_id, s.format, f.object_key, {KEY} AS read_key, s.language, \
              ARRAY(SELECT l.code FROM book_languages bl JOIN languages l ON l.id = bl.language_id \
                WHERE bl.book_id = b.id ORDER BY bl.position) AS codes \
              FROM scans s JOIN book_formats f ON f.book_id = s.book_id AND f.format = s.format \
-             JOIN books b ON b.id = s.book_id \
+             {JOIN} JOIN books b ON b.id = s.book_id \
              WHERE s.state = 'waiting' AND b.deleted_at IS NULL AND b.kind <> 'comic' \
              AND f.scan_key = f.object_key AND f.object_key <> ALL($1) \
              AND (f.format <> 'EPUB' OR f.clean_key = f.object_key \
                OR s.queued_at < now() - interval '1 day') \
-             ORDER BY s.by_hand, s.ends_read, s.queued_at, s.book_id LIMIT 1",
-        )
+             ORDER BY s.by_hand, s.ends_read, s.queued_at, s.book_id LIMIT 1"
+        )))
         .bind(&self.unavailable)
         .fetch_optional(&self.pool)
         .await?;
@@ -246,7 +248,7 @@ impl Reader {
         let numbers: Vec<i32> = pages.iter().map(|p| p.page).collect();
         // Before they are read, in case the process does not survive them.
         self.count_try(&job, &numbers, 1).await?;
-        let file = match self.file(&job.object_key).await? {
+        let file = match self.file(&job.read_key).await? {
             Ok(file) => file,
             Err(e) => {
                 tracing::warn!(book = %job.book_id, error = %format!("{e:#}"), "file unavailable");
@@ -339,7 +341,7 @@ impl Reader {
         language: &str,
     ) -> Result<Vec<Outcome>> {
         let mut drawn: Vec<Option<Result<Vec<u8>, PdfError>>> = Vec::new();
-        if job.format == "EPUB" {
+        if job.format != "PDF" {
             // An answer cannot hold many of them.
             for pages in pages.chunks(BATCH) {
                 let wanted: Vec<(i32, i32)> = pages.iter().map(|p| (p.page, p.side)).collect();

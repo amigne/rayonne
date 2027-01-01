@@ -4,6 +4,7 @@
 - [Sharing it](#sharing-it)
 - [Combining several libraries](#combining-several-libraries)
 - [Moving a book to another library](#moving-a-book-to-another-library)
+- [Hiding a library](#hiding-a-library)
 - [The trash](#the-trash)
 
 ## Creating a library
@@ -60,8 +61,45 @@ record, its files, the date when it was added, and everyone's annotations, ratin
 reading positions. Proposed information that was waiting for your review is discarded,
 though.
 
+To move several of them, [choose them](browsing.md#choosing-several-books) first. You can go on using
+Rayonne during the move: a message tells how far it is. If some books cannot go, for instance because
+the other library has them already, the others are moved, and the message names those that stay.
+
 If some people cannot see the new library, Rayonne says how many will no longer see the book
 and asks whether to go on. After the move, **Undo** puts it back where it was.
+
+## Hiding a library
+
+Do you share your screen, or can someone see your computer? A hidden library no longer appears
+anywhere for you: neither in the bar on the left, nor in searches, nor in suggestions.
+
+Open the library, then choose **Hide this library** in **Manage**. This is only for your account,
+whatever your role. The other members see no difference.
+
+To see it again:
+
+1. In the menu of the account, choose **Show hidden libraries**.
+2. Give your password. All your hidden libraries are shown, with a crossed-out eye.
+
+They hide again after 5 minutes. **How long they are shown, in minutes**, in the **Preferences**,
+changes this delay. A library that is open, or a book that you read, stays shown until you leave
+it.
+
+To hide them at once, press the F8 key, or choose **Hide now** at the top of the page. All the tabs
+then go back to the start. Your place in the book is kept, but what you were writing or sending is
+lost. On some laptops, F8 needs the Fn key too.
+
+While a library is shown, **Stop hiding this library**, in **Manage**, makes it an ordinary one
+again.
+
+This is discretion on the screen, not encryption:
+
+- the other members and the administrator of the server keep their access;
+- someone who knows your password can show it;
+- files that were saved on your device stay there.
+
+Your API tokens, AI assistants and reading applications cannot give a password: they no longer
+reach a hidden library, even if you chose it for them.
 
 ## The trash
 

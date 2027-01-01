@@ -26,6 +26,8 @@ pub struct Found {
     pub refs: Vec<Ref>,
     /// Scripts, which can name files in any way.
     pub scripts: Vec<String>,
+    /// Attributes that can hold addresses among other things.
+    pub loose: Vec<String>,
     /// Addresses do not start from the folder of the file.
     pub based: bool,
 }
@@ -290,6 +292,9 @@ pub fn in_markup(text: &str) -> Found {
                     || ["src", "href", "data", "url", "uri"]
                         .iter()
                         .any(|part| name.contains(part));
+                if may_be && !known && value.contains([' ', ';', ',', '=', '(', '|']) {
+                    found.loose.push(value.clone());
+                }
                 if may_be {
                     found.refs.push(Ref {
                         range: a.range(),

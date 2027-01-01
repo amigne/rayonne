@@ -91,6 +91,10 @@ impl Settings {
         Self { pool, master }
     }
 
+    pub fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
     pub fn master_key(&self) -> &[u8; 32] {
         &self.master
     }
@@ -179,6 +183,14 @@ impl Settings {
         .bind(enc)
         .execute(&self.pool)
         .await?;
+        Ok(())
+    }
+
+    pub async fn remove(&self, key: &str) -> sqlx::Result<()> {
+        sqlx::query("DELETE FROM app_settings WHERE key = $1")
+            .bind(key)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 

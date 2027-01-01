@@ -37,6 +37,7 @@ These pages explain how the features work, and their limits:
 | Display modes | [display.md](docs/display.md) |
 | Search | [search.md](docs/search.md) |
 | Completing records | [metadata.md](docs/metadata.md) |
+| Other catalogues, with source modules | [source-modules.md](docs/source-modules.md) |
 | Recommendations | [recommendations.md](docs/recommendations.md) |
 | Storage, encryption and recovery key | [encryption.md](docs/encryption.md) |
 | Audit log | [audit.md](docs/audit.md) |

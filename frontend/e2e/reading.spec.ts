@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { comic, epub, linked, pdf, type Sample } from './books';
+import { comic, epub, illustrated, linked, pdf, type Sample } from './books';
 import { expect, openRead, test, unique } from './fixtures';
 
 const readers: { book: Sample; title: string; shown: (page: Page, n: number) => unknown }[] = [
@@ -62,6 +62,120 @@ for (const { title, book, shown } of readers) {
     await shown(later.page, 3);
   });
 }
+
+for (const [index, location] of [
+  { cfi: 'epubcfi(/6/2!/4/2/1:0)' },
+  { page: 1 },
+  { page: 0 },
+].entries()) {
+  const { title, book, shown } = readers[index];
+  test(`looking at a note of ${book.name} does not lose the place`, async ({ page, person }) => {
+    await person.createLibrary(unique('Reading'));
+    await person.addBooks(book);
+    const format = book.name.split('.')[1].toUpperCase();
+    const note = { id: '00000000-0000-0000-0000-000000000000', format, location };
+    const rest = { excerpt: 'Kept words', note: null, color: 'yellow', shared: false };
+    await page.route('**/annotations?*', (route) =>
+      route.fulfill({ json: { annotations: [{ ...note, ...rest }], shared: [] } }),
+    );
+    const record = await person.open(title);
+    await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+    await shown(page, 1);
+    await person.button('next').click();
+    await shown(page, 2);
+    await person.button('next').click();
+    await shown(page, 3);
+    const list = page.locator('.reader').getByRole('button', { name: person.t('annotations') });
+    await list.click();
+    await page.getByRole('button', { name: /Kept words/ }).click();
+    await shown(page, 1);
+    await list.click();
+    await person.button('resume_reading').click();
+    await shown(page, 3);
+    await list.click();
+    await page.getByRole('button', { name: /Kept words/ }).click();
+    await shown(page, 1);
+    // Longer than it takes to save a place.
+    await page.waitForTimeout(1500);
+    await person.button('back').click();
+    await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+    await shown(page, 3);
+  });
+}
+
+test('the links of a PDF are followed, with a way back', async ({ page, person }) => {
+  await person.createLibrary(unique('Reading'));
+  await person.addBooks(pdf('Atlas', 4, true));
+  const record = await person.open('Atlas');
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  const { shown } = readers[1];
+  await shown(page, 1);
+  await page.locator('.annotationLayer a').first().click();
+  await shown(page, 3);
+  await person.button('resume_reading').click();
+  await shown(page, 1);
+  await expect(person.button('resume_reading')).toBeHidden();
+});
+
+test('choosing the format to read, found again later', async ({ newPerson, newAccount }) => {
+  const [atlas, ulysses] = [readers[1], readers[0]];
+  const account = await newAccount();
+  const reader = await newPerson();
+  await reader.signIn(account);
+  await reader.createLibrary(unique('Reading'));
+  await reader.addBooks(epub('Ulysses', 'James Joyce'), epub('Emma', 'Jane Austen'));
+  let record = await reader.open('Ulysses');
+  await expect(reader.button('read_choose')).toHaveCount(0);
+  await record.locator('input[type=file]').setInputFiles(pdf('Ulysses'));
+
+  const read = (format: string) =>
+    record.getByRole('button', { name: `${reader.t('read')}, ${format}`, exact: true });
+  await expect(read('EPUB')).toHaveText(`${reader.t('read')} · EPUB`);
+  const triangle = reader.button('read_choose');
+  const { width, height } = (await triangle.boundingBox())!;
+  expect(Math.min(width, height)).toBeGreaterThanOrEqual(40);
+
+  // With the keyboard only.
+  await read('EPUB').focus();
+  await reader.page.keyboard.press('Tab');
+  await expect(triangle).toBeFocused();
+  await reader.page.keyboard.press('Enter');
+  await expect(record.getByRole('menuitemradio', { name: 'EPUB' })).toBeFocused();
+  await expect(record.getByRole('menu')).toBeInViewport({ ratio: 1 });
+  await reader.page.keyboard.press('Escape');
+  await expect(record).toBeVisible();
+  await reader.page.keyboard.press('Enter');
+  await reader.page.keyboard.press('ArrowDown');
+  await reader.page.keyboard.press('Enter');
+  await expect(read('PDF')).toBeVisible();
+  await read('PDF').click();
+  await atlas.shown(reader.page, 1);
+  await reader.button('next').click();
+  await atlas.shown(reader.page, 2);
+  await reader.button('back').click();
+  await expect(read('PDF')).toBeVisible();
+
+  // The other format has its own place.
+  await triangle.click();
+  await record.getByRole('menuitemradio', { name: 'EPUB' }).click();
+  await read('EPUB').click();
+  await ulysses.shown(reader.page, 1);
+  await reader.button('back').click();
+  await expect(read('EPUB')).toBeVisible();
+  await triangle.click();
+  await record.getByRole('menuitemradio', { name: 'PDF' }).click();
+  await read('PDF').click();
+  await atlas.shown(reader.page, 2);
+  await reader.button('next').click();
+  await atlas.shown(reader.page, 3);
+  await reader.button('back').click();
+  await expect(read('PDF')).toBeVisible();
+
+  const later = await newPerson();
+  await later.signIn(account);
+  record = await later.open('Ulysses');
+  await expect(read('PDF')).toBeVisible();
+});
 
 for (const [what, chapters] of [
   ['with fewer chapters', 1],
@@ -166,6 +280,78 @@ test('a passage of an EPUB is highlighted once it is entirely selected', async (
   await expect(page.getByRole('button', { name: `“${words}”` })).toBeVisible();
   await expect(person.button('highlight')).toBeDisabled();
 });
+
+test('a large EPUB opens from a part of its file, and goes on after a cut', async ({
+  page,
+  person,
+}) => {
+  const book = illustrated('Romola', 12);
+  await person.createLibrary(unique('Reading'));
+  await person.addBooks(book);
+  let received = 0;
+  page.on('response', (answer) => {
+    if (!answer.url().endsWith('/formats/EPUB/read')) return;
+    received += Number(answer.headers()['content-length']);
+  });
+  const record = await person.open('Romola');
+  await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  const plate = (n: number): Promise<void> =>
+    expect
+      .poll(() =>
+        page
+          .frameLocator('.reader__epub iframe')
+          .getByRole('img', { name: `Plate ${n}`, exact: true })
+          .evaluate((image: HTMLImageElement) => image.naturalWidth)
+          .catch(() => 0),
+      )
+      .toBe(200);
+  await plate(1);
+  // The next chapter is prepared, and no other.
+  await expect.poll(() => received).toBeGreaterThan(2 << 20);
+  expect(received).toBeLessThan(book.buffer.length / 3);
+
+  const path = '**/formats/EPUB/read';
+  await page.route(path, (route) => route.fulfill({ status: 404 }));
+  await person.button('next').click();
+  await plate(2);
+  await person.button('next').click();
+  const told = page.getByRole('alert');
+  await expect(told).toBeVisible();
+  await plate(2);
+  await page.unroute(path);
+  await told.getByRole('button').click();
+  await plate(3);
+  await expect(told).toBeHidden();
+});
+
+/** A file of the tests of the server, made with another program. */
+for (const name of ['newer.azw3', 'older.mobi']) {
+  test(`a book for Kindle is read once it is ready, with its links and its images: ${name}`, async ({
+    page,
+    person,
+  }) => {
+    await person.createLibrary(unique('Kindle'));
+    await person.addBooks({
+      name: name,
+      mimeType: 'application/octet-stream',
+      buffer: readFileSync(`../backend/testdata/kindle/${name}`),
+    });
+    const record = await person.open('Écueils & albatros');
+    await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+    const inside = page.frameLocator('.reader__epub iframe');
+    const first = inside.getByText('Un écueil fuyant', { exact: true });
+    // The server makes what it sends in the background.
+    await expect(first).toBeInViewport({ timeout: 45_000 });
+    const map = inside.locator('img');
+    await expect
+      .poll(() => map.evaluate((image: HTMLImageElement) => image.naturalWidth))
+      .toBe(200);
+    await inside.getByRole('link', { name: 'l’albatros' }).click();
+    await expect(inside.getByText('Souvent, pour s’amuser')).toBeInViewport();
+    await person.button('resume_reading').click();
+    await expect(first).toBeInViewport();
+  });
+}
 
 test('the links of an EPUB are followed, with a way back', async ({ page, person }) => {
   await person.createLibrary(unique('Reading'));
