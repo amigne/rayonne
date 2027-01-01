@@ -194,7 +194,7 @@ export const test = base.extend<Fixtures & Options>({
   page: async ({ page }, use) => {
     await use(page);
     // A test can end while one of its routes still waits for the server.
-    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    if (!page.isClosed()) await page.unrouteAll({ behavior: 'ignoreErrors' });
   },
   newAccount: async ({ request, baseURL }, use) => use(() => createAccount(request, baseURL!)),
   newPerson: async ({ browser, language }, use) => {
