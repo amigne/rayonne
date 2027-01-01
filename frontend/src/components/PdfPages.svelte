@@ -299,6 +299,9 @@
     ]);
   }
 
+  /** On a page: the browser would stop with those that a program can write. */
+  const MAX_MARKS = 5000;
+
   function addLayer(page: HTMLElement, name: string, rects: number[][]): void {
     page.querySelector(`.${name}`)?.remove();
     if (!rects.length) return;
@@ -323,7 +326,9 @@
       page,
       'highlights',
       // What programs wrote may not be right.
-      here.flatMap(({ location: { rects } }) => (Array.isArray(rects) ? rects : [])),
+      here
+        .flatMap(({ location: { rects } }) => (Array.isArray(rects) ? rects : []))
+        .slice(0, MAX_MARKS),
     );
   }
 

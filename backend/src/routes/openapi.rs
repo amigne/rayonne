@@ -1,10 +1,13 @@
 //! OpenAPI 3.1 description of the internal API, at `/api/openapi.json`, and the page that
 //! shows that of the API for programs (Redoc), at `/api/docs`.
 
+use std::sync::LazyLock;
+
+use axum::body::Bytes;
 use axum::http::header;
 use axum::response::{Html, IntoResponse};
 use axum::routing::get;
-use axum::{Json, Router};
+use axum::Router;
 use serde_json::{json, Value};
 
 use super::AppState;
@@ -42,21 +45,33 @@ async fn openapi_docs() -> impl IntoResponse {
     <script>Redoc.init(JSON.parse(document.getElementById('spec').textContent), {}, document.getElementById('docs'));</script>
   </body>
 </html>"#;
-    let policy = format!(
-        "sandbox allow-scripts allow-popups; default-src 'none'; \
+    static POLICY: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "sandbox allow-scripts allow-popups; default-src 'none'; \
          script-src https://cdn.redoc.ly/redoc/v2.5.2/{}; worker-src blob:; \
          style-src 'unsafe-inline'; img-src data: https://cdn.redoc.ly; \
          base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        web::script_hashes(PAGE)
-    );
-    // The description must not be able to close its element.
-    let spec = super::v1::spec::spec().to_string().replace('<', "\\u003c");
-    let headers = [(header::CONTENT_SECURITY_POLICY, policy)];
-    (headers, Html(PAGE.replace("SPEC", &spec)))
+            web::script_hashes(PAGE)
+        )
+    });
+    static WHOLE: LazyLock<Bytes> = LazyLock::new(|| {
+        // The description must not be able to close its element.
+        let spec = super::v1::spec::spec().to_string().replace('<', "\\u003c");
+        PAGE.replace("SPEC", &spec).into()
+    });
+    let headers = [(header::CONTENT_SECURITY_POLICY, POLICY.as_str())];
+    (headers, Html(Bytes::clone(&WHOLE)))
 }
 
-async fn openapi_json() -> Json<Value> {
-    Json(with_errors(spec()))
+async fn openapi_json() -> impl IntoResponse {
+    static SPEC: LazyLock<Bytes> = LazyLock::new(|| with_errors(spec()).to_string().into());
+    json_once(&SPEC)
+}
+
+/// Descriptions are the same for everybody, who can ask without an account: they are made once.
+pub fn json_once(content: &'static LazyLock<Bytes>) -> impl IntoResponse {
+    let json = [(header::CONTENT_TYPE, "application/json")];
+    (json, Bytes::clone(content))
 }
 
 /// Describes the errors, which all operations share.

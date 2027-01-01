@@ -35,6 +35,16 @@ impl Content {
     }
 }
 
+/// The same content, in a temporary file.
+pub fn aside(content: Content) -> io::Result<Content> {
+    if content.file.is_some() {
+        return Ok(content);
+    }
+    let mut file = Builder::with_memory(content.len() as u64, 0);
+    file.write_all(&content)?;
+    file.finish()
+}
+
 impl Deref for Content {
     type Target = [u8];
 

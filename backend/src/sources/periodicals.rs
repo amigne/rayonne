@@ -139,7 +139,13 @@ pub async fn find(
     let ask = |library: &'static Library, url: &str, query: String| {
         let url = url.to_string();
         async move {
-            let read = |answer: &str| read_answer(library, answer);
+            // Of an answer that has more than what was asked for, the start.
+            let read = |answer: &str| {
+                read_answer(library, answer).map(|mut entries| {
+                    entries.truncate(MAX_RECORDS);
+                    entries
+                })
+            };
             let asked = sru::ask(library, &url, (pool, pace), (&query, MAX_RECORDS), read).await;
             asked.map_err(|failure| {
                 tracing::warn!(?failure, source = library.id, "no answer from a catalogue");
@@ -325,6 +331,7 @@ impl Entry {
         others.retain(|other| Some(other) != own.as_ref());
         let mut seen = HashSet::new();
         others.retain(|other| seen.insert(other.clone()));
+        others.truncate(MAX_RECORDS);
         if plain(&entry.publication.name).is_empty() {
             return None;
         }

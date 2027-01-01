@@ -57,10 +57,10 @@
   function load(n: number): Promise<Loaded> {
     let page = loaded.get(n);
     if (!page) {
-      page = fetchPage(n);
-      loaded.set(n, page);
-      // A failed page can be asked for again.
-      page.catch(() => loaded.delete(n));
+      const asked = (page = fetchPage(n));
+      loaded.set(n, asked);
+      // A failed page can be asked for again, and may have been since.
+      asked.catch(() => loaded.get(n) === asked && loaded.delete(n));
     }
     return page;
   }

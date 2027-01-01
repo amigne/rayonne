@@ -61,8 +61,8 @@ The database is updated when the server starts: make a backup first, which is ne
 - An EPUB opens once its first pages came, whatever its size: its images, fonts and styles are
   loaded when they are needed, and the next chapter in advance. After a cut of the connection,
   a button asks again for what did not come.
-- Pages of comics have no limit of size any more, only the whole archive has. When the browser cannot
-  show one, a button goes on to the next page.
+- The pages of a comic can have 192 MiB each once unpacked, instead of 64. When a page cannot be shown,
+  a button goes on to the next one.
 - The actions for the documents chosen are in a menu, in a bar that stays at the bottom.
 - Programs that send two identifiers of the same type for a book are refused, as in the dialog.
 - EPUBs that were left as damaged, such as those with a document type, are looked at again by
@@ -80,7 +80,7 @@ The database is updated when the server starts: make a backup first, which is ne
   the former ones, as correcting its ISBN did: it no longer gets the summary of another book.
 - When memory is short, the system stops the reading of scans before the server.
 - After the embeddings server was off behind a proxy, books that were put aside come back at once.
-- A failure that comes once a dialog is closed is told, whatever the dialog, and a late answer no
+- A failure that comes once a dialog is closed is told in most dialogs, and a late answer no
   longer closes another one. The window of the members of a library stays until a change ends.
 - A note that could not be saved is sent again when the book is closed, and given back if it still
   cannot be. Deleting its passage forgets it.
@@ -94,7 +94,18 @@ The database is updated when the server starts: make a backup first, which is ne
   was* goes there.
 - The cleaning of an EPUB keeps the images whose address is written with `\`, as some programs for
   Windows do. That of a comic keeps the comment of its archive.
-- Replacing or removing the file of a book no longer fails now and then while its text is being read.
+- Replacing or removing the file of a book, or deleting an account, no longer fails now and then while
+  the text of a book is being read. An answer of which nothing is read for five minutes ends,
+  exports too.
+- Files and exports stop being sent once their reader lost access to the library.
+- Removing two files of a book at the same time can no longer leave it without any.
+- API: `HEAD` also works with parameters in the address.
+- A password link leaves the screen once the account is deactivated, or has another address: it was no
+  longer good. Saving the settings of registration only changes what was changed there.
+- One person can receive 16 files at the same time, and the server has 2,000 connections at most.
+- A comic in a solid RAR archive no longer unpacks all its pages again for each one.
+- Changing the name of an account no longer puts back its address or its role, when someone else had just
+  changed them.
 - A comic whose file names are in an old encoding, such as Shift-JIS, is left as it is: the cleaning
   wrote a part of them in another way, and other programs then showed the pages in another order. Names
   in UTF-8 that do not say so are now all marked as such, for the same reason.

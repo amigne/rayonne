@@ -1,9 +1,9 @@
 //! Reading comic archives (CBZ and CBR) page by page.
 //!
 //! Archives are untrusted. Nothing is ever unpacked under its own name: the names inside
-//! an archive are only used to pick and sort images. A page has no limit of its own, only
-//! those of the archive, but one that gives more than the archive says is stopped, and a
-//! large one is in a temporary file rather than in memory.
+//! an archive are only used to pick and sort images. A page that gives more than the archive
+//! says is stopped, one that is too large for its reader is refused, and a large one is in a
+//! temporary file rather than in memory.
 //!
 //! Those who read only have the parts of the archive that they need fetched from the
 //! storage (see [`Partial`]), unless it can only be read whole.
@@ -12,14 +12,13 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::future::Future;
 use std::io::{Cursor, ErrorKind, Read, Seek, SeekFrom, Write};
-use std::ops::Range;
+use std::ops::{Deref, Range};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
-use futures_util::stream;
 use serde::Serialize;
 use sqlx::PgPool;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -29,7 +28,7 @@ use crate::archive::{
     check_end_of_zip, damaged, encrypted, open_zip_from, read_error, too_large, too_many_files,
     zip_error, MAX_ENTRIES, MAX_UNPACKED_BYTES,
 };
-use crate::auth::share::Who;
+use crate::auth::share::{self, Who};
 use crate::content::{Builder, Content};
 use crate::error::AppError;
 use crate::outlines;
@@ -63,9 +62,10 @@ const MAX_AT_ONCE: usize = 4;
 const MAX_STREAMED: usize = 2;
 /// Comics whose files are listed, and pages that are fetched, at the same time.
 const MAX_FETCHED: usize = 16;
-/// Memory for the pages on their way to one person, in MiB: a slow client keeps them there.
-const MAX_SENT_MIB: u32 = 3 * PAGE_MIB;
-/// What a page takes of it at most: one in a temporary file counts as much, for the disk.
+/// For the pages on their way to one person, in MiB: a slow client keeps them there, in memory or on
+/// the disk. A larger page is not sent.
+pub const MAX_SENT_MIB: u32 = 3 * PAGE_MIB;
+/// What a page takes of it, while its size is not known. A larger one takes all of it.
 const PAGE_MIB: u32 = 64;
 
 /// What an archive is read from.
@@ -171,6 +171,7 @@ enum Held {
 impl Archive {
     /// Where the data of an entry is in the file, and its size once unpacked.
     fn place(&mut self, entry: usize) -> Result<(Range<u64>, u64), AppError> {
+        let is_rar5 = matches!(self, Self::Rar(..));
         let (start, packed, size) = match self {
             Self::Zip(zip, _) => {
                 let file = zip.by_index_raw(entry).map_err(zip_error)?;
@@ -178,8 +179,15 @@ impl Archive {
                 (start, file.compressed_size(), file.size())
             }
             Self::Rar(rar, watch) | Self::OldRar(Some(rar), watch, _) => {
+                let is_solid = rar.is_solid();
                 let file = rar.entries().get(entry).ok_or_else(damaged)?;
                 let (packed, size) = (file.packed_size, file.size);
+                // The next page goes on from the one before, unless something fails meanwhile. Its
+                // place is not needed.
+                if is_rar5 && is_solid {
+                    check_size(packed, size)?;
+                    return Ok((0..packed, size));
+                }
                 *lock(watch) = Watched {
                     is_asked: true,
                     ..Default::default()
@@ -413,6 +421,8 @@ impl Comic {
             return Ok(0);
         };
         let (place, size) = lock(&self.archive).place(page.entry)?;
+        // Nothing is fetched of what will not be sent.
+        room_of_page(size)?;
         if let (Some(parts), false) = (&self.parts, self.is_solid) {
             parts.fetch(place).map_err(read_error)?;
         }
@@ -709,6 +719,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Comics that are kept, whatever their size.
+const MAX_KEPT: usize = 100;
+
 /// Comics being read, so that turning a page does not fetch and decrypt the
 /// whole file again. They are held in memory only, and dropped when idle.
 pub struct ComicCache {
@@ -729,6 +742,7 @@ pub struct ComicCache {
     /// Same, for what was fetched, on the disk.
     disk_budget: u64,
     idle: Duration,
+    cleaning: std::sync::Once,
 }
 
 struct Cached {
@@ -764,6 +778,7 @@ impl ComicCache {
             rooms: Mutex::default(),
             budget,
             idle,
+            cleaning: std::sync::Once::new(),
         }
     }
 
@@ -773,19 +788,25 @@ impl ComicCache {
         store: &Arc<EncryptedStore>,
         object_key: &str,
     ) -> Result<Arc<Comic>, AppError> {
-        let comic = match self.find(object_key) {
-            Some(comic) => comic,
-            None => self.load_for(person, store, object_key).await?,
-        };
-        let cache = Arc::downgrade(self);
-        let idle = self.idle;
+        self.cleaning.call_once(|| self.clean());
+        match self.find(object_key) {
+            Some(comic) => Ok(comic),
+            None => self.load_for(person, store, object_key).await,
+        }
+    }
+
+    /// Drops those that nobody reads any more, as long as the cache is there.
+    fn clean(self: &Arc<Self>) {
+        let (cache, idle) = (Arc::downgrade(self), self.idle);
         tokio::spawn(async move {
-            tokio::time::sleep(idle).await;
-            if let Some(cache) = cache.upgrade() {
+            loop {
+                tokio::time::sleep(idle / 10).await;
+                let Some(cache) = cache.upgrade() else {
+                    return;
+                };
                 lock(&cache.open).retain(|c| c.last_used.elapsed() < idle);
             }
         });
-        Ok(comic)
     }
 
     async fn load_for(
@@ -855,29 +876,43 @@ impl ComicCache {
 
     /// Content type and content of a page of `comic`, for someone who reads it.
     pub async fn page(
-        &self,
+        self: &Arc<Self>,
         person: Who,
         comic: impl Future<Output = Result<Arc<Comic>, AppError>>,
         number: usize,
-    ) -> Result<(&'static str, Bytes), AppError> {
+    ) -> Result<(&'static str, Sent), AppError> {
         static PLACES: Semaphore = Semaphore::const_new(MAX_AT_ONCE);
         static PLACES_STREAMED: Semaphore = Semaphore::const_new(MAX_STREAMED);
         static PLACES_LARGE: Semaphore = Semaphore::const_new(1);
         static FETCHES: Semaphore = Semaphore::const_new(MAX_FETCHED);
         // Those who leave while they wait give their place back. What is started goes on.
         // First, so that nobody waits with a whole comic in memory.
-        let room = self.room(person, PAGE_MIB).await?;
-        let comic = comic.await?;
+        let mut room = self.room(person, PAGE_MIB).await?;
+        let mut comic = comic.await?;
         let mut turn = comic.turn.clone().lock_owned().await;
         // A slow storage does not hold the few places of those who unpack.
         let fetch = FETCHES.acquire().await.map_err(anyhow::Error::from)?;
-        let fetched = comic.clone();
+        let (cache, fetched) = (self.clone(), comic.clone());
         let (held, size) = blocking(move || {
             let _held = fetch;
-            Ok((turn, fetched.fetch(number)?))
+            let size = fetched.fetch(number);
+            // Here, for those who leave, and for the pages that are not sent.
+            cache.keep(&fetched);
+            cache.trim();
+            Ok((turn, size?))
         })
         .await?;
         turn = held;
+        let wanted = room_of_page(size)?;
+        if wanted > PAGE_MIB {
+            // The others read this comic meanwhile, and this person has no other page on its way.
+            // The comic stays in the cache, or not: what waits here is not counted.
+            let waiting = Arc::downgrade(&comic);
+            drop((turn, room, comic));
+            room = self.room(person, wanted).await?;
+            comic = waiting.upgrade().ok_or(AppError::TooFast(5))?;
+            turn = comic.turn.clone().lock_owned().await;
+        }
         let places = match comic.parts.is_some() && comic.is_solid {
             true => &PLACES_STREAMED,
             // It takes long, and room on the disk: the others go on meanwhile.
@@ -887,13 +922,17 @@ impl ComicCache {
         // With several comics at once, someone would take the places of all.
         let own = self::place(&self.unpacking, person, 1, 1).await?;
         let place = places.acquire().await.map_err(anyhow::Error::from)?;
+        let cache = self.clone();
         let ((content_type, content), room) = blocking(move || {
             let _held = (turn, own, place);
-            Ok((comic.page(number)?, room))
+            let page = comic.page(number);
+            // Those of solid archives are fetched there, which can be long.
+            cache.keep(&comic);
+            cache.trim();
+            Ok((page?, room))
         })
         .await?;
-        self.trim();
-        Ok((content_type, Sent::keep(content, room)))
+        Ok((content_type, Sent::page(content, room)?))
     }
 
     /// The cover of a book, for someone who looks at it.
@@ -901,7 +940,7 @@ impl ComicCache {
         &self,
         person: Who,
         load: impl FnOnce() -> Result<Vec<u8>, AppError> + Send + 'static,
-    ) -> Result<Bytes, AppError> {
+    ) -> Result<Sent, AppError> {
         let room = self.room(person, COVER_MIB).await?;
         // It goes on for those who leave: its room too.
         let (cover, room) = blocking(move || Ok((load()?, room))).await?;
@@ -929,6 +968,14 @@ impl ComicCache {
         Some(cached.comic.clone())
     }
 
+    /// This comic was just used: others can have been while its page was fetched.
+    fn keep(&self, comic: &Arc<Comic>) {
+        let mut open = lock(&self.open);
+        if let Some(cached) = open.iter_mut().find(|c| Arc::ptr_eq(&c.comic, comic)) {
+            cached.last_used = Instant::now();
+        }
+    }
+
     /// Adds a comic and drops the least recently used ones that exceed the
     /// budget. The new one always stays, whatever its size.
     fn insert(&self, object_key: &str, comic: Arc<Comic>) -> Arc<Comic> {
@@ -946,6 +993,8 @@ impl ComicCache {
     fn trim(&self) {
         let mut open = lock(&self.open);
         open.sort_by_key(|c| std::cmp::Reverse(c.last_used));
+        // Each one can have a file open.
+        open.truncate(MAX_KEPT);
         let (mut memory, mut disk, mut is_first) = (0, 0, true);
         open.retain(|c| {
             memory += c.comic.bytes;
@@ -954,6 +1003,19 @@ impl ComicCache {
             std::mem::take(&mut is_first) || fits
         });
     }
+}
+
+/// Room for a page of this size, in MiB.
+fn room_of_page(size: u64) -> Result<u32, AppError> {
+    match size {
+        ..=LARGE => Ok(PAGE_MIB),
+        _ if size <= u64::from(MAX_SENT_MIB) << 20 => Ok(MAX_SENT_MIB),
+        _ => Err(page_too_large()),
+    }
+}
+
+fn page_too_large() -> AppError {
+    AppError::rejected("page_too_large", "this page is too large")
 }
 
 /// How long someone waits for their other requests.
@@ -982,52 +1044,45 @@ async fn place(
 /// A page that is kept until it is sent.
 pub struct Sent {
     content: Content,
-    _room: OwnedSemaphorePermit,
+    room: OwnedSemaphorePermit,
 }
 
 impl Sent {
     /// `room` was for the largest content: gives back what is not used.
-    pub fn keep(content: impl Into<Content>, mut room: OwnedSemaphorePermit) -> Bytes {
+    pub fn keep(content: impl Into<Content>, mut room: OwnedSemaphorePermit) -> Self {
         let content = content.into();
         let used = (content.len() >> 20) + 1;
         drop(room.split(room.num_permits().saturating_sub(used)));
-        Bytes::from_owner(Self {
-            content,
-            _room: room,
-        })
+        Self { content, room }
+    }
+
+    /// The size of some pages was not known when `room` was taken, or was a lie.
+    fn page(content: Content, room: OwnedSemaphorePermit) -> Result<Self, AppError> {
+        match content.len() > room.num_permits() << 20 {
+            true => Err(page_too_large()),
+            false => Ok(Self::keep(content, room)),
+        }
+    }
+
+    /// The body of an answer.
+    pub fn body(self) -> Body {
+        share::sent(self.content, self.room)
     }
 }
 
-impl AsRef<[u8]> for Sent {
-    fn as_ref(&self) -> &[u8] {
+impl Deref for Sent {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
         &self.content
     }
-}
-
-/// The body of an answer. A large page is read from the disk while it is sent, on a thread that
-/// can wait for it.
-pub fn body(content: Bytes) -> Body {
-    const BLOCK: usize = 256 * 1024;
-    if content.len() as u64 <= MAX_IN_MEMORY {
-        return content.into();
-    }
-    Body::from_stream(stream::try_unfold(content, |mut rest| async {
-        if rest.is_empty() {
-            return Ok::<_, std::io::Error>(None);
-        }
-        let read = tokio::task::spawn_blocking(move || {
-            let block = rest.split_to(rest.len().min(BLOCK));
-            Some((Bytes::copy_from_slice(&block), rest))
-        });
-        Ok(read.await?)
-    }))
 }
 
 /// A list in JSON, which keeps its room until it is sent.
 pub fn list(content: impl Serialize, room: OwnedSemaphorePermit) -> Result<Response, AppError> {
     let content = serde_json::to_vec(&content).map_err(anyhow::Error::from)?;
     let json = [(header::CONTENT_TYPE, "application/json")];
-    Ok((json, Sent::keep(content, room)).into_response())
+    Ok((json, Sent::keep(content, room).body()).into_response())
 }
 
 /// Runs file access or decompression away from the threads that serve requests.
@@ -1103,6 +1158,12 @@ mod tests {
             );
             assert_eq!(message(comic.page(5)), "no such page");
         }
+    }
+
+    /// Which becomes eight times smaller.
+    fn repeated(size: usize) -> Vec<u8> {
+        let noise = noise(size / 8, 9);
+        noise.chunks(1024).flat_map(|c| c.repeat(8)).collect()
     }
 
     /// Bytes that nothing makes smaller.
@@ -1246,7 +1307,7 @@ mod tests {
         let opened = tokio::time::timeout(Duration::from_secs(10), opened).await;
         let comic = std::future::ready(opened.unwrap());
         let page = cache.page((Uuid::new_v4(), false), comic, 0).await.unwrap();
-        assert_eq!(page.1, b"page"[..]);
+        assert_eq!(&page.1[..], b"page");
     }
 
     #[test]
@@ -1262,6 +1323,37 @@ mod tests {
         }
         cache.trim();
         assert!(cache.find("a").is_none() && cache.find("b").is_some());
+    }
+
+    #[test]
+    fn a_solid_archive_goes_on_from_page_to_page() {
+        let files: [(&str, &[u8]); 2] = [("1.jpg", b"first"), ("2.jpg", b"second")];
+        for is_solid in [false, true] {
+            let comic = Comic::open(crate::test_support::rar_with(&files, is_solid)).unwrap();
+            assert_eq!(comic.is_solid, is_solid);
+            // Nothing is asked of the decoder, which would forget what it has.
+            let (place, size) = lock(&comic.archive).place(1).unwrap();
+            assert_eq!((place.start == 0, size), (is_solid, 6));
+            for (number, (_, content)) in files.iter().enumerate() {
+                assert_eq!(comic.fetch(number).unwrap(), content.len() as u64);
+                assert_eq!(&comic.page(number).unwrap().1[..], *content);
+            }
+        }
+    }
+
+    #[test]
+    fn a_comic_whose_page_was_fetched_stays_open() {
+        let comic = || Arc::new(Comic::open(zip(&[("1.jpg", b"x")])).unwrap());
+        let cache = ComicCache::new(comic().bytes, Duration::from_secs(600));
+        let first = cache.insert("a", comic());
+        lock(&cache.open).push(Cached {
+            object_key: "b".to_string(),
+            comic: comic(),
+            last_used: Instant::now(),
+        });
+        cache.keep(&first);
+        cache.trim();
+        assert!(cache.find("a").is_some() && cache.find("b").is_none());
     }
 
     #[test]
@@ -1360,7 +1452,8 @@ mod tests {
     async fn a_large_page_is_sent_whole() {
         let page = noise(17 << 20, 6);
         for size in [0, 5, page.len()] {
-            let sent = body(Bytes::copy_from_slice(&page[..size]));
+            let content = Content::from(page[..size].to_vec());
+            let sent = share::sent(content, ());
             let sent = axum::body::to_bytes(sent, usize::MAX).await.unwrap();
             assert!(sent == page[..size]);
         }
@@ -1406,8 +1499,128 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pages_on_their_way_take_room_of_one_person() {
+    async fn a_large_page_takes_its_whole_size() {
+        let (most, person) = (u64::from(MAX_SENT_MIB) << 20, (Uuid::new_v4(), false));
+        assert_eq!(room_of_page(LARGE).unwrap(), PAGE_MIB);
+        assert_eq!(room_of_page(LARGE + 1).unwrap(), MAX_SENT_MIB);
+        assert_eq!(room_of_page(most).unwrap(), MAX_SENT_MIB);
+        assert!(message(room_of_page(most + 1)).contains("too large"));
+
+        let cache = Arc::new(ComicCache::default());
+        let large = noise(70 << 20, 5);
+        let open = |data| {
+            let comic = Arc::new(Comic::open(data).unwrap());
+            std::future::ready(Ok(cache.insert(&Uuid::new_v4().to_string(), comic)))
+        };
+        let comic = open(zip(&[("1.jpg", &large)]));
+        let page = cache.page(person, comic, 0).await.unwrap().1;
+        assert_eq!(page.len(), large.len());
+        let left = MAX_SENT_MIB - 71;
+        let more = cache.room(person, left + 1);
+        assert!(tokio::time::timeout(Duration::from_millis(20), more)
+            .await
+            .is_err());
+        assert!(cache.room(person, left).await.is_ok());
+        // Another one waits for all the room.
+        let next = open(old_rar(&[("1.jpg", &large)]));
+        let mut next = std::pin::pin!(cache.page(person, next, 0));
+        let early = tokio::time::timeout(Duration::from_secs(2), &mut next).await;
+        assert!(early.is_err());
+        drop(page);
+        assert_eq!(next.await.unwrap().1.len(), large.len());
+
+        for (size, fits) in [(1 << 20, true), ((1 << 20) + 1, false)] {
+            let room = cache.room(person, 1).await.unwrap();
+            assert_eq!(Sent::page(vec![0; size].into(), room).is_ok(), fits);
+        }
+        assert!(cache.room(person, MAX_SENT_MIB).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_large_page_does_not_keep_its_comic_while_it_waits() {
+        let cache = Arc::new(ComicCache::default());
+        let person = (Uuid::new_v4(), false);
+        // Enough for its first step only.
+        let busy = cache.room(person, MAX_SENT_MIB - PAGE_MIB).await.unwrap();
+        let comic = Comic::open(zip(&[("1.jpg", &repeated(65 << 20))])).unwrap();
+        let comic = cache.insert("a", Arc::new(comic));
+        let kept = Arc::downgrade(&comic);
+        let page = cache.page(person, std::future::ready(Ok(comic)), 0);
+        let mut page = std::pin::pin!(page);
+        let early = tokio::time::timeout(Duration::from_secs(1), &mut page).await;
+        assert!(early.is_err());
+        // The cache needs room for others.
+        lock(&cache.open).clear();
+        assert!(kept.upgrade().is_none());
+        drop(busy);
+        assert!(matches!(page.await, Err(AppError::TooFast(_))));
+    }
+
+    #[tokio::test]
+    async fn pages_that_are_not_sent_have_a_budget_too() {
+        let mut cache = ComicCache::new(1 << 30, Duration::from_secs(600));
+        // More than one of these comics, and less than two.
+        cache.disk_budget = 6 << 20;
+        let cache = Arc::new(cache);
+        let person = (Uuid::new_v4(), false);
+        let on_disk = || -> u64 { lock(&cache.open).iter().map(|c| c.comic.on_disk()).sum() };
+        let open = |name: &str, archive: &[u8]| {
+            let (_, store) = stored(archive);
+            let opened = Comic::open_parts(&store, COUNTED_KEY, None).unwrap();
+            cache.insert(name, Arc::new(opened.unwrap().0))
+        };
+        // Damaged: found once it is fetched.
+        let mut damaged = zip(&[("1.jpg", &noise(2 << 20, 3))]);
+        damaged[1 << 20] ^= 1;
+        for name in ["a", "b", "c"] {
+            let comic = open(name, &damaged);
+            let page = cache.page(person, std::future::ready(Ok(comic)), 0);
+            assert!(page.await.is_err());
+            assert!((2 << 20..=6 << 20).contains(&on_disk()), "{}", on_disk());
+        }
+        // Someone who leaves once the page is asked for.
+        let whole = zip(&[("1.jpg", &noise(2 << 20, 4))]);
+        for name in ["d", "e", "f"] {
+            let comic = open(name, &whole);
+            let page = cache.page(person, std::future::ready(Ok(comic)), 0);
+            let _ = tokio::time::timeout(Duration::ZERO, page).await;
+        }
+        // What they asked for goes on, and ends when it can.
+        for _ in 0..100 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if on_disk() <= 6 << 20 {
+                break;
+            }
+        }
+        assert!(on_disk() <= 6 << 20, "{}", on_disk());
+        // Nothing is fetched of a page that is too large.
+        let large = zip(&[("1.jpg", &repeated((MAX_SENT_MIB as usize + 1) << 20))]);
+        let comic = open("g", &large);
+        let before = comic.on_disk();
+        let page = cache.page(person, std::future::ready(Ok(comic.clone())), 0);
+        let refused = page.await.map(|_| ());
+        assert!(matches!(
+            refused,
+            Err(AppError::Rejected("page_too_large", _))
+        ));
+        assert_eq!(comic.on_disk(), before);
+    }
+
+    #[test]
+    fn only_some_comics_are_kept_even_small_ones() {
         let cache = ComicCache::default();
+        for i in 0..MAX_KEPT + 20 {
+            let comic = Comic::open(zip(&[("1.jpg", b"page")])).unwrap();
+            cache.insert(&i.to_string(), Arc::new(comic));
+        }
+        assert_eq!(lock(&cache.open).len(), MAX_KEPT);
+        assert!(cache.find("19").is_none());
+        assert!(cache.find("20").is_some());
+    }
+
+    #[tokio::test]
+    async fn pages_on_their_way_take_room_of_one_person() {
+        let cache = Arc::new(ComicCache::default());
         let comic = Arc::new(Comic::open(zip(&[("1.jpg", b"page")])).unwrap());
         let open = || std::future::ready(Ok(comic.clone()));
         let (person, other) = ((Uuid::new_v4(), false), (Uuid::new_v4(), false));
@@ -1415,7 +1628,7 @@ mod tests {
         // A small one takes little, once its size is known.
         for _ in 0..=2 * PAGE_MIB {
             let page = cache.page(person, open(), 0).await.unwrap().1;
-            assert_eq!(page, b"page"[..]);
+            assert_eq!(&page[..], b"page");
             kept.push(page);
         }
         let full = cache.room(person, 2 * PAGE_MIB);

@@ -183,7 +183,7 @@ impl Maker {
         .execute(&mut *tx)
         .await?;
         if kept.rows_affected() == 0 {
-            drop(tx);
+            tx.rollback().await?;
             discarded::unused(&self.pool, &[&key]).await?;
             return Ok(true);
         }

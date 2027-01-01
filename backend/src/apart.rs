@@ -388,7 +388,13 @@ async fn ask_into(
         Input::File(file) => file.metadata().map_or(0, |m| m.len() as usize),
     };
     let (memory, seconds, max, timeout) = match &task {
-        Task::Entry(_) => (MAX_MEMORY, MAX_SECONDS_OF_PAGE, MAX_UNPACKED_BYTES, TIMEOUT),
+        // Nothing larger is sent.
+        Task::Entry(_) => (
+            MAX_MEMORY,
+            MAX_SECONDS_OF_PAGE,
+            u64::from(crate::comic::MAX_SENT_MIB) << 20,
+            TIMEOUT,
+        ),
         Task::Count => (MAX_MEMORY, MAX_SECONDS_OF_PAGE, MAX_ANSWER, TIMEOUT),
         Task::Clean(..) => (
             MAX_MEMORY_TO_CLEAN,

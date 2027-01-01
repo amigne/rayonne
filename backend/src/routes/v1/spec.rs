@@ -47,6 +47,11 @@ pub fn parameters(method: &Method, path: &str) -> &'static BTreeSet<String> {
         known
     });
     static NONE: BTreeSet<String> = BTreeSet::new();
+    // As for its rights.
+    let method = match *method {
+        Method::HEAD => &Method::GET,
+        _ => method,
+    };
     let route = (method.to_string(), below_api(path).to_string());
     KNOWN.get(&route).unwrap_or(&NONE)
 }

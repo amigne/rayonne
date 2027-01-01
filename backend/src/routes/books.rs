@@ -2,6 +2,7 @@
 
 use std::io::{Read, Write};
 use std::ops::Range;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::multipart::{Field, MultipartError};
@@ -16,13 +17,15 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::types::Json as Jsonb;
 use sqlx::{PgPool, Postgres, QueryBuilder};
+use tokio::sync::OwnedSemaphorePermit;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use super::edit::{self, BookEdit};
 use super::AppState;
 use crate::audit;
-use crate::auth::{self, rights::Right, share, AuthUser, ReaderUser};
+use crate::auth::share;
+use crate::auth::{self, rights::Right, AuthUser, ReaderUser};
 use crate::comic::blocking;
 use crate::complete::{self, TO_CHECK};
 use crate::content::{Builder, Content};
@@ -476,15 +479,20 @@ pub async fn remove_format(
     audit::detail("format", format.as_str());
     let mut tx = state.pool.begin().await?;
     // One change at a time for a book, which may also have been deleted.
-    let formats: Vec<String> = sqlx::query_scalar(
-        "SELECT f.format FROM (SELECT id FROM books \
-           WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL \
-           FOR NO KEY UPDATE) b JOIN book_formats f ON f.book_id = b.id",
+    let book: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM books WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL \
+         FOR NO KEY UPDATE",
     )
     .bind(book_id)
     .bind(library)
-    .fetch_all(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
+    // Apart, to see what the change before this one left.
+    let formats: Vec<String> =
+        sqlx::query_scalar("SELECT format FROM book_formats WHERE book_id = $1")
+            .bind(book)
+            .fetch_all(&mut *tx)
+            .await?;
     if !formats.contains(&format) {
         return Err(no_format());
     }
@@ -1084,8 +1092,8 @@ pub async fn book_cover(
     let key = cover.ok_or_else(|| AppError::rejected("no_cover", "the book has no cover"))?;
     let store = state.store.clone();
     let load = move || Ok(store.load(&key)?);
-    let bytes = state.comics.cover(user.who(), load).await?;
-    Ok(([(header::CONTENT_TYPE, "image/jpeg")], bytes).into_response())
+    let cover = state.comics.cover(user.who(), load).await?;
+    Ok(([(header::CONTENT_TYPE, "image/jpeg")], cover.body()).into_response())
 }
 
 fn content_type(format: &str) -> &'static str {
@@ -1221,6 +1229,7 @@ async fn read_part(
 ) -> Result<Option<Response>, AppError> {
     let (store, key) = (state.store.clone(), file.stored_key()?);
     let start = range.start;
+    let place = share::to_send(file.reader.user.who()).await?;
     let Some(part) = blocking(move || Ok(store.open_range(&key, range)?)).await? else {
         return Ok(None);
     };
@@ -1232,7 +1241,7 @@ async fn read_part(
             (StatusCode::RANGE_NOT_SATISFIABLE, size).into_response(),
         ));
     }
-    let (_, body) = send(move || Ok(part.plain)).await?;
+    let (_, body) = send(place, file.reader.clone(), move || Ok(part.plain)).await?;
     let headers = [
         (header::CONTENT_TYPE, content_type(&file.format).to_string()),
         (header::CONTENT_LENGTH, len.to_string()),
@@ -1252,6 +1261,28 @@ pub struct FormatFile {
     object_key: Option<String>,
     original_name: String,
     can_download: bool,
+    reader: Reader,
+}
+
+/// Who receives a file.
+#[derive(Clone)]
+struct Reader {
+    pool: PgPool,
+    user: AuthUser,
+    library: Uuid,
+    /// Takes the file away, instead of reading it in the interface.
+    downloads: bool,
+}
+
+impl Reader {
+    /// Refuses who lost their access since the file was asked for: a large one can take hours.
+    async fn still(&self) -> Result<(), AppError> {
+        let can_download = auth::still_reads(&self.pool, &self.user, self.library).await?;
+        match can_download || !self.downloads {
+            true => Ok(()),
+            false => Err(AppError::NoDownload),
+        }
+    }
 }
 
 impl FormatFile {
@@ -1264,11 +1295,12 @@ impl FormatFile {
 
     /// Sends the file, or the part of it that is asked.
     async fn serve(
-        self,
+        mut self,
         state: &AppState,
         disposition: Disposition,
         headers: &HeaderMap,
     ) -> Result<Response, AppError> {
+        self.take(disposition);
         // Changes when the file is replaced, so that nobody mixes parts of two files.
         let digest = Sha256::digest(self.stored_key()?);
         let etag = format!("\"{}\"", hex::encode(&digest[..8]));
@@ -1293,13 +1325,20 @@ impl FormatFile {
         Ok(response)
     }
 
+    /// What is checked again while the file is sent depends on what it is for.
+    fn take(&mut self, disposition: Disposition) {
+        self.reader.downloads = matches!(disposition, Disposition::Attachment);
+    }
+
     async fn into_response(
-        self,
+        mut self,
         state: &AppState,
         disposition: Disposition,
     ) -> Result<Response, AppError> {
+        self.take(disposition);
         let (store, key) = (state.store.clone(), self.stored_key()?);
-        let (len, body) = send(move || store.open(&key)).await?;
+        let place = share::to_send(self.reader.user.who()).await?;
+        let (len, body) = send(place, self.reader, move || store.open(&key)).await?;
         let disposition = disposition.named(&self.original_name, &self.format.to_lowercase());
         let mut response = (
             [
@@ -1321,10 +1360,14 @@ impl FormatFile {
 /// Sends a stored file as it is decrypted. If the file turns out to be damaged,
 /// the response breaks off, so the client does not take it for a whole file.
 async fn send(
+    place: OwnedSemaphorePermit,
+    reader: Reader,
     open: impl FnOnce() -> anyhow::Result<Plain> + Send + 'static,
 ) -> Result<(Option<u64>, Body), AppError> {
     /// Read at a time, on a thread that is not held while the client is slow.
-    const BLOCK: u64 = 256 * 1024;
+    const BLOCK: u64 = 64 * 1024;
+    /// Between two checks of the rights of the reader.
+    const OFTEN: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 120 });
 
     fn next(mut plain: Plain) -> std::io::Result<Option<(Vec<u8>, Plain)>> {
         let mut block = Vec::new();
@@ -1342,10 +1385,20 @@ async fn send(
     let Some((block, plain)) = first else {
         return Ok((len, Body::empty()));
     };
-    let rest = stream::try_unfold(plain, |plain| async {
-        tokio::task::spawn_blocking(move || next(plain)).await?
+    let start = (plain, reader, auth::Again::every(OFTEN));
+    let rest = stream::try_unfold(start, |(plain, reader, mut again)| async move {
+        let still = again.check(reader.still()).await;
+        still.map_err(|e| std::io::Error::other(format!("{e:?}")))?;
+        let next = tokio::task::spawn_blocking(move || next(plain)).await??;
+        Ok::<_, std::io::Error>(next.map(|(block, plain)| (block, (plain, reader, again))))
     });
-    let body = stream::iter([Ok(block)]).chain(rest);
+    // Kept until the client has everything, or leaves.
+    let body = stream::iter([Ok::<_, std::io::Error>(block)])
+        .chain(rest)
+        .map(move |block| {
+            let _ = &place;
+            block
+        });
     Ok((len, Body::from_stream(body)))
 }
 
@@ -1375,12 +1428,20 @@ pub async fn open_format(
         object_key,
         original_name,
         can_download,
+        reader: Reader {
+            pool: state.pool.clone(),
+            user: user.clone(),
+            library: library_id,
+            downloads: false,
+        },
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use axum::http::{header, StatusCode};
+    use axum::body::Body;
+    use axum::http::{header, Request, StatusCode};
+    use futures_util::StreamExt;
     use serde_json::{json, Value};
     use sqlx::PgPool;
     use uuid::Uuid;
@@ -1427,6 +1488,115 @@ mod tests {
                 assert!(!name.is_empty() || named.contains(encoded), "{named}");
             }
         }
+    }
+
+    #[sqlx::test]
+    async fn a_file_stops_once_its_reader_lost_access(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let who = app.member(library, "read", true).await;
+        let book = app.book(library, "EPUB", &vec![7; 300 << 10]).await;
+        for (range, is_member) in [("bytes=0-", true), ("bytes=0-", false), ("none", false)] {
+            app.join(library, &who, "read", true).await;
+            let request = Request::get(format!("/api/books/{book}/formats/EPUB/read"));
+            let request = request.header(header::RANGE, range);
+            let answer = app.start(&who, request, Body::empty()).await;
+            assert!(answer.status().is_success());
+            let mut content = answer.into_body().into_data_stream();
+            assert!(content.next().await.unwrap().is_ok());
+            if !is_member {
+                sqlx::query("DELETE FROM library_members WHERE library_id = $1")
+                    .bind(library)
+                    .execute(&app.pool)
+                    .await
+                    .unwrap();
+            }
+            let rest: Vec<_> = content.collect().await;
+            assert_eq!(rest.iter().all(Result::is_ok), is_member, "{range}");
+        }
+    }
+
+    #[sqlx::test]
+    async fn what_matters_to_a_reader_is_checked_again(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let who = app.member(library, "read", true).await;
+        let program = app.program(&who, None, None).await;
+        let book = app.book(library, "EPUB", &vec![7; 300 << 10]).await;
+        let set = "UPDATE library_members SET can_download = ";
+        for (who, path, change, goes_on) in [
+            (&who, "/read", format!("{set}false"), true),
+            (&who, "", format!("{set}false"), false),
+            (&program, "", format!("{set}false"), false),
+            (
+                &program,
+                "",
+                "UPDATE users SET email = 'b@example.org'".into(),
+                true,
+            ),
+            (
+                &program,
+                "",
+                "UPDATE api_tokens SET rights = '{catalogue}'".into(),
+                false,
+            ),
+        ] {
+            sqlx::query(sqlx::AssertSqlSafe(format!("{set}true")))
+                .execute(&app.pool)
+                .await
+                .unwrap();
+            let request = Request::get(format!("/api/books/{book}/formats/EPUB{path}"));
+            let answer = app.start(who, request, Body::empty()).await;
+            assert!(answer.status().is_success());
+            let mut content = answer.into_body().into_data_stream();
+            assert!(content.next().await.unwrap().is_ok());
+            sqlx::query(sqlx::AssertSqlSafe(change.clone()))
+                .execute(&app.pool)
+                .await
+                .unwrap();
+            let rest: Vec<_> = content.collect().await;
+            assert_eq!(rest.iter().all(Result::is_ok), goes_on, "{path} {change}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_database_that_is_absent_for_a_moment_stops_nothing() {
+        use crate::{auth::Again, error::AppError};
+        let mut again = Again::every(std::time::Duration::ZERO);
+        let absent = async { Err(AppError::Database(sqlx::Error::PoolTimedOut)) };
+        assert!(again.check(absent).await.is_ok());
+        let refused = async { Err(AppError::Forbidden) };
+        assert!(again.check(refused).await.is_err());
+    }
+
+    #[sqlx::test]
+    async fn two_files_removed_at_once_do_not_leave_a_book_without_any(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let who = app.member(library, "read_write", true).await;
+        let book = app.book(library, "EPUB", b"content").await;
+        let path = format!("/books/{book}/formats?replace=true");
+        let sent = app.send_file(&who, &path, "a.pdf", &pdf(&["Sheet"])).await;
+        assert_eq!(sent.0, StatusCode::OK);
+        // Someone else removes the other one.
+        let mut tx = app.pool.begin().await.unwrap();
+        for query in [
+            "SELECT FROM books WHERE id = $1 FOR NO KEY UPDATE",
+            "DELETE FROM book_formats WHERE book_id = $1 AND format = 'EPUB'",
+        ] {
+            sqlx::query(query)
+                .bind(book)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        }
+        let request = Request::delete(format!("/api/books/{book}/formats/PDF"));
+        let removed = app.start(&who, request, Body::empty());
+        let (removed, ()) = tokio::join!(removed, async {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            tx.commit().await.unwrap();
+        });
+        assert!(removed.status().is_client_error());
     }
 
     #[sqlx::test]

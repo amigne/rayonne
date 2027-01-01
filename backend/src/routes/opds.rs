@@ -273,7 +273,7 @@ async fn library_feed(
         x.push_str("</entry>\n");
     }
     x.push_str("</feed>\n");
-    Ok(atom(Sent::keep(x.into_bytes(), room)))
+    Ok(atom(Sent::keep(x.into_bytes(), room).body()))
 }
 
 #[cfg(test)]

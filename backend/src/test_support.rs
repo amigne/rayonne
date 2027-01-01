@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{header, request::Builder, HeaderMap, Request, StatusCode};
+use axum::response::Response;
 use axum::Router;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
@@ -457,19 +458,23 @@ impl TestApp {
         (status, body)
     }
 
+    /// The answer, whose content is still to be read.
+    pub async fn start(&self, who: &Token, request: Builder, body: Body) -> Response {
+        let request = match who.0.as_str() {
+            "" => request,
+            token => request.header(header::AUTHORIZATION, format!("Bearer {token}")),
+        };
+        let request = request.body(body).unwrap();
+        self.router.clone().oneshot(request).await.unwrap()
+    }
+
     pub async fn exchange(
         &self,
         who: &Token,
         request: Builder,
         body: Body,
     ) -> (StatusCode, HeaderMap, Vec<u8>) {
-        let request = match who.0.as_str() {
-            "" => request,
-            token => request.header(header::AUTHORIZATION, format!("Bearer {token}")),
-        };
-        let request = request.body(body).unwrap();
-        let response = self.router.clone().oneshot(request).await.unwrap();
-        let (head, body) = response.into_parts();
+        let (head, body) = self.start(who, request, body).await.into_parts();
         let body = body.collect().await.unwrap().to_bytes();
         (head.status, head.headers, body.to_vec())
     }
@@ -644,6 +649,11 @@ pub fn old_rar(files: &[(&str, &[u8])]) -> Vec<u8> {
 
 /// Builds a RAR 5 archive without compression.
 pub fn rar(files: &[(&str, &[u8])]) -> Vec<u8> {
+    rar_with(files, false)
+}
+
+/// The same, which can say that its files depend on those before them.
+pub fn rar_with(files: &[(&str, &[u8])], is_solid: bool) -> Vec<u8> {
     fn number(mut value: usize) -> Vec<u8> {
         let mut out = Vec::new();
         while value > 0x7F {
@@ -659,7 +669,7 @@ pub fn rar(files: &[(&str, &[u8])]) -> Vec<u8> {
     }
 
     let mut out = b"Rar!\x1a\x07\x01\x00".to_vec();
-    out.extend(header(&[1, 0, 0]));
+    out.extend(header(&[1, 0, if is_solid { 4 } else { 0 }]));
     for (name, content) in files {
         let size = number(content.len());
         // File header with a data area; the file has a CRC, is stored, from Unix.

@@ -1,11 +1,14 @@
 //! Changing the properties of many books at once, and putting them back.
 
+use std::time::Duration;
+
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{PgConnection, PgPool};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use super::batches::MAX_CHOSEN;
@@ -173,22 +176,30 @@ async fn undo(
     user: AuthUser,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
+    let not_found = || AppError::rejected("edit_not_found", "no such change");
+    // Before the transaction: it has the only connection that this request takes.
+    let library: Option<Uuid> =
+        sqlx::query_scalar("SELECT library_id FROM book_edits WHERE id = $1 AND user_id = $2")
+            .bind(id)
+            .bind(user.id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let library = library.ok_or_else(not_found)?;
+    auth::ensure_library_write(&state.pool, &user, library).await?;
     let mut tx = state.pool.begin().await?;
     make_room(&mut tx, user.id).await?;
-    let found: Option<(Uuid, Vec<String>)> = sqlx::query_as(
+    let fields: Option<Vec<String>> = sqlx::query_scalar(
         "UPDATE book_edits SET is_undo = true, is_over = false, done = 0, changed = 0, \
          error = NULL, error_book = NULL, seen_at = now(), \
          total = (SELECT count(*) FROM book_edit_values WHERE edit_id = $1) \
          WHERE id = $1 AND user_id = $2 \
-         AND (is_over OR seen_at < now() - interval '2 minutes') RETURNING library_id, fields",
+         AND (is_over OR seen_at < now() - interval '2 minutes') RETURNING fields",
     )
     .bind(id)
     .bind(user.id)
     .fetch_optional(&mut *tx)
     .await?;
-    let not_found = || AppError::rejected("edit_not_found", "no such change");
-    let (library, fields) = found.ok_or_else(not_found)?;
-    auth::ensure_library_write(&state.pool, &user, library).await?;
+    let fields = fields.ok_or_else(not_found)?;
     let books: Vec<Uuid> =
         sqlx::query_scalar("SELECT book_id FROM book_edit_values WHERE edit_id = $1")
             .bind(id)
@@ -209,6 +220,11 @@ async fn undo(
     Ok(Json(json!({ "id": id, "total": total })))
 }
 
+/// A change says that it goes on.
+const OFTEN: Duration = Duration::from_secs(30);
+/// For a second connection, while a change has one.
+const PATIENCE: Duration = Duration::from_millis(100);
+
 struct Work {
     id: Uuid,
     user: Uuid,
@@ -223,17 +239,48 @@ type Failure = (AppError, Option<Uuid>);
 
 impl Work {
     async fn run(self, pool: PgPool, books: Vec<Uuid>) {
-        let mut tries = 1;
-        let done = loop {
-            match self.change_all(&pool, &books).await {
-                Err((AppError::Database(e), _)) if db::is_deadlock(&e) && tries < db::TRIES => {
-                    tries += 1
+        /// Each one keeps a connection until its end: the rest of the server needs some too.
+        static PLACES: Semaphore = Semaphore::const_new(4);
+        let work = async {
+            let _place = PLACES.acquire().await;
+            let mut tries = 1;
+            let done = loop {
+                match self.change_all(&pool, &books).await {
+                    Err((AppError::Database(e), _)) if db::is_deadlock(&e) && tries < db::TRIES => {
+                        tries += 1
+                    }
+                    done => break done,
                 }
-                done => break done,
+            };
+            if let Err(e) = self.end(&pool, done).await {
+                tracing::error!(error = %e, "changing many books");
             }
         };
-        if let Err(e) = self.end(&pool, done).await {
-            tracing::error!(error = %e, "changing many books");
+        // It can wait for its turn, or for the books that another change has: it is not lost.
+        let alive = async {
+            loop {
+                tokio::time::sleep(OFTEN).await;
+                self.tell(&pool, None).await;
+            }
+        };
+        tokio::select! {
+            () = work => {}
+            () = alive => {}
+        }
+    }
+
+    /// How far it is, for others to see: not worth waiting or stopping for.
+    async fn tell(&self, pool: &PgPool, changed: Option<i32>) {
+        let told = sqlx::query(
+            "UPDATE book_edits SET done = COALESCE($2, done), seen_at = now() WHERE id = $1",
+        )
+        .bind(self.id)
+        .bind(changed);
+        let Ok(Ok(mut free)) = tokio::time::timeout(PATIENCE, pool.acquire()).await else {
+            return;
+        };
+        if let Err(e) = told.execute(&mut *free).await {
+            tracing::warn!(error = %e, "the progress of a change is not saved");
         }
     }
 
@@ -280,12 +327,7 @@ impl Work {
             changed += usize::from(done.map_err(|e| (e, Some(*book)))?);
             if place % 20 == 19 {
                 // Outside of the transaction, for others to see it.
-                sqlx::query("UPDATE book_edits SET done = $2, seen_at = now() WHERE id = $1")
-                    .bind(self.id)
-                    .bind(place as i32 + 1)
-                    .execute(pool)
-                    .await
-                    .map_err(|e| whole(e.into()))?;
+                self.tell(pool, Some(place as i32 + 1)).await;
             }
         }
         tx.commit().await.map_err(|e| whole(e.into()))?;
@@ -392,6 +434,28 @@ mod tests {
     }
     fn undo_of(id: &Value) -> String {
         format!("/edits/{}/undo", id.as_str().unwrap())
+    }
+
+    #[sqlx::test]
+    async fn undoing_takes_one_connection(
+        options: sqlx::postgres::PgPoolOptions,
+        database: sqlx::postgres::PgConnectOptions,
+    ) {
+        let options = options
+            .max_connections(1)
+            .acquire_timeout(std::time::Duration::from_secs(3));
+        let app = TestApp::new(options.connect_with(database).await.unwrap());
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        let all = books(&app, library, 45).await;
+        let asked = json!({ "books": all, "change": { "tags": { "add": ["New"] } } });
+        let path = format!("/libraries/{library}/books/edit");
+        let start = std::time::Instant::now();
+        let (id, _) = done(&app, &writer, &path, asked).await;
+        let (_, end) = done(&app, &writer, &undo_of(&id), json!({})).await;
+        assert_eq!(end["changed"], 45);
+        // Nothing waited for a second one.
+        assert!(start.elapsed() < std::time::Duration::from_secs(3));
     }
 
     #[sqlx::test]

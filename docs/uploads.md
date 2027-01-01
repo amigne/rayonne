@@ -50,7 +50,7 @@ them in the background has limits, beyond which a file is left as it is and the 
 | --- | --- |
 | Making it smaller | 512 MiB |
 | PDF with text, made from a scan | 512 MiB; the page of the book says so |
-| Reading a comic online | archives of 20,000 files and 4 GiB once unpacked (1 GiB for a solid RAR archive), a minute to unpack a page, and 20 seconds of processor time for a page of a RAR archive older than RAR 5 |
+| Reading a comic online | archives of 20,000 files and 4 GiB once unpacked (1 GiB for a solid RAR archive), pages of 192 MiB (64 MiB in a RAR archive older than RAR 5 that can only be read whole), a minute to unpack a page, and 20 seconds of processor time for a page of a RAR archive older than RAR 5 |
 | Text, chapters and pages of a PDF | the time that its tools may take |
 
 Each of these steps has one file at a time, in a temporary file if it is larger than 64 MiB. A comic

@@ -18,6 +18,7 @@ mod clean;
 mod comic;
 mod complete;
 mod config;
+mod connections;
 mod content;
 mod contents;
 mod cover;
@@ -202,9 +203,9 @@ async fn serve(args: Vec<String>) -> anyhow::Result<()> {
     );
 
     let addr: SocketAddr = config.bind_addr.parse().context("invalid RAYONNE_BIND")?;
-    let listener = tokio::net::TcpListener::bind(addr).await?;
+    let listener = connections::listen(addr)?;
     tracing::info!("Rayonne listens on http://{addr}");
-    axum::serve(listener, app).await?;
+    connections::serve(listener, app).await;
     Ok(())
 }
 

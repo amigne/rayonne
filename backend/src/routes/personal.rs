@@ -140,7 +140,7 @@ async fn export(
         (header::CACHE_CONTROL, "no-store".to_string()),
     ];
     drop(turn);
-    Ok((headers, Sent::keep(content.into_bytes(), room)).into_response())
+    Ok((headers, Sent::keep(content.into_bytes(), room).body()).into_response())
 }
 
 /// The content of the file, its day, its type and its extension.
