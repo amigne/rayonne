@@ -605,12 +605,16 @@ mod tests {
             .unwrap();
         let credentials = json!({ "email": "a@b.org", "password": "password" });
         let mut accepted = 0;
-        while app.post(&anyone, "/auth/login", credentials.clone()).await == StatusCode::OK {
+        // Another one is allowed every few seconds: the first refusal counts.
+        let status = loop {
+            let status = app.post(&anyone, "/auth/login", credentials.clone()).await;
+            if status != StatusCode::OK {
+                break status;
+            }
             accepted += 1;
             assert!(accepted < 100);
-        }
+        };
         assert!(accepted >= 20);
-        let status = app.post(&anyone, "/auth/login", credentials).await;
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     }
 

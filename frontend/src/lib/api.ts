@@ -1350,8 +1350,9 @@ export const api = {
       headers: { 'Content-Type': 'image/jpeg' },
     });
   },
-  trash(libraryId: string): Promise<{ books: TrashedBook[] }> {
-    return request(`/libraries/${libraryId}/trash`);
+  /** The books of the trash after those that are on screen, and whether there are others. */
+  trash(libraryId: string, offset: number): Promise<{ books: TrashedBook[]; more: boolean }> {
+    return request(`/libraries/${libraryId}/trash?offset=${offset}`);
   },
   trashBook(id: string): Promise<unknown> {
     return request(`/books/${id}/trash`, { method: 'POST' });

@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::{passwords, AppState};
 use crate::auth::{self, SessionUser};
 use crate::error::AppError;
-use crate::{audit, discarded, settings};
+use crate::{audit, db, discarded, settings};
 
 const MAX_NAME: usize = 100;
 
@@ -251,7 +251,29 @@ async fn delete_account(
     Json(request): Json<Deletion>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_global_admin(&user)?;
-    let mut tx = state.pool.begin().await?;
+    let mut tries = 1;
+    let libraries = loop {
+        match delete_once(&state.pool, id, &request).await {
+            // Someone changed a book of these libraries at the same time.
+            Err(AppError::Database(e)) if db::is_deadlock(&e) && tries < db::TRIES => tries += 1,
+            done => break done?,
+        }
+    };
+
+    // The account is gone. If storage does not answer, the server tries again later.
+    if let Err(e) = discarded::remove_some(&state.pool, &state.store).await {
+        tracing::warn!(error = %e, "removing the files of deleted libraries");
+    }
+    Ok(Json(json!({ "id": id, "libraries": libraries })))
+}
+
+/// Gives the libraries that are gone too.
+async fn delete_once(
+    pool: &sqlx::PgPool,
+    id: Uuid,
+    request: &Deletion,
+) -> Result<Vec<Uuid>, AppError> {
+    let mut tx = pool.begin().await?;
     lock_account(&mut tx, id).await?;
     let lost = lost_libraries(&mut tx, id).await?;
     if request.confirmation != confirmation(&lost) {
@@ -264,11 +286,15 @@ async fn delete_account(
     let names: Vec<&str> = lost.iter().map(|l| l.name.as_str()).collect();
     audit::detail("libraries", names);
 
-    // Locks the books, so that none gets a file that would be forgotten.
-    sqlx::query("SELECT 1 FROM books WHERE library_id = ANY($1) ORDER BY id FOR UPDATE")
-        .bind(&libraries)
-        .execute(&mut *tx)
-        .await?;
+    // Locks the books, so that none gets a file that would be forgotten, then their files, like the
+    // tasks that write about them.
+    for lock in [
+        "SELECT FROM books WHERE library_id = ANY($1) ORDER BY id FOR NO KEY UPDATE",
+        "SELECT FROM book_formats WHERE book_id IN \
+         (SELECT id FROM books WHERE library_id = ANY($1)) ORDER BY book_id, format FOR UPDATE",
+    ] {
+        sqlx::query(lock).bind(&libraries).execute(&mut *tx).await?;
+    }
     sqlx::query(
         "INSERT INTO discarded_files (object_key) \
          SELECT cover_object_key FROM books \
@@ -294,12 +320,7 @@ async fn delete_account(
         .await?;
     keep_an_administrator(&mut tx).await?;
     tx.commit().await?;
-
-    // The account is gone. If storage does not answer, the server tries again later.
-    if let Err(e) = discarded::remove_some(&state.pool, &state.store).await {
-        tracing::warn!(error = %e, "removing the files of deleted libraries");
-    }
-    Ok(Json(json!({ "id": id, "libraries": libraries })))
+    Ok(libraries)
 }
 
 #[cfg(test)]
@@ -457,6 +478,48 @@ mod tests {
             let libraries = app.get_json(who, "/libraries").await;
             assert_eq!(libraries["libraries"].as_array().unwrap().len(), 1);
         }
+    }
+
+    #[sqlx::test]
+    async fn an_account_whose_files_a_task_reads_is_deleted(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let admin = global_admin(&app).await;
+        let library = app.library().await;
+        let owner = app.member(library, "admin", true).await;
+        let owner = id(&app, &owner).await;
+        app.book(library, "PDF", b"one").await;
+        let path = format!("/admin/users/{owner}/deletion");
+        let shown = app.get_json(&admin, &path).await;
+
+        // As the task that writes the text of a file: twice in its row.
+        let mut task = app.pool.begin().await.unwrap();
+        // It is not the one that gives up.
+        sqlx::query("SET LOCAL deadlock_timeout = '30s'")
+            .execute(&mut *task)
+            .await
+            .unwrap();
+        let write = "UPDATE book_formats SET index_tries = index_tries + 1";
+        sqlx::query(write).execute(&mut *task).await.unwrap();
+        let meet = async {
+            let waits = "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'";
+            while sqlx::query_scalar::<_, i64>(waits)
+                .fetch_one(&app.pool)
+                .await
+                .unwrap()
+                == 0
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            sqlx::query(write).execute(&mut *task).await.unwrap();
+            task.commit().await.unwrap();
+        };
+        let both = async { tokio::join!(delete(&app, &admin, owner, &shown), meet) };
+        let both = tokio::time::timeout(std::time::Duration::from_secs(30), both).await;
+        let ((status, _), ()) = both.expect("the deletion waits for the task");
+        assert_eq!(status, StatusCode::OK);
+        app.remove_replaced().await;
+        assert_eq!(app.stored_objects(), 0);
     }
 
     #[sqlx::test]

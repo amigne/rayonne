@@ -85,3 +85,17 @@ it('saves the roles that a library gives', async () => {
   const taken = [{ source: 'bnf', url: undefined, fields: ['roles'] }];
   expect(edit).toHaveBeenCalledWith('b', { roles, taken });
 });
+
+it('shows tags apart when marks make them other words, and the same one once', () => {
+  const book = { id: 'b', library_id: 'l', type: 'book', authors: [], tags: [], languages: [] };
+  const tags = ['バス', 'パス', 'Été', 'ete'];
+  const answer = { matched: null, cover: null, proposals: { tags } };
+  render(ProposalReview, {
+    book: { ...book, identifiers: [] } as unknown as BookRecord,
+    sources: [{ id: 'bnf', name: 'BnF' }],
+    states: { bnf: { asking: false, answer: answer as unknown as Answer } },
+    onSaved: vi.fn(),
+  });
+  for (const tag of ['バス', 'パス', 'Été']) expect(screen.getByText(tag)).toBeTruthy();
+  expect(screen.queryByText('ete')).toBeNull();
+});

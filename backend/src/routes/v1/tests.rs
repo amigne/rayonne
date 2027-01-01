@@ -493,6 +493,10 @@ async fn a_program_does_all_that_the_description_says(pool: PgPool) {
     let asked = [("range", "bytes=10-"), ("if-range", "\"old\"")];
     let (status, _, part) = program.send("get", &pdf_path, &asked, Body::empty()).await;
     assert!(status == StatusCode::OK && part == newer);
+    let listed = format!("/api/v1/books?library={library}");
+    let request = axum::http::Request::head(listed);
+    let answer = app.start(&owner, request, Body::empty()).await;
+    assert_eq!(answer.status(), StatusCode::OK);
     let beyond = [("range", "bytes=99999999-")];
     let (status, ..) = program.send("get", &pdf_path, &beyond, Body::empty()).await;
     assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);

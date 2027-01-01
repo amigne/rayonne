@@ -139,7 +139,8 @@ are read whole into memory: see [encryption.md](encryption.md#version-1).
 - A file that cannot be read is left out. The dialog lists these files, and so
   does `missing-files.txt` in the archive.
 - If the download stops, the archive is incomplete: start again. It cannot be
-  resumed.
+  resumed. It also stops when nothing of it is read for five minutes, or less than 32 MB
+  in ten minutes: do not pause it. Losing the right to export stops it too.
 - At most six exports run at a time, and two for each person.
 - The records of a library can have 512 MB together: descriptions, custom columns and articles count,
   not the files.

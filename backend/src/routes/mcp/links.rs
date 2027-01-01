@@ -49,6 +49,9 @@ pub enum Purpose {
     },
 }
 
+/// Links that one token can have: the oldest ones end first.
+const MAX_LINKS: i64 = 200;
+
 /// Makes a link, and gives its path below the address of the server.
 pub async fn make(state: &AppState, user: &AuthUser, purpose: Purpose) -> Result<String, AppError> {
     let token = user.limits.as_ref().ok_or(AppError::Forbidden)?.token;
@@ -74,6 +77,14 @@ pub async fn make(state: &AppState, user: &AuthUser, purpose: Purpose) -> Result
     .bind(record.map(Jsonb))
     .bind(replaces)
     .bind(MINUTES)
+    .execute(&state.pool)
+    .await?;
+    sqlx::query(
+        "DELETE FROM file_links WHERE ticket_hash IN (SELECT ticket_hash FROM file_links \
+         WHERE token_id = $1 ORDER BY expires_at DESC OFFSET $2)",
+    )
+    .bind(token)
+    .bind(MAX_LINKS)
     .execute(&state.pool)
     .await?;
     Ok(format!("/api/links/{ticket}"))

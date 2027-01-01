@@ -235,7 +235,7 @@ impl Work {
                 Err(why) if is_about_the_book(&why) => {
                     stayed += 1;
                     if stayed <= MAX_NAMED {
-                        named = Some(self.named(pool, book, why).await?);
+                        named = Some(self.named(pool, book, why).await);
                     }
                 }
                 Err(why) => {
@@ -246,7 +246,8 @@ impl Work {
                     break;
                 }
             }
-            sqlx::query(
+            // Not worth stopping halfway for.
+            let told = sqlx::query(
                 "UPDATE book_moves SET done = done + 1, seen_at = now(), stayed_count = $2, \
                  stayed = CASE WHEN $3::jsonb IS NULL THEN stayed ELSE stayed || $3 END \
                  WHERE id = $1",
@@ -255,7 +256,10 @@ impl Work {
             .bind(stayed as i32)
             .bind(named)
             .execute(pool)
-            .await?;
+            .await;
+            if let Err(e) = told {
+                tracing::warn!(error = %e, "the progress of a move is not saved");
+            }
         }
 
         let mut tx = pool.begin().await?;
@@ -289,14 +293,14 @@ impl Work {
     }
 
     /// A book that could not be moved, and why.
-    async fn named(&self, pool: &PgPool, book: Uuid, why: AppError) -> sqlx::Result<Value> {
-        let title: Option<String> =
+    async fn named(&self, pool: &PgPool, book: Uuid, why: AppError) -> Value {
+        let title: sqlx::Result<Option<String>> =
             sqlx::query_scalar("SELECT title FROM books WHERE id = $1 AND library_id = $2")
                 .bind(book)
                 .bind(self.from)
                 .fetch_optional(pool)
-                .await?;
-        Ok(json!([{ "id": book, "title": title, "why": why.describe() }]))
+                .await;
+        json!([{ "id": book, "title": title.ok().flatten(), "why": why.describe() }])
     }
 }
 

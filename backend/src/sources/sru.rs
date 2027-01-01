@@ -6,7 +6,7 @@
 //! name the source; those of the DNB and of the BNE are under CC0. None of them tells
 //! how many requests it accepts, so each gets as few as Open Library.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::Url;
@@ -129,6 +129,8 @@ pub static ZDB: Library = Library {
     periodicals: Some(("iss=\"{}\"", "tst=\"{}\"")),
 };
 
+/// Of a record, in each list: it cannot have more.
+const MAX_NAMES: usize = 500;
 const MAX_RECORDS: usize = 10;
 /// The BnF often needs more than ten seconds.
 const TIMEOUT: Duration = Duration::from_secs(45);
@@ -289,7 +291,10 @@ pub(super) fn read_records<T>(
     if root.tag_name().name() != "searchRetrieveResponse" {
         return Err(Failure::Other("not an answer to a search".to_string()));
     }
+    // One with several leaders is read once.
+    let mut seen = HashSet::new();
     let records = named("leader").filter_map(|leader| leader.parent());
+    let records = records.filter(|record| seen.insert(record.id().get()));
     let entries: Vec<T> = records.filter_map(read).collect();
     if entries.is_empty() {
         if let Some(problem) = named("diagnostic").next() {
@@ -526,7 +531,7 @@ impl Entry {
                 continue;
             }
             if let Some(isbn) = field.get("a").and_then(isbn13) {
-                if !self.isbns.contains(&isbn) {
+                if self.isbns.len() < MAX_NAMES && !self.isbns.contains(&isbn) {
                     self.isbns.push(isbn);
                 }
             }
@@ -557,7 +562,7 @@ impl Entry {
                     Did::Colored => &mut self.colored,
                     Did::Translated => &mut self.translated,
                 };
-                if !names.contains(&name) {
+                if names.len() < MAX_NAMES && !names.contains(&name) {
                     names.push(name.clone());
                 }
             }
@@ -745,6 +750,13 @@ pub mod tests {
         let mut entries = sample(id).into_iter();
         let entry = entries.find(|entry| entry.is_titled(title)).unwrap();
         entry.found(true, comic)
+    }
+
+    #[test]
+    fn a_record_is_read_once() {
+        let record = format!("<r>{}<r><leader/></r><leader/></r>", "<leader/>".repeat(50));
+        let answer = format!("<searchRetrieveResponse>{record}{record}</searchRetrieveResponse>");
+        assert_eq!(read_records(&answer, |_| Some(())).unwrap().len(), 4);
     }
 
     #[test]

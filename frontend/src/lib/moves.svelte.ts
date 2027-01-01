@@ -163,7 +163,8 @@ async function show(
     );
   } catch (e) {
     // Closed when someone else signs in: this is not about them.
-    notices.change(notice, { text: get(explain)(e), error: true, progress: undefined });
+    const failed = { text: get(explain)(e), error: true, progress: undefined };
+    if (!notices.change(notice, failed) && !notices.isCleared(notice)) notices.add(failed);
     return;
   }
   const { moved: books, stayed, stayed_count, error, interrupted } = state;

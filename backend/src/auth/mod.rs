@@ -4,6 +4,7 @@ pub mod rights;
 pub mod share;
 pub mod totp_secret;
 
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -417,6 +418,73 @@ pub async fn still(pool: &sqlx::PgPool, user: &AuthUser) -> Result<(), AppError>
         true => Ok(()),
         false => Err(AppError::Unauthorized),
     }
+}
+
+/// Checks the rights again while something long is sent.
+pub struct Again {
+    often: Duration,
+    checked: Instant,
+    next: Instant,
+}
+
+impl Again {
+    /// Without an answer of the database, what was allowed goes on for this long.
+    const UNKNOWN: Duration = Duration::from_secs(600);
+    const RETRY: Duration = Duration::from_secs(10);
+
+    pub fn every(often: Duration) -> Self {
+        let now = Instant::now();
+        Self {
+            often,
+            checked: now,
+            next: now + often,
+        }
+    }
+
+    /// Runs `check` if it is time to. Only a refusal, or a database that is absent for long,
+    /// stops what is sent.
+    pub async fn check(
+        &mut self,
+        check: impl Future<Output = Result<(), AppError>>,
+    ) -> Result<(), AppError> {
+        if Instant::now() < self.next {
+            return Ok(());
+        }
+        match check.await {
+            Ok(()) => *self = Self::every(self.often),
+            Err(AppError::Database(e)) if self.checked.elapsed() < self.often + Self::UNKNOWN => {
+                tracing::warn!(error = %e, "the rights of a reader could not be checked again");
+                self.next = Instant::now() + Self::RETRY.min(self.often);
+            }
+            Err(refusal) => return Err(refusal),
+        }
+        Ok(())
+    }
+}
+
+/// Refuses who can no longer read a library, as [`still`], but other libraries of a token do not
+/// matter. A library that is hidden again after its few minutes does not stop what was asked for
+/// meanwhile. Returns whether its files can be downloaded.
+pub async fn still_reads(
+    pool: &sqlx::PgPool,
+    user: &AuthUser,
+    library: uuid::Uuid,
+) -> Result<bool, AppError> {
+    let can_download = match &user.limits {
+        Some(limits) => {
+            let now = token_owner(pool, limits.token).await?;
+            let now = now.ok_or(AppError::Unauthorized)?;
+            if now.limits.as_ref().map(|l| &l.rights) != Some(&limits.rights) {
+                return Err(AppError::Unauthorized);
+            }
+            library_access(pool, &now, library).await?.1
+        }
+        None => {
+            still(pool, user).await?;
+            library_access(pool, user, library).await?.1
+        }
+    };
+    Ok(can_download)
 }
 
 impl TokenRow {

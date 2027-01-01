@@ -16,6 +16,11 @@ to serve it over HTTPS, and have it add `Strict-Transport-Security`. Rayonne sen
 other security headers itself, among which `Content-Security-Policy`: the proxy must
 not replace them. Other sites cannot show Rayonne in a frame.
 
+Rayonne closes a connection that is not used, or whose client reads nothing, after five minutes. It has
+2,000 at most: the others wait. If the system allows few open files, it has fewer, and says so in its log
+when it starts: raise the hard limit, with `ulimits: nofile` in Compose. If anyone on the Internet can reach your server, have the proxy limit the
+connections of each address.
+
 ## Upgrading
 
 The database is brought up to date when the server starts. `docker-compose.yml` changes
@@ -87,8 +92,10 @@ Beyond 64 MiB, files are in the temporary folder while they are used: `/tmp`, or
 of `app` and `worker` to use another one, that the user 10001 can write in. **Give it room for several times your largest file**: an import, each task in the
 background and each upload can have one. The parts that were read of the comics that are open are
 there too: 1 GiB at most for all of them, or one comic if it is larger. So are their pages larger than
-16 MiB until they are sent, three at once for each person. It should be on a disk: when it
-is in memory (`tmpfs`), files are too. They are not encrypted there, see
+16 MiB until they are sent, 192 MiB for each person and as much for their programs, and the long answers that a slow client
+has not read yet: in all, up to about 1 GiB for one person. No answer stays there for more than an hour. Tasks and
+uploads stop when less than 256 MiB are free there, and slow clients then have a minute to read an answer.
+It should be on a disk: when it is in memory (`tmpfs`), files are too. They are not encrypted there, see
 [encryption.md](encryption.md#limits).
 
 ## Scanned pages

@@ -10,6 +10,7 @@ import Modal from '../src/components/Modal.svelte';
 import NamesDialog from '../src/components/NamesDialog.svelte';
 import NewLibraryDialog from '../src/components/NewLibraryDialog.svelte';
 import ProposalReview from '../src/components/ProposalReview.svelte';
+import TrashDialog from '../src/components/TrashDialog.svelte';
 import { api, type BookRecord } from '../src/lib/api';
 import { messages } from '../src/lib/i18n';
 import { html } from './text';
@@ -379,4 +380,23 @@ it('the date of a source says only what the source knows', async () => {
   await user.click(button(`${fr.src_save} (1)`));
   await waitFor(() => expect(edit).toHaveBeenCalled());
   expect(edit.mock.calls[0]![1]).toMatchObject({ pubdate: '1971' });
+});
+
+it('a large trash comes in parts', async () => {
+  const book = (id: string) => ({ id, title: id, authors: [], deleted_at: '2026-12-30T00:00:00Z' });
+  const trash = vi
+    .spyOn(api, 'trash')
+    .mockResolvedValueOnce({ books: [book('One'), book('Two')], more: true } as never)
+    // Someone else moved another book there in the meantime.
+    .mockResolvedValueOnce({ books: [book('Two'), book('Three')], more: false } as never);
+  const user = userEvent.setup();
+  render(TrashDialog, { libraryId: 'l', canPurge: false, onClose: vi.fn(), onRestored: vi.fn() });
+  await user.click(await screen.findByRole('button', { name: fr.show_more }));
+  await screen.findByText('Three');
+  expect(trash.mock.calls).toEqual([
+    ['l', 0],
+    ['l', 2],
+  ]);
+  expect(screen.getAllByRole('listitem')).toHaveLength(3);
+  expect(screen.queryByRole('button', { name: fr.show_more })).toBeNull();
 });

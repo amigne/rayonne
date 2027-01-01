@@ -14,7 +14,8 @@ bouton n'apparaît que si vous avez le droit de télécharger dans cette bibliot
 Il faut en être administrateur.
 
 1. Choisissez **Exporter** dans **Gérer**, puis **Télécharger**.
-2. Attendez la fin du téléchargement. S'il s'arrête, il faut recommencer.
+2. Attendez la fin du téléchargement, sans le mettre en pause. S'il s'arrête, il faut
+   recommencer.
 3. Décompressez l'archive ZIP.
 4. Dans Calibre, ouvrez le menu des bibliothèques, puis *Changer/créer une
    bibliothèque*, et désignez le dossier décompressé.

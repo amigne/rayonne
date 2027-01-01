@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { api, type TrashedBook } from '../lib/api';
   import { explain, shownTitle, t, locale } from '../lib/i18n';
   import { presence, tellLate } from '../lib/late';
@@ -17,17 +18,34 @@
   } = $props();
 
   let books = $state<TrashedBook[] | null>(null);
+  let more = $state(false);
+  let loading = $state(false);
   let confirming = $state('');
   let busy = $state(false);
   let error = $state('');
   const here = presence();
 
   $effect(() => {
-    api
-      .trash(libraryId)
-      .then((r) => (books = r.books))
-      .catch(fail);
+    void libraryId;
+    untrack(() => void load());
   });
+
+  async function load(): Promise<void> {
+    if (loading) return;
+    loading = true;
+    error = '';
+    try {
+      const shown = books ?? [];
+      const next = await api.trash(libraryId, shown.length);
+      // Other people can move books in the meantime.
+      const known = new Set((books ?? []).map((b) => b.id));
+      books = [...(books ?? []), ...next.books.filter((b) => !known.has(b.id))];
+      more = next.more;
+    } catch (e) {
+      fail(e);
+    }
+    loading = false;
+  }
 
   function fail(e: unknown): void {
     error = $explain(e);
@@ -42,6 +60,7 @@
       books = (books ?? []).filter((b) => b.id !== id);
       confirming = '';
       done = true;
+      if (more && books.length === 0) void load();
     } catch (e) {
       fail(e);
       if (here.gone) tellLate($t('trash'), error);
@@ -57,7 +76,7 @@
 
 <Modal title={$t('trash')} {onClose} {busy} wide>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if books?.length === 0}
+  {#if books?.length === 0 && !more}
     <p class="muted">{$t('trash_empty')}</p>
   {:else if books}
     <ul>
@@ -95,6 +114,9 @@
         </li>
       {/each}
     </ul>
+    {#if more}
+      <button class="ghost" disabled={busy || loading} onclick={load}>{$t('show_more')}</button>
+    {/if}
   {:else if !error}
     <p class="muted">{$t('loading')}</p>
   {/if}

@@ -32,6 +32,8 @@ pub struct Partial {
 struct Fetched {
     blocks: Vec<bool>,
     count: u64,
+    /// Bytes of its outline, which are written apart from the blocks.
+    outline: u64,
 }
 
 /// The bytes that listing the files of an archive takes, so that this is done without the
@@ -62,7 +64,10 @@ impl Partial {
             store: store.clone(),
             pieces,
             file,
-            fetched: Mutex::new(Fetched { blocks, count: 0 }),
+            fetched: Mutex::new(Fetched {
+                blocks,
+                ..Fetched::default()
+            }),
         }))
     }
 
@@ -77,7 +82,8 @@ impl Partial {
 
     /// Room that it takes on the disk.
     pub fn on_disk(&self) -> u64 {
-        self.lock().count * BLOCK
+        let fetched = self.lock();
+        fetched.count * BLOCK + fetched.outline
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Fetched> {
@@ -191,6 +197,13 @@ impl Reader {
     /// [`listing`](Self::listing). What it needs from the list is taken from `outline`.
     pub fn new(from: Arc<Partial>, outline: Option<&Outline>, most: u64) -> io::Result<Self> {
         let mut known = Vec::new();
+        // The system writes whole blocks of 4 KiB, two at most for the ends of a part.
+        let size = |(_, bytes): &(u64, Vec<u8>)| bytes.len() as u64 + (8 << 10);
+        let size = outline.map_or(0, |o| o.parts.iter().map(size).sum());
+        {
+            let mut fetched = from.lock();
+            fetched.outline = fetched.outline.max(size);
+        }
         for (start, bytes) in outline.iter().flat_map(|o| &o.parts) {
             let end = start.saturating_add(bytes.len() as u64);
             let after = known.last().is_none_or(|r: &Range<u64>| r.end <= *start);

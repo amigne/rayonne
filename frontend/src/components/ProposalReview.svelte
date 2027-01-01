@@ -112,9 +112,10 @@
 
   holdDialog(() => count > 0 && 'changes');
 
-  /** What makes two spellings the same. */
+  /** What makes two spellings the same. Marks other than accents change the letters of many scripts. */
   function plain(text: string): string {
-    const letters = text.normalize('NFD').replace(/[^\p{L}\p{N}\p{Mc}+#]/gu, '');
+    const bare = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const letters = bare.replace(/[^\p{L}\p{N}\p{M}+#]/gu, '');
     return letters.toLowerCase() || text;
   }
 
@@ -144,8 +145,8 @@
       const add = (field: Field | 'tags', text: string | undefined, key = text && plain(text)) => {
         if (!text || !key) return;
         const same = out[field].find((c) => c.key === key);
-        if (same) same.origins.push(source);
-        else out[field].push({ key, text, origins: [source] });
+        if (!same) out[field].push({ key, text, origins: [source] });
+        else if (!same.origins.includes(source)) same.origins.push(source);
       };
       const p: Proposals = answer.proposals;
       if (images[source.id]) add('cover', source.name, source.id);
