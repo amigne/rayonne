@@ -387,7 +387,7 @@ The first release.
 - Docker images for amd64 and arm64.
 - Licences and copyrights of all that the image contains, from the bottom of each page.
 
-[Unreleased]: https://github.com/amigne/rayonne/compare/v0.1.0...dev-0.1.1
+[Unreleased]: https://github.com/amigne/rayonne/compare/v0.1.0...dev-0.2.0
 [0.1.0]: https://github.com/amigne/rayonne/releases/tag/v0.1.0
 [0.0.2]: https://github.com/amigne/rayonne/releases/tag/v0.0.2
 [0.0.1]: https://github.com/amigne/rayonne/releases/tag/v0.0.1
