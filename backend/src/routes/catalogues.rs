@@ -62,10 +62,15 @@ async fn list_catalogues(
 ) -> Result<Json<Value>, AppError> {
     let catalogues: Vec<Catalogue> = sqlx::query_as(
         "SELECT c.id, c.name, ARRAY(SELECT l.library_id FROM catalogue_libraries l \
-           WHERE l.catalogue_id = c.id ORDER BY l.library_id) AS libraries \
-         FROM catalogues c WHERE c.user_id = $1 ORDER BY c.name",
+           WHERE l.catalogue_id = c.id AND l.library_id <> ALL($2) ORDER BY l.library_id) \
+           AS libraries FROM catalogues c WHERE c.user_id = $1 AND (EXISTS ( \
+             SELECT FROM catalogue_libraries l WHERE l.catalogue_id = c.id \
+             AND l.library_id <> ALL($2)) \
+           OR NOT EXISTS (SELECT FROM catalogue_libraries l WHERE l.catalogue_id = c.id)) \
+         ORDER BY c.name",
     )
     .bind(user.id)
+    .bind(&user.hidden)
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(json!({ "catalogues": catalogues })))
@@ -80,7 +85,7 @@ struct CatalogueBody {
 /// Puts libraries in a catalogue, provided that the user can access them all.
 async fn fill(
     db: &mut PgConnection,
-    user: Uuid,
+    user: &AuthUser,
     catalogue: Uuid,
     libraries: &[Uuid],
 ) -> Result<(), AppError> {
@@ -94,11 +99,12 @@ async fn fill(
     let added = sqlx::query(
         "INSERT INTO catalogue_libraries (catalogue_id, user_id, library_id) \
          SELECT $1, user_id, library_id FROM library_members \
-         WHERE user_id = $2 AND library_id = ANY($3)",
+         WHERE user_id = $2 AND library_id = ANY($3) AND library_id <> ALL($4)",
     )
     .bind(catalogue)
-    .bind(user)
+    .bind(user.id)
     .bind(&wanted)
+    .bind(&user.hidden)
     .execute(db)
     .await?
     .rows_affected();
@@ -125,7 +131,7 @@ async fn create_catalogue(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(name_taken)?;
-    fill(&mut tx, user.id, id, &body.libraries).await?;
+    fill(&mut tx, &user, id, &body.libraries).await?;
     tx.commit().await?;
     Ok(Json(json!({ "id": id })))
 }
@@ -150,11 +156,15 @@ async fn change_catalogue(
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => return Err(name_taken()),
         other => other?,
     };
-    sqlx::query("DELETE FROM catalogue_libraries WHERE catalogue_id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    fill(&mut tx, user.id, id, &body.libraries).await?;
+    // Those that are hidden stay, without a word about them.
+    sqlx::query(
+        "DELETE FROM catalogue_libraries WHERE catalogue_id = $1 AND library_id <> ALL($2)",
+    )
+    .bind(id)
+    .bind(&user.hidden)
+    .execute(&mut *tx)
+    .await?;
+    fill(&mut tx, &user, id, &body.libraries).await?;
     tx.commit().await?;
     Ok(Json(json!({ "id": id })))
 }

@@ -57,6 +57,7 @@ Rayonne answers over HTTP. Put a proxy that adds HTTPS in front of it. With
 ```
 books.example.org {
     reverse_proxy localhost:8080
+    header Strict-Transport-Security "max-age=31536000"
 }
 ```
 

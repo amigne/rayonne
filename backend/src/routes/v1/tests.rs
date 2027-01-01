@@ -295,9 +295,11 @@ async fn a_program_does_all_that_the_description_says(pool: PgPool) {
     }
     assert_eq!(book["languages"], json!(["fra"]));
     assert_eq!(book["roles"]["translator"], json!(["Someone"]));
+    assert_eq!(book["date_precision"], "day");
     assert_eq!(book["pending"], json!(["cleaning", "record", "text"]));
     let id = book["id"].as_str().unwrap().to_string();
     let path = format!("/books/{id}");
+
     let (_, headers, image_read) = program
         .send("get", &format!("{path}/cover"), &[], Body::empty())
         .await;
@@ -426,6 +428,25 @@ async fn a_program_does_all_that_the_description_says(pool: PgPool) {
         (&json!("read"), &changed["version"])
     );
 
+    // The date stays a whole day, next to what is known of it.
+    for (sent, day, precision) in [
+        (json!({ "pubdate": "1845" }), "1845-01-01", "year"),
+        // As a program that only knows whole days gives it back.
+        (json!({ "pubdate": "1845-01-01" }), "1845-01-01", "year"),
+        (json!({ "pubdate": "1845-03" }), "1845-03-01", "month"),
+        (
+            json!({ "pubdate": "1845-01-01", "date_precision": "day" }),
+            "1845-01-01",
+            "day",
+        ),
+    ] {
+        let now = program.done("patch", &path, sent).await;
+        assert_eq!(
+            (&now["pubdate"], &now["date_precision"]),
+            (&json!(day), &json!(precision))
+        );
+    }
+
     // Files.
     let formats = format!("{path}/formats");
     let put = program.form(&formats, ("a.pdf", &new), None, None).await.1;
@@ -472,6 +493,10 @@ async fn a_program_does_all_that_the_description_says(pool: PgPool) {
     let asked = [("range", "bytes=10-"), ("if-range", "\"old\"")];
     let (status, _, part) = program.send("get", &pdf_path, &asked, Body::empty()).await;
     assert!(status == StatusCode::OK && part == newer);
+    let listed = format!("/api/v1/books?library={library}");
+    let request = axum::http::Request::head(listed);
+    let answer = app.start(&owner, request, Body::empty()).await;
+    assert_eq!(answer.status(), StatusCode::OK);
     let beyond = [("range", "bytes=99999999-")];
     let (status, ..) = program.send("get", &pdf_path, &beyond, Body::empty()).await;
     assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);

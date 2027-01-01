@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use super::AppState;
 use crate::audit;
-use crate::auth::{self, AuthUser};
+use crate::auth::{self, hidden, AuthUser};
 use crate::disposition::Disposition;
 use crate::error::AppError;
 use crate::export::{Library, Progress};
@@ -38,7 +38,12 @@ const MAX_RUNNING: usize = 6;
 /// Of them, for the same person.
 const MAX_EACH: usize = 2;
 /// A download that takes nothing for this long is over.
-const STALLED: Duration = Duration::from_secs(1800);
+const STALLED: Duration = Duration::from_secs(300);
+/// What a client has to take while it keeps the export waiting for `SLOW`.
+const LEAST: usize = 32 << 20;
+const SLOW: Duration = Duration::from_secs(600);
+/// Between two checks of the rights of who downloads.
+const OFTEN: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 120 });
 /// Of the records that all the exports have in memory.
 const MAX_RECORDS_BYTES: i64 = 512 << 20;
 static ROOM: Semaphore = Semaphore::const_new((MAX_RECORDS_BYTES / 1024) as usize);
@@ -65,6 +70,8 @@ pub struct Export {
     user: Uuid,
     /// The API token that asked for it, if any.
     token: Option<Uuid>,
+    /// Otherwise the session.
+    session: Option<String>,
     library: Uuid,
     with_text: bool,
     books: i64,
@@ -89,7 +96,7 @@ pub struct Exports(Mutex<HashMap<String, Arc<Export>>>);
 impl Exports {
     fn add(
         &self,
-        (user, token): (Uuid, Option<Uuid>),
+        who: &AuthUser,
         library: Uuid,
         with_text: bool,
         books: i64,
@@ -104,15 +111,17 @@ impl Exports {
             }
         });
         let busy = |e: &&Arc<Export>| matches!(e.step(), Step::Ready | Step::Running);
-        let busy: Vec<_> = exports.values().filter(busy).collect();
-        let own = busy.iter().filter(|export| export.user == user).count();
-        if busy.len() >= MAX_RUNNING || own >= MAX_EACH {
+        let own = exports.values().filter(busy);
+        let own = own.filter(|export| export.user == who.id).count();
+        // A link that nobody follows takes nothing from the others.
+        if running(&exports) >= MAX_RUNNING || own >= MAX_EACH {
             return Err(too_many());
         }
         let ticket = auth::generate_token();
         let export = Export {
-            user,
-            token,
+            user: who.id,
+            token: who.limits.as_ref().map(|limits| limits.token),
+            session: who.session.clone(),
             library,
             with_text,
             books,
@@ -130,15 +139,25 @@ impl Exports {
 
     /// Finds an export that did not start yet, and starts it.
     fn start(&self, ticket: &str) -> Result<Arc<Export>, AppError> {
-        let export = self.find(ticket)?;
+        let exports = self.0.lock().unwrap();
+        let export = exports.get(ticket).cloned().ok_or_else(expired)?;
+        let is_full = running(&exports) >= MAX_RUNNING;
         let mut step = export.step.lock().unwrap();
         if step.0 != Step::Ready || step.1.elapsed() >= TICKET {
             return Err(expired());
+        }
+        if is_full {
+            return Err(too_many());
         }
         *step = (Step::Running, Instant::now());
         drop(step);
         Ok(export)
     }
+}
+
+fn running(exports: &HashMap<String, Arc<Export>>) -> usize {
+    let is_running = |export: &&Arc<Export>| export.step() == Step::Running;
+    exports.values().filter(is_running).count()
 }
 
 fn too_many() -> AppError {
@@ -180,10 +199,9 @@ async fn prepare(
     if Library::weigh(&state.pool, library_id).await? > MAX_RECORDS_BYTES {
         return Err(too_large());
     }
-    let token = user.limits.as_ref().map(|limits| limits.token);
     let ticket = state
         .exports
-        .add((user.id, token), library_id, options.with_text, books)?;
+        .add(&user, library_id, options.with_text, books)?;
     audit::detail("books", books);
     Ok(Json(json!({
         "ticket": ticket,
@@ -222,8 +240,18 @@ async fn progress(
     })))
 }
 
-/// The link is no longer good if whoever made it has lost their rights since then.
+/// The link is no longer good if whoever made it has lost their rights since then, or if the
+/// library is hidden again.
 async fn check(state: &AppState, export: &Export) -> Result<(), AppError> {
+    check_rights(state, export).await?;
+    let is_shown = match &export.session {
+        Some(session) => hidden::is_reached(&state.pool, session, export.library).await?,
+        None => true,
+    };
+    is_shown.then_some(()).ok_or_else(expired)
+}
+
+async fn check_rights(state: &AppState, export: &Export) -> Result<(), AppError> {
     let allowed: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT FROM library_members m JOIN users u ON u.id = m.user_id \
            WHERE m.library_id = $1 AND u.id = $2 AND m.role = 'admin' \
@@ -231,11 +259,14 @@ async fn check(state: &AppState, export: &Export) -> Result<(), AppError> {
          AND ($3::uuid IS NULL OR EXISTS (SELECT FROM api_tokens t WHERE t.id = $3 \
            AND NOT t.revoked AND (t.expires_at IS NULL OR t.expires_at > now()) \
            AND t.rights IS NULL AND (t.all_libraries OR EXISTS ( \
-             SELECT FROM api_token_libraries l WHERE l.token_id = t.id AND l.library_id = $1))))",
+             SELECT FROM api_token_libraries l WHERE l.token_id = t.id AND l.library_id = $1)))) \
+         AND ($4::text IS NULL OR EXISTS (SELECT FROM sessions s WHERE s.token_hash = $4 \
+           AND s.user_id = $2 AND s.expires_at > now()))",
     )
     .bind(export.library)
     .bind(export.user)
     .bind(export.token)
+    .bind(&export.session)
     .fetch_one(&state.pool)
     .await?;
     allowed.then_some(()).ok_or_else(expired)
@@ -280,6 +311,10 @@ async fn download(
             blocks: blocks.clone(),
             handle: handle.clone(),
             pending: Vec::new(),
+            export: end.0.clone(),
+            again: auth::Again::every(OFTEN),
+            state,
+            pace: Pace::default(),
         };
         match library.write(&store, out, &end.0.progress) {
             Ok(()) => end.0.set(Step::Done),
@@ -327,6 +362,31 @@ struct Blocks {
     blocks: mpsc::Sender<io::Result<Bytes>>,
     handle: Handle,
     pending: Vec<u8>,
+    export: Arc<Export>,
+    /// A large library can take hours.
+    again: auth::Again,
+    state: AppState,
+    pace: Pace,
+}
+
+/// Few exports run at the same time: a client cannot keep the place of others while it takes almost
+/// nothing. A very large library can still take days.
+#[derive(Default)]
+struct Pace {
+    waited: Duration,
+    sent: usize,
+}
+
+impl Pace {
+    /// Whether the client follows, after a block that it took this long to make room for.
+    fn is_enough(&mut self, size: usize, waited: Duration) -> bool {
+        self.sent += size;
+        self.waited += waited;
+        if self.sent >= LEAST {
+            *self = Self::default();
+        }
+        self.waited < SLOW
+    }
 }
 
 impl Blocks {
@@ -334,10 +394,18 @@ impl Blocks {
         if self.pending.is_empty() {
             return Ok(());
         }
+        let check = self.again.check(check_rights(&self.state, &self.export));
+        let allowed = self.handle.block_on(check);
+        allowed.map_err(|e| io::Error::other(format!("{e:?}")))?;
         let block = Bytes::from(std::mem::take(&mut self.pending));
+        let (size, start) = (block.len(), Instant::now());
         let send = async { tokio::time::timeout(STALLED, self.blocks.send(Ok(block))).await };
         match self.handle.block_on(send) {
-            Ok(Ok(())) => Ok(()),
+            Ok(Ok(())) if self.pace.is_enough(size, start.elapsed()) => Ok(()),
+            Ok(Ok(())) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the download is too slow",
+            )),
             Ok(Err(_)) => Err(io::Error::new(
                 io::ErrorKind::BrokenPipe,
                 "the download was stopped",
@@ -410,6 +478,55 @@ mod tests {
         let end = app.get_json(&admin, &follow).await;
         assert_eq!((&end["state"], &end["books"]), (&json!("done"), &json!(1)));
         assert_eq!(app.get(&nobody, &link).await.0, StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn a_client_has_to_follow() {
+        let mut pace = Pace::default();
+        // A slow one: 32 MiB in less than ten minutes.
+        for _ in 0..1000 {
+            assert!(pace.is_enough(BLOCK, Duration::from_millis(4500)));
+        }
+        let mut pace = Pace::default();
+        let blocks = (0..1000).take_while(|_| pace.is_enough(BLOCK, Duration::from_secs(200)));
+        assert_eq!(blocks.count(), 2);
+    }
+
+    #[sqlx::test]
+    async fn an_export_stops_once_its_reader_lost_their_rights(pool: PgPool) {
+        use futures_util::StreamExt;
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        // More than what waits for a client.
+        // Nor does it get smaller in the archive.
+        let mut large = vec![0; 4 << 20];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut large);
+        app.book(library, "EPUB", &large).await;
+        let admin = app.member(library, "admin", false).await;
+        for (change, goes_on) in [
+            ("UPDATE users SET name = 'A'", true),
+            ("UPDATE library_members SET role = 'read_write'", false),
+            ("DELETE FROM sessions", false),
+        ] {
+            sqlx::query("UPDATE library_members SET role = 'admin'")
+                .execute(&app.pool)
+                .await
+                .unwrap();
+            let ready = app
+                .post_json(&admin, &format!("/libraries/{library}/export"), json!({}))
+                .await;
+            let path = format!("/api/exports/{}", ready["ticket"].as_str().unwrap());
+            let request = axum::http::Request::get(path);
+            let answer = app
+                .start(&Token(String::new()), request, Body::empty())
+                .await;
+            assert_eq!(answer.status(), StatusCode::OK);
+            let mut content = answer.into_body().into_data_stream();
+            assert!(content.next().await.unwrap().is_ok());
+            sqlx::query(change).execute(&app.pool).await.unwrap();
+            let rest: Vec<_> = content.collect().await;
+            assert_eq!(rest.iter().all(Result::is_ok), goes_on, "{change}");
+        }
     }
 
     #[sqlx::test]
@@ -542,7 +659,10 @@ mod tests {
     #[test]
     fn tickets_are_few_and_expire() {
         let exports = Exports::default();
-        let add = |user: u128| exports.add((Uuid::from_u128(user), None), Uuid::nil(), false, 0);
+        let add = |user: u128| {
+            let who = auth::share::tests::person(Uuid::from_u128(user), false);
+            exports.add(&who, Uuid::nil(), false, 0)
+        };
         let tickets: Vec<String> = (0..MAX_EACH).map(|_| add(0).unwrap()).collect();
         assert!(add(0).is_err());
         let started = exports.start(&tickets[0]).unwrap();
@@ -558,10 +678,15 @@ mod tests {
         assert!(add(0).is_ok());
         assert!(exports.find(&tickets[1]).is_err());
 
-        // One person leaves room for the others, and all together have a limit.
-        for number in MAX_EACH..MAX_RUNNING {
-            assert!(add(number as u128).is_ok());
+        // One person leaves room for the others, and all together have a limit: those that run.
+        let links: Vec<_> = (1..=MAX_RUNNING as u128 + 1)
+            .map(|number| add(number).unwrap())
+            .collect();
+        for link in &links[..MAX_RUNNING - 1] {
+            assert!(exports.start(link).is_ok());
         }
-        assert!(add(MAX_RUNNING as u128).is_err());
+        assert!(exports.start(&links[MAX_RUNNING - 1]).is_ok());
+        assert!(exports.start(&links[MAX_RUNNING]).is_err());
+        assert!(add(100).is_err());
     }
 }

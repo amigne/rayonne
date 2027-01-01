@@ -73,6 +73,8 @@
     const known = doubt.choices.find(isNow);
     const others = doubt.choices.filter((choice) => !isNow(choice));
     const options = [{ value: now, sources: known?.sources ?? [] }, ...others];
+    // Nothing else is known: it can only be refused.
+    if (doubt.reason === 'ai_alone' && now) options.push({ value: null, sources: [] });
     return { doubt, options, chosen: 0, text: '', names: [], index: null };
   }
   // The panel is made again when these change.
@@ -165,7 +167,7 @@
   <h3 id="{id}-title">{$t('to_check')}</h3>
   {#each answers as answer, i (answer.doubt.field)}
     {const { field, reason } = $derived(answer.doubt)}
-    <fieldset hidden={turned && field !== 'type'}>
+    <fieldset hidden={turned && field !== 'type'} disabled={turned && field !== 'type'}>
       <legend>{$fieldLabel(book, field)}</legend>
       <p class="muted">{$reasonText(book, reason)}</p>
       {#if field === 'cover'}
@@ -222,9 +224,9 @@
                   bind:values={answer.names}
                 />
               {:else if field === 'pubdate' && periodical}
-                <IssueDate bind:value={answer.text} frequency={book.issue.frequency} />
+                <IssueDate required bind:value={answer.text} frequency={book.issue.frequency} />
               {:else if field === 'pubdate'}
-                <input type="date" aria-label={label} bind:value={answer.text} />
+                <IssueDate required ofBook bind:value={answer.text} {label} />
               {:else}
                 <input aria-label={label} bind:value={answer.text} autocomplete="off" />
                 {#if field === 'series' && !periodical}
@@ -247,7 +249,13 @@
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <div class="actions">
     <button type="submit" class="primary" disabled={busy}>{$t('check_confirm')}</button>
-    <button type="button" disabled={busy} onclick={() => confirm(true)}>
+    <button
+      type="button"
+      disabled={busy}
+      onclick={(e) => {
+        if (e.currentTarget.form?.reportValidity()) void confirm(true);
+      }}
+    >
       {$t('check_confirm_next')}
     </button>
   </div>

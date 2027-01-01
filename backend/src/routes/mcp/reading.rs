@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::auth::AuthUser;
 use crate::error::AppError;
+use crate::kindle;
 use crate::routes::{contents, AppState};
 
 /// Characters of an answer, when nothing else is asked.
@@ -35,8 +36,12 @@ struct Passage {
 
 /// Files are read in this order: the text of an EPUB is the best.
 pub fn order(format: &str) -> usize {
-    let known = ["EPUB", "PDF"].iter().position(|known| *known == format);
-    known.unwrap_or(2)
+    match format {
+        "EPUB" => 0,
+        "PDF" => 2,
+        format if kindle::is_format(format) => 1,
+        _ => 3,
+    }
 }
 
 /// Where something is in a file, in its order.
@@ -119,7 +124,7 @@ async fn choose(
     }
     let is_waiting = files
         .iter()
-        .any(|(format, is_read, ..)| !is_read && matches!(format.as_str(), "EPUB" | "PDF"));
+        .any(|(format, is_read, ..)| !is_read && order(format) < order(""));
     if let Some((format, ..)) = read().next() {
         return match need {
             // The PDF comes later.

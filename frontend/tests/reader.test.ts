@@ -17,7 +17,9 @@ const pages = vi.hoisted(() => ({
   asked: [] as string[],
   drawn: [] as string[][],
 }));
-vi.mock('epubjs', () => ({ default: () => ({}) }));
+vi.mock('../src/lib/epub-files', () => ({
+  openBook: async () => ({ book: {}, files: { takeError: () => undefined, close() {} } }),
+}));
 vi.mock('../src/lib/epub', () => ({
   EpubView: class {
     isWhole = false;
@@ -34,6 +36,7 @@ vi.mock('../src/lib/epub', () => ({
     async go(place: string) {
       pages.asked.push(place);
       const end = pages.ends.shift() ?? 'shown';
+      if (end === 'cut') throw new TypeError('Failed to fetch');
       if (end === 'shown') pages.place = place;
       return end;
     }
@@ -108,6 +111,24 @@ describe('the place in a book', () => {
     await userEvent.click(back()!);
     expect(pages.asked.at(-1)).toBe('start');
     await waitFor(() => expect(back()).toBeNull());
+    expect(put.mock.calls.map(([, , place]) => place)).not.toContainEqual({ cfi: 'note' });
+  });
+
+  it('can be found again after a link that was cut, then asked for again', async () => {
+    await open();
+    pages.ends = ['cut'];
+    events().followed('notes.xhtml#n1');
+    const again = await screen.findByRole('button', { name: 'Réessayer' });
+    expect(back()).toBeNull();
+    await userEvent.click(again);
+    await waitFor(() => expect(back()).not.toBeNull());
+    events().moved('note', false);
+    // Going back is cut too.
+    pages.ends = ['cut'];
+    await userEvent.click(back()!);
+    await userEvent.click(await screen.findByRole('button', { name: 'Réessayer' }));
+    await waitFor(() => expect(back()).toBeNull());
+    expect(pages.asked).toEqual(['notes.xhtml#n1', 'notes.xhtml#n1', 'start', 'start']);
     expect(put.mock.calls.map(([, , place]) => place)).not.toContainEqual({ cfi: 'note' });
   });
 
@@ -193,4 +214,29 @@ it('a note being typed holds the page, and is saved when the book is closed', as
   unmount();
   expect(update).toHaveBeenLastCalledWith('n', { note: 'First more', color: 'blue' });
   expect(update).toHaveBeenCalledTimes(2);
+});
+
+it('a book for Kindle opens once the server has prepared it', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let asked = 0;
+  vi.stubGlobal('fetch', async () => {
+    asked++;
+    if (asked > 2) return new Response('file');
+    const refusal = { code: 'reading_waiting', error: 'wait' };
+    return new Response(JSON.stringify(refusal), { status: 400 });
+  });
+  render(Reader, { bookId: 'a', format: 'AZW3', onBack: vi.fn() });
+  await screen.findAllByText('Préparation du document pour la lecture…');
+  await vi.advanceTimersByTimeAsync(4500);
+  await waitFor(() => expect(button(/Suivant/)).toHaveProperty('disabled', false));
+  expect(asked).toBe(3);
+  expect(screen.queryByRole('alert')).toBeNull();
+  vi.useRealTimers();
+});
+
+it('a protected book says why it cannot be read', async () => {
+  const refusal = { code: 'file_protected', error: 'no' };
+  vi.stubGlobal('fetch', async () => new Response(JSON.stringify(refusal), { status: 400 }));
+  render(Reader, { bookId: 'a', format: 'AZW3', onBack: vi.fn() });
+  await screen.findByText(/^Ce fichier est protégé par son vendeur/);
 });

@@ -58,6 +58,7 @@ Rayonne répond en HTTP. Placez devant lui un proxy qui ajoute HTTPS. Avec
 ```
 books.example.org {
     reverse_proxy localhost:8080
+    header Strict-Transport-Security "max-age=31536000"
 }
 ```
 

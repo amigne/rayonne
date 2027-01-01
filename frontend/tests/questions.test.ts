@@ -143,12 +143,31 @@ it('a password link that was not copied stays when the account is saved', async 
   await user.click(button(/Créer un lien|mot de passe/));
   await screen.findByText(link.link);
   await user.click(button('Enregistrer'));
-  expect(onChanged).toHaveBeenLastCalledWith('u', expect.objectContaining({ id: 'u' }));
-  await user.click(button('Désactiver'));
-  expect(onChanged).toHaveBeenLastCalledWith('u', { ...account, active: false });
+  expect(onChanged).toHaveBeenLastCalledWith(true, expect.objectContaining({ id: 'u' }));
   await user.click(button('Copier'));
   await user.click(button('Enregistrer'));
-  expect(onChanged).toHaveBeenLastCalledWith('u', undefined);
+  expect(onChanged).toHaveBeenLastCalledWith(true, undefined);
+  // These end it.
+  await user.type(screen.getByLabelText('Adresse e-mail'), 'x');
+  await user.click(button('Enregistrer'));
+  expect(screen.queryByText(link.link)).toBeNull();
+  await user.click(button(/Créer un lien|mot de passe/));
+  await screen.findByText(link.link);
+  await user.click(button('Désactiver'));
+  expect(onChanged).toHaveBeenLastCalledWith(true, undefined);
+  expect(screen.queryByText(link.link)).toBeNull();
+});
+
+it('saving an account only sends what was changed in it', async () => {
+  const user = userEvent.setup();
+  const change = vi.spyOn(api, 'changeAccount').mockResolvedValue(undefined);
+  const props = { own: false, onClose: vi.fn(), onChanged: vi.fn() };
+  const { rerender } = render(AccountDialog, { ...props, account });
+  await user.type(screen.getByLabelText('Nom'), ' Lovelace');
+  // Someone else gave them another role meanwhile.
+  await rerender({ ...props, account: { ...account, is_global_admin: true } });
+  await user.click(button('Enregistrer'));
+  expect(change).toHaveBeenLastCalledWith('u', { name: 'Ada Lovelace' });
 });
 
 it('activating an account keeps what is typed about it', async () => {
@@ -158,10 +177,10 @@ it('activating an account keeps what is typed about it', async () => {
   const onChanged = vi.fn();
   render(AccountDialog, { account, own: false, onClose: vi.fn(), onChanged });
   await user.click(button('Désactiver'));
-  expect(onChanged).toHaveBeenLastCalledWith(account.id, undefined);
+  expect(onChanged).toHaveBeenLastCalledWith(true, undefined);
   await user.type(screen.getByLabelText('Nom'), ' Lovelace');
   await user.click(button('Désactiver'));
-  expect(onChanged).toHaveBeenLastCalledWith(account.id, { ...account, active: false });
+  expect(onChanged).toHaveBeenLastCalledWith(true, { ...account, active: false });
   expect(screen.getByLabelText<HTMLInputElement>('Nom').value).toBe('Ada Lovelace');
 });
 

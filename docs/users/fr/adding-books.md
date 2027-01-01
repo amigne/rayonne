@@ -16,7 +16,7 @@
 ## Ajouter des fichiers
 
 1. Ouvrez une bibliothèque où vous pouvez écrire, puis choisissez **Ajouter**.
-2. Glissez vos fichiers EPUB, PDF, CBZ ou CBR, ou choisissez **Choisir des fichiers**.
+2. Glissez vos fichiers EPUB, PDF, CBZ, CBR, AZW3, AZW, MOBI ou PRC, ou choisissez **Choisir des fichiers**.
 
 Plus rapide encore : déposez les fichiers sur une bibliothèque de la barre de gauche, ou
 n'importe où parmi les livres affichés. Pendant que vous les glissez, Rayonne indique où ils
@@ -39,23 +39,30 @@ laisse le texte tel quel. Ce que vous écrivez vous-même n'est jamais modifié.
 ### Des fichiers plus légers
 
 Peu après l'ajout, Rayonne allège les fichiers EPUB et CBZ : il en retire ce qui ne sert à rien,
-comme les copies d'une même image, et compresse mieux les images, sans aucune perte. Le livre
-reste le même, avec vos positions de lecture, surlignages et notes. Les livres ajoutés avant une mise
-à jour de Rayonne sont allégés eux aussi, peu à peu.
+comme les fichiers que le livre ne montre jamais ou les copies d'une même image, et compresse mieux
+les images, sans aucune perte. Le livre reste le même, avec vos positions de lecture, surlignages et
+notes. Les livres ajoutés avant une mise à jour de Rayonne sont allégés eux aussi, peu à peu.
 
 Sous **Formats**, la fiche du livre indique la taille actuelle du fichier. Un fichier protégé,
-signé ou abîmé reste tel quel, comme les PDF et les CBR. L'original d'un fichier allégé n'est pas
+signé ou abîmé reste tel quel, comme les PDF, les CBR et les livres Kindle. L'original d'un fichier allégé n'est pas
 conservé.
+
+Certains fichiers EPUB cachent d'autres livres entiers. Rayonne les en sort : chacun devient un document
+de la bibliothèque, avec l'étiquette `SYSTEM:Embedded`, sauf si elle l'a déjà. Pour les fichiers qui
+étaient déjà là, lancez vous-même le nettoyage, comme ci-dessous.
 
 Les administrateurs d'une bibliothèque peuvent recommencer, par exemple après une mise à jour, et
 voir ce qui a été décidé :
 
 1. Choisissez **Nettoyer les fichiers**, dans **Gérer** pour toute la bibliothèque, après **Choisir
    des documents** pour quelques-uns, ou sur la fiche d'un livre pour lui seul.
-2. Lancez le nettoyage. Vous pouvez fermer la fenêtre : il continue. **Arrêter le nettoyage** laisse
+2. Pour savoir d'abord ce qui changerait, choisissez **Simuler** : rien n'est touché, et le journal dit
+   ce que ferait le nettoyage.
+3. Lancez le nettoyage. Vous pouvez fermer la fenêtre : il continue. **Arrêter le nettoyage** laisse
    tels quels les fichiers qui n'ont pas encore été examinés.
-3. Le **Journal du nettoyage** dit, pour chaque fichier, ce qui a été retiré, réuni ou allégé, et
-   pourquoi le reste ne l'a pas été. **Gardé ou refusé** ne montre que ce dernier cas.
+4. Le **Journal du nettoyage** dit, pour chaque fichier, ce qui a été retiré, réuni ou allégé, et
+   pourquoi le reste ne l'a pas été. **Gardé ou refusé** ne montre que ce dernier cas, et
+   **Livres trouvés dans d’autres** les livres cachés, avec un lien vers leur fiche.
    **Télécharger le journal** l'enregistre comme texte.
 
 ### Donner un autre fichier à un livre
@@ -114,6 +121,22 @@ serveur lui-même.
 couverture. Pendant la saisie, les auteurs, séries et étiquettes déjà utilisés dans la
 bibliothèque sont proposés.
 
+Sous **Couverture**, choisissez parmi les images du document : celle que le fichier désigne, sa première
+page ou sa première image. Pour en avoir d'autres :
+
+- **Chercher dans les bases** demande celles des sources que l'administrateur a activées ;
+- **Choisir une image de cet appareil** prend un fichier de votre ordinateur ou de votre téléphone ;
+- **Adresse d’une image** va la chercher sur un site web public. Vous pouvez aussi déposer une image
+  dans ce cadre.
+
+Rien ne change avant **Enregistrer**. Une couverture que vous avez choisie n'est jamais remplacée
+toute seule, et **Couverture précédente**, sur la fiche, reprend celle d'avant.
+
+La **Date de publication** d'un livre ou d'une bande dessinée dit ce que vous savez : un **Jour**, un
+**Mois et année** ou une **Année** seule. Elle est toujours affichée telle que vous l'avez donnée.
+Choisissez **Inconnue** si personne ne la connaît : Rayonne n'en affiche alors aucune, et n'en cherche
+plus.
+
 Les **Langues** se choisissent par leur nom, ou par un code comme `fr`. Un document peut en avoir
 plusieurs : la première est celle de la recherche dans son texte. Seules les langues qui existent
 peuvent être ajoutées. Une ancienne langue marquée _inconnue_ reste jusqu'à ce que vous changiez les
@@ -128,8 +151,8 @@ parmi les PDF et les EPUB, si la bibliothèque
 [complète ses nouveaux documents](#les-nouveaux-livres-complétés-tout-seuls).
 
 - Pour un document, choisissez son **Type** dans **Modifier les métadonnées**.
-- Pour plusieurs, filtrez-les ou désignez-les avec **Choisir des documents**, puis choisissez
-  **Changer le type** dans **Gérer**.
+- Pour plusieurs, filtrez-les ou [choisissez-les](browsing.md#choisir-plusieurs-livres), puis choisissez
+  **Changer le type** dans **Gérer** ou dans **Actions**.
 
 Votre choix reste quand vous ajoutez ou remplacez un fichier, et rien d'autre ne se perd dans la
 fiche : vous pouvez revenir en arrière.
@@ -212,6 +235,11 @@ celle d'avant.
 Si l'administrateur du serveur a configuré une IA, elle départage les sources qui ne sont pas
 d'accord. Elle ne peut pas écrire de valeur elle-même, sauf un résumé et des étiquettes quand aucune
 source n'en a. L'origine des informations dit ce qu'elle a choisi, et entre quelles valeurs.
+
+Aucune source ne connaît certains livres. **Laisser l’IA décrire les livres qu’aucune source ne
+connaît** lui permet d'écrire leur résumé et leurs étiquettes, si elle dit connaître le livre. Rien ne
+permet de vérifier ce qu'elle écrit : ces livres sont à vérifier, et leur fiche dit qu'une IA a écrit la
+description. Cette option est désactivée au départ.
 
 Les administrateurs d'une bibliothèque trouvent **Complétion automatique** dans **Gérer**. Ils
 peuvent la désactiver, se passer de l'IA, compléter les livres déjà présents, suivre l'avancement, l'arrêter, et annuler

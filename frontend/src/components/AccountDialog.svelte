@@ -18,16 +18,19 @@
     /** The account of the person who is here: they cannot shut themselves out. */
     own: boolean;
     onClose: () => void;
-    /** With the account as it is now if its form still has changes to save. */
-    onChanged: (id: string, now?: Account) => void;
+    /** Whether this dialog is still there, with the account as it is now if its form still has
+     * changes to save. */
+    onChanged: (isHere: boolean, now?: Account) => void;
   } = $props();
 
-  // An answer can come once this dialog is closed, or that of another account is open.
+  // An answer can come once this dialog is closed, or another one is open.
   const { id, email: address } = untrack(() => account);
 
   let email = $state(untrack(() => account.email));
   let name = $state(untrack(() => account.name ?? ''));
   let admin = $state(untrack(() => account.is_global_admin));
+  /** The account as this form had it. */
+  let before = untrack(() => account);
   const edited = draft(() => [email, name, admin]);
   let deletion = $state<Deletion | null>(null);
   let link = $state<PasswordLink | null>(null);
@@ -55,9 +58,13 @@
 
   async function change(changes: Partial<Account>): Promise<void> {
     await run(async () => {
-      await api.changeAccount(id, changes);
+      if (Object.keys(changes).length) await api.changeAccount(id, changes);
+      const was = before.email;
+      before = { ...before, ...changes };
+      // The server forgets the links that were sent to the former address.
+      if (changes.email && changes.email.toLowerCase() !== was.toLowerCase()) link = null;
       edited.saved();
-      onChanged(id, isShown ? { ...account, ...changes } : undefined);
+      onChanged(!here.gone, isShown ? { ...account, ...changes } : undefined);
     });
   }
 
@@ -73,13 +80,20 @@
   async function activate(active: boolean): Promise<void> {
     await run(async () => {
       await api.changeAccount(id, { active });
-      onChanged(id, edited.changed || isShown ? { ...account, active } : undefined);
+      // Nor can one be used without the account.
+      if (!active) link = null;
+      onChanged(!here.gone, edited.changed || isShown ? { ...account, active } : undefined);
     });
   }
 
   function save(e: Event): void {
     e.preventDefault();
-    change({ email: email.trim(), name: name.trim(), is_global_admin: admin });
+    // Only what was changed here: the rest can have been changed elsewhere meanwhile.
+    change({
+      ...(email.trim() !== before.email && { email: email.trim() }),
+      ...(name.trim() !== (before.name ?? '') && { name: name.trim() }),
+      ...(admin !== before.is_global_admin && { is_global_admin: admin }),
+    });
   }
 
   async function show(): Promise<void> {
@@ -97,7 +111,7 @@
         if (e instanceof ApiError && e.code === 'deletion_changed') await show();
         throw e;
       }
-      onChanged(id);
+      onChanged(!here.gone);
     });
   }
 </script>

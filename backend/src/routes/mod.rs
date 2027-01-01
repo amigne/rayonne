@@ -10,12 +10,17 @@ mod catalogues;
 mod cleaning;
 mod completion;
 mod contents;
+mod covers;
 pub mod edit;
+mod edits;
 mod export;
 mod health;
+mod hidden;
 mod issues;
 mod libraries;
+mod many;
 pub mod mcp;
+mod modules;
 mod moves;
 mod names;
 mod oauth;
@@ -110,6 +115,7 @@ pub fn router(
     calibre_dir: Option<CalibreDir>,
     programs: Programs,
 ) -> Router {
+    let comics = Arc::new(ComicCache::with(pool.clone()));
     let state = AppState {
         pool,
         limiter: Arc::new(RateLimiter::new()),
@@ -125,7 +131,7 @@ pub fn router(
         origins: programs.origins.clone(),
         store,
         settings,
-        comics: Arc::default(),
+        comics,
         exports: Arc::default(),
         nextcloud: Arc::default(),
         pace,
@@ -137,17 +143,21 @@ pub fn router(
         .merge(health::routes())
         .merge(issues::routes())
         .merge(contents::routes())
+        .merge(covers::routes())
         .merge(auth::routes())
         .merge(accounts::routes())
         .merge(passwords::routes())
         .merge(admin::routes())
         .merge(audit::routes())
         .merge(libraries::routes())
+        .merge(hidden::routes())
         .merge(books::routes(max_upload_bytes))
         .merge(catalogues::routes())
         .merge(edit::routes())
         .merge(trash::routes())
         .merge(moves::routes())
+        .merge(many::routes())
+        .merge(edits::routes())
         .merge(reader::routes())
         .merge(recommendations::routes())
         .merge(annotations::routes())
@@ -158,6 +168,7 @@ pub fn router(
         .merge(openapi::routes())
         .merge(search::routes())
         .merge(second_factor::routes())
+        .merge(modules::routes())
         .merge(proposals::routes())
         .merge(batches::routes())
         .merge(cleaning::routes())

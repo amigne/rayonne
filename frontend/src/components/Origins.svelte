@@ -3,13 +3,14 @@
   import {
     FIELD_LABELS,
     fieldLabel,
-    LICENSES,
+    licenses,
     valueText,
     type CheckedField,
     type Provenance,
   } from '../lib/completion';
   import { explain, locale, t } from '../lib/i18n';
   import { isPeriodical } from '../lib/issues';
+  import { nameModules } from '../lib/modules';
   import SourceNames from './SourceNames.svelte';
 
   // Where the values of a book come from, and the way back.
@@ -28,10 +29,13 @@
     }),
   );
 
+  // Their licences are only known with their names.
+  $effect(() => nameModules(known.flatMap(({ origin }) => origin.sources)));
+
   const pages = $derived(book.completion.pages);
   /** Those whose licence asks to name them where their values are. */
   const licensed = $derived(
-    Object.keys(LICENSES).filter((id) => known.some(({ origin }) => origin.sources.includes(id))),
+    Object.keys($licenses).filter((id) => known.some(({ origin }) => origin.sources.includes(id))),
   );
 
   function since({ origin, at, confirmed }: Provenance): string {

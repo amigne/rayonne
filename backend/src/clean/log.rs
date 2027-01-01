@@ -1,6 +1,7 @@
 //! What was decided for each part of a file, and why.
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 /// Most decisions that are kept for one file.
 const MAX: usize = 2000;
@@ -16,10 +17,30 @@ pub enum Code {
     RemovedJunk,
     /// Nothing refers to it, but the book lists it.
     KeptListed,
+    /// The same, and a script of the book could look for it.
+    KeptScript,
     /// A script or an unknown file names it.
     KeptNamed,
     /// Protected, such as a font.
     KeptProtected,
+
+    // EPUB files inside this one: other books.
+    /// Added to the library, and removed from here.
+    EpubTaken,
+    /// Added to the library, and kept here: something in the book leads to it.
+    EpubCopied,
+    /// Removed from here: the library has it already.
+    EpubKnown,
+    /// The same, but something in the book leads to it.
+    EpubKnownKept,
+    /// Kept here: the library only has it in the trash, which can be emptied.
+    EpubKnownTrash,
+    /// The book that holds it is in the trash.
+    EpubInTrash,
+    /// It cannot be read as a book, or is protected.
+    EpubUnreadable,
+    /// Too many of them, or too deep in each other.
+    EpubLimit,
 
     // Copies.
     Merged,
@@ -66,6 +87,8 @@ pub enum Kind {
     Removed,
     Merged,
     Images,
+    /// EPUB files that were inside others.
+    Epubs,
 }
 
 impl Kind {
@@ -75,8 +98,23 @@ impl Kind {
             Self::Removed => &[RemovedUnused, RemovedJunk],
             Self::Merged => &[Merged],
             Self::Images => &[Compressed, Converted],
+            Self::Epubs => &[
+                EpubTaken,
+                EpubCopied,
+                EpubKnown,
+                EpubKnownKept,
+                EpubKnownTrash,
+                EpubInTrash,
+                EpubUnreadable,
+                EpubLimit,
+            ],
             Self::Kept => &[
+                EpubKnownTrash,
+                EpubInTrash,
+                EpubUnreadable,
+                EpubLimit,
                 KeptListed,
+                KeptScript,
                 KeptNamed,
                 KeptProtected,
                 CopyScript,
@@ -109,6 +147,9 @@ pub struct Decision {
     pub before: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub after: Option<u64>,
+    /// The book that an EPUB file became, or was already.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub book: Option<Uuid>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -124,14 +165,29 @@ impl Log {
             self.left_out += 1;
             return;
         }
-        // PostgreSQL refuses NUL.
-        let name = |name: &str| name.replace('\0', "").chars().take(300).collect();
         self.decisions.push(Decision {
             code,
-            file: name(file),
-            to: to.map(name),
+            file: short(file),
+            to: to.map(short),
             before: sizes.map(|s| s.0),
             after: sizes.map(|s| s.1),
+            book: None,
         });
     }
+
+    /// What became of the EPUB files comes first, and is always there.
+    pub fn put_first(&mut self, mut decisions: Vec<Decision>) {
+        self.left_out += decisions.len().saturating_sub(MAX);
+        decisions.truncate(MAX);
+        let room = MAX - decisions.len();
+        self.left_out += self.decisions.len().saturating_sub(room);
+        self.decisions.truncate(room);
+        decisions.append(&mut self.decisions);
+        self.decisions = decisions;
+    }
+}
+
+/// PostgreSQL refuses NUL.
+pub fn short(name: &str) -> String {
+    name.replace('\0', "").chars().take(300).collect()
 }

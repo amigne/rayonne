@@ -26,6 +26,23 @@ const MAX_DESCRIPTION: usize = 4000;
 /// How long a book waits after a text for which the server took too long.
 const ASIDE: Duration = Duration::from_secs(6 * 3600);
 
+/// A book on which the server took too long.
+struct Aside {
+    book: Uuid,
+    since: Instant,
+    turn: Turn,
+}
+
+#[derive(PartialEq)]
+enum Turn {
+    /// The server may be off, behind a proxy that says that it is slow.
+    Waits,
+    /// It answered for another text since: this one is sent once more.
+    Back,
+    /// Too long twice, while others were not.
+    Slow,
+}
+
 pub struct VectorIndexer {
     pool: PgPool,
     settings: Arc<Settings>,
@@ -33,8 +50,7 @@ pub struct VectorIndexer {
     provider: Option<Provider>,
     /// Texts to send one at a time, after a group that gave nothing.
     alone: i64,
-    /// Books on which the server took too long, and since when.
-    aside: Vec<(Uuid, Instant)>,
+    aside: Vec<Aside>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -127,8 +143,19 @@ impl VectorIndexer {
 
     /// Books that wait because the server took too long.
     fn waiting(&mut self) -> Vec<Uuid> {
-        self.aside.retain(|(_, since)| since.elapsed() < ASIDE);
-        self.aside.iter().map(|(book, _)| *book).collect()
+        self.aside.retain(|a| a.since.elapsed() < ASIDE);
+        let waiting = self.aside.iter().filter(|a| a.turn != Turn::Back);
+        waiting.map(|a| a.book).collect()
+    }
+
+    fn put_aside(&mut self, book: Uuid) {
+        let was_back = self.aside.iter().any(|a| a.book == book);
+        self.aside.retain(|a| a.book != book);
+        self.aside.push(Aside {
+            book,
+            since: Instant::now(),
+            turn: if was_back { Turn::Slow } else { Turn::Waits },
+        });
     }
 
     /// Computes vectors. After a group that gives nothing, its texts are sent one at a time, so
@@ -149,12 +176,18 @@ impl VectorIndexer {
             }
             Err(Stopped::TooSlow(error)) => {
                 match texts.len() {
-                    1 => self.aside.push((book, Instant::now())),
+                    1 => self.put_aside(book),
                     _ => self.alone = BATCH,
                 }
                 Err(Stopped::TooSlow(error).into())
             }
-            result => Ok(Some(result?)),
+            result => {
+                let vectors = result?;
+                for aside in self.aside.iter_mut().filter(|a| a.turn == Turn::Waits) {
+                    aside.turn = Turn::Back;
+                }
+                Ok(Some(vectors))
+            }
         }
     }
 
@@ -617,7 +650,7 @@ mod tests {
         }
         let mut vectors = indexer(&app);
         let mut errors = 0;
-        // The group, then those that are too long.
+        // The group, then those that are too long, twice each.
         loop {
             match vectors.next().await {
                 Ok(true) => {}
@@ -625,7 +658,7 @@ mod tests {
                 Err(_) => errors += 1,
             }
         }
-        assert_eq!(errors, 3);
+        assert_eq!(errors, 5);
         let done: Vec<String> = sqlx::query_scalar(
             "SELECT b.title FROM books b JOIN book_embeddings e ON e.book_id = b.id ORDER BY 1",
         )
@@ -652,6 +685,30 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(done, 1);
+    }
+
+    #[sqlx::test]
+    async fn books_put_aside_while_the_server_was_off_come_back(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let mut indexer = indexer(&app);
+        let (one, other) = (Uuid::new_v4(), Uuid::new_v4());
+        indexer.put_aside(one);
+        indexer.put_aside(other);
+        assert_eq!(indexer.waiting(), [one, other]);
+
+        let _server = embeddings_server(&app).await;
+        let embedder = Embedder::resolve(&indexer.settings).await.unwrap().unwrap();
+        let texts = ["whale".to_string()];
+        let embed = async |indexer: &mut VectorIndexer| {
+            let done = indexer.embed(&embedder, Uuid::new_v4(), &texts).await;
+            assert!(done.unwrap().is_some());
+        };
+        embed(&mut indexer).await;
+        assert!(indexer.waiting().is_empty());
+        // This one is the cause: others do not bring it back.
+        indexer.put_aside(other);
+        embed(&mut indexer).await;
+        assert_eq!(indexer.waiting(), [other]);
     }
 
     #[sqlx::test]

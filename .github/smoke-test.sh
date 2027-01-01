@@ -41,7 +41,7 @@ read_page() { compose run --rm --no-deps -T app rayonne read-page /usr/share/ray
 echo "Files read in a process of their own"
 answer=$(printf hello | compose run --rm --no-deps -T app rayonne read-file text "" || true)
 [ "$answer" = '{"code":null,"message":"not an EPUB"}' ]
-answer=$(printf hello | compose run --rm --no-deps -T app rayonne read-file clean CBZ | tail -c +9)
+answer=$(printf hello | compose run --rm --no-deps -T app rayonne read-file clean '["CBZ",{"all":false,"some":[],"just_look":false}]' | tail -c +9)
 grep -q '"Format"' <<<"$answer"
 python3 - "$files/comic.cbz" <<'PYTHON'
 import sys, zipfile
@@ -71,7 +71,7 @@ with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_STORED) as comic:
     # It names the image, which then stays a JPEG one.
     comic.writestr('notes.txt', '1.jpg')
 PYTHON
-read_comic clean CBZ >"$files/cleaned"
+read_comic clean '["CBZ",{"all":false,"some":[],"just_look":false}]' >"$files/cleaned"
 grep -aq '"compressed"' "$files/cleaned"
 
 echo "Licences"

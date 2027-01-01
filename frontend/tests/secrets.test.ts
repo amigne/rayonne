@@ -198,3 +198,20 @@ it('removes the price of a model once both parts are empty', async () => {
   await user.click(save);
   expect(set).toHaveBeenLastCalledWith(expect.not.objectContaining({ price: null }));
 });
+
+it('saving the settings of registration only sends what was changed', async () => {
+  const user = userEvent.setup();
+  const had = {
+    registration_mode: 'open',
+    captcha_enabled: true,
+    captcha_site_key: 'site',
+    captcha_secret_set: true,
+  } as never;
+  vi.spyOn(api, 'adminGetRegistration').mockResolvedValue(had);
+  const change = vi.spyOn(api, 'adminSetRegistration').mockResolvedValue(had);
+  render(RegistrationSettings);
+  await user.type(await screen.findByDisplayValue('site'), '2');
+  await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
+  // Someone else may have closed it meanwhile.
+  expect(change).toHaveBeenLastCalledWith({ captcha_site_key: 'site2' });
+});

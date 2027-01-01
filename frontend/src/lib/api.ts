@@ -15,8 +15,9 @@ import type {
   View,
   ViewSettings,
 } from './browse.svelte';
+import type { Opened } from './hidden.svelte';
 import type { Frequency, Issue } from './issues';
-import type { Roles } from './people';
+import type { Role as Work, Roles } from './people';
 import type { Destination, SearchResult } from './search';
 
 export const TOKEN_KEY = 'rayonne_token';
@@ -90,6 +91,72 @@ export class ApiError extends Error {
   }
 }
 
+/** Why something was not done, as the server tells it. */
+export interface Refused {
+  error: string;
+  code: string;
+  params?: ApiError['params'];
+}
+
+/** How far a move of many books is. */
+export interface ManyMoved {
+  total: number;
+  done: number;
+  over: boolean;
+  /** The server stopped before the end. */
+  interrupted: boolean;
+  /** Once it is over. */
+  moved: string[];
+  /** The first books that could not be moved. */
+  stayed: { id: string; title: string | null; why: Refused }[];
+  stayed_count: number;
+  /** Why the others were not tried. */
+  error: Refused | null;
+}
+
+/** What becomes of a list of names. */
+export interface ListChange {
+  add?: string[];
+  remove?: string[];
+  /** These ones, whatever there was. */
+  replace?: string[];
+}
+/** The same for many books. What is absent does not change. */
+export interface Together {
+  type?: DocumentType;
+  authors?: ListChange;
+  roles?: Partial<Record<Work, ListChange>>;
+  series?: string;
+  /** The number of the first book. */
+  number_from?: number;
+  publisher?: string;
+  pubdate?: string;
+  languages?: ListChange;
+  tags?: ListChange;
+  /** By label. */
+  custom?: Record<string, ListChange>;
+  /** What loses its value: a property, a role, or a column as `#label`. */
+  empty?: string[];
+}
+/** What several books have in common, by property. Columns are named `#label`. */
+export interface SharedValues {
+  total: number;
+  /** Names in use, the most frequent ones first. */
+  names: Record<string, { name: string; books: number }[]>;
+  values: Record<string, { value?: string | null; several?: boolean }>;
+  columns: CustomColumn[];
+}
+export interface ManyEdited {
+  total: number;
+  done: number;
+  over: boolean;
+  changed: number;
+  interrupted: boolean;
+  /** Why no book changed, and the one that prevented it. */
+  error: Refused | null;
+  error_book: string | null;
+}
+
 /** The error in an answer. A proxy may have written something else than JSON. */
 export async function refusal(answer: Response): Promise<ApiError> {
   const data = await answer.json().catch(() => null);
@@ -135,6 +202,26 @@ export function saveBlob(blob: Blob, name: string): void {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+/** An image of a file of a document. */
+export interface ImageInside {
+  format: string;
+  places: ('named' | 'first_page' | 'first_image')[];
+  /** JPEG, in base64. */
+  image: string;
+}
+
+/** The hidden libraries of someone, for this session. */
+export interface HiddenState {
+  /** How long they stay shown. */
+  minutes: number;
+  /** Before they hide again, or null. */
+  seconds_left: number | null;
+  /** Those that are shown now. */
+  libraries: string[];
+  /** What this page has open is hidden otherwise. */
+  here?: boolean;
 }
 
 /** What a member may do in a library. */
@@ -186,6 +273,8 @@ export interface CleaningRun {
   started_at: string;
   ended_at: string | null;
   stopped: boolean;
+  /** Nothing was changed. */
+  simulation: boolean;
   files: number;
   waiting: number;
   cleaned: number;
@@ -228,6 +317,8 @@ export interface CleaningDecision {
   /** Sizes in the archive. */
   before?: number;
   after?: number;
+  /** The book that an EPUB file found inside became, or was already. */
+  book?: string;
 }
 
 export interface IndexState {
@@ -240,6 +331,8 @@ export interface IndexState {
   books: Progress;
   texts: Progress;
   vectors: Progress;
+  /** Versions for reading, made from the files for Kindle, and the bytes they take. */
+  copies: { files: number; size: number };
   failure_count: number;
   /**
    * Its text cannot be read, or the model refused a part of it. Without a format when the
@@ -361,20 +454,31 @@ export interface AbsentBook extends Reasoned {
   cover: string | null;
   /** Its page in the source. */
   url: string | null;
-  offers: { name: string; url: string }[];
+  offers: Offer[];
 }
 
-/** Where a book can be found: an address with blanks. */
+/** A link to a site where a book can be looked for. */
+export interface Offer {
+  name: string;
+  url: string;
+}
+
+/** Such a site: an address with blanks. */
 export interface Shop {
   name: string;
   url: string;
   enabled: boolean;
+  /** Codes. It goes first for the books in these languages. */
+  languages: string[];
 }
 
 export interface AbsentSettings {
   /** Most absent books among those recommended, as a percentage. */
   share: number;
+  /** For all books, those of the libraries too. */
   shops: Shop[];
+  /** Those that can be added without typing their address. */
+  known: Shop[];
   /** Who finds them, if anyone. */
   source: string | null;
 }
@@ -571,8 +675,40 @@ export interface Source {
   name: string;
   /** Who receives the questions. */
   server: string;
-  /** That of the books that it knows best, if it has one. */
-  language: string | null;
+  /** Those of the books that it knows best. Empty for no preference. */
+  languages: string[];
+  /** It can give covers. */
+  covers?: boolean;
+}
+
+/** A program that finds books in another catalogue, as everyone sees it. */
+export interface SourceModule {
+  id: string;
+  name: string;
+  attribution: { text: string; url: string | null } | null;
+}
+
+/** What it says of itself. */
+export interface ModuleDescription {
+  id: string;
+  name: string;
+  types: ('book' | 'comic')[];
+  languages: string[];
+  fields: string[];
+  may_be_kept: boolean;
+  seconds_between_requests: number;
+  attribution: SourceModule['attribution'];
+}
+
+/** As the administrator set it up. */
+export interface ModuleSetup {
+  id: string;
+  url: string;
+  key_set: boolean;
+  enabled: boolean;
+  /** Whether new books are completed with it. */
+  completes: boolean;
+  description: ModuleDescription;
 }
 
 /** All that is known of a book. */
@@ -602,6 +738,8 @@ export interface BookRecord {
   /** From 0 to 5, by halves. */
   calibre_rating: number | null;
   status: Status;
+  /** The one that this person read last, which the book may no longer have. */
+  last_format: string | null;
   can_write: boolean;
   /** Has the role of administrator in its library. */
   can_manage: boolean;
@@ -612,12 +750,16 @@ export interface BookRecord {
     name: string;
     /** Before the server made it smaller, if it did. */
     original_size: number | null;
+    /** Why it can only be downloaded, for a format that the reader opens. */
+    unreadable: 'protected' | 'failed' | null;
   }[];
   identifiers: { type: string; val: string }[];
   custom_columns: CustomColumn[];
   custom: { label: string; value: string }[];
   /** Those that can be asked about it. */
   sources: Source[];
+  /** Sites where it can be looked for, the best one first. */
+  offers: Offer[];
   /** Where its values come from, and those to check. */
   completion: Completion;
   /** Its pages that are only images, if it has some. */
@@ -880,6 +1022,24 @@ export const api = {
     const body = JSON.stringify({ password, new_password });
     return request('/me/password', { method: 'POST', body });
   },
+  /** What this page has open keeps its library shown. */
+  openHidden(page: string, { book, library }: Opened): Promise<HiddenState> {
+    const body = JSON.stringify({ page, book: book ?? null, library: library ?? null });
+    return request('/me/hidden/open', { method: 'POST', body });
+  },
+  showHidden(password: string): Promise<HiddenState> {
+    return request('/me/hidden/show', { method: 'POST', body: JSON.stringify({ password }) });
+  },
+  hideHidden(): Promise<HiddenState> {
+    return request('/me/hidden/hide', { method: 'POST' });
+  },
+  setHiddenMinutes(minutes: number): Promise<HiddenState> {
+    return request('/me/hidden', { method: 'PUT', body: JSON.stringify({ minutes }) });
+  },
+  /** For the account of this person only. */
+  setHidden(library: string, isHidden: boolean): Promise<HiddenState> {
+    return request(`/libraries/${library}/hidden`, { method: isHidden ? 'PUT' : 'DELETE' });
+  },
   endOtherSessions(): Promise<unknown> {
     return request('/me/sessions/end', { method: 'POST' });
   },
@@ -923,6 +1083,30 @@ export const api = {
   },
   adminSetSources(change: Record<string, unknown>): Promise<SourceSettings> {
     return request('/admin/settings/sources', { method: 'PUT', body: JSON.stringify(change) });
+  },
+  sourceModules(): Promise<{ modules: SourceModule[] }> {
+    return request('/source-modules');
+  },
+  adminGetModules(): Promise<{ modules: ModuleSetup[] }> {
+    return request('/admin/settings/modules');
+  },
+  adminTestModule(what: { url: string; key?: string; id?: string }): Promise<ModuleDescription> {
+    return request('/admin/settings/modules/test', { method: 'POST', body: JSON.stringify(what) });
+  },
+  adminAddModule(what: Record<string, unknown>): Promise<{ modules: ModuleSetup[] }> {
+    return request('/admin/settings/modules', { method: 'POST', body: JSON.stringify(what) });
+  },
+  adminChangeModule(
+    id: string,
+    change: Record<string, unknown>,
+  ): Promise<{ modules: ModuleSetup[] }> {
+    return request(`/admin/settings/modules/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(change),
+    });
+  },
+  adminRemoveModule(id: string): Promise<{ modules: ModuleSetup[] }> {
+    return request(`/admin/settings/modules/${id}`, { method: 'DELETE' });
   },
   adminSetAi(change: Record<string, unknown>): Promise<AiSettings> {
     return request('/admin/settings/ai', { method: 'PUT', body: JSON.stringify(change) });
@@ -1083,7 +1267,10 @@ export const api = {
   completion(library: string): Promise<CompletionState> {
     return request(`/libraries/${library}/completion`);
   },
-  setCompletion(library: string, change: { enabled?: boolean; ai?: boolean }): Promise<unknown> {
+  setCompletion(
+    library: string,
+    change: { enabled?: boolean; ai?: boolean; unknown?: boolean },
+  ): Promise<unknown> {
     return request(`/libraries/${library}/completion`, {
       method: 'PUT',
       body: JSON.stringify(change),
@@ -1144,6 +1331,18 @@ export const api = {
   previousCover(id: string): Promise<unknown> {
     return request(`/books/${id}/cover/previous`, { method: 'POST' });
   },
+  /** The images of its files that can be its cover. */
+  coversInside(id: string): Promise<{ images: ImageInside[] }> {
+    return request(`/books/${id}/covers`);
+  },
+  /** The image at an address, as a cover. Nothing is saved. */
+  async coverAt(id: string, address: string): Promise<Blob> {
+    const res = await request<Response>(`/books/${id}/covers/address`, {
+      method: 'POST',
+      body: JSON.stringify({ address }),
+    });
+    return res.blob();
+  },
   replaceCover(id: string, jpeg: Blob): Promise<unknown> {
     return request(`/books/${id}/cover`, {
       method: 'PUT',
@@ -1151,8 +1350,9 @@ export const api = {
       headers: { 'Content-Type': 'image/jpeg' },
     });
   },
-  trash(libraryId: string): Promise<{ books: TrashedBook[] }> {
-    return request(`/libraries/${libraryId}/trash`);
+  /** The books of the trash after those that are on screen, and whether there are others. */
+  trash(libraryId: string, offset: number): Promise<{ books: TrashedBook[]; more: boolean }> {
+    return request(`/libraries/${libraryId}/trash?offset=${offset}`);
   },
   trashBook(id: string): Promise<unknown> {
     return request(`/books/${id}/trash`, { method: 'POST' });
@@ -1163,6 +1363,57 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ library, confirm }),
     });
+  },
+  /** Refused as for one book. The answer comes before the end: see `manyMoved`. */
+  moveBooks(from: string, books: string[], library: string, confirm: boolean) {
+    return request<{ id: string; total: number }>(`/libraries/${from}/books/move`, {
+      method: 'POST',
+      body: JSON.stringify({ books, library, confirm }),
+    });
+  },
+  manyMoved(id: string): Promise<ManyMoved> {
+    return request(`/moves/${id}`);
+  },
+  /** Puts books in the trash, or takes them out of it. Gives those that changed. */
+  setTrashed(library: string, books: string[], trashed: boolean): Promise<{ books: string[] }> {
+    return request(`/libraries/${library}/books/${trashed ? 'trash' : 'restore'}`, {
+      method: 'POST',
+      body: JSON.stringify({ books }),
+    });
+  },
+  sharedValues(library: string, books: string[]): Promise<SharedValues> {
+    return request(`/libraries/${library}/books/shared`, {
+      method: 'POST',
+      body: JSON.stringify({ books }),
+    });
+  },
+  /** `books` in the order of their numbers. The answer comes before the end: see `edited`. */
+  editTogether(library: string, books: string[], change: Together) {
+    return request<{ id: string; total: number }>(`/libraries/${library}/books/edit`, {
+      method: 'POST',
+      body: JSON.stringify({ books, change }),
+    });
+  },
+  edited(id: string): Promise<ManyEdited> {
+    return request(`/edits/${id}`);
+  },
+  undoTogether(id: string): Promise<{ id: string; total: number }> {
+    return request(`/edits/${id}/undo`, { method: 'POST' });
+  },
+  /** The identifiers of books, from one place of the list to another. */
+  bookIds(
+    library: string,
+    query: [string, string][],
+    offset: number,
+    limit: number,
+  ): Promise<{ books: string[]; total: number }> {
+    const part = [...query, ['offset', `${offset}`], ['limit', `${limit}`]];
+    return request(`/libraries/${library}/books/ids?${new URLSearchParams(part)}`);
+  },
+  /** Those of these books that the filters keep, in the order asked with them. */
+  keptBooks(library: string, filters: [string, string][], books: string[]) {
+    const path = `/libraries/${library}/books/ids?${new URLSearchParams(filters)}`;
+    return request<{ books: string[] }>(path, { method: 'POST', body: JSON.stringify({ books }) });
   },
   restoreBook(id: string): Promise<unknown> {
     return request(`/books/${id}/restore`, { method: 'POST' });
@@ -1319,11 +1570,15 @@ export const api = {
   cleaning(libraryId: string): Promise<CleaningState> {
     return request(`/libraries/${libraryId}/cleaning`);
   },
-  /** Cleans the files of some books, or of the whole library. */
-  startCleaning(libraryId: string, books?: string[]): Promise<{ files: number }> {
+  /** Cleans the files of some books, or of the whole library, or says what that would do. */
+  startCleaning(
+    libraryId: string,
+    books?: string[],
+    simulation = false,
+  ): Promise<{ files: number }> {
     return request(`/libraries/${libraryId}/cleaning`, {
       method: 'POST',
-      body: JSON.stringify({ books }),
+      body: JSON.stringify({ books, simulation }),
     });
   },
   stopCleaning(libraryId: string): Promise<unknown> {
@@ -1331,7 +1586,14 @@ export const api = {
   },
   cleaningLog(
     libraryId: string,
-    filter: { kind?: string; book?: string; before?: number; after?: number; whole?: boolean },
+    filter: {
+      kind?: string;
+      book?: string;
+      before?: number;
+      after?: number;
+      whole?: boolean;
+      simulation?: boolean;
+    },
   ): Promise<{ files: CleanedFile[]; more: boolean }> {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(filter)) if (value) query.set(key, String(value));

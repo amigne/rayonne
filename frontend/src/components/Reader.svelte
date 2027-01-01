@@ -4,7 +4,10 @@
   import { api, ApiError, type Annotation, type Place, type ReaderSettings } from '../lib/api';
   import { dialogs } from '../lib/dialogs.svelte';
   import { download, type Received } from '../lib/download';
-  import { EpubView } from '../lib/epub';
+  import { EpubView, type EpubEvents } from '../lib/epub';
+  import { openBook, type EpubFiles } from '../lib/epub-files';
+  import { readerOf } from '../lib/formats';
+  import { hidden } from '../lib/hidden.svelte';
   import { explain, t } from '../lib/i18n';
   import { notices } from '../lib/notices.svelte';
   import { reloadAt } from '../lib/parts';
@@ -12,7 +15,7 @@
   import { openPartially, type PartialFile } from '../lib/remote';
   import { shownTheme } from '../lib/theme';
   import { holdPage } from '../lib/unsaved.svelte';
-  import ePub, { type Book } from 'epubjs';
+  import type { Book } from 'epubjs';
   import ComicPages from './ComicPages.svelte';
   import PartMissing from './PartMissing.svelte';
   import Question from './Question.svelte';
@@ -41,12 +44,20 @@
   /** The book could not be opened, for a reason that can pass. */
   let canRetry = $state(false);
   let attempt = $state(0);
+  /** A part of the EPUB that did not come. */
+  let cut = $state.raw<{ text: string; again: () => void } | null>(null);
   /** A page of the EPUB or of the comic is on screen. */
   let ready = $state(false);
   /** The part of the EPUB that came, until it is whole. */
   let received = $state.raw<Received | null>(null);
+  /** Between two questions about it. */
+  const MADE_AGAIN = 2000;
+  /** The server makes what it will send. */
+  let preparing = $state(false);
   let opening = $state(false);
-  const stage = $derived($t(ready ? 'opened' : opening ? 'opening' : 'loading'));
+  const stage = $derived(
+    $t(ready ? 'opened' : opening ? 'opening' : preparing ? 'file_preparing' : 'loading'),
+  );
   // Comics: number of pages, and first and last pages on screen.
   let pageCount = $state(0);
   let page = $state(0);
@@ -54,6 +65,8 @@
   let startPage = $state(0);
   let comic = $state<ComicPages>();
   let openedPage: number | null = null;
+  /** Where the pages of the PDF are. */
+  let pdfPlace: Place | null = null;
   let settings = $state<ReaderSettings>({ double_page: false, rtl: false });
   // PDFs. The pages are counted from 1 here.
   let pdfFile = $state.raw<PartialFile | null>(null);
@@ -73,6 +86,11 @@
   holdPage(() => (isTyped || drafts.size > 0) && 'changes');
   onDestroy(() => {
     if (typed && isTyped) void saveNote(typed.of, typed.note);
+    // Those that could not be saved are sent once more, and told if they still cannot be.
+    for (const [id, { note, error }] of [...drafts]) {
+      const of = annotations.find((a) => a.id === id);
+      if (of && error) void saveNote(of, note);
+    }
   });
   interface Passage {
     location: Place;
@@ -141,7 +159,7 @@
     unsaved = null;
     finished = false;
     try {
-      await api.putPosition(bookId, format.toUpperCase(), pos, atEnd);
+      await hidden.first(api.putPosition(bookId, format.toUpperCase(), pos, atEnd));
       if (mine === saves) unplaced = '';
     } catch (e) {
       finished ||= atEnd;
@@ -150,7 +168,8 @@
       // It is sent again with the next page, or when the reader is closed.
       unsaved ??= pos;
       unplaced = $explain(e);
-      if (gone) notices.add({ text: `${$t('place_not_saved')} ${unplaced}`, error: true });
+      if (gone && !hidden.covered)
+        notices.add({ text: `${$t('place_not_saved')} ${unplaced}`, error: true });
     }
   }
   onDestroy(flushPos);
@@ -179,9 +198,21 @@
     showHighlights();
   }
 
-  async function openEpub(el: HTMLElement, buf: ArrayBuffer, saved: Place | null): Promise<void> {
-    const book = ePub(buf);
-    const view = new EpubView(book, el, settings.double_page, {
+  /** What did not come. Someone may have replaced the file since the book was opened. */
+  function tellCut(why: unknown, again: () => void, text = ''): void {
+    const isOther = why instanceof ApiError && why.status === 412;
+    cut = {
+      text: isOther ? $t('pdf_interrupted') : `${text} ${$explain(why)}`.trim(),
+      again: isOther ? () => attempt++ : again,
+    };
+  }
+
+  async function openEpub(
+    el: HTMLElement,
+    { book, files }: { book: Book; files: EpubFiles },
+    saved: Place | null,
+  ): Promise<void> {
+    const events: EpubEvents = {
       renewed: applyEpubTheme,
       // Shows the highlighted passages again in each section.
       rendered: () => {
@@ -190,14 +221,27 @@
       },
       moved: (cfi, atEnd) => savePos({ cfi }, atEnd),
       turning: () => (looking = false),
-      key: onKeydown,
+      // The text has its own window, that the page does not hear.
+      key: (e) => {
+        hidden.onKey(e);
+        onKeydown(e);
+      },
       selected: (selected) => (canHighlight = selected),
       followed: (place) => void follow(place),
-    });
+      failed: (why, again) => tellCut(why, again),
+      completed: (why) => {
+        if (why === undefined) cut = null;
+        else tellCut(why, () => void epub?.again(), $t('images_missing'));
+      },
+    };
+    const view = new EpubView(book, el, settings.double_page, events, files);
     epub = view;
     await view.open();
     const found = passage ? await findPassage(book, passage).catch(() => null) : null;
     if (epub !== view) return;
+    const lost = files.takeError();
+    // It would open elsewhere, without a word.
+    if (lost !== undefined) throw lost;
     // When the user or the system changes the theme.
     unsubTheme = shownTheme.subscribe(applyEpubTheme);
     // Nothing is saved before the place is known.
@@ -219,17 +263,24 @@
     epub?.highlight(annotations.flatMap((a) => a.location?.cfi ?? []));
   }
 
-  /** Goes to a place of the EPUB, or tells that it cannot. */
-  async function goToCfi(cfi: string): Promise<'shown' | 'lost' | 'left'> {
+  /** Goes to a place of the EPUB, or tells that it cannot. `again` is for after a cut. */
+  async function goToCfi(cfi: string, again: () => void): Promise<'shown' | 'lost' | 'left'> {
     error = '';
+    cut = null;
     try {
       const end = (await epub?.go(cfi)) ?? 'left';
       if (end === 'lost') error = $t('place_lost');
       return end;
     } catch (e) {
-      error = $explain(e);
+      tellCut(e, again);
       return 'lost';
     }
+  }
+
+  /** Keeps the place where the reader is, before another one is looked at. */
+  function look(from: Place | null): void {
+    if (from && !(looking && before)) before = from;
+    looking = true;
   }
 
   /** Follows a link of the EPUB, and keeps the place where it was. */
@@ -239,9 +290,8 @@
       return;
     }
     const former = { looking, before };
-    if (epub?.place && !(looking && before)) before = { cfi: epub.place };
-    looking = true;
-    if ((await goToCfi(place)) === 'lost') ({ looking, before } = former);
+    look(epub?.place ? { cfi: epub.place } : null);
+    if ((await goToCfi(place, () => void follow(place))) === 'lost') ({ looking, before } = former);
   }
 
   /** Address of a passage, for epub.js. */
@@ -272,7 +322,10 @@
 
   async function resume(): Promise<void> {
     // The place is still there if it cannot be shown.
-    if (kind === 'epub' && !(before?.cfi && (await goToCfi(before.cfi)) === 'shown')) return;
+    if (kind === 'epub') {
+      const again = () => void resume();
+      if (!before?.cfi || (await goToCfi(before.cfi, again)) !== 'shown') return;
+    }
     looking = false;
     if (kind === 'pdf') showPdf(before);
     else if (kind === 'comic') void comic?.show(before?.page ?? 0);
@@ -297,6 +350,7 @@
 
   function onPdfTurn(at: PdfLocation, count: number, moved: boolean, read: boolean): void {
     page = at.page;
+    pdfPlace = { ...at };
     pageCount = count;
     if (moved) looking = false;
     savePos(at, read);
@@ -364,10 +418,14 @@
 
   function goTo(a: Annotation): void {
     if (kind === 'epub' && a.location?.cfi) {
-      void goToCfi(a.location.cfi);
+      void follow(a.location.cfi);
     } else if (kind === 'comic' && typeof a.location?.page === 'number') {
+      // Nothing was turned before the first page is on screen.
+      look({ page: ready ? page : startPage });
+      openedPage = null;
       void comic?.show(a.location.page);
     } else if (kind === 'pdf' && a.location?.page) {
+      look(pdfPlace);
       showPdf(a.location);
     }
   }
@@ -381,6 +439,9 @@
     try {
       await api.deleteAnnotation(a.id);
       annotations = annotations.filter((x) => x.id !== a.id);
+      // Its note goes with it.
+      drafts.delete(a.id);
+      if (typed?.of.id === a.id) typed = null;
       showHighlights();
     } catch (e) {
       error = $explain(e);
@@ -429,30 +490,34 @@
     let cancelled = false;
     const leaving = new AbortController();
     const fmt = format.toUpperCase();
-    const opened =
-      fmt === 'EPUB'
-        ? 'epub'
-        : fmt === 'PDF'
-          ? 'pdf'
-          : fmt === 'CBZ' || fmt === 'CBR'
-            ? 'comic'
-            : 'other';
+    const path = `/books/${bookId}/formats/${fmt}/read`;
+    const onReceived = (now: Received): void => {
+      if (!cancelled) received = now;
+    };
+    const opened = readerOf(fmt) ?? 'other';
+    /** The server may still be making what it sends for a file for Kindle. */
+    const openWhenMade = async (): Promise<PartialFile> => {
+      for (;;) {
+        try {
+          return await openPartially(path, leaving.signal, onReceived);
+        } catch (e) {
+          if (cancelled || !(e instanceof ApiError) || e.code !== 'reading_waiting') throw e;
+          preparing = true;
+          await new Promise((resolve) => setTimeout(resolve, MADE_AGAIN));
+          if (cancelled) throw e;
+        }
+      }
+    };
     kind = opened;
     error = '';
-    ready = opening = canRetry = false;
-    received = null;
+    ready = opening = canRetry = preparing = false;
+    received = cut = null;
 
     (async () => {
       if (opened === 'other') return;
       try {
         const [content, saved, kept] = await Promise.all([
-          opened === 'comic'
-            ? api.comicPages(bookId, fmt)
-            : opened === 'pdf'
-              ? openPartially(`/books/${bookId}/formats/${fmt}/read`, leaving.signal)
-              : download(`/books/${bookId}/formats/${fmt}/read`, leaving.signal, (now) => {
-                  received = now;
-                }),
+          opened === 'comic' ? api.comicPages(bookId, fmt) : openWhenMade(),
           // Without it, the book would open at its start, and the place would be lost.
           api.getPosition(bookId, fmt).then((r) => r.position),
           api
@@ -462,14 +527,20 @@
         ]);
         if (cancelled) return;
         received = null;
+        preparing = false;
         opening = opened === 'epub';
         settings = kept ?? { double_page: opened === 'epub', rtl: false };
         await loadAnnotations(fmt);
         if (cancelled) return;
-        if (content instanceof Blob) {
-          const [el, buf] = [await waitContainer(), await content.arrayBuffer()];
-          if (cancelled) return;
-          await openEpub(el, buf, saved);
+        if ('read' in content && opened === 'epub') {
+          const el = await waitContainer();
+          const found = await openBook(content, () => download(path, leaving.signal, onReceived));
+          if (cancelled) {
+            found.files.close();
+            return;
+          }
+          received = null;
+          await openEpub(el, found, saved);
         } else if ('read' in content) {
           openPdf(content, saved);
         } else {
@@ -483,6 +554,7 @@
         }
       } catch (e) {
         if (cancelled) return;
+        preparing = false;
         error = $explain(e);
         // A refusal would be the same again.
         canRetry = !(e instanceof ApiError && e.status < 500);
@@ -633,6 +705,20 @@
       {#if canRetry}<button onclick={() => attempt++}>{$t('part_retry')}</button>{/if}
     </p>
   {/if}
+  {#if cut}
+    <p class="error" role="alert">
+      {cut.text}
+      <button
+        onclick={() => {
+          const again = cut?.again;
+          cut = null;
+          again?.();
+        }}
+      >
+        {$t('part_retry')}
+      </button>
+    </p>
+  {/if}
   {#if unplaced}
     <p class="error" role="alert">
       {$t('place_not_saved')}
@@ -687,6 +773,7 @@
                 location,
               }))}
               onTurn={onPdfTurn}
+              onFollow={() => look(pdfPlace)}
               onSelect={(selected) => (canHighlight = selected)}
               onReload={reload}
             />

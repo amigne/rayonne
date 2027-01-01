@@ -6,20 +6,24 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::task::{ready, Context, Poll};
 use std::time::Duration;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::{MatchedPath, Request};
 use axum::http::request::Parts;
-use axum::http::Method;
+use axum::http::{header, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use futures_util::{stream, StreamExt};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use http_body::{Frame, SizeHint};
+use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use super::{rights, AuthUser};
+use crate::content::{self, Content};
 use crate::error::AppError;
 
 /// Requests of one person at the same time. Others wait. A browser rarely has more.
@@ -32,24 +36,51 @@ const MAX_SENDING: Duration = Duration::from_secs(60);
 const SHORT_WAIT: Duration = Duration::from_secs(1);
 const PATIENCE: Duration = Duration::from_secs(30);
 
-/// Of a person, or of their programs.
-type Shares = HashMap<(Uuid, bool), Arc<Semaphore>>;
+/// A person, or all their programs: whether it is these.
+pub type Who = (Uuid, bool);
+type Shares = HashMap<Who, Arc<Semaphore>>;
 static SHARES: Mutex<Option<Shares>> = Mutex::new(None);
 /// Files and covers of one person that are written in the database at the same time, once
 /// they are received and read.
 const MAX_WRITTEN: usize = 2;
 static WRITERS: Mutex<Option<Shares>> = Mutex::new(None);
+static READERS: Mutex<Option<Shares>> = Mutex::new(None);
+/// Stored files that are being sent to one person. Each one is read in small parts.
+const MAX_FILES: usize = 16;
+static FILES: Mutex<Option<Shares>> = Mutex::new(None);
 /// Requests that send a file or a cover, which the server keeps until their end, in memory or
 /// in a temporary file. They can last, so each person has other places for them, as many.
 static SENDERS: Mutex<Option<Shares>> = Mutex::new(None);
 /// Without a byte of a file. A slow line takes the time that it needs.
 const MAX_SILENCE: Duration = Duration::from_secs(60);
+/// Answers of one person that are ready, and that their clients have not read yet, in KiB. They
+/// stay in memory until then.
+const MAX_UNREAD: usize = 64 << 10;
+/// Those that do not count.
+const SMALL: u64 = 64 << 10;
+static UNREAD: Mutex<Option<Shares>> = Mutex::new(None);
+/// Then what is left of an answer goes from the memory to the disk: a client that reads slowly, or
+/// never, does not fill the memory.
+const SOON: Duration = Duration::from_secs(2);
+/// Without a small part of an answer being read. Long: only what this person can ask for waits for it.
+const MAX_UNREAD_TIME: Duration = Duration::from_secs(300);
+/// In bytes for each second. With that time, what a whole answer can take.
+const SLOWEST: u64 = 2 << 10;
+/// The same, for the largest ones, which a line of 0.5 Mbit/s receives in that time.
+const MAX_ANSWER_TIME: Duration = Duration::from_secs(3600);
+/// For what is left of an answer that the disk could not take, and that stays in memory.
+const MAX_IN_MEMORY: Duration = Duration::from_secs(60);
+
+/// Who sent a request, once it is known.
+#[derive(Clone, Default)]
+struct Sender(Arc<OnceLock<Who>>);
 
 /// Where a request keeps its place until its end.
 #[derive(Clone)]
 pub struct Place {
     shares: &'static Mutex<Option<Shares>>,
     kept: Arc<Mutex<Option<OwnedSemaphorePermit>>>,
+    sender: Sender,
     /// Closed when the client leaves.
     client: Arc<Semaphore>,
 }
@@ -106,30 +137,193 @@ fn sends_a_file(method: &Method, path: &str) -> bool {
 /// before.
 pub async fn keep(path: MatchedPath, mut request: Request, next: Next) -> Response {
     let route = rights::below_api(path.as_str());
+    let client = Client(Arc::new(Semaphore::new(0)));
+    let sender = Sender::default();
+    request.extensions_mut().insert(sender.clone());
     if is_apart(request.method(), route) {
         // What these have is short, and read at once.
-        return next
-            .run(request.map(|body| in_time(body, MAX_SENDING)))
-            .await;
+        let request = request.map(|body| in_time(body, MAX_SENDING));
+        let response = next.run(request).await;
+        // Files have their own limits.
+        let kind = response.headers().get(header::CONTENT_TYPE);
+        return match kind.is_some_and(|kind| kind.as_bytes().starts_with(b"application/json")) {
+            true => until_sent(response, &sender, &client.0).await,
+            false => response,
+        };
     }
     let sends = sends_a_file(request.method(), route);
-    let client = Client(Arc::new(Semaphore::new(0)));
     let kept = Arc::default();
     request.extensions_mut().insert(Place {
         shares: if sends { &SENDERS } else { &SHARES },
         kept: Arc::clone(&kept),
+        sender: sender.clone(),
         client: client.0.clone(),
     });
+    let present = client.0.clone();
     let request = request.map(|body| match sends {
         true => without_silence(body, MAX_SILENCE),
         false => in_time(body, MAX_SENDING),
     });
     let work = async move {
-        let response = next.run(request).await;
+        let response = until_sent(next.run(request).await, &sender, &present).await;
         drop(kept.lock().unwrap().take());
         response
     };
     to_its_end(work).await
+}
+
+/// Waits until the former answers of this person are read, if they are large. A client that asks and
+/// never reads would otherwise fill the memory. What is sent in pieces is not concerned.
+async fn until_sent(response: Response, sender: &Sender, client: &Semaphore) -> Response {
+    let size = response.body().size_hint().exact();
+    let (Some(who), Some(size)) = (sender.0.get(), size.filter(|size| *size > SMALL)) else {
+        return response;
+    };
+    let wanted = size.div_ceil(1024).min(MAX_UNREAD as u64) as u32;
+    let share = share_of(&UNREAD, *who, MAX_UNREAD);
+    let (parts, body) = response.into_parts();
+    let mut content = match axum::body::to_bytes(body, usize::MAX).await {
+        Ok(content) => Content::from(content),
+        Err(e) => return AppError::Internal(e.to_string()).into_response(),
+    };
+    let room = match share.clone().try_acquire_many_owned(wanted) {
+        Ok(room) => room,
+        Err(_) => {
+            // Its work is done: it is not lost for lack of a disk.
+            content = match on_disk(content.into(), content::aside).await {
+                Ok(content) => content,
+                Err(content) => content.into(),
+            };
+            let room = tokio::select! {
+                biased;
+                // Nobody reads this answer.
+                _ = client.acquire() => return AppError::TooFast(5).into_response(),
+                room = tokio::time::timeout(PATIENCE, share.acquire_many_owned(wanted)) => room,
+            };
+            let Ok(Ok(room)) = room else {
+                return AppError::TooFast(5).into_response();
+            };
+            room
+        }
+    };
+    Response::from_parts(parts, sent(content, room))
+}
+
+/// What an answer of this size can take in all.
+fn most_time(size: u64) -> Duration {
+    (MAX_UNREAD_TIME + Duration::from_secs(size / SLOWEST)).min(MAX_ANSWER_TIME)
+}
+
+type Aside = fn(Content) -> std::io::Result<Content>;
+
+/// Gives the content back when the disk cannot take it.
+async fn on_disk(content: Bytes, aside: Aside) -> Result<Content, Bytes> {
+    let copy = Content::from(content.clone());
+    let done = tokio::task::spawn_blocking(move || aside(copy)).await;
+    match done.map_err(std::io::Error::other).and_then(|done| done) {
+        Ok(copy) => Ok(copy),
+        Err(error) => {
+            tracing::warn!(%error, "an answer that waits stays in memory");
+            Err(content)
+        }
+    }
+}
+
+/// What is left to send of an answer.
+struct Sending {
+    parts: mpsc::Receiver<Result<Bytes, axum::Error>>,
+    left: u64,
+}
+
+impl HttpBody for Sending {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+        if self.left == 0 {
+            return Poll::Ready(None);
+        }
+        let part = ready!(self.parts.poll_recv(cx));
+        // The client must not take a part for the whole.
+        let part = part.unwrap_or_else(|| Err(axum::Error::new("nobody read this answer")));
+        self.left = match &part {
+            Ok(part) => self.left.saturating_sub(part.len() as u64),
+            Err(_) => 0,
+        };
+        Poll::Ready(Some(part.map(Frame::data)))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.left == 0
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.left)
+    }
+}
+
+/// The body of an answer, which keeps its room until it is sent, or until nothing of it is read for a
+/// while: the connection of a client that reads nothing can stay open for ever.
+pub fn sent(content: Content, room: impl Send + 'static) -> Body {
+    sent_or_aside(content, room, content::aside)
+}
+
+fn sent_or_aside(content: Content, room: impl Send + 'static, aside: Aside) -> Body {
+    const PART: usize = 64 << 10;
+    if content.len() <= SMALL as usize {
+        // A copy, which leaves its room at once.
+        return Bytes::copy_from_slice(&content).into();
+    }
+    let left = content.len() as u64;
+    let (give, parts) = mpsc::channel(1);
+    tokio::spawn(async move {
+        let _room = room;
+        let start = tokio::time::Instant::now();
+        let mut last = start + most_time(left);
+        let mut is_on_disk = content.file().is_some();
+        // Until the disk is asked to take it.
+        let mut is_new = !is_on_disk;
+        let mut rest = Bytes::from(content);
+        while !rest.is_empty() {
+            // Drops `next` at once: a part that waits would keep the whole. The disk can make wait.
+            let part = {
+                let next = rest.split_to(rest.len().min(PART));
+                let copy = |next: Bytes| Bytes::copy_from_slice(&next);
+                match is_on_disk {
+                    true => tokio::task::spawn_blocking(move || copy(next)).await,
+                    false => Ok(copy(next)),
+                }
+            };
+            let given = give.send(part.map_err(axum::Error::new));
+            tokio::pin!(given);
+            if is_new {
+                match tokio::time::timeout_at(start + SOON, &mut given).await {
+                    Ok(Ok(())) => continue,
+                    Ok(Err(_)) => break,
+                    Err(_) => {}
+                }
+                is_new = false;
+                rest = match on_disk(rest, aside).await {
+                    Ok(rest) => {
+                        is_on_disk = true;
+                        rest.into()
+                    }
+                    Err(rest) => {
+                        last = last.min(tokio::time::Instant::now() + MAX_IN_MEMORY);
+                        rest
+                    }
+                };
+            }
+            let end = last.min(tokio::time::Instant::now() + MAX_UNREAD_TIME);
+            if !matches!(tokio::time::timeout_at(end, given).await, Ok(Ok(()))) {
+                break;
+            }
+        }
+    });
+    Body::new(Sending { parts, left })
 }
 
 /// Goes on when the client leaves.
@@ -170,7 +364,7 @@ fn without_silence(body: Body, time: Duration) -> Body {
     Body::from_stream(body.fuse())
 }
 
-fn share_of(shares: &Mutex<Option<Shares>>, who: (Uuid, bool), most: usize) -> Arc<Semaphore> {
+fn share_of(shares: &Mutex<Option<Shares>>, who: Who, most: usize) -> Arc<Semaphore> {
     let mut shares = shares.lock().unwrap();
     let shares = shares.get_or_insert_default();
     // Those that nobody uses.
@@ -182,8 +376,24 @@ fn share_of(shares: &Mutex<Option<Shares>>, who: (Uuid, bool), most: usize) -> A
 /// Waits for the right to write a file or a cover that this person sent, without a connection
 /// to the database. It lasts until what is returned is dropped.
 pub async fn to_write(person: &AuthUser) -> Result<OwnedSemaphorePermit, AppError> {
-    let who = (person.id, person.limits.is_some());
-    let place = share_of(&WRITERS, who, MAX_WRITTEN).acquire_owned().await;
+    let place = share_of(&WRITERS, person.who(), MAX_WRITTEN)
+        .acquire_owned()
+        .await;
+    Ok(place.map_err(anyhow::Error::from)?)
+}
+
+/// Waits for the right to send a stored file to this person.
+pub async fn to_send(person: Who) -> Result<OwnedSemaphorePermit, AppError> {
+    let place = share_of(&FILES, person, MAX_FILES).acquire_owned();
+    let place = tokio::time::timeout(PATIENCE, place).await;
+    let place = place.map_err(|_| AppError::TooFast(5))?;
+    Ok(place.map_err(anyhow::Error::from)?)
+}
+
+/// Waits for the right to have one file or image of this person read in a process of its own:
+/// a small computer only has a few places for that. It lasts until what is returned is dropped.
+pub async fn to_read(person: &AuthUser) -> Result<OwnedSemaphorePermit, AppError> {
+    let place = share_of(&READERS, person.who(), 1).acquire_owned().await;
     Ok(place.map_err(anyhow::Error::from)?)
 }
 
@@ -191,6 +401,9 @@ pub async fn to_write(person: &AuthUser) -> Result<OwnedSemaphorePermit, AppErro
 /// took long enough for their rights to be looked at again.
 pub async fn take(parts: &Parts, person: &AuthUser) -> Result<bool, AppError> {
     let start = tokio::time::Instant::now();
+    if let Some(Sender(sender)) = parts.extensions.get() {
+        let _ = sender.set(person.who());
+    }
     if let Some(place) = parts.extensions.get::<Place>() {
         place.take(person).await?;
     }
@@ -200,7 +413,8 @@ pub async fn take(parts: &Parts, person: &AuthUser) -> Result<bool, AppError> {
 impl Place {
     /// Same, for a route that finds by itself who the person is.
     pub async fn take(&self, person: &AuthUser) -> Result<(), AppError> {
-        let who = (person.id, person.limits.is_some());
+        let who = person.who();
+        let _ = self.sender.0.set(who);
         // Several parts of a request ask who sent it.
         if self.kept.lock().unwrap().is_some() {
             return Ok(());
@@ -220,7 +434,7 @@ impl Place {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use axum::routing::get;
     use axum::Router;
     use tokio::sync::Notify;
@@ -230,7 +444,7 @@ mod tests {
     use crate::auth::rights::Limits;
 
     /// Someone, or one of their programs.
-    fn person(id: Uuid, is_program: bool) -> AuthUser {
+    pub fn person(id: Uuid, is_program: bool) -> AuthUser {
         let limits = is_program.then(|| Limits {
             token: Uuid::new_v4(),
             name: String::new(),
@@ -243,7 +457,23 @@ mod tests {
             is_global_admin: false,
             limits,
             session: None,
+            hidden: Vec::new(),
+            reached: None,
         }
+    }
+
+    #[tokio::test]
+    async fn one_file_of_a_person_is_read_at_a_time() {
+        let soon = |who| tokio::time::timeout(Duration::from_millis(100), to_read(who));
+        let (one, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let (someone, program) = (person(one, false), person(one, true));
+        let another = person(other, false);
+        let reading = soon(&someone).await.unwrap().unwrap();
+        assert!(soon(&someone).await.is_err());
+        assert!(soon(&program).await.is_ok());
+        assert!(soon(&another).await.is_ok());
+        drop(reading);
+        assert!(soon(&someone).await.is_ok());
     }
 
     #[tokio::test]
@@ -306,6 +536,129 @@ mod tests {
         assert!(soon(&program).await.is_ok());
         kept.pop();
         assert!(soon(&busy).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn answers_that_nobody_reads_are_counted() {
+        let size = MAX_UNREAD * 1024 / 2;
+        let answer = move |request: Request| async move {
+            let parts = request.into_parts().0;
+            let id = parts.headers["person"].to_str().unwrap().parse().unwrap();
+            take(&parts, &person(id, false)).await?;
+            let size = if parts.uri.query().is_some() {
+                10
+            } else {
+                size
+            };
+            let json = [(header::CONTENT_TYPE, "application/json")];
+            Ok::<_, AppError>((json, "a".repeat(size)))
+        };
+        // The second one has no place of its own.
+        for path in ["/api/large", "/api/books/:id/proposals"] {
+            let router = Router::new()
+                .route(path, get(answer).post(answer))
+                .route_layer(axum::middleware::from_fn(keep));
+            let ask = |who: Uuid, query: &str| {
+                let request = Request::post(format!("{path}{query}"))
+                    .header("person", who.to_string())
+                    .body(Body::empty());
+                let asked = router.clone().oneshot(request.unwrap());
+                tokio::time::timeout(Duration::from_secs(2), asked)
+            };
+            let (busy, other) = (Uuid::new_v4(), Uuid::new_v4());
+            let first = ask(busy, "").await.unwrap().unwrap();
+            assert_eq!(first.body().size_hint().exact(), Some(size as u64));
+            let _second = ask(busy, "").await.unwrap().unwrap();
+            assert!(ask(busy, "").await.is_err());
+            // What is small still comes, and others do not wait.
+            assert!(ask(busy, "?small").await.is_ok());
+            assert!(ask(other, "").await.is_ok());
+            let read = axum::body::to_bytes(first.into_body(), size).await.unwrap();
+            assert_eq!(read.len(), size);
+            assert!(ask(busy, "").await.is_ok());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_that_nobody_reads_goes_to_the_disk_then_ends() {
+        let (room, memory) = (Arc::new(Semaphore::new(1)), Arc::new(vec![7; 5 << 20]));
+        struct Held(Arc<Vec<u8>>);
+        impl AsRef<[u8]> for Held {
+            fn as_ref(&self) -> &[u8] {
+                &self.0
+            }
+        }
+        let content = Content::from(Bytes::from_owner(Held(memory.clone())));
+        let kept = room.clone().acquire_owned().await.unwrap();
+        let mut body = sent(content, kept).into_data_stream();
+        assert!(body.next().await.unwrap().is_ok());
+        assert_eq!(Arc::strong_count(&memory), 2);
+        // Slow, but it reads.
+        for _ in 0..3 {
+            tokio::time::sleep(MAX_UNREAD_TIME - Duration::from_secs(1)).await;
+            assert_eq!(Arc::strong_count(&memory), 1);
+            assert_eq!(room.available_permits(), 0);
+            assert_eq!(body.next().await.unwrap().unwrap(), vec![7; 64 << 10]);
+        }
+        tokio::time::sleep(MAX_UNREAD_TIME * 2).await;
+        assert_eq!(room.available_permits(), 1);
+        // What was ready comes, then an error: it is not taken for the end.
+        assert!(body.next().await.unwrap().is_ok());
+        assert!(body.next().await.unwrap().is_err());
+        assert!(body.next().await.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_does_not_last_for_ever() {
+        // A longer pause would be the end in any case.
+        let pause = MAX_UNREAD_TIME - Duration::from_secs(1);
+        let size = 4 << 20;
+        let full: Aside = |_| Err(std::io::ErrorKind::StorageFull.into());
+        let most = most_time(size as u64);
+        assert!(most < MAX_ANSWER_TIME && most_time(1 << 40) == MAX_ANSWER_TIME);
+        for (aside, pause, most) in [
+            (content::aside as Aside, pause, most),
+            (full, Duration::from_secs(5), SOON + MAX_IN_MEMORY),
+        ] {
+            let room = Arc::new(Semaphore::new(1));
+            let kept = room.clone().acquire_owned().await.unwrap();
+            let content = Content::from(vec![7; size]);
+            let mut body = sent_or_aside(content, kept, aside).into_data_stream();
+            let start = tokio::time::Instant::now();
+            while body.next().await.unwrap().is_ok() {
+                tokio::time::sleep(pause).await;
+            }
+            // Two parts were ready, and the last one was being waited for.
+            let lasted = start.elapsed();
+            assert!(lasted >= most && lasted <= most + pause * 3, "{lasted:?}");
+            assert_eq!(room.available_permits(), 1);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_that_the_disk_does_not_take_is_still_sent() {
+        let content: Vec<u8> = (0..1u32 << 20).map(|i| (i / 1000) as u8).collect();
+        let full: Aside = |_| Err(std::io::ErrorKind::StorageFull.into());
+        let body = sent_or_aside(Content::from(content.clone()), (), full);
+        let mut body = body.into_data_stream();
+        let mut received = Vec::new();
+        while let Some(part) = body.next().await {
+            received.extend_from_slice(&part.unwrap());
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+        assert!(received == content);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_client_receives_everything() {
+        let content: Vec<u8> = (0..3u32 << 20).map(|i| (i / 1000) as u8).collect();
+        let mut body = sent(Content::from(content.clone()), ()).into_data_stream();
+        let mut received = Vec::new();
+        while let Some(part) = body.next().await {
+            received.extend_from_slice(&part.unwrap());
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        assert!(received == content);
     }
 
     #[tokio::test]

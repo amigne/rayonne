@@ -15,7 +15,7 @@ use crate::apart;
 use crate::content::Content;
 use crate::discarded;
 use crate::error::AppError;
-use crate::sources::Source;
+use crate::sources::{Pace, Source};
 use crate::storage::EncryptedStore;
 
 /// A cover that a source has.
@@ -70,6 +70,7 @@ pub async fn poor(
 pub async fn better(
     pool: &PgPool,
     store: &Arc<EncryptedStore>,
+    pace: &Pace,
     sources: &[Source],
     proposed: &[Proposed],
 ) -> Result<Option<Better>, AppError> {
@@ -77,7 +78,7 @@ pub async fn better(
         let Some(source) = sources.iter().find(|source| source.id() == one.source) else {
             continue;
         };
-        let Some(image) = source.cover(&one.id).await else {
+        let Some(image) = source.cover(pace, &one.id).await else {
             continue;
         };
         let Some(image) = apart::cover(&image).await? else {
@@ -174,7 +175,7 @@ pub async fn found_in_file(db: &mut PgConnection, book: Uuid, key: &str) -> sqlx
     let lacks: Option<bool> = sqlx::query_scalar(
         "SELECT cover_object_key IS NULL AND deleted_at IS NULL AND NOT EXISTS \
          (SELECT FROM book_origins o WHERE o.book_id = b.id AND o.field = 'cover' \
-          AND o.origin = 'person') FROM books b WHERE id = $1 FOR UPDATE",
+          AND o.origin = 'person') FROM books b WHERE id = $1 FOR NO KEY UPDATE",
     )
     .bind(book)
     .fetch_optional(&mut *db)

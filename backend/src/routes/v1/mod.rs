@@ -9,6 +9,7 @@ pub mod spec;
 pub mod tests;
 
 use std::collections::HashSet;
+use std::sync::LazyLock;
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, MatchedPath, Path, Query, Request, State};
@@ -71,7 +72,7 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         ] as [HeaderName; 5]);
     uploads
         .merge(covers)
-        .route("/openapi.json", get(|| async { Json(spec::spec()) }))
+        .route("/openapi.json", get(openapi_json))
         .route("/libraries", get(list_libraries))
         .route("/libraries/:id/trash", get(list_trash))
         .route("/changes", get(list_changes))
@@ -170,6 +171,11 @@ fn versions(headers: &HeaderMap) -> Option<Vec<String>> {
     Some(given.iter().map(version).collect())
 }
 
+async fn openapi_json() -> impl IntoResponse {
+    static SPEC: LazyLock<Bytes> = LazyLock::new(|| spec::spec().to_string().into());
+    super::openapi::json_once(&SPEC)
+}
+
 async fn list_libraries(
     State(state): State<AppState>,
     user: AuthUser,
@@ -194,7 +200,7 @@ async fn list_books(
 
     let page = books::find(&state, &scope, &query).await?;
     let bytes = records::weigh(&state.pool, &page.books).await?;
-    let room = state.comics.list_room(user.id, bytes).await?;
+    let room = state.comics.list_room(user.who(), bytes).await?;
     let found = Found {
         total: page.total,
         limit: page.limit,
@@ -348,7 +354,7 @@ async fn change_books(
         changed.truncate(end.max(1));
     }
     let bytes = weights[..changed.len()].iter().sum();
-    let room = state.comics.list_room(user.id, bytes).await?;
+    let room = state.comics.list_room(user.who(), bytes).await?;
     let records = records::read(&state.pool, &user, &changed).await?;
     let mut records = records.into_iter().peekable();
     let results: Vec<Value> = changes

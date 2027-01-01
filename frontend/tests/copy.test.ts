@@ -32,6 +32,7 @@ it.each([true, false])('copies without HTTPS, and knows whether it did: %s', asy
   expect(selected).toBe('one\ntwo');
   expect(onCopied).toHaveBeenCalledTimes(works ? 1 : 0);
   expect(button.textContent).toBe(works ? fr.copied : fr.copy);
+  expect(screen.queryAllByText(fr.copy_refused)).toHaveLength(works ? 0 : 1);
   expect(document.querySelector('textarea')).toBeNull();
   expect(document.activeElement).toBe(button);
 });

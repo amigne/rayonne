@@ -54,6 +54,10 @@ describe('the log of the cleaning', () => {
     expect(say({ code: 'converted', file: 'a.bmp', to: 'a.png', before: 2e6, after: 3e5 })).toBe(
       'image converted to PNG: a.png (2\u00a0MB → 0.3\u00a0MB)',
     );
+    expect(get(resultText)(file(), true)).toBe('This file would be made smaller.');
+    expect(get(resultText)(file({ result: 'unchanged' }), true)).toBe(
+      get(resultText)(file({ result: 'unchanged' })),
+    );
     const detail = { difference: 'image', file: 'a.png' };
     expect(get(resultText)(file({ result: 'refused', detail }))).toBe(
       'File left as it was: the final check refused the new one. The pixels of an image differ. (a.png)',

@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::edit::writable_book;
 use super::AppState;
 use crate::apart;
-use crate::auth::AuthUser;
+use crate::auth::{share, AuthUser};
 use crate::error::AppError;
 use crate::proposals::{answer, record, Extent};
 use crate::sources::{Lookup, Source};
@@ -70,7 +70,7 @@ async fn propose(
     // It goes through the names of the whole library.
     let pool = state.pool.clone();
     let compare = async move { answer(&pool, library_id, &record, found, Extent::Changes).await };
-    let turn = Turn::take_patiently(user.id).await?;
+    let turn = Turn::take_patiently(user.who()).await?;
     turn.run(compare).await.map(Json)
 }
 
@@ -98,12 +98,20 @@ async fn cover(
 ) -> Result<Response, AppError> {
     writable_book(&state, &user, book_id).await?;
     let source = source(&state, &source_id).await?;
-    image(&source, &cover_id).await
+    image(&state, &user, &source, &cover_id).await
 }
 
-pub async fn image(source: &Source, id: &str) -> Result<Response, AppError> {
-    let image = match source.cover(id).await {
-        Some(image) => apart::cover(&image).await?,
+pub async fn image(
+    state: &AppState,
+    user: &AuthUser,
+    source: &Source,
+    id: &str,
+) -> Result<Response, AppError> {
+    let image = match source.cover(&state.pace, id).await {
+        Some(image) => {
+            let _reading = share::to_read(user).await?;
+            apart::cover(&image).await?
+        }
         None => None,
     };
     let Some(image) = image else {
@@ -248,7 +256,7 @@ mod tests {
             answer,
             json!({ "matched": null, "cover": null, "proposals": {
                 "comments": "A captain hunts a whale.", "tags": ["Science Fiction", "Whales"],
-                "pubdate": "1851-01-01", "languages": ["eng"], "isbn": "9780142437247" } })
+                "pubdate": "1851", "languages": ["eng"], "isbn": "9780142437247" } })
         );
 
         let (headers, request) = fake.lock().unwrap().requests.remove(0);
@@ -293,7 +301,7 @@ mod tests {
             model.cloned().unwrap_or_default()
         };
         let expected = json!({ "id": "ai", "name": "claude-haiku-5-5", "server": "127.0.0.1",
-            "language": null });
+            "language": null, "languages": [], "covers": false });
         assert_eq!(recipient().await, expected);
 
         let settings = "/admin/settings/ai";
@@ -655,21 +663,21 @@ mod tests {
                 "978-2-07-036002-4",
                 "L'Étranger",
                 json!({ "authors": ["Albert Camus"], "publisher": "Gallimard",
-                    "pubdate": "1971-01-01", "languages": ["fra"] }),
+                    "pubdate": "1971", "languages": ["fra"] }),
             ),
             (
                 "dnb",
                 "9783257228007",
                 "Das Parfum: Die Geschichte eines Mörders",
                 json!({ "authors": ["Patrick Süskind"], "publisher": "Diogenes",
-                    "pubdate": "1994-01-01", "languages": ["deu"] }),
+                    "pubdate": "1994", "languages": ["deu"] }),
             ),
             (
                 "bne",
                 "9788437604947",
                 "Cien años de soledad",
                 json!({ "authors": ["Gabriel García Márquez"], "publisher": "Cátedra",
-                    "pubdate": "1984-01-01", "languages": ["spa"] }),
+                    "pubdate": "1984", "languages": ["spa"] }),
             ),
         ]
         .into_iter()

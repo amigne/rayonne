@@ -139,7 +139,8 @@ are read whole into memory: see [encryption.md](encryption.md#version-1).
 - A file that cannot be read is left out. The dialog lists these files, and so
   does `missing-files.txt` in the archive.
 - If the download stops, the archive is incomplete: start again. It cannot be
-  resumed.
+  resumed. It also stops when nothing of it is read for five minutes, or less than 32 MB
+  in ten minutes: do not pause it. Losing the right to export stops it too.
 - At most six exports run at a time, and two for each person.
 - The records of a library can have 512 MB together: descriptions, custom columns and articles count,
   not the files.
@@ -202,6 +203,12 @@ _Colorists_, _Letterers_, _Cover artists_ and _Translators_, with labels such as
 - An import reads them back, with the order of the people.
 - To rename or remove a writer or an artist in Calibre, change both the authors and the
   column: someone who is still in the column is an author again after the import.
+
+### Dates of books
+
+Calibre only has whole days. A book of which only the month or the year of publication is known has
+the first day there, and what is known, such as `1971` or `1971-03`, in the column _Issue date_. An
+import reads it back, unless the date was changed in Calibre.
 
 ### Newspapers and magazines
 

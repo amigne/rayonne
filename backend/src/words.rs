@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use unicode_normalization::UnicodeNormalization;
 
+use crate::auth::share::Who;
 use crate::error::AppError;
 
 /// Books of the libraries `$1` matching `$2` (and `$3`, the same as a LIKE pattern), best first: part
@@ -113,7 +114,7 @@ const MAX_SEARCHES_OF_PERSON: usize = 2;
 /// Far more than anybody types.
 const MAX_QUERY_CHARS: usize = 1000;
 
-type Searches = (Arc<Semaphore>, HashMap<Uuid, Arc<Semaphore>>);
+type Searches = (Arc<Semaphore>, HashMap<Who, Arc<Semaphore>>);
 static SEARCHES: Mutex<Option<Searches>> = Mutex::new(None);
 
 /// The right to run one search.
@@ -123,18 +124,18 @@ pub struct Turn {
 
 impl Turn {
     /// Waits for it, but not longer than a search can take.
-    pub async fn take(person: Uuid) -> Result<Self, AppError> {
+    pub async fn take(person: Who) -> Result<Self, AppError> {
         Self::among(&SEARCHES, person, LONGEST_SEARCH).await
     }
 
     /// Waits much longer, for what follows an answer that was paid.
-    pub async fn take_patiently(person: Uuid) -> Result<Self, AppError> {
+    pub async fn take_patiently(person: Who) -> Result<Self, AppError> {
         Self::among(&SEARCHES, person, LONGEST_SEARCH * 20).await
     }
 
     async fn among(
         searches: &Mutex<Option<Searches>>,
-        person: Uuid,
+        person: Who,
         longest: Duration,
     ) -> Result<Self, AppError> {
         let (all, own) = {
@@ -224,14 +225,16 @@ mod tests {
         let searches = Mutex::new(None);
         let longest = Duration::from_millis(500);
         let take = |person| Turn::among(&searches, person, longest);
-        let person = Uuid::new_v4();
+        let person = (Uuid::new_v4(), false);
         let mut turns = Vec::new();
         for _ in 0..MAX_SEARCHES_OF_PERSON {
             turns.push(take(person).await.unwrap());
         }
         assert!(matches!(take(person).await, Err(AppError::SearchBusy)));
         // Others can still search.
-        drop(take(Uuid::new_v4()).await.unwrap());
+        drop(take((Uuid::new_v4(), false)).await.unwrap());
+        // So can their programs.
+        drop(take((person.0, true)).await.unwrap());
 
         // The person leaves, but the search goes on.
         let (end, ended) = tokio::sync::oneshot::channel::<()>();

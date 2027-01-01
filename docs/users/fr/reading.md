@@ -6,15 +6,24 @@
 
 ## Lire
 
-**Lire**, sur la fiche d'un livre, l'ouvre dans le navigateur. Les EPUB, les PDF et les
-bandes dessinées CBZ et CBR sont pris en charge. Les autres formats peuvent être
-téléchargés, si vous en avez le droit.
+**Lire**, sur la fiche d'un livre, l'ouvre dans le navigateur. Les EPUB, les PDF, les
+livres Kindle (AZW3, AZW, MOBI et PRC), et les bandes dessinées CBZ et CBR sont pris en charge. Les autres
+formats peuvent être téléchargés, si vous en avez le droit.
+
+Rayonne prépare les livres Kindle peu après leur ajout : si vous en ouvrez un avant, il s'affiche
+dès qu'il est prêt. Un livre protégé par son vendeur ne peut pas être lu ici, et sa fiche
+l'indique : il peut seulement être téléchargé.
+
+Quand un livre a plusieurs de ces formats, le bouton nomme celui qu'il ouvre, comme
+**Lire** · EPUB. Le triangle à côté, **Choisir le format**, donne les autres. La fois suivante,
+sur tous vos appareils, le bouton propose d'abord le dernier format lu. Chaque format garde sa
+propre place.
 
 Sous **Sommaire**, la fiche du livre donne ses chapitres, quand un EPUB ou un PDF a une table
 des matières. Choisissez-en un pour ouvrir le livre à cet endroit. **Reprendre ma lecture** vous
 ramène ensuite à votre place. Après l'ajout d'un fichier, la liste met un moment à apparaître.
 
-Un gros EPUB met un moment à arriver : le lecteur montre la part déjà reçue. Si la connexion
+Un EPUB s'ouvre dès que ses premières pages sont là, et la suite arrive pendant la lecture. Si la connexion
 est coupée entre-temps, choisissez **Réessayer**.
 
 Rayonne retient votre place, et la retrouve sur un autre appareil. Un message vous prévient

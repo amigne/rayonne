@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::layer::{self, Page};
 use super::tesseract::Reading;
 use super::{second, MIN_CONFIDENCE};
-use crate::content::Content;
+use crate::content::{Builder, Content};
 use crate::poppler::{self, Input, PdfError};
 use crate::storage::EncryptedStore;
 
@@ -31,7 +31,8 @@ const MAX_TRIES: i16 = 3;
 const MAX_BYTES: usize = 512 << 20;
 /// Kilobytes and seconds of processor. The soft limit tells a file that takes too long from a
 /// process that the system stops.
-const LIMITS: &str = "ulimit -c 0; ulimit -v 4000000 2>/dev/null; \
+pub(super) const LIMITS: &str = "{ echo 1000 >/proc/self/oom_score_adj; } 2>/dev/null; \
+     ulimit -c 0; ulimit -v 4000000 2>/dev/null; \
      ulimit -t 605; ulimit -S -t 600; exec nice -n 10 \"$@\"";
 /// Pages that are compared, and the longest side of their images.
 const COMPARED: usize = 4;
@@ -239,7 +240,7 @@ impl Copier {
         Ok(true)
     }
 
-    async fn make(&self, job: &Job) -> Result<Vec<u8>, Problem> {
+    async fn make(&self, job: &Job) -> Result<Content, Problem> {
         let (store, key) = (self.store.clone(), job.source.clone());
         let original = tokio::task::spawn_blocking(move || store.whole(&key))
             .await
@@ -259,7 +260,7 @@ impl Copier {
     }
 
     /// Name and size of the copy in storage.
-    async fn stored(&self, file: Vec<u8>) -> Result<(String, i64), Problem> {
+    async fn stored(&self, file: Content) -> Result<(String, i64), Problem> {
         let (store, size) = (self.store.clone(), file.len() as i64);
         let key = tokio::task::spawn_blocking(move || store.store(&file))
             .await
@@ -308,8 +309,7 @@ fn is_recent(version: &str) -> bool {
 async fn add_text(
     original: &Content,
     readings: impl Iterator<Item = (i32, Reading)>,
-) -> Result<Vec<u8>, Problem> {
-    // The new file is held in memory.
+) -> Result<Content, Problem> {
     if original.len() > MAX_BYTES {
         return Err(Problem::TooLarge);
     }
@@ -350,8 +350,11 @@ async fn add_text(
     let update = format!("--update-from-json={}", change.path);
     // Far more than any layer of text adds.
     let most = 2 * original.len() as u64 + (64 << 20);
-    let (status, made) = qpdf_within(most, &[&input.path, &update, "-"]).await?;
+    // In a temporary file if it is large.
+    let mut made = Builder::new(original.len() as u64);
+    let status = qpdf_into(most, &[&input.path, &update, "-"], &mut made).await?;
     ensure_done(status)?;
+    let made = made.finish().context("temporary file")?;
     let read: Vec<i32> = words.iter().map(|(page, ..)| *page as i32).collect();
     // Before the new file is compared, which takes memory too.
     drop((input, change, objects, words));
@@ -387,7 +390,7 @@ async fn info(file: impl Into<Input<'_>>) -> Result<String, PdfError> {
 /// Whether the new file has the same pages, that look the same, and their text.
 async fn check(
     original: &Content,
-    made: &[u8],
+    made: &Content,
     pages: &[Page],
     read: &[i32],
 ) -> Result<(), Problem> {
@@ -457,12 +460,22 @@ async fn qpdf(arguments: &[&str]) -> Result<(Option<i32>, Vec<u8>), PdfError> {
 }
 
 async fn qpdf_within(max: u64, arguments: &[&str]) -> Result<(Option<i32>, Vec<u8>), PdfError> {
+    let mut output = Vec::new();
+    let status = qpdf_into(max, arguments, &mut output).await?;
+    Ok((status, output))
+}
+
+async fn qpdf_into(
+    max: u64,
+    arguments: &[&str],
+    output: &mut (dyn Write + Send),
+) -> Result<Option<i32>, PdfError> {
     let arguments = [&["-c", LIMITS, "sh", TOOL], arguments].concat();
-    let (output, status) = poppler::execute("sh", &arguments, &[][..], max, TIMEOUT).await?;
+    let status = poppler::execute_into("sh", &arguments, &[][..], max, TIMEOUT, output).await?;
     let stopped = PdfError::from_status(status, format!("qpdf was stopped ({status})"));
     match stopped.is_passing() {
         true => Err(stopped),
-        false => Ok((status.code(), output)),
+        false => Ok(status.code()),
     }
 }
 

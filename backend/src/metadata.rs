@@ -17,6 +17,8 @@ use crate::content::Content;
 use crate::cover;
 use crate::error::AppError;
 use crate::isbn;
+use crate::issues;
+use crate::kindle::{self, Kindle};
 use crate::poppler::{self, PdfError};
 use crate::roles::{self, Role, Roles};
 use crate::style;
@@ -25,7 +27,7 @@ use crate::xml;
 
 const OPF_NS: &str = "http://www.idpf.org/2007/opf";
 const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
-const FORMATS: [&str; 4] = ["EPUB", "PDF", "CBZ", "CBR"];
+const FORMATS: [&str; 8] = ["EPUB", "PDF", "CBZ", "CBR", "AZW3", "AZW", "MOBI", "PRC"];
 const PDF_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_NAME_CHARS: usize = 500;
 const MAX_TAGS: usize = 50;
@@ -38,6 +40,9 @@ static INSPECTIONS: Semaphore = Semaphore::const_new(4);
 #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ExtractedMeta {
     pub title: String,
+    /// It has no title of its own: this one is the name of the file.
+    #[serde(default)]
+    pub title_is_file_name: bool,
     pub authors: Vec<String>,
     pub roles: Roles,
     pub language: Option<String>,
@@ -115,6 +120,13 @@ async fn inspect_now(
 ) -> Result<(&'static str, ExtractedMeta), AppError> {
     let content = data.clone();
     let format = blocking(move || content_format(&content)).await?;
+    // Their names say little of which one it is.
+    let format = format.map(
+        |format| match format == KINDLE && kindle::is_format(claimed) {
+            true => claimed,
+            false => format,
+        },
+    );
     let is_comic = |format: &str| matches!(format, "CBZ" | "CBR");
     let format = match format {
         Some(format) if format == claimed || (is_comic(format) && is_comic(claimed)) => format,
@@ -126,11 +138,12 @@ async fn inspect_now(
         }
     };
     let mut meta = match format {
-        "PDF" => pdf(&data).await,
+        "PDF" => pdf(&data).await?,
         _ => apart::read_json(Task::Metadata(format), &data).await?,
     };
     if meta.title.is_empty() {
         meta.title = title_from_filename(filename);
+        meta.title_is_file_name = true;
     }
     let meta = blocking(move || {
         meta.bound();
@@ -142,10 +155,11 @@ async fn inspect_now(
     Ok((format, meta.await?))
 }
 
-/// The metadata of an EPUB or of a comic, before they have limits.
+/// The metadata of any file but a PDF, before they have limits.
 pub fn of_archive(format: &str, data: Bytes) -> Result<ExtractedMeta, AppError> {
     match format {
         "EPUB" => of_epub(&data),
+        format if kindle::is_format(format) => of_kindle(&data),
         _ => comic(data),
     }
 }
@@ -153,6 +167,9 @@ pub fn of_archive(format: &str, data: Bytes) -> Result<ExtractedMeta, AppError> 
 fn content_format(data: &[u8]) -> Result<Option<&'static str>, AppError> {
     if data.starts_with(b"Rar!\x1a\x07") {
         return Ok(Some("CBR"));
+    }
+    if kindle::is_kindle(data) {
+        return Ok(Some(KINDLE));
     }
     if data.starts_with(b"PK\x03\x04") {
         let is_epub = open_zip(data)?.index_for_name(CONTAINER).is_some();
@@ -168,7 +185,10 @@ fn content_format(data: &[u8]) -> Result<Option<&'static str>, AppError> {
     Ok(is_pdf.then_some("PDF"))
 }
 
-fn title_from_filename(filename: &str) -> String {
+/// What a file for Kindle is, before its name says which one.
+const KINDLE: &str = "KINDLE";
+
+pub fn title_from_filename(filename: &str) -> String {
     let stem = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
     let stem = stem.rsplit_once('.').map(|(s, _)| s).unwrap_or(stem);
     // Nobody knows here in which language to say that it has none.
@@ -193,20 +213,18 @@ fn names<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     names.take(MAX_NAMES).collect()
 }
 
-/// A year, a month or a day, with anything after it, as `YYYY-MM-DD`.
+/// Calibre writes this one when it knows none.
 const NO_DATE: &str = "0101-01-01";
 
+/// A day, a month or a year, with anything after it: only what is told.
 fn date(text: &str) -> Option<String> {
     let text = text.trim();
-    let day = text.get(..10).map(str::to_string);
-    let month = text.get(..7).map(|month| format!("{month}-01"));
-    let year = text.get(..4).map(|year| format!("{year}-01-01"));
-    [day, month, year]
+    [10, 7, 4]
         .into_iter()
-        .flatten()
-        .find(|d| is_date(d))
-        // Calibre writes this one when it knows none.
-        .filter(|d| d != NO_DATE)
+        .filter_map(|length| text.get(..length))
+        .find(|date| issues::read_date(date).is_some())
+        .filter(|date| !NO_DATE.starts_with(date))
+        .map(str::to_string)
 }
 
 pub fn node_text(n: Node) -> String {
@@ -225,6 +243,39 @@ fn description(text: &str) -> Option<String> {
     let text = text.replace(|c: char| c.is_control() && c != '\n', " ");
     let text: String = text.trim().chars().take(MAX_DESCRIPTION_CHARS).collect();
     (!text.is_empty()).then_some(text)
+}
+
+// ----- Kindle -----------------------------------------------------------
+
+/// What a file for Kindle says about itself, protected or not. Its fields have numbers.
+fn of_kindle(data: &[u8]) -> Result<ExtractedMeta, AppError> {
+    let book = Kindle::open(data)?;
+    book.check()?;
+    let first = |field| book.texts(field).into_iter().next();
+    // A name can hold several, such as "Dumas, Alexandre; Maquet, Auguste".
+    let split = |field| {
+        let texts = book.texts(field).into_iter();
+        let texts = texts.flat_map(|text| text.split(';').map(str::to_string).collect::<Vec<_>>());
+        texts.collect::<Vec<String>>()
+    };
+    let isbns: Vec<String> = book
+        .texts(104)
+        .iter()
+        .map(|n| format!("ISBN {n}"))
+        .collect();
+    let tags = names(split(105).iter().map(String::as_str));
+    Ok(ExtractedMeta {
+        title: book.title().as_deref().and_then(clean).unwrap_or_default(),
+        authors: names(split(100).iter().map(String::as_str)),
+        language: book.language().as_deref().and_then(clean),
+        publisher: first(101).as_deref().and_then(clean),
+        description: first(103).as_deref().and_then(description),
+        isbn: isbn::find("AZW3", &isbns, &isbn::Texts::default()).sure,
+        pubdate: first(106).as_deref().and_then(date),
+        tags: tags.into_iter().take(MAX_TAGS).collect(),
+        cover: book.cover().and_then(cover::from_image),
+        ..Default::default()
+    })
 }
 
 // ----- EPUB -------------------------------------------------------------
@@ -365,6 +416,41 @@ pub fn of_epub(data: &[u8]) -> Result<ExtractedMeta, AppError> {
     Ok(meta)
 }
 
+/// What a package gives as its cover: an image, or a page that shows it. `named` is the content
+/// of its `meta` element with this name.
+pub fn cover_addresses<'a>(
+    package: &'a roxmltree::Document,
+    named: Option<&'a str>,
+) -> Vec<&'a str> {
+    let items = || {
+        let items = package.descendants().filter(|n| n.is_element());
+        let items = items.filter(|n| n.tag_name().name() == "item");
+        items.filter_map(|n| Some((n, n.attribute("href")?)))
+    };
+    let declared = items().find(|(n, _)| {
+        let properties = n.attribute("properties").unwrap_or_default();
+        properties.split(' ').any(|p| p == "cover-image")
+    });
+    // Some give its address instead of its identifier, or name its page.
+    let named = named.filter(|name| !name.is_empty()).map(|name| {
+        let item = items().find(|(n, _)| n.attribute("id") == Some(name));
+        item.map_or(name, |(_, href)| href)
+    });
+    let declared = declared.map(|(_, href)| href);
+    declared.into_iter().chain(named).collect()
+}
+
+/// The page that the `guide` of a package gives as the cover.
+pub fn cover_of_guide<'a>(package: &'a roxmltree::Document) -> Option<&'a str> {
+    let references = package.descendants().filter(|n| n.is_element());
+    let mut references = references.filter(|n| n.tag_name().name() == "reference");
+    let cover = references.find(|n| {
+        let kind = n.attribute("type").unwrap_or_default();
+        kind.eq_ignore_ascii_case("cover")
+    });
+    cover?.attribute("href")
+}
+
 /// The cover that an EPUB names, or else the image that is clearly its cover. See
 /// docs/metadata.md.
 fn epub_cover(
@@ -384,17 +470,8 @@ fn epub_cover(
         Some((path, content))
     };
 
-    let declared = items().find(|(n, _)| {
-        let properties = n.attribute("properties").unwrap_or_default();
-        properties.split(' ').any(|p| p == "cover-image")
-    });
-    // Some give its address instead of its identifier, or name its page.
-    let named = named.filter(|name| !name.is_empty()).map(|name| {
-        let item = items().find(|(n, _)| n.attribute("id") == Some(name));
-        item.map_or(name, |(_, href)| href)
-    });
     let mut pages = Vec::new();
-    for href in declared.map(|(_, href)| href).into_iter().chain(named) {
+    for href in cover_addresses(package, named) {
         let Some((path, content)) = read(href) else {
             continue;
         };
@@ -410,13 +487,8 @@ fn epub_cover(
         let is_good = cover::flaw(image).is_none();
         is_good.then(|| cover::from_image(image)).flatten()
     };
-    let guide = elements("reference").find(|n| {
-        let kind = n.attribute("type").unwrap_or_default();
-        kind.eq_ignore_ascii_case("cover")
-    });
-    let guide = guide.and_then(|n| n.attribute("href"));
     pages.extend(
-        guide
+        cover_of_guide(package)
             .and_then(&mut read)
             .map(|(path, page)| (path, page, true)),
     );
@@ -455,7 +527,7 @@ fn epub_cover(
 }
 
 /// The place of the image that a page of an EPUB shows, if it is the only one.
-fn only_image(path: &str, page: &[u8], may_have_text: bool) -> Option<String> {
+pub fn only_image(path: &str, page: &[u8], may_have_text: bool) -> Option<String> {
     if page.len() > MAX_PAGE_BYTES {
         return None;
     }
@@ -567,10 +639,16 @@ fn comic_info(xml: &[u8]) -> ExtractedMeta {
         (Some(series), Some(issue)) => Some(format!("{series} #{issue}")),
         _ => series.clone(),
     });
-    let part = |name, missing| field(name).map_or(Some(missing), |n| n.parse::<u32>().ok());
+    let part = |name| field(name).and_then(|n| n.parse::<u32>().ok());
     let pubdate = field("Year").and_then(|year| {
-        let (month, day) = (part("Month", 1)?, part("Day", 1)?);
-        date(&format!("{year:0>4}-{month:02}-{day:02}"))
+        let mut text = format!("{year:0>4}");
+        if let Some(month) = part("Month") {
+            text += &format!("-{month:02}");
+            if let Some(day) = part("Day") {
+                text += &format!("-{day:02}");
+            }
+        }
+        date(&text)
     });
     let mut tags = list(&["Genre", "Tags"]);
     tags.truncate(MAX_TAGS);
@@ -603,28 +681,20 @@ fn number(text: &str) -> Option<f64> {
 // ----- PDF --------------------------------------------------------------
 
 /// Reads a PDF with Poppler. A file it cannot open, for instance because it asks
-/// for a password, has no metadata.
-async fn pdf(data: &Content) -> ExtractedMeta {
-    let run = |tool, arguments, max| async move {
-        match poppler::run(tool, arguments, data, max, PDF_TIMEOUT).await {
-            Ok(output) => output,
-            Err(PdfError::NoTool) => {
-                tracing::warn!("{tool} (poppler-utils) is not installed: no metadata from PDFs");
-                Vec::new()
-            }
-            Err(PdfError::File(e)) => {
-                tracing::debug!(error = %e, "{tool}");
-                Vec::new()
-            }
-        }
-    };
-    let first_page = "-q -jpeg -singlefile -f 1 -l 1 -scale-to 1600 -";
-    let first_page: Vec<&str> = first_page.split(' ').collect();
+/// for a password, has no metadata. Fails if the system stopped what reads them.
+async fn pdf(data: &Content) -> Result<ExtractedMeta, AppError> {
+    let run = |tool, arguments, max| told(tool, arguments, data, max);
     let (info, xmp, page) = tokio::join!(
         run("pdfinfo", &["-enc", "UTF-8", "-"], 1 << 20),
         run("pdfinfo", &["-meta", "-"], 4 << 20),
-        run("pdftoppm", &first_page, MAX_ENTRY_BYTES),
+        first_page(data),
     );
+    let (info, xmp) = (info?, xmp?);
+    let page = match page {
+        Ok(page) => page,
+        // The others have ended since. The book can do without a cover, not with a part of it.
+        Err(_) => first_page(data).await.unwrap_or_default(),
+    };
     let read = blocking(move || {
         let xmp = String::from_utf8_lossy(&xmp);
         let (title, authors) = pdf_info(&String::from_utf8_lossy(&info), &xmp);
@@ -636,20 +706,54 @@ async fn pdf(data: &Content) -> ExtractedMeta {
             ..ExtractedMeta::default()
         })
     });
-    read.await.unwrap_or_default()
+    Ok(read.await.unwrap_or_default())
+}
+
+/// The first page of a PDF, as JPEG.
+pub async fn first_page(data: &Content) -> Result<Vec<u8>, AppError> {
+    let arguments = "-q -jpeg -singlefile -f 1 -l 1 -scale-to 1600 -";
+    let arguments: Vec<&str> = arguments.split(' ').collect();
+    told("pdftoppm", &arguments, data, MAX_ENTRY_BYTES).await
+}
+
+/// What a tool says of a PDF, or nothing if it cannot read it. Fails if the system stopped it.
+pub async fn told(
+    tool: &str,
+    arguments: &[&str],
+    data: &Content,
+    max: u64,
+) -> Result<Vec<u8>, AppError> {
+    match poppler::run(tool, arguments, data, max, PDF_TIMEOUT).await {
+        Ok(output) => Ok(output),
+        Err(PdfError::NoTool) => {
+            tracing::warn!("{tool} (poppler-utils) is not installed: no metadata from PDFs");
+            Ok(Vec::new())
+        }
+        Err(PdfError::File(e)) if e.is::<std::io::Error>() => {
+            Err(AppError::Internal(format!("{tool}: {e:#}")))
+        }
+        Err(PdfError::File(e)) => {
+            tracing::debug!(error = %e, "{tool}");
+            Ok(Vec::new())
+        }
+    }
 }
 
 /// The ISBNs in the properties of a PDF.
-pub async fn pdf_isbns(data: &Content) -> Vec<String> {
-    let run = |arguments: &'static [&'static str]| async move {
-        let output = poppler::run("pdfinfo", arguments, data, 4 << 20, PDF_TIMEOUT).await;
-        String::from_utf8_lossy(&output.unwrap_or_default()).into_owned()
-    };
-    let (info, xmp) = tokio::join!(run(&["-enc", "UTF-8", "-"]), run(&["-meta", "-"]));
+pub async fn pdf_isbns(data: &Content) -> Result<Vec<String>, AppError> {
+    let (info, xmp) = tokio::join!(
+        told("pdfinfo", &["-enc", "UTF-8", "-"], data, 4 << 20),
+        told("pdfinfo", &["-meta", "-"], data, 4 << 20),
+    );
+    let (info, xmp) = (info?, xmp?);
+    let (info, xmp) = (
+        String::from_utf8_lossy(&info),
+        String::from_utf8_lossy(&xmp),
+    );
     let mut found = xmp_isbns(&xmp);
     let lines = info.lines().filter(|line| is_isbn("", line));
     found.extend(lines.map(str::to_string));
-    found
+    Ok(found)
 }
 
 fn xmp_isbns(xmp: &str) -> Vec<String> {
@@ -796,7 +900,8 @@ mod tests {
             ("a.cbr", comic(), Ok("CBZ")),
             ("a.cbz", rar(&[("1.jpg", JPEG)]), Ok("CBR")),
             ("a.exe", program(b""), Err("unsupported_format")),
-            ("a.mobi", b"BOOKMOBI".to_vec(), Err("unsupported_format")),
+            ("a.mobi", b"BOOKMOBI".to_vec(), Err("wrong_content")),
+            ("a.kfx", b"CONT".to_vec(), Err("unsupported_format")),
             ("a", sample_pdf(&["x"]), Err("unsupported_format")),
             ("a.epub", program(b""), Err("wrong_content")),
             ("a.pdf", program(b"%PDF-1.4"), Err("wrong_content")),
@@ -959,7 +1064,7 @@ mod tests {
             language: Some("en".into()),
             series: Some("Notes".into()),
             series_index: Some(2.5),
-            pubdate: Some("1843-10-01".into()),
+            pubdate: Some("1843-10".into()),
             tags: vec!["Maths".into()],
             ..ExtractedMeta::default()
         };
@@ -993,7 +1098,7 @@ mod tests {
                 description: Some("One.\nTwo.".into()),
                 series: Some("Tintin".into()),
                 series_index: Some(4.0),
-                pubdate: Some("1934-10-01".into()),
+                pubdate: Some("1934-10".into()),
                 tags: vec!["Adventure".into(), "Travel".into()],
                 cover: Some(page.clone()),
                 ..ExtractedMeta::default()
@@ -1108,7 +1213,7 @@ mod tests {
         assert_eq!(book["series_index"], 5.0);
         assert_eq!(book["tags"], serde_json::json!(["Adventure"]));
         assert_eq!(book["formats"][0]["format"], "CBZ");
-        assert!(book["pubdate"].as_str().unwrap().starts_with("1936-01-01"));
+        assert_eq!(book["pubdate"], "1936");
         let (status, cover) = app.get(&writer, &format!("/books/{id}/cover")).await;
         assert_eq!(status, StatusCode::OK);
         assert!(cover.starts_with(&[0xFF, 0xD8]));

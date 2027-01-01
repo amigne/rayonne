@@ -14,7 +14,7 @@ appears if you have the right to download in this library.
 You need to be one of its administrators.
 
 1. Choose **Export** in **Manage**, then **Download**.
-2. Wait for the end of the download. If it stops, start again.
+2. Wait for the end of the download, without pausing it. If it stops, start again.
 3. Unpack the ZIP archive.
 4. In Calibre, open the library menu, then *Switch/create library*, and choose the
    unpacked folder.

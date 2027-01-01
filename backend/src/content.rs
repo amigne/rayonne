@@ -35,6 +35,16 @@ impl Content {
     }
 }
 
+/// The same content, in a temporary file.
+pub fn aside(content: Content) -> io::Result<Content> {
+    if content.file.is_some() {
+        return Ok(content);
+    }
+    let mut file = Builder::with_memory(content.len() as u64, 0);
+    file.write_all(&content)?;
+    file.finish()
+}
+
 impl Deref for Content {
     type Target = [u8];
 
@@ -89,6 +99,14 @@ impl Builder {
         }
     }
 
+    /// Same, for one that goes to a file sooner.
+    pub fn with_memory(size: u64, max_in_memory: u64) -> Self {
+        Self {
+            max_in_memory,
+            ..Self::new(if size > max_in_memory { u64::MAX } else { size })
+        }
+    }
+
     pub fn finish(self) -> io::Result<Content> {
         let Some(file) = self.file else {
             return Ok(self.memory.into());
@@ -132,7 +150,8 @@ impl Write for Builder {
     }
 }
 
-fn ensure_room() -> io::Result<()> {
+/// Refuses to go on when the temporary folder is nearly full.
+pub fn ensure_room() -> io::Result<()> {
     match storage::room(&std::env::temp_dir()) {
         Some(room) if room < RESERVE => Err(io::Error::new(
             io::ErrorKind::StorageFull,
@@ -142,7 +161,8 @@ fn ensure_room() -> io::Result<()> {
     }
 }
 
-fn temporary() -> io::Result<File> {
+/// A file without a name, that nobody else can open.
+pub fn temporary() -> io::Result<File> {
     let path = std::env::temp_dir().join(format!("rayonne-{}", uuid::Uuid::new_v4().simple()));
     let file = OpenOptions::new()
         .read(true)

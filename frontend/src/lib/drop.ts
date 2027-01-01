@@ -50,6 +50,8 @@ const FORMAT_OF_TYPE: Record<string, string> = {
   'application/x-cbz': 'CBZ',
   'application/vnd.comicbook-rar': 'CBR',
   'application/x-cbr': 'CBR',
+  'application/vnd.amazon.mobi8-ebook': 'AZW3',
+  'application/x-mobipocket-ebook': 'MOBI',
 };
 
 /** The format of the file being dragged. Its name is only known once it is dropped, and

@@ -6,6 +6,110 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ## [Unreleased]
 
+The database is updated when the server starts: make a backup first, which is needed to go back to
+0.0.2. Downloading `docker-compose.yml` again is optional.
+
+### Added
+
+- The button that reads a book chooses the format, when the browser can read several of them. It
+  starts with the one that you read last.
+- Several books can be chosen in the grid and in the list as in a file manager: with a rectangle, with
+  Ctrl or Shift and a click, or with the keyboard alone. All of them can go to the trash or to
+  another library at once, 5,000 at most, and *Undo* brings them back. Those that cannot be moved are
+  named.
+- The metadata of several books can be changed together: a value for all, names to add or to remove,
+  numbers in a series. A summary comes first, all the books change or none, and *Undo* gives them
+  their former values back.
+- AZW3, AZW, MOBI and PRC files, for Kindle, can be added, read in the browser and searched like the others. So
+  can those that libraries already had from Calibre. The file that was added is the one that people
+  download. A protected one is kept, but cannot be read here.
+- Other catalogues can be asked about books, with source modules: small programs, in any language, that
+  follow a [published contract](docs/source-modules.md). The global administrator adds them under
+  *Metadata sources*, tries them first, and chooses whether they also complete new books. An example and
+  a command that checks a module come with it.
+- The AI can write a summary and tags for the books that no source knows, if it says that it knows
+  them. An administrator of the library turns this on in *Automatic completion*. What it wrote is
+  marked, and to check.
+- The cover of a document can be chosen in *Edit metadata* among the images of its files, those of the
+  sources, an image of the device, or one at an address of the web. An image can be dropped there too.
+- A book hidden in the EPUB file of another one is taken out, and added to the library with the tag
+  `SYSTEM:Embedded`. The cleaning of files used to delete it when nothing in the book named it. For the
+  books that are already there, start *Clean the files*: only those that were left as damaged are looked
+  at again by themselves.
+- The cleaning of EPUB files also removes those that a book lists but never uses. *Simulate* says what a
+  cleaning would do, and changes nothing.
+- The publication date of a book or a comic can be a day, a month, a year alone, or unknown. Files and
+  sources that only give a year no longer make it January 1, and a date set to *Unknown* is not looked
+  for again. The update shows the dates of January 1 that nobody entered or confirmed here as a year
+  alone, since they nearly always come from one. A book really published on that day only shows its year
+  too: give the day again in *Edit metadata*, for one book or for several. In the API, `date_precision`
+  tells what is known of `pubdate`, which stays a whole day.
+- A library can be hidden from the account of someone, until they give their password again. It hides
+  again after a delay, or at once with F8 or *Hide now*. API tokens, assistants and reading
+  applications do not reach it.
+- The page of a book has links to look for it on Amazon, on Kobo and on the other sites that the
+  global administrator chose, first on those in its language. They lead to its own page when Calibre
+  gave its Amazon identifier, or else search for its ISBN, or its title. The sites are now under
+  *Bookshops* in the administration, where those of Amazon are added without typing an address.
+  Those that you had chosen stay as they were.
+
+### Changed
+
+- Comics open at once, whatever their size: only the pages that are read are taken from the storage,
+  and a large comic no longer holds up those who open another one. The list of the pages of a CBR is
+  kept, encrypted, so that opening it again is as fast.
+- An EPUB opens once its first pages came, whatever its size: its images, fonts and styles are
+  loaded when they are needed, and the next chapter in advance. After a cut of the connection,
+  a button asks again for what did not come.
+- The pages of a comic can have 192 MiB each once unpacked, instead of 64. When a page cannot be shown,
+  a button goes on to the next one.
+- The actions for the documents chosen are in a menu, in a bar that stays at the bottom.
+- Programs that send two identifiers of the same type for a book are refused, as in the dialog.
+- EPUBs that were left as damaged, such as those with a document type, are looked at again by
+  themselves, once.
+
+### Fixed
+
+- When an EPUB lists an image, a font or a style that it does not hold, the next ones are right.
+- A page of a comic that is not an image says so, instead of *Something went wrong*.
+- When the system stops a tool that reads a PDF, for want of memory, the file is read again later:
+  a cut text, list of chapters, ISBN or cover is no longer kept. Waiting for its turn no longer
+  counts as a failed try.
+- *Try failed files again* also looks for the ISBN, the length and the scanned pages of these files.
+- Correcting the title or the authors of a book that waits for its completion forgets what was said of
+  the former ones, as correcting its ISBN did: it no longer gets the summary of another book.
+- When memory is short, the system stops the reading of scans before the server.
+- After the embeddings server was off behind a proxy, books that were put aside come back at once.
+- A failure that comes once a dialog is closed is told in most dialogs, and a late answer no
+  longer closes another one. The window of the members of a library stays until a change ends.
+- A note that could not be saved is sent again when the book is closed, and given back if it still
+  cannot be. Deleting its passage forgets it.
+- A click on a button right after a name was typed in a list, such as an author or a tag, is no longer
+  lost.
+- A button that copies says when the browser refuses.
+- Sources that only found a book by its title no longer replace the publisher or the date that its
+  file gives, even when several of them agree.
+- When the AI chooses between dates, the day or the month that was known is kept.
+- Choosing an annotation, or following a link of a PDF, keeps the place where you were: *Back to where I
+  was* goes there.
+- The cleaning of an EPUB keeps the images whose address is written with `\`, as some programs for
+  Windows do. That of a comic keeps the comment of its archive.
+- Replacing or removing the file of a book, or deleting an account, no longer fails now and then while
+  the text of a book is being read. An answer of which nothing is read for five minutes ends,
+  exports too.
+- Files and exports stop being sent once their reader lost access to the library.
+- Removing two files of a book at the same time can no longer leave it without any.
+- API: `HEAD` also works with parameters in the address.
+- A password link leaves the screen once the account is deactivated, or has another address: it was no
+  longer good. Saving the settings of registration only changes what was changed there.
+- One person can receive 16 files at the same time, and the server has 2,000 connections at most.
+- A comic in a solid RAR archive no longer unpacks all its pages again for each one.
+- Changing the name of an account no longer puts back its address or its role, when someone else had just
+  changed them.
+- A comic whose file names are in an old encoding, such as Shift-JIS, is left as it is: the cleaning
+  wrote a part of them in another way, and other programs then showed the pages in another order. Names
+  in UTF-8 that do not say so are now all marked as such, for the same reason.
+
 ## [0.0.2] - 2026-12-30
 
 The database is updated when the server starts: make a backup first, which is needed to go back to

@@ -33,7 +33,7 @@ async fn duplicates(
     Path(library): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_write(&state.pool, &user, library).await?;
-    let turn = Turn::take(user.id).await?;
+    let turn = Turn::take(user.who()).await?;
     let fields = turn.run(async move {
         let mut fields = Map::new();
         for field in Field::ALL {

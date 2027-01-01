@@ -69,7 +69,10 @@ test('sharing a library, with the rights of each role', async ({
   await again();
   await expect(member.heading(library)).toBeVisible();
   await expect(member.addBook).toHaveCount(0);
-  await expect(member.button('manage')).toHaveCount(0);
+  // Anyone can hide a library from their own screen, and that is all.
+  await member.button('manage').click();
+  await expect(member.page.getByRole('menuitem')).toHaveText([member.t('hidden_hide')]);
+  await member.page.keyboard.press('Escape');
   const edit = { name: member.t('edit_metadata') };
   const record = await member.open('Emma');
   await expect(record.getByRole('button', { name: member.t('read') })).toBeVisible();

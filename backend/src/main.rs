@@ -18,6 +18,7 @@ mod clean;
 mod comic;
 mod complete;
 mod config;
+mod connections;
 mod content;
 mod contents;
 mod cover;
@@ -33,9 +34,11 @@ mod form;
 mod import;
 mod imports;
 mod indexer;
+mod inside;
 mod isbn;
 mod issues;
 mod kind;
+mod kindle;
 mod languages;
 mod looks;
 mod mailer;
@@ -45,12 +48,15 @@ mod metadata;
 mod migrations;
 mod names;
 mod nextcloud;
+mod outlines;
 mod outside;
+mod partial;
 mod passages;
 mod periodicals;
 mod poppler;
 mod proposals;
 mod ratelimit;
+mod reading_copies;
 mod records;
 mod roles;
 mod routes;
@@ -101,6 +107,9 @@ async fn serve(args: Vec<String>) -> anyhow::Result<()> {
     }
     let is_worker = args == ["worker"];
     if scans::paddle::run(&args)? {
+        return Ok(());
+    }
+    if sources::modules::check::run(&args).await? {
         return Ok(());
     }
     if !is_worker && maintenance::run(&args).await? {
@@ -194,9 +203,9 @@ async fn serve(args: Vec<String>) -> anyhow::Result<()> {
     );
 
     let addr: SocketAddr = config.bind_addr.parse().context("invalid RAYONNE_BIND")?;
-    let listener = tokio::net::TcpListener::bind(addr).await?;
+    let listener = connections::listen(addr)?;
     tracing::info!("Rayonne listens on http://{addr}");
-    axum::serve(listener, app).await?;
+    connections::serve(listener, app).await;
     Ok(())
 }
 

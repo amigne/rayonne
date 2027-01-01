@@ -10,13 +10,17 @@
   import type { Snippet } from 'svelte';
   import googleLogo from '../assets/powered-by-google.png';
   import { api, authBlob, type BookRecord, type Proposals } from '../lib/api';
-  import { LICENSES, takenFrom } from '../lib/completion';
+  import { licenses, takenFrom } from '../lib/completion';
+  import { nameModules } from '../lib/modules';
   import { keepNewIdentifiers } from '../lib/identifiers';
-  import { explain, t, tFor } from '../lib/i18n';
+  import { dateChange } from '../lib/issues';
+  import { explain, issueDate, t, tFor } from '../lib/i18n';
+  import { presence, tellLate } from '../lib/late';
   import { languageName } from '../lib/languages';
   import { roles, type Roles } from '../lib/people';
   import { holdDialog } from '../lib/unsaved.svelte';
   import Cover from './Cover.svelte';
+  import IssueDate from './IssueDate.svelte';
   import LanguagesInput from './LanguagesInput.svelte';
   import ListInput from './ListInput.svelte';
 
@@ -59,6 +63,8 @@
     onEdited?: () => void;
   } = $props();
 
+  $effect(() => nameModules(sources.map(({ id }) => id)));
+
   // Values are compared with the book as it was at first.
   // svelte-ignore state_referenced_locally
   const original = book;
@@ -90,6 +96,7 @@
     isbn: '',
   });
   let error = $state('');
+  const here = presence();
   let tagInput = $state<ListInput>();
   let authorInput = $state<ListInput>();
   let languageInput = $state<LanguagesInput>();
@@ -105,9 +112,10 @@
 
   holdDialog(() => count > 0 && 'changes');
 
-  /** What makes two spellings the same. */
+  /** What makes two spellings the same. Marks other than accents change the letters of many scripts. */
   function plain(text: string): string {
-    const letters = text.normalize('NFD').replace(/[^\p{L}\p{N}\p{Mc}+#]/gu, '');
+    const bare = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const letters = bare.replace(/[^\p{L}\p{N}\p{M}+#]/gu, '');
     return letters.toLowerCase() || text;
   }
 
@@ -137,8 +145,8 @@
       const add = (field: Field | 'tags', text: string | undefined, key = text && plain(text)) => {
         if (!text || !key) return;
         const same = out[field].find((c) => c.key === key);
-        if (same) same.origins.push(source);
-        else out[field].push({ key, text, origins: [source] });
+        if (!same) out[field].push({ key, text, origins: [source] });
+        else if (!same.origins.includes(source)) same.origins.push(source);
       };
       const p: Proposals = answer.proposals;
       if (images[source.id]) add('cover', source.name, source.id);
@@ -234,7 +242,7 @@
       out.series_index = now.series_index ?? 1;
     }
     if (taken.publisher) out.publisher = now.publisher;
-    if (taken.pubdate) out.pubdate = now.pubdate;
+    if (taken.pubdate) Object.assign(out, dateChange(now.pubdate));
     if (taken.languages) out.languages = now.languages;
     if (taken.isbn) {
       const others = original.identifiers.filter((i) => i.type.toLowerCase() !== 'isbn');
@@ -282,6 +290,7 @@
       onSaved();
     } catch (err) {
       error = $explain(err);
+      if (here.gone) tellLate(original.title, error);
       if (isEdited) onEdited?.();
     }
     saving = false;
@@ -308,7 +317,7 @@
     comments: original.comments ?? '',
     series: original.series ? `${original.series} #${original.series_index}` : '',
     publisher: original.publisher ?? '',
-    pubdate: (original.pubdate ?? '').slice(0, 10),
+    pubdate: original.pubdate ? $issueDate(original.pubdate) : '',
     languages: original.languages.map($languageName).join(', '),
     isbn: original.isbn ?? '',
   });
@@ -327,9 +336,11 @@
       {:else}
         <span>{source.name}</span>
       {/if}
-      {const license = $derived(LICENSES[source.id])}
-      {#if license}
+      {const license = $derived($licenses[source.id])}
+      {#if license?.url}
         <a href={license.url} target="_blank" rel="noreferrer">{license.name}</a>
+      {:else if license}
+        <span>{license.name}</span>
       {/if}
     {/each}
   </span>
@@ -376,7 +387,7 @@
               {#if name === 'cover'}
                 <img src={images[candidate.key].url} alt={$t('src_cover')} />
                 {images[candidate.key].size}
-              {:else}{candidate.text}{/if}
+              {:else}{name === 'pubdate' ? $issueDate(candidate.text) : candidate.text}{/if}
             </label>
             {@render from(candidate.origins)}
           </div>
@@ -416,7 +427,17 @@
       </li>
     {/if}
   {/each}
-  {#if nothing}<li>{$t('src_nothing')}</li>{/if}
+  {#if nothing}
+    <li>
+      {$t('src_nothing')}
+      {#if book.offers?.length}
+        {$t('find_on')}
+        {#each book.offers as { name, url }, i (i)}
+          {i ? ' · ' : ''}<a href={url} target="_blank" rel="noopener noreferrer">{name} ↗</a>
+        {/each}
+      {/if}
+    </li>
+  {/if}
 </ul>
 
 {#if Object.values(found).some((list) => list.length)}
@@ -490,7 +511,9 @@
     {@render field('publisher', publisher)}
 
     {#snippet pubdate()}
-      <input type="date" bind:value={form.pubdate} aria-label={labels.pubdate} />
+      {#key taken.pubdate}
+        <IssueDate ofBook bind:value={form.pubdate} label={labels.pubdate} />
+      {/key}
     {/snippet}
     {@render field('pubdate', pubdate)}
 

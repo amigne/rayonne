@@ -28,7 +28,8 @@ Ouvrez le menu du compte, le rond avec votre initiale en haut à droite, puis
 - **Langue** : français ou anglais. Au départ, c'est celle de votre navigateur. Votre choix
   est conservé dans ce navigateur.
 - **Nom affiché** : les autres membres d'une bibliothèque le voient à côté des avis
-  que vous partagez. Seuls les administrateurs voient votre adresse e-mail.
+  que vous partagez. Seuls les administrateurs du serveur, et ceux des
+  bibliothèques auxquelles vous avez accès, voient votre adresse e-mail.
 
 Le bouton à gauche du menu change de thème : clair, sombre, ou celui de votre système.
 
@@ -69,4 +70,5 @@ Après cinq erreurs, la connexion est bloquée pendant 15 minutes.
 ## Exporter ce que vous avez écrit
 
 **Exporter mes annotations, notes et critiques**, dans les préférences, télécharge tout ce que vous avez écrit dans
-Rayonne. Choisissez Markdown pour lire ou imprimer, JSON pour un autre logiciel.
+Rayonne. Choisissez Markdown pour lire ou imprimer, JSON pour un autre logiciel. Ce que vous avez écrit dans une
+bibliothèque masquée n'y figure que pendant que vous l'affichez.

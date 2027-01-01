@@ -51,7 +51,7 @@ describe('a download', () => {
     body.enqueue(bytes('ab'));
     body.close();
     expect((await file).size).toBe(2);
-    expect(told).toHaveBeenCalledWith({ bytes: 2, total: null });
+    expect(told).toHaveBeenCalledWith({ bytes: 2, total: null }, expect.anything());
   });
 
   it('fails when it is cut, whatever the browser says', async () => {
@@ -81,6 +81,34 @@ describe('a download', () => {
     await vi.advanceTimersByTimeAsync(31_000);
     await end;
     expect(signal().aborted).toBe(true);
+  });
+
+  it('waits for a long work while the server answers, not after', async () => {
+    let isThere = true;
+    let send!: (answer: Response) => void;
+    const get = vi.fn((path: string) => {
+      if (path !== '/api/health') return new Promise<Response>((done) => (send = done));
+      return isThere ? Promise.resolve(new Response()) : new Promise<Response>(() => {});
+    });
+    vi.stubGlobal('fetch', get);
+    const ask = () => download('/page', new AbortController().signal, undefined, true);
+    const page = ask();
+    await vi.advanceTimersByTimeAsync(100_000);
+    send(new Response('page'));
+    expect((await page).size).toBe(4);
+    // The work is asked for once.
+    expect(get.mock.calls.filter(([path]) => path === '/api/page')).toHaveLength(1);
+
+    const lost = expect(ask()).rejects.toBeInstanceOf(TypeError);
+    await vi.advanceTimersByTimeAsync(40_000);
+    isThere = false;
+    await vi.advanceTimersByTimeAsync(61_000);
+    await lost;
+
+    isThere = true;
+    const endless = expect(ask()).rejects.toBeInstanceOf(TypeError);
+    await vi.advanceTimersByTimeAsync(301_000);
+    await endless;
   });
 
   it('stops when the reader is left', async () => {

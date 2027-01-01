@@ -477,8 +477,8 @@ async fn import_library(
                 return Err(AppError::rejected("folder_no_library", message));
             }
             if !req.commit {
-                let _turn = crate::webdav::Turn::take(user.id)?;
-                let lib = CalibreLibrary::open_apart(folder).await?;
+                let turn = crate::webdav::Turn::take(user.id)?;
+                let (lib, _turn) = CalibreLibrary::open_apart(folder, turn).await?;
                 return report(&state, library_id, &lib).await;
             }
             start(Origin::folder(&path)).await?;
@@ -508,7 +508,7 @@ async fn last_view(
     user: &AuthUser,
     library_id: uuid::Uuid,
 ) -> Result<Json<Value>, AppError> {
-    let views = imports::views(&state.pool, user.id, Some(library_id)).await?;
+    let views = imports::views(&state.pool, user, Some(library_id)).await?;
     Ok(Json(json!({ "import": views.first() })))
 }
 
@@ -517,7 +517,7 @@ async fn my_imports(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Result<Json<Value>, AppError> {
-    let views = imports::views(&state.pool, user.id, None).await?;
+    let views = imports::views(&state.pool, &user, None).await?;
     Ok(Json(json!({ "imports": views })))
 }
 

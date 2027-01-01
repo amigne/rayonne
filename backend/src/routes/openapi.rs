@@ -1,10 +1,13 @@
 //! OpenAPI 3.1 description of the internal API, at `/api/openapi.json`, and the page that
 //! shows that of the API for programs (Redoc), at `/api/docs`.
 
+use std::sync::LazyLock;
+
+use axum::body::Bytes;
 use axum::http::header;
 use axum::response::{Html, IntoResponse};
 use axum::routing::get;
-use axum::{Json, Router};
+use axum::Router;
 use serde_json::{json, Value};
 
 use super::AppState;
@@ -42,21 +45,33 @@ async fn openapi_docs() -> impl IntoResponse {
     <script>Redoc.init(JSON.parse(document.getElementById('spec').textContent), {}, document.getElementById('docs'));</script>
   </body>
 </html>"#;
-    let policy = format!(
-        "sandbox allow-scripts allow-popups; default-src 'none'; \
+    static POLICY: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "sandbox allow-scripts allow-popups; default-src 'none'; \
          script-src https://cdn.redoc.ly/redoc/v2.5.2/{}; worker-src blob:; \
          style-src 'unsafe-inline'; img-src data: https://cdn.redoc.ly; \
          base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        web::script_hashes(PAGE)
-    );
-    // The description must not be able to close its element.
-    let spec = super::v1::spec::spec().to_string().replace('<', "\\u003c");
-    let headers = [(header::CONTENT_SECURITY_POLICY, policy)];
-    (headers, Html(PAGE.replace("SPEC", &spec)))
+            web::script_hashes(PAGE)
+        )
+    });
+    static WHOLE: LazyLock<Bytes> = LazyLock::new(|| {
+        // The description must not be able to close its element.
+        let spec = super::v1::spec::spec().to_string().replace('<', "\\u003c");
+        PAGE.replace("SPEC", &spec).into()
+    });
+    let headers = [(header::CONTENT_SECURITY_POLICY, POLICY.as_str())];
+    (headers, Html(Bytes::clone(&WHOLE)))
 }
 
-async fn openapi_json() -> Json<Value> {
-    Json(with_errors(spec()))
+async fn openapi_json() -> impl IntoResponse {
+    static SPEC: LazyLock<Bytes> = LazyLock::new(|| with_errors(spec()).to_string().into());
+    json_once(&SPEC)
+}
+
+/// Descriptions are the same for everybody, who can ask without an account: they are made once.
+pub fn json_once(content: &'static LazyLock<Bytes>) -> impl IntoResponse {
+    let json = [(header::CONTENT_TYPE, "application/json")];
+    (json, Bytes::clone(content))
 }
 
 /// Describes the errors, which all operations share.
@@ -124,7 +139,7 @@ fn batch() -> Value {
     json!({
         "type": "object", "required": ["sources", "language"],
         "properties": {
-            "sources": { "type": "array", "items": { "type": "string", "enum": ["open_library", "bnf", "dnb", "bne", "grand_comics", "ai"] } },
+            "sources": { "type": "array", "items": { "type": "string" }, "description": "Among `sources` of the library: open_library, bnf, dnb, bne, grand_comics, ai, or that of a source module" },
             "language": { "type": "string", "description": "Of the summary and tags that the AI writes, as an ISO 639 code" },
             "lacking": { "type": "string", "enum": ["authors", "comments", "cover", "isbn", "languages", "pubdate", "publisher", "tags"], "description": "Only books without it" },
             "books": { "type": "array", "items": { "type": "string", "format": "uuid" }, "description": "Only these books" }
@@ -439,6 +454,35 @@ pub fn spec() -> Value {
                         "required": ["password", "new_password"], "properties": { "password": { "type": "string" }, "new_password": { "type": "string", "description": "At least 8 characters" } } } } } },
                     "responses": { "200": obj("{ sessions_ended }"), "400": obj("Code wrong_password or password_too_short"), "403": obj("Not with an API token"), "429": obj("Too many attempts") } }
             },
+            "/me/hidden": {
+                "get": { "summary": "The hidden libraries of the account, for this session. While they are hidden, no answer names them", "security": secured(),
+                    "responses": { "200": obj("{ minutes, seconds_left, libraries: [id] }. seconds_left is null when they are hidden, and libraries are those that are shown now. The same for those who hide nothing"), "403": obj("Not with an API token") } },
+                "put": { "summary": "Choose how long they stay shown, from the next time", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["minutes"], "properties": { "minutes": { "type": "integer", "minimum": 1, "maximum": 240 } } } } } },
+                    "responses": { "200": obj("As GET"), "400": obj("Code hidden_minutes"), "403": obj("Not with an API token") } }
+            },
+            "/me/hidden/show": {
+                "post": { "summary": "Show them in this session, after giving the password of the account", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["password"], "properties": { "password": { "type": "string" } } } } } },
+                    "responses": { "200": obj("As GET"), "400": obj("Code wrong_password"), "403": obj("Not with an API token"), "429": obj("Too many attempts") } }
+            },
+            "/me/hidden/hide": {
+                "post": { "summary": "Hide them at once in this session, whatever its pages have open", "security": secured(),
+                    "responses": { "200": obj("As GET"), "403": obj("Not with an API token") } }
+            },
+            "/me/hidden/open": {
+                "post": { "summary": "Tell what a page has open, every half minute: a library that is shown stays so until the page leaves it", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["page"], "properties": { "page": { "type": "string", "format": "uuid", "description": "Made by the page when it loads" }, "library": { "type": ["string", "null"], "format": "uuid" }, "book": { "type": ["string", "null"], "format": "uuid", "description": "Instead of its library" } } } } } },
+                    "responses": { "200": obj("As GET, with here: whether what is open is hidden otherwise"), "403": obj("Not with an API token") } }
+            },
+            "/libraries/{id}/hidden": {
+                "put": { "summary": "Hide a library, for one's own account only", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("As GET /me/hidden"), "403": obj("No access, or not with an API token") } },
+                "delete": { "summary": "Stop hiding a library, while it is shown", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("As GET /me/hidden"), "403": obj("No access, or not with an API token") } }
+            },
             "/me/sessions/end": {
                 "post": { "summary": "End the other sessions of the account", "security": secured(),
                     "responses": { "200": obj("{ sessions_ended }"), "403": obj("Not with an API token") } }
@@ -482,7 +526,7 @@ pub fn spec() -> Value {
                         "required": ["file"],
                         "properties": {
                             "file": { "type": "string", "format": "binary" },
-                            "format": { "type": "string", "description": "EPUB, PDF, CBZ or CBR; taken from the file name if missing. The content must match" }
+                            "format": { "type": "string", "description": "EPUB, PDF, CBZ, CBR, AZW3, AZW, MOBI or PRC; taken from the file name if missing. The content must match" }
                         }
                     }}}},
                     "responses": {
@@ -506,10 +550,72 @@ pub fn spec() -> Value {
                     }}}},
                     "responses": { "200": obj("{ changed }: how many had another type"), "400": obj("Code too_many_chosen"), "403": obj("Write access required") } }
             },
+            "/libraries/{id}/books/ids": {
+                "get": { "summary": "Identifiers of the books of the filters, in their order", "security": secured(),
+                    "parameters": filtered(json!([
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "sort", "in": "query", "schema": { "type": "string" }, "description": "As for the list of books, like order" },
+                        { "name": "limit", "in": "query", "schema": { "type": "integer", "maximum": super::batches::MAX_CHOSEN } },
+                        { "name": "offset", "in": "query", "schema": { "type": "integer" } }
+                    ])),
+                    "responses": { "200": obj("{ books: [id], total }"), "403": obj("No access") } },
+                "post": { "summary": "Those of these books that the filters keep, in the order of sort and order", "security": secured(),
+                    "parameters": filtered(json!([ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ])),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["books"], "properties": { "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } } } } } } },
+                    "responses": { "200": obj("{ books: [id] }"), "400": obj("Code too_many_chosen"), "403": obj("No access") } }
+            },
+            "/libraries/{id}/books/trash": {
+                "post": { "summary": "Move many books to the trash (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["books"], "properties": { "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } } } } } } },
+                    "responses": { "200": obj("{ books: [id] }: those that were moved. The others were not in this library"), "400": obj("Code too_many_chosen"), "403": obj("Write access required") } }
+            },
+            "/libraries/{id}/books/restore": {
+                "post": { "summary": "Take many books out of the trash (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["books"], "properties": { "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } } } } } } },
+                    "responses": { "200": obj("{ books: [id] }: those that were restored"), "400": obj("Code too_many_chosen"), "403": obj("Write access required") } }
+            },
+            "/libraries/{id}/books/move": {
+                "post": { "summary": "Start to move many books to another library (write access to both; a token needs the rights to edit and to add)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["books", "library"], "properties": { "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } }, "library": { "type": "string", "format": "uuid" }, "confirm": { "type": "boolean", "description": "Move them even if people would no longer see them" } } } } } },
+                    "responses": { "200": obj("{ id, total }: see /moves/{id}"), "400": obj("As for one book, or code too_many_chosen"), "403": obj("Write access to both libraries required"), "429": obj("Several moves go on already") } }
+            },
+            "/libraries/{id}/books/shared": {
+                "post": { "summary": "What several books have in common (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["books"], "properties": { "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } } } } } } },
+                    "responses": { "200": obj("{ total, names: {field: [{name,books}]}, values: {field: {value} or {several: true}} }. names has the lists, by role too, with the number of books that have each name; columns are named #label, and columns describes them"), "400": obj("Code too_many_chosen"), "403": obj("Write access required") } }
+            },
+            "/libraries/{id}/books/edit": {
+                "post": { "summary": "Start to give the same values to many books, all of them or none (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["books", "change"], "properties": {
+                        "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } },
+                        "change": { "type": "object", "description": "Only what changes: type, series, number_from (of the first book, in the order of books), publisher, pubdate; authors, languages, tags, roles by role and custom by label, each one with add, remove or replace; empty: the names of what loses its value, a role, or a column as #label" }
+                    } } } } },
+                    "responses": { "200": obj("{ id, total }: see /edits/{id}"), "400": obj("Code value_needed, nothing_to_change or too_many_chosen"), "403": obj("Write access required"), "429": obj("Several changes go on already") } }
+            },
+            "/edits/{id}": {
+                "get": { "summary": "How far a change of many books is, for the one who started it", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ total, done, changed, over, interrupted, error, error_book }. error tells why no book changed, and error_book the title of the one that prevented it"), "400": obj("Code edit_not_found") } }
+            },
+            "/edits/{id}/undo": {
+                "post": { "summary": "Start to give the books their former values back, except those changed since (within a day)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ id, total }: see /edits/{id}"), "400": obj("Code edit_not_found"), "403": obj("Write access required") } }
+            },
+            "/moves/{id}": {
+                "get": { "summary": "How far a move of many books is, for the one who started it", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ total, done, over, interrupted, moved: [id], stayed: [{id,title,why}], stayed_count, error }. moved is given once it is over; stayed has the first 100 books that could not be moved; error tells why the others were not tried"), "400": obj("Code move_not_found") } }
+            },
             "/books/{id}": {
                 "get": { "summary": "Details of a book", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("All its metadata. authors has the main people; roles has the names by role: writer, artist, inker, colorist, letterer, cover_artist, translator. issue tells an issue of a newspaper or a magazine: {publication,frequency,issn,number,date,edition,title_built}. completion: {state, can_undo, doubts: [{field,reason,choices}], origins, pages}, see docs/metadata.md. scan tells its pages that are only images, or null: {format,state,missing,pages,read,failed,has_text,languages}, where state is waiting, done, left, language or unavailable"), "403": obj("No access") } },
+                    "responses": { "200": obj("All its metadata. authors has the main people; roles has the names by role: writer, artist, inker, colorist, letterer, cover_artist, translator. issue tells an issue of a newspaper or a magazine: {publication,frequency,issn,number,date,edition,title_built}. completion: {state, can_undo, doubts: [{field,reason,choices}], origins, pages}, see docs/metadata.md. scan tells its pages that are only images, or null: {format,state,missing,pages,read,failed,has_text,languages}, where state is waiting, done, left, language or unavailable. last_format is the format that the user read last, or null: the book may no longer have it. offers are links to sites where it can be looked for: [{name,url}]"), "403": obj("No access") } },
                 "delete": { "summary": "Permanently delete a trashed book and its files (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Deleted"), "400": obj("Not in the trash"), "403": obj("Library admin required") } },
@@ -526,7 +632,8 @@ pub fn spec() -> Value {
                             "issue": issue(),
                             "series_index": { "type": "number" },
                             "publisher": { "type": "string" },
-                            "pubdate": { "type": "string", "format": "date" },
+                            "pubdate": { "type": "string", "description": "YYYY-MM-DD, YYYY-MM or YYYY: what is known. Empty when nobody knows it, which completion then respects" },
+                            "date_precision": { "type": "string", "enum": ["day", "month", "year"], "description": "How much is known of a whole `pubdate`. Without it, the first day of the date that the book has changes nothing" },
                             "languages": { "type": "array", "description": "In order. Codes, as `fra`, `fr` and `fr-CA`, or names in English or in French, that are stored as ISO 639-3 codes. Others are refused, with the code book_language_unknown", "items": { "type": "string" } },
                             "tags": { "type": "array", "items": { "type": "string" } },
                             "identifiers": { "type": "array", "items": { "type": "object",
@@ -597,7 +704,7 @@ pub fn spec() -> Value {
             "/libraries/{id}/batches": {
                 "get": { "summary": "The latest batches, and their progress (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ ready, sources: [{id, name, server, language}], batches: [{id, started_by, created_at, sources, model, books, waiting, ready, failed, nothing, stopped, problem, tokens, dollars}] }"), "403": obj("Write access required") } },
+                    "responses": { "200": obj("{ ready, sources: [{id, name, server, language, languages, covers}], batches: [{id, started_by, created_at, sources, model, books, waiting, ready, failed, nothing, stopped, problem, tokens, dollars}] }"), "403": obj("Write access required") } },
                 "post": { "summary": "Ask sources about many books in the background, without changing them (write access)", "security": secured(),
                     "parameters": filtered(json!([ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ])),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": batch() } } },
@@ -767,6 +874,19 @@ pub fn spec() -> Value {
                 "post": { "summary": "Bring back the cover before this one, which can then be brought back too (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "responses": { "200": obj("Done"), "400": obj("Code no_previous_cover"), "403": obj("Write access required") } }
+            },
+            "/books/{id}/covers": {
+                "get": { "summary": "The images in the files of a book that can be its cover, as JPEG. Nothing is saved (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ images: [{format, places, image}] }. places has some of named (the cover that the file names), first_page (of a PDF) and first_image; image is in base64"), "403": obj("Write access required") } }
+            },
+            "/books/{id}/covers/address": {
+                "post": { "summary": "The image at an address of a public website, as a JPEG that can replace the cover. Nothing is saved (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["address"], "properties": { "address": { "type": "string" } }
+                    } } } },
+                    "responses": { "200": { "description": "Image", "content": { "image/jpeg": {} } }, "400": obj("Code image_address, image_unreachable, image_too_large or image_unreadable"), "403": obj("Write access required"), "429": obj("Too many addresses") } }
             },
             "/books/{id}/formats": {
                 "post": { "summary": "Add a file to a book, or replace the one it has in the same format (write access)", "security": secured(),
@@ -1045,6 +1165,54 @@ pub fn spec() -> Value {
                     }}}},
                     "responses": { "200": obj("{ open_library, bnf, dnb, bne, grand_comics, grand_comics_token_set, grand_comics_quota: {most,hours,left} or null, zdb, wikidata, google_books, google_books_key_set }"), "403": obj("Global admin only, and not with an API token") } }
             },
+            "/source-modules": {
+                "get": { "summary": "Names of the source modules, which are among the sources of values", "security": secured(),
+                    "responses": { "200": obj("{ modules: [{id, name, attribution: {text, url} or null}] }") } }
+            },
+            "/admin/settings/modules": {
+                "get": { "summary": "Source modules (global admin)", "security": secured(),
+                    "responses": { "200": obj("{ modules: [{id, url, key_set, enabled, completes, description}] }"), "403": obj("Global admin only") } },
+                "post": { "summary": "Add a source module, that is asked what it is first (global admin)", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["url"],
+                        "properties": {
+                            "url": { "type": "string", "description": "Its address, without /v1. It can be on a private network" },
+                            "key": { "type": "string", "description": "Sent to it in Authorization, as a Bearer token" },
+                            "enabled": { "type": "boolean" },
+                            "completes": { "type": "boolean", "description": "Whether new books are completed with it, if its answers may be kept. false when missing" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("{ modules: [{id, url, key_set, enabled, completes, description}] }"), "400": obj("It does not answer as it should"), "403": obj("Global admin only, and not with an API token") } }
+            },
+            "/admin/settings/modules/test": {
+                "post": { "summary": "Ask a source module what it is, without saving anything (global admin)", "security": secured(),
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["url"],
+                        "properties": {
+                            "url": { "type": "string" },
+                            "key": { "type": "string", "description": "When missing, that of the module `id`" },
+                            "id": { "type": "string", "format": "uuid", "description": "The module that is changed" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("{ id, name, types, languages, fields, may_be_kept, seconds_between_requests, attribution }"), "400": obj("It does not answer as it should"), "403": obj("Global admin only, and not with an API token") } }
+            },
+            "/admin/settings/modules/{id}": {
+                "patch": { "summary": "Change a source module (global admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "properties": {
+                            "url": { "type": "string", "description": "With another address, the key is needed again" },
+                            "key": { "type": "string", "description": "Empty to delete it, absent to leave it" },
+                            "enabled": { "type": "boolean" },
+                            "completes": { "type": "boolean" }
+                        }
+                    }}}},
+                    "responses": { "200": obj("{ modules: [{id, url, key_set, enabled, completes, description}] }"), "400": obj("It does not answer as it should"), "403": obj("Global admin only, and not with an API token") } },
+                "delete": { "summary": "Remove a source module. What it gave to books stays (global admin)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                    "responses": { "200": obj("{ modules: [{id, url, key_set, enabled, completes, description}] }"), "403": obj("Global admin only, and not with an API token") } }
+            },
             "/admin/settings/ai": {
                 "get": { "summary": "Settings of the AI, without the keys (global administrators)", "security": secured(),
                     "responses": { "200": obj("{ embeddings, provider, ready, anthropic_key_set, anthropic_model, openai_url, openai_key_set, openai_model, price, limits, used, voyage_key_set, voyage_model }"), "403": obj("Only for global administrators") } },
@@ -1183,11 +1351,11 @@ pub fn spec() -> Value {
             "/libraries/{id}/completion": {
                 "get": { "summary": "Whether new books are completed by themselves, and the progress (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ enabled, ai: {model,server,enabled,tokens,dollars,measured,left} or null, waiting, sources: [{id,name,server}], periodical_sources: [{id,name,server}], comics_in_a_day, runs: [{id,kind,started_at,books,waiting,changed,undoable,undoing}] }. The last 10 runs; kind is import or books. tokens and dollars are for a book, when the AI is asked about it"), "403": obj("Library admin required") } },
+                    "responses": { "200": obj("{ enabled, ai: {model,server,enabled,unknown,tokens,dollars,measured,left} or null, waiting, sources: [{id,name,server}], periodical_sources: [{id,name,server}], comics_in_a_day, runs: [{id,kind,started_at,books,waiting,changed,undoable,undoing}] }. The last 10 runs; kind is import or books. tokens and dollars are for a book, when the AI is asked about it"), "403": obj("Library admin required") } },
                 "put": { "summary": "Turn it or its AI on or off. Off, books that wait are left as they are (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "ai": { "type": "boolean", "description": "Whether the AI takes part" } } } } } },
-                    "responses": { "200": obj("{ enabled, ai }"), "403": obj("Library admin required") } },
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "ai": { "type": "boolean", "description": "Whether the AI takes part" }, "unknown": { "type": "boolean", "description": "Whether it writes a summary and tags for the books that no source knows. Off at first" } } } } } },
+                    "responses": { "200": obj("{ enabled, ai, unknown }"), "403": obj("Library admin required") } },
                 "post": { "summary": "Complete books that are already there: those of the filters, or only those of { books: [id] } (library admin)", "security": secured(),
                     "parameters": filtered(json!([ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ])),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": {
@@ -1318,8 +1486,8 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("As above"), "403": obj("Global admin only, and not with an API token") } }
             },
             "/admin/settings/absent": {
-                "get": { "summary": "Recommendations of books that no library has: most of them, as a percentage, and where to find them (global admin)", "security": secured(),
-                    "responses": { "200": obj("{ share, shops: [{name,url,enabled}], source }"), "403": obj("Global admin only") } },
+                "get": { "summary": "Recommendations of books that no library has: most of them, as a percentage; and the sites where any book can be looked for (global admin)", "security": secured(),
+                    "responses": { "200": obj("{ share, shops: [{name,url,enabled,languages}], known: [the same, for sites that can be added], source }"), "403": obj("Global admin only") } },
                 "put": { "summary": "Choose how many absent books are recommended, and the shops (global admin)", "security": secured(),
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object",
@@ -1327,11 +1495,12 @@ pub fn spec() -> Value {
                             "share": { "type": "integer", "minimum": 0, "maximum": 100, "description": "0 for none: sources are then not asked" },
                             "shops": { "type": "array", "items": { "type": "object", "properties": {
                                 "name": { "type": "string" },
-                                "url": { "type": "string", "description": "Address of a search, with {query}, {title}, {author} or {isbn}" },
-                                "enabled": { "type": "boolean" } } } }
+                                "url": { "type": "string", "description": "Address of a search, with {query}, {title}, {author} or {isbn}. {query} is the ISBN when it is known, or else the title and the author" },
+                                "enabled": { "type": "boolean" },
+                                "languages": { "type": "array", "items": { "type": "string" }, "description": "The site goes first for the books in these languages. When missing, those of a known site" } } } }
                         }
                     }}}},
-                    "responses": { "200": obj("{ share, shops, source }"), "403": obj("Global admin only, and not with an API token") } }
+                    "responses": { "200": obj("As above"), "403": obj("Global admin only, and not with an API token") } }
             },
             "/recommendations/absent": {
                 "post": { "summary": "Ask public sources for books that the libraries of the user lack, for the next recommendations. Takes up to a minute", "security": secured(),
@@ -1391,7 +1560,7 @@ pub fn spec() -> Value {
                     "requestBody": { "required": true, "content": { "application/json": { "schema": {
                         "type": "object", "required": ["source", "language"],
                         "properties": {
-                            "source": { "type": "string", "enum": ["open_library", "bnf", "dnb", "bne", "grand_comics", "google_books", "ai"], "description": "One of the `sources` of the book" },
+                            "source": { "type": "string", "description": "One of the `sources` of the book: open_library, bnf, dnb, bne, grand_comics, google_books, ai, or that of a source module" },
                             "language": { "type": "string", "description": "Of the summary and tags that the AI writes, as an ISO 639 code" }
                         }
                     }}}},

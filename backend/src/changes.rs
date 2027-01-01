@@ -147,7 +147,7 @@ pub async fn read(
         }
         bytes += weight;
     }
-    let room = comics.list_room(user.id, bytes).await?;
+    let room = comics.list_room(user.who(), bytes).await?;
     let next = match rows.last() {
         Some((book, _, at, _)) if more => Cursor {
             from: start.from,

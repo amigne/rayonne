@@ -131,6 +131,20 @@
         {$t('src_ai')}
         {completion.ai.model} ({completion.ai.server}).
       </p>
+      {#if completion.ai.enabled}
+        <label class="switch">
+          <input
+            type="checkbox"
+            disabled={busy}
+            bind:checked={
+              () => completion?.ai?.unknown ?? false,
+              (unknown) => void change(() => api.setCompletion(libraryId, { unknown }))
+            }
+          />
+          {$t('completion_unknown')}
+        </label>
+        <p class="muted">{$t('completion_unknown_hint')}</p>
+      {/if}
     {/if}
 
     <h3>{$t('completion_existing')}</h3>

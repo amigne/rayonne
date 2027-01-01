@@ -1,11 +1,12 @@
-//! Where proposals of metadata come from: public bibliographic sources, and a
-//! language model.
+//! Where proposals of metadata come from: public bibliographic sources, the modules that the
+//! administrator connected, and a language model.
 //!
 //! To add one: a variant of [`Source`], and a module that finds a book.
 
 mod google_books;
 pub mod grand_comics;
 mod model;
+pub mod modules;
 mod open_library;
 pub mod periodicals;
 pub mod quota;
@@ -30,11 +31,12 @@ use tokio::time::Instant;
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 use uuid::Uuid;
 
+use self::modules::Module;
 use crate::ai::{Model, Usage};
 use crate::error::AppError;
+use crate::issues::read_date;
 use crate::kind::Kind;
 use crate::languages;
-use crate::metadata::is_date;
 use crate::outside::{self, Unread};
 use crate::proposals::Extent;
 use crate::roles::{Role, Roles};
@@ -52,16 +54,15 @@ const MAX_ANSWER_BYTES: usize = 4 << 20;
 const MAX_COVER_BYTES: usize = 10 << 20;
 
 // Connections are not kept, since tests share this client between runtimes.
-static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+static CLIENT: LazyLock<outside::Follower> = LazyLock::new(|| outside::Follower::new(builder));
+
+fn builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
-        .redirect(outside::to_public_names())
         .pool_max_idle_per_host(0)
-        .build()
-        .expect("HTTP client")
-});
+}
 
 /// A source that the administrator lets people use.
 pub enum Source {
@@ -81,6 +82,8 @@ pub enum Source {
         url: String,
         token: Option<String>,
     },
+    /// A program that finds books in another catalogue.
+    Module(Module),
     Ai(Model),
 }
 
@@ -347,28 +350,39 @@ impl Source {
                 .unwrap_or_else(|| google_books::URL.to_string());
             all.push(Self::GoogleBooks { url, key });
         }
+        all.extend(modules::all(s).await?.into_iter().map(Self::Module));
         all.extend(Model::resolve(s).await?.map(Self::Ai));
         Ok(all)
     }
 
-    pub fn id(&self) -> &'static str {
+    pub fn id(&self) -> &str {
         match self {
             Self::OpenLibrary { .. } => "open_library",
             Self::GoogleBooks { .. } => "google_books",
             Self::Library { library, .. } => library.id,
             Self::GrandComics { .. } => "grand_comics",
+            Self::Module(module) => &module.source,
             Self::Ai(_) => "ai",
         }
     }
 
     /// Whether its terms allow keeping its answers until someone reviews them.
     pub fn can_be_kept(&self) -> bool {
-        !matches!(self, Self::GoogleBooks { .. })
+        match self {
+            Self::GoogleBooks { .. } => false,
+            Self::Module(module) => module.description.may_be_kept,
+            _ => true,
+        }
     }
 
     /// Whether new books are completed with it.
     pub fn completes(&self) -> bool {
-        self.can_be_kept() && !matches!(self, Self::Ai(_))
+        let is_allowed = match self {
+            Self::Ai(_) => false,
+            Self::Module(module) => module.completes,
+            _ => true,
+        };
+        is_allowed && self.can_be_kept()
     }
 
     pub fn name(&self) -> &str {
@@ -377,21 +391,31 @@ impl Source {
             Self::GoogleBooks { .. } => "Google Books",
             Self::Library { library, .. } => library.name,
             Self::GrandComics { .. } => "Grand Comics Database",
+            Self::Module(module) => &module.description.name,
             Self::Ai(model) => &model.name,
         }
     }
 
     /// As the interface shows it.
     pub fn describe(&self) -> Value {
+        let languages = self.languages();
+        let language = match &*languages {
+            [language] => Some(language),
+            _ => None,
+        };
         json!({ "id": self.id(), "name": self.name(), "server": self.server(),
-            "language": self.language() })
+            "language": language, "languages": languages, "covers": self.has_covers() })
     }
 
-    /// That of the books that it knows best, if it has one.
-    fn language(&self) -> Option<&'static str> {
+    /// Those of the books that it knows best. None if it has no preference.
+    fn languages(&self) -> Vec<&str> {
         match self {
-            Self::Library { library, .. } => Some(library.language),
-            _ => None,
+            Self::Library { library, .. } => vec![library.language],
+            Self::Module(module) => {
+                let codes = module.description.languages.iter();
+                codes.map(String::as_str).collect()
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -399,8 +423,8 @@ impl Source {
     pub fn is_first_for(&self, record: &Record) -> bool {
         let known = record.languages.iter().filter_map(|l| languages::code(l));
         let known: Vec<_> = known.collect();
-        let own = self.language();
-        known.is_empty() || own.is_none_or(|own| known.contains(&own))
+        let own = self.languages();
+        known.is_empty() || own.is_empty() || own.iter().any(|own| known.contains(own))
     }
 
     /// Who receives the questions: the name of a server.
@@ -414,6 +438,8 @@ impl Source {
                 let host = parsed.as_ref().and_then(|url| url.host_str());
                 host.unwrap_or(url).to_string()
             }
+            // Its address is only for the administrator.
+            Self::Module(module) => module.description.id.clone(),
             Self::Ai(model) => model.recipient(),
         }
     }
@@ -424,6 +450,7 @@ impl Source {
         match self {
             Self::Ai(_) => true,
             Self::GrandComics { .. } => kind == Kind::Comic,
+            Self::Module(module) => module.description.types.contains(&kind),
             _ => !kind.is_periodical(),
         }
     }
@@ -462,6 +489,7 @@ impl Source {
             Self::GrandComics { url, token } => grand_comics::find(url, token.as_deref(), lookup)
                 .await
                 .map_err(failed),
+            Self::Module(module) => module.find(lookup).await.map_err(failed),
             Self::Ai(model) => model::ask(model, lookup).await.map(Some),
         };
         found.map(|mut found| {
@@ -473,12 +501,18 @@ impl Source {
         })
     }
 
+    /// Whether its terms let its covers be used.
+    fn has_covers(&self) -> bool {
+        matches!(self, Self::OpenLibrary { .. } | Self::Module(_))
+    }
+
     /// The image of a cover that this source proposed.
-    pub async fn cover(&self, id: &str) -> Option<Vec<u8>> {
-        let Self::OpenLibrary { url } = self else {
-            return None;
-        };
-        open_library::cover(url, id).await
+    pub async fn cover(&self, pace: &Pace, id: &str) -> Option<Vec<u8>> {
+        match self {
+            Self::OpenLibrary { url } => open_library::cover(url, id).await,
+            Self::Module(module) => module.cover(pace, id).await,
+            _ => None,
+        }
     }
 }
 
@@ -509,7 +543,7 @@ impl From<sqlx::Error> for Failure {
 /// Spaces the requests to each source out, for the whole server.
 #[derive(Default)]
 pub struct Pace {
-    next: Mutex<HashMap<&'static str, Instant>>,
+    next: Mutex<HashMap<String, Instant>>,
     /// Held while a source with a limit is asked: one request at a time.
     alone: Mutex<()>,
 }
@@ -524,15 +558,21 @@ impl Pace {
         turn.map_err(|_| Failure::Busy("too many requests are waiting".to_string()))
     }
 
-    async fn turn(&self, source: &'static str) -> Result<(), Failure> {
+    async fn turn(&self, source: &str) -> Result<(), Failure> {
+        self.turn_after(source, Self::INTERVAL).await
+    }
+
+    /// Waits for a turn, with this time before the next one.
+    async fn turn_after(&self, source: &str, interval: Duration) -> Result<(), Failure> {
         let turn = {
             let mut all = self.next.lock().await;
-            let next = all.entry(source).or_insert_with(Instant::now);
+            let next = all.entry(source.to_string()).or_insert_with(Instant::now);
             let turn = (*next).max(Instant::now());
-            if turn - Instant::now() > Self::PATIENCE {
+            // A cover comes one interval after what was said of the book.
+            if turn - Instant::now() > Self::PATIENCE + interval {
                 return Err(Failure::Busy("too many requests are waiting".to_string()));
             }
-            *next = turn + Self::INTERVAL;
+            *next = turn + interval;
             turn
         };
         tokio::time::sleep_until(turn).await;
@@ -540,12 +580,51 @@ impl Pace {
     }
 
     /// Leaves a source alone after it said that it gets too many requests.
-    async fn pause(&self, source: &'static str, headers: &HeaderMap) {
+    async fn pause(&self, source: &str, headers: &HeaderMap) {
         let asked = headers.get(RETRY_AFTER).and_then(|v| v.to_str().ok());
         let seconds = asked.and_then(|v| v.parse().ok()).unwrap_or(60);
         let until = Instant::now() + Duration::from_secs(seconds.clamp(20, 3600));
-        self.next.lock().await.insert(source, until);
+        self.next.lock().await.insert(source.to_string(), until);
     }
+}
+
+/// The answer that was kept to a question.
+async fn kept(pool: &PgPool, question: &str) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT answer FROM source_answers WHERE url = $1 AND expires_at > now()")
+        .bind(question)
+        .fetch_optional(pool)
+        .await
+}
+
+/// Keeps an answer for a while.
+async fn keep(
+    pool: &PgPool,
+    question: &str,
+    answer: &str,
+    is_empty: bool,
+    etag: Option<&str>,
+) -> sqlx::Result<()> {
+    // A book that is not there may be added soon.
+    let days = if is_empty { 2 } else { 30 };
+    sqlx::query(
+        "DELETE FROM source_answers WHERE expires_at <= now() \
+         AND (etag IS NULL OR expires_at <= now() - interval '180 days')",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO source_answers (url, answer, expires_at, etag) \
+         VALUES ($1, $2, now() + make_interval(days => $3), $4) \
+         ON CONFLICT (url) DO UPDATE SET answer = EXCLUDED.answer, \
+         expires_at = EXCLUDED.expires_at, etag = EXCLUDED.etag",
+    )
+    .bind(question)
+    .bind(answer)
+    .bind(days)
+    .bind(etag)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// A question to a source that lets its answers be kept.
@@ -566,12 +645,7 @@ struct Gate<'a> {
 impl Request<'_> {
     /// The answer that was kept, as it came.
     async fn kept(&self, pool: &PgPool) -> sqlx::Result<Option<String>> {
-        sqlx::query_scalar(
-            "SELECT answer FROM source_answers WHERE url = $1 AND expires_at > now()",
-        )
-        .bind(self.address)
-        .fetch_optional(pool)
-        .await
+        kept(pool, self.address).await
     }
 
     /// Gets an answer, from those that were kept if possible. `parse` reads it, and
@@ -621,7 +695,7 @@ impl Request<'_> {
                 request = request.header(AUTHORIZATION, token);
             }
         }
-        let response = request.send().await?;
+        let response = CLIENT.send(request).await?;
         let status = response.status();
         let etag = response.headers().get(ETAG).and_then(|v| v.to_str().ok());
         let etag = etag.filter(|etag| etag.len() <= 200).map(str::to_string);
@@ -637,27 +711,7 @@ impl Request<'_> {
             }
         };
         let (value, is_empty) = parse(&answer)?;
-
-        // A book that is not there may be added soon.
-        let days = if is_empty { 2 } else { 30 };
-        sqlx::query(
-            "DELETE FROM source_answers WHERE expires_at <= now() \
-             AND (etag IS NULL OR expires_at <= now() - interval '180 days')",
-        )
-        .execute(pool)
-        .await?;
-        sqlx::query(
-            "INSERT INTO source_answers (url, answer, expires_at, etag) \
-             VALUES ($1, $2, now() + make_interval(days => $3), $4) \
-             ON CONFLICT (url) DO UPDATE SET answer = EXCLUDED.answer, \
-             expires_at = EXCLUDED.expires_at, etag = EXCLUDED.etag",
-        )
-        .bind(self.address)
-        .bind(answer)
-        .bind(days)
-        .bind(etag)
-        .execute(pool)
-        .await?;
+        keep(pool, self.address, &answer, is_empty, etag.as_deref()).await?;
         Ok(value)
     }
 
@@ -708,7 +762,9 @@ fn parse(answer: &[u8]) -> Result<Value, Failure> {
 /// Whether it names a source, even one that is off.
 pub fn is_known(id: &str) -> bool {
     let others = ["open_library", "google_books", "grand_comics", "ai"];
-    others.contains(&id) || sru::LIBRARIES.iter().any(|library| library.id == id)
+    others.contains(&id)
+        || modules::number(id).is_some()
+        || sru::LIBRARIES.iter().any(|library| library.id == id)
 }
 
 /// A web address that a page can safely link to.
@@ -764,28 +820,26 @@ pub fn is_someone(author: &str) -> bool {
     !unknown.contains(&plain(author).as_str())
 }
 
-/// A date as `YYYY-MM-DD`. As in Calibre, what is not known is 01.
+/// A date as `YYYY`, `YYYY-MM` or `YYYY-MM-DD`: only what is known.
 pub fn date(text: &str) -> Option<String> {
     const MONTHS: [&str; 12] = [
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
     ];
     let text = text.trim().to_lowercase();
-    for (length, rest) in [(10, ""), (7, "-01"), (4, "-01-01")] {
-        let date = format!("{text}{rest}");
-        if text.len() == length && is_date(&date) {
-            return Some(date);
-        }
+    if [4, 7, 10].contains(&text.len()) && read_date(&text).is_some() {
+        return Some(text);
     }
     let words = || text.split(|c: char| !c.is_alphanumeric());
     let mut numbers = text.split(|c: char| !c.is_ascii_digit());
     let year = numbers.find(|number| number.len() == 4)?;
     let month = words().find_map(|w| MONTHS.iter().position(|m| w.starts_with(m)));
     let day = words().find_map(|w| w.parse::<u32>().ok().filter(|d| (1..=31).contains(d)));
-    let date = match month {
-        Some(month) => format!("{year}-{:02}-{:02}", month + 1, day.unwrap_or(1)),
-        None => format!("{year}-01-01"),
+    let date = match (month, day) {
+        (Some(month), Some(day)) => format!("{year}-{:02}-{day:02}", month + 1),
+        (Some(month), None) => format!("{year}-{:02}", month + 1),
+        (None, _) => year.to_string(),
     };
-    is_date(&date).then_some(date)
+    read_date(&date).is_some().then_some(date)
 }
 
 /// An ISBN without its hyphens, if its check digit is right.
@@ -854,15 +908,17 @@ mod tests {
     #[test]
     fn dates_are_read_however_they_are_written() {
         for (text, expected) in [
-            ("2003", "2003-01-01"),
-            ("1851-10", "1851-10-01"),
+            ("2003", "2003"),
+            ("1851-10", "1851-10"),
+            ("January 1975", "1975-01"),
+            ("2020-01-01", "2020-01-01"),
             ("1851-10-18", "1851-10-18"),
             ("Oct 01, 2020", "2020-10-01"),
             ("January 5, 1975", "1975-01-05"),
             ("12 March 1999", "1999-03-12"),
-            ("c1998.", "1998-01-01"),
-            ("cop. 1998", "1998-01-01"),
-            ("10/01/2020", "2020-01-01"),
+            ("c1998.", "1998"),
+            ("cop. 1998", "1998"),
+            ("10/01/2020", "2020"),
             ("Feb 31, 2020", ""),
             ("", ""),
         ] {

@@ -312,20 +312,16 @@ describe('the record of a document', () => {
     expect(screen.queryByRole('dialog', { name: 'Emma' })).not.toBeNull();
   });
 
-  it('shows the day of publication, which some browsers only read alone', async () => {
+  it.each([
+    ['1843-10-01', '1 octobre 1843'],
+    ['1843-10', 'octobre 1843'],
+    ['1843', '1843'],
+  ])('shows what is known of the publication: %s', async (pubdate, shown) => {
     vi.spyOn(api, 'contents').mockResolvedValue({ chapters: [], articles: [] });
-    // As the server gives it. Safari does not know this form.
-    const pubdate = '1843-10-01 00:00:00+00';
     vi.spyOn(api, 'book').mockResolvedValue(record('a', 'Emma', { pubdate }));
-    const strict = class extends Date {
-      constructor(...at: [number | string]) {
-        super(...at);
-        if (String(at[0]).includes(' ')) this.setTime(NaN);
-      }
-    };
-    vi.stubGlobal('Date', strict);
     render(Detail, props);
-    await screen.findByText('1 octobre 1843');
+    const name = await screen.findByText(messages.fr.published);
+    expect(name.nextElementSibling!.textContent).toBe(shown);
   });
 });
 
@@ -552,6 +548,39 @@ describe('the notes of a reader', () => {
     expect(notices.list[0].text).toContain('Before and after');
   });
 
+  it('are sent again, then given back, when the panel was closed before the reader', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'annotations').mockResolvedValue({ annotations: [noted], shared: [] } as never);
+    const save = vi.spyOn(api, 'updateAnnotation').mockRejectedValue(down);
+    const { unmount } = render(Reader, props);
+    const panel = await screen.findByRole('button', { name: /Annotations.*\(1\)/ });
+    await user.click(panel);
+    await user.type(screen.getByRole('textbox'), ' and after');
+    await user.tab();
+    await screen.findByText(/Cette note n’est pas enregistrée./);
+    await user.click(panel);
+    unmount();
+    await waitFor(() => expect(notices.list).toHaveLength(1));
+    expect(notices.list[0].text).toContain('Before and after');
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it('hold nothing back once their passage is deleted', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'annotations').mockResolvedValue({ annotations: [noted], shared: [] } as never);
+    vi.spyOn(api, 'updateAnnotation').mockRejectedValue(down);
+    vi.spyOn(api, 'deleteAnnotation').mockResolvedValue(undefined as never);
+    render(Reader, props);
+    await user.click(await screen.findByRole('button', { name: /Annotations.*\(1\)/ }));
+    await user.type(screen.getByRole('textbox'), ' and after');
+    await user.tab();
+    await screen.findByText(/Cette note n’est pas enregistrée./);
+    expect(unsaved.onPage).toBe(true);
+    await user.click(button('Supprimer'));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Supprimer' }));
+    await waitFor(() => expect(unsaved.onPage).toBe(false));
+  });
+
   it('are not said to be missing when they could not be loaded', async () => {
     const user = userEvent.setup();
     const load = vi.spyOn(api, 'annotations').mockRejectedValueOnce(down);
@@ -569,6 +598,7 @@ describe('the notes of a reader', () => {
 describe('when the page loads', () => {
   it('only a session that is over signs out', async () => {
     setToken('abc');
+    localStorage.setItem('rayonne_last_libraries', 'kept');
     const me = vi.spyOn(api, 'me').mockRejectedValueOnce(down);
     render(App);
     expect((await screen.findByRole('alert')).textContent).toContain(
@@ -579,10 +609,13 @@ describe('when the page loads', () => {
     await userEvent.click(button('Réessayer'));
     await screen.findByRole('alert');
     expect(getToken()).toBe('abc');
+    expect(localStorage.getItem('rayonne_last_libraries')).toBe('kept');
     me.mockRejectedValueOnce(new ApiError(401, 'signed_out', 'Signed out'));
     await userEvent.click(button('Réessayer'));
     await screen.findByLabelText('Mot de passe');
     expect(getToken()).toBeNull();
+    // Nor what they looked at last, which the next person would find.
+    expect(localStorage.getItem('rayonne_last_libraries')).toBeNull();
   });
 });
 
@@ -601,7 +634,9 @@ it('someone who could not sign out is told so', async () => {
 it('what was taken from a source is not lost without a question', async () => {
   const user = userEvent.setup();
   const onClose = vi.fn();
-  const sources = [{ id: 'bnf', name: 'BnF' }] as BookRecord['sources'];
+  const sources = [
+    { id: 'bnf', name: 'BnF', server: 'bnf.fr', languages: [] },
+  ] as BookRecord['sources'];
   const book = record('b', 'Emma', { sources });
   const proposals = { publisher: 'Archipoche' };
   const answer = { matched: null, cover: null, proposals };

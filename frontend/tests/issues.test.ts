@@ -1,7 +1,15 @@
 import { get } from 'svelte/store';
 import { afterEach, expect, it } from 'vitest';
 import { byline, cardTitle, inSeries, issueDate, locale, shownTitle } from '../src/lib/i18n';
-import { dateParts, period, writeDate, type Issue, bySection } from '../src/lib/issues';
+import {
+  bookDate,
+  dateChange,
+  dateParts,
+  period,
+  writeDate,
+  type Issue,
+  bySection,
+} from '../src/lib/issues';
 
 afterEach(() => locale.set('fr'));
 
@@ -45,6 +53,26 @@ it('reads and writes the parts of dates', () => {
   expect(writeDate('week', dateParts('2026-03'))).toBe('');
   expect(writeDate('month', dateParts('2026-03-12'))).toBe('2026-03');
   expect(writeDate('year', dateParts(''))).toBe('');
+});
+
+it('dates a book that was an issue, or whose day is known', () => {
+  // The month of the Thursday, as on the server.
+  expect(['2026-W01', '2020-W53', '2026-W09', '2027-W53'].map(bookDate)).toEqual([
+    '2026-01',
+    '2020-12',
+    '2026-02',
+    '2028-01',
+  ]);
+  expect(['2026', '2026-03', '2026-03-12', ''].map(bookDate)).toEqual([
+    '2026',
+    '2026-03',
+    '2026-03-12',
+    '',
+  ]);
+  // Without it, the server takes the first day for the year that it has.
+  expect(dateChange('1971-01-01')).toEqual({ pubdate: '1971-01-01', date_precision: 'day' });
+  expect(dateChange('1971')).toEqual({ pubdate: '1971' });
+  expect(dateChange('')).toEqual({ pubdate: '' });
 });
 
 it('calls an issue by what matters most first', () => {

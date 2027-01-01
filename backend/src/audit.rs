@@ -51,6 +51,9 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("PUT", "/admin/settings/registration") => "settings.registration",
         ("PUT", "/admin/settings/ai") => "settings.ai",
         ("PUT", "/admin/settings/sources") => "settings.sources",
+        ("POST", "/admin/settings/modules") => "settings.module_add",
+        ("PATCH", "/admin/settings/modules/:id") => "settings.module_change",
+        ("DELETE", "/admin/settings/modules/:id") => "settings.module_remove",
         ("PUT", "/admin/settings/absent") => "settings.absent",
         ("PUT", "/admin/settings/smtp") => "settings.smtp",
         ("PUT", "/admin/settings/mcp") => "settings.mcp",
@@ -84,15 +87,18 @@ fn action(method: &Method, path: &str) -> Option<&'static str> {
         ("POST", "/books/:id/completion/undo") => "book.complete_undo",
         ("POST", "/libraries/:id/books") => "book.add",
         ("PATCH", "/books" | "/books/:id") => "book.edit",
+        ("POST", "/libraries/:id/books/edit" | "/edits/:id/undo") => "book.edit",
         ("PUT", "/libraries/:id/books/type") => "book.type",
         ("PUT", "/books/:id/articles") => "book.edit",
         ("PUT", "/books/:id/cover") => "book.cover",
         ("POST", "/books/:id/cover/previous") => "book.cover",
         ("POST", "/books/:id/formats") => "book.format",
-        ("POST", "/books/:id/move") => "book.move",
+        ("POST", "/books/:id/move" | "/libraries/:id/books/move") => "book.move",
         ("DELETE", "/books/:id/formats/:format") => "book.format_remove",
-        ("POST", "/books/trash" | "/books/:id/trash") => "book.trash",
-        ("POST", "/books/:id/restore") => "book.restore",
+        ("POST", "/books/trash" | "/books/:id/trash" | "/libraries/:id/books/trash") => {
+            "book.trash"
+        }
+        ("POST", "/books/:id/restore" | "/libraries/:id/books/restore") => "book.restore",
         ("DELETE", "/books/:id") => "book.delete",
         // Only what programs receive with a link.
         ("GET", "/links/:ticket") => "book.download",
@@ -550,7 +556,7 @@ mod tests {
     use crate::test_support::{TestApp, Token};
 
     /// Changes that have no entry, on purpose.
-    const NOT_RECORDED: [(&str, &str); 31] = [
+    const NOT_RECORDED: &[(&str, &str)] = &[
         // Changes nothing.
         ("POST", "/oauth/request"),
         // Each hour. The end of a connection writes its own entry.
@@ -574,10 +580,20 @@ mod tests {
         ("PUT", "/catalogues/:id"),
         ("DELETE", "/catalogues/:id"),
         ("PUT", "/me/display"),
+        ("PUT", "/me/hidden"),
+        ("POST", "/me/hidden/show"),
+        ("POST", "/me/hidden/hide"),
+        ("POST", "/me/hidden/open"),
+        ("PUT", "/libraries/:id/hidden"),
+        ("DELETE", "/libraries/:id/hidden"),
         ("POST", "/views"),
         ("DELETE", "/views/:id"),
         // Only prepares a file to download.
         ("POST", "/books/:id/formats/:format/text"),
+        // Only asks the module what it is.
+        ("POST", "/admin/settings/modules/test"),
+        // Only shows an image. It is recorded once it replaces the cover.
+        ("POST", "/books/:id/covers/address"),
         // Only prepares a second factor.
         ("POST", "/auth/totp/setup"),
         // Computes the same data again.
@@ -590,6 +606,10 @@ mod tests {
         ("POST", "/books/:id/proposals"),
         ("DELETE", "/books/:id/proposals"),
         ("POST", "/libraries/:id/batches/estimate"),
+        // Only tells what the books have.
+        ("POST", "/libraries/:id/books/shared"),
+        // Only tells which ones the filters keep.
+        ("POST", "/libraries/:id/books/ids"),
         // Only hides a suggestion.
         ("POST", "/libraries/:id/names/distinct"),
     ];

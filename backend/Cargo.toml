@@ -6,6 +6,7 @@ license = "AGPL-3.0-or-later"
 description = "Rayonne: libraries of ebooks for many users"
 
 [dependencies]
+http-body = "1"
 axum = { version = "0.7", features = ["multipart"] }
 # The one of axum, to read the boundary of forms as it does.
 multer = "3"
@@ -41,13 +42,16 @@ image = { version = "0.25", default-features = false, features = ["bmp", "jpeg",
 roxmltree = "0.20"
 html-escape = "0.3"
 httpdate = "1"
-nix = { version = "0.32", default-features = false, features = ["fs"] }
+nix = { version = "0.32", default-features = false, features = ["fs", "resource"] }
 encoding_rs = "0.8"
 whatlang = "0.18"
 unicode-normalization = "0.1"
 thiserror = "2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls-tls"] }
+# The server of axum, whose limits cannot be changed there.
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["http1", "server", "service", "tokio"] }
 axum-extra = { version = "0.9", default-features = false, features = ["query"] }
 oxipng = { version = "10", default-features = false }
 rten = "0.28"
@@ -57,6 +61,7 @@ rmcp = { version = "3.17", default-features = false, features = ["server", "tran
 
 [dev-dependencies]
 http-body-util = "0.1"
+tokio = { version = "1", features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 
 # Without it, the tests that recognise a page take minutes.

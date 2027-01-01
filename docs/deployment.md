@@ -16,6 +16,11 @@ to serve it over HTTPS, and have it add `Strict-Transport-Security`. Rayonne sen
 other security headers itself, among which `Content-Security-Policy`: the proxy must
 not replace them. Other sites cannot show Rayonne in a frame.
 
+Rayonne closes a connection that is not used, or whose client reads nothing, after five minutes. It has
+2,000 at most: the others wait. If the system allows few open files, it has fewer, and says so in its log
+when it starts: raise the hard limit, with `ulimits: nofile` in Compose. If anyone on the Internet can reach your server, have the proxy limit the
+connections of each address.
+
 ## Upgrading
 
 The database is brought up to date when the server starts. `docker-compose.yml` changes
@@ -74,7 +79,7 @@ alone, without the database or the models for the search and the scans:
 | Receiving the file from a browser | 108 MiB |
 
 Files up to 64 MiB can be held whole in memory, by each of the tasks that work in the
-background, by each person who reads a comic, and for each file that someone sends, six at once for
+background, and for each file that someone sends, six at once for
 one person and four for their programs: count 1 GiB for the server, and more if many people do so at once. Making a file smaller, or adding text to a scanned PDF, can
 take more than twice the size of the file, up to 512 MiB, and more for very large images. This is
 done in processes of their own: when no memory is left, the system stops them before the server.
@@ -85,8 +90,12 @@ send. Each needs little for usual files, and stops at 2 GB beyond the size of th
 Beyond 64 MiB, files are in the temporary folder while they are used: `/tmp`, or that of
 `TMPDIR`. With Docker, it is in the container, on the disk of Docker: mount a folder on `/tmp`
 of `app` and `worker` to use another one, that the user 10001 can write in. **Give it room for several times your largest file**: an import, each task in the
-background, each upload and each comic that is open can have one. It should be on a disk: when it
-is in memory (`tmpfs`), files are too. They are not encrypted there, see
+background and each upload can have one. The parts that were read of the comics that are open are
+there too: 1 GiB at most for all of them, or one comic if it is larger. So are their pages larger than
+16 MiB until they are sent, 192 MiB for each person and as much for their programs, and the long answers that a slow client
+has not read yet: in all, up to about 1 GiB for one person. No answer stays there for more than an hour. Tasks and
+uploads stop when less than 256 MiB are free there, and slow clients then have a minute to read an answer.
+It should be on a disk: when it is in memory (`tmpfs`), files are too. They are not encrypted there, see
 [encryption.md](encryption.md#limits).
 
 ## Scanned pages

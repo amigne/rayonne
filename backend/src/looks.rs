@@ -16,6 +16,8 @@ use crate::complete::covers;
 use crate::content::Content;
 use crate::discarded;
 use crate::error::AppError;
+use crate::kindle;
+use crate::metadata;
 use crate::metadata::ExtractedMeta;
 use crate::poppler::{self, PdfError};
 use crate::storage::EncryptedStore;
@@ -114,18 +116,19 @@ impl Looks {
 
     /// Books can be there since a version that did not find it.
     async fn cover(&mut self) -> Result<bool> {
-        let waiting: Option<(Uuid, String)> = sqlx::query_as(
-            "SELECT b.id, f.object_key FROM books b JOIN book_formats f ON f.book_id = b.id \
-             WHERE b.cover_object_key IS NULL AND b.deleted_at IS NULL AND f.format = 'EPUB' \
+        let waiting: Option<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT b.id, f.format, f.object_key FROM books b JOIN book_formats f ON f.book_id = b.id \
+             WHERE b.cover_object_key IS NULL AND b.deleted_at IS NULL AND f.format = ANY($2) \
              AND f.object_key IS NOT NULL AND f.cover_key IS DISTINCT FROM f.object_key \
              AND f.object_key <> ALL($1) AND NOT EXISTS (SELECT FROM book_origins o \
              WHERE o.book_id = b.id AND o.field = 'cover' AND o.origin = 'person') \
              ORDER BY f.cover_tries LIMIT 1",
         )
         .bind(&self.unavailable)
+        .bind([&["EPUB"], &kindle::FORMATS[..]].concat())
         .fetch_optional(&self.pool)
         .await?;
-        let Some((book, key)) = waiting else {
+        let Some((book, format, key)) = waiting else {
             return Ok(false);
         };
         let Some(file) = self.load(book, &key).await? else {
@@ -134,16 +137,17 @@ impl Looks {
         // Before it is opened, in case the process does not survive it.
         let tries: Option<i16> = sqlx::query_scalar(
             "UPDATE book_formats SET cover_tries = cover_tries + 1 \
-             WHERE book_id = $1 AND format = 'EPUB' AND object_key = $2 RETURNING cover_tries",
+             WHERE book_id = $1 AND format = $3 AND object_key = $2 RETURNING cover_tries",
         )
         .bind(book)
         .bind(&key)
+        .bind(&format)
         .fetch_optional(&self.pool)
         .await?;
         let cover = if tries.is_some_and(|tries| tries > MAX_TRIES) {
             None
         } else {
-            match good_cover(&file).await {
+            match good_cover(&format, &file).await {
                 Ok(cover) => cover,
                 Err(error) => {
                     tracing::warn!(%book, ?error, "the cover of a file cannot be read for now");
@@ -178,10 +182,11 @@ impl Looks {
         }
         sqlx::query(
             "UPDATE book_formats SET cover_key = $2, cover_tries = 0 \
-             WHERE book_id = $1 AND format = 'EPUB' AND object_key = $2",
+             WHERE book_id = $1 AND format = $3 AND object_key = $2",
         )
         .bind(book)
         .bind(&key)
+        .bind(&format)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -208,11 +213,12 @@ impl Looks {
               WHERE p.book_id = f.book_id AND p.format = f.format) \
              WHERE (f.book_id, f.format) IN \
              (SELECT w.book_id, w.format FROM book_formats w \
-              WHERE w.format = 'EPUB' AND w.object_key IS NOT NULL \
+              WHERE w.format = ANY($2) AND w.object_key IS NOT NULL \
               AND w.text_key = w.object_key AND w.pages_key IS DISTINCT FROM w.object_key \
               LIMIT 100)",
         )
         .bind(PAGE_CHARS)
+        .bind([&["EPUB"], &kindle::FORMATS[..]].concat())
         .execute(&self.pool)
         .await?;
         Ok(done.rows_affected() > 0)
@@ -275,6 +281,16 @@ impl Looks {
                 Ok(pages) => pages.ok(),
                 Err(error) => {
                     tracing::warn!(%book, ?error, "the file cannot be read for now");
+                    if matches!(error, AppError::TooFast(_)) {
+                        // It only waited for a place.
+                        sqlx::query(
+                            "UPDATE book_formats SET pages_tries = pages_tries - 1 \
+                             WHERE object_key = $1 AND pages_tries > 0",
+                        )
+                        .bind(&key)
+                        .execute(&self.pool)
+                        .await?;
+                    }
                     self.unavailable.push(key);
                     return Ok(true);
                 }
@@ -307,9 +323,10 @@ impl Looks {
     }
 }
 
-/// The cover of an EPUB. One that is not good enough was already left out by completion.
-async fn good_cover(file: &Content) -> Result<Option<Vec<u8>>, AppError> {
-    let meta: Result<ExtractedMeta> = apart::read_or_tell(Task::Metadata("EPUB"), file).await?;
+/// The cover of an EPUB or of a file for Kindle. One that is not good enough was already left out by completion.
+async fn good_cover(format: &str, file: &Content) -> Result<Option<Vec<u8>>, AppError> {
+    let format = metadata::supported(format)?;
+    let meta: Result<ExtractedMeta> = apart::read_or_tell(Task::Metadata(format), file).await?;
     let Some(cover) = meta.ok().and_then(|meta| meta.cover) else {
         return Ok(None);
     };

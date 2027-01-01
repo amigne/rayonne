@@ -104,7 +104,7 @@ An OPDS catalogue gives all this as categories, with the schemes `urn:rayonne:pu
 
 `GET /books/{id}/contents` gives what is inside a document:
 
-- `chapters`, for each EPUB or PDF that has a table of contents: `title`, `level` from 0, and
+- `chapters`, for each EPUB, PDF or file for Kindle that has a table of contents: `title`, `level` from 0, and
   `location`, which is `{page}` in a PDF, `{spine, href, anchor}` in an EPUB, or null if the file
   does not tell. The location is that of [search results](search.md#how-it-works), with the
   `anchor` of an element instead of an offset.
@@ -154,6 +154,19 @@ catalogue may end up empty; getting the access back does not fill it again.
 
 A **view** is a mode, with its filters and sorting, saved under a name
 (`/views`). It works with any library or catalogue. Both are personal.
+
+## Hidden libraries
+
+Each member can hide a library from their own account (`library_members.hidden`). The server then
+leaves it out of all that it answers to their sessions, as if they were not a member: see
+`backend/src/auth/hidden.rs`. `POST /api/me/hidden/show` takes the password of the account and shows
+all of them, for this session only, during the delay of the account.
+
+A page tells every half minute what it has open, with `POST /api/me/hidden/open`. A hidden library
+that is open at the end of the delay stays shown until no page has it open, or until pages say
+nothing for 150 seconds. `POST /api/me/hidden/hide` hides them whatever is open. API tokens, OPDS and
+MCP never reach them. A new query that reads libraries must use `AuthUser::only_libraries`, or
+leave out `AuthUser::hidden`: a test asks all the routes that read something.
 
 ## Large libraries
 

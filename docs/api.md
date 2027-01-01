@@ -239,6 +239,10 @@ default and that has `since` in place of `offset`: books that move in the list w
 not missed.
 
 **Dates.** Moments are in UTC, such as `2026-12-27T10:00:00Z`. Days are `YYYY-MM-DD`.
+`pubdate` is always a whole day: the first one, when only the month or the year is known.
+`date_precision`, next to it, tells what is known. To write only this, send `"pubdate": "1971"` or
+`"1971-03"`, and an empty text when nobody knows it. Sending back the day that you read changes nothing;
+add `"date_precision": "day"` if it is really that day.
 
 **Names.** A field that you send and that does not exist is refused, as is an unknown parameter: a
 mistake is never ignored. An empty text or an empty list clears a field; `null` is as if the field
@@ -268,10 +272,13 @@ seconds pass without a part of it.
 | `410` | `changes_expired`: read all the books again |
 | `412` | `record_changed`: read the record again |
 | `413`, `415` | the file or the request is too large, or the format of the file is not supported. A request on several books has 2 MB at most: send fewer of them. For a list, the records are too large together (`too_large`): lower `limit` |
-| `429` | too many requests: wait for the seconds of `Retry-After`. All the programs of one person have four requests at the same time, and four more that send a file, without those that read files: others wait for 30 seconds, then get this |
+| `429` | too many requests: wait for the seconds of `Retry-After`. All the programs of one person have four requests at the same time, and four more that send a file, without those that read files: others wait for 30 seconds, then get this. So does a long answer while the former ones are not read, and a file beyond the 16 that are on their way |
 
 **Limits.** Each token can make 600 requests a minute, unless the administrator chose otherwise. The
-size of the files that are sent [is limited too](uploads.md#large-files). A record has 500 names of 500
+size of the files that are sent [is limited too](uploads.md#large-files). An answer
+is cut when nothing of it is read for five minutes. A long one is also cut when it takes more than an hour,
+less for a smaller one, or sooner when the server lacks room on its disk: files are not concerned, but stop once their reader lost access. One
+person can receive 16 files at the same time, and as many with all their programs. A record has 500 names of 500
 characters in each list, 100 identifiers, a title of 2,000 characters and other texts of 500,000 at
 most. All its names, tags and identifiers have 64 KiB at most together, its summary and the values of
 its columns 1 MiB, and the whole record 4 MiB. A request without a file has 2 MB at most, and the

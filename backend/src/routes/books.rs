@@ -2,6 +2,7 @@
 
 use std::io::{Read, Write};
 use std::ops::Range;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::multipart::{Field, MultipartError};
@@ -15,14 +16,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::types::Json as Jsonb;
-use sqlx::QueryBuilder;
+use sqlx::{PgPool, Postgres, QueryBuilder};
+use tokio::sync::OwnedSemaphorePermit;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use super::edit::{self, BookEdit};
 use super::AppState;
 use crate::audit;
-use crate::auth::{self, rights::Right, share, AuthUser, ReaderUser};
+use crate::auth::share;
+use crate::auth::{self, rights::Right, AuthUser, ReaderUser};
 use crate::comic::blocking;
 use crate::complete::{self, TO_CHECK};
 use crate::content::{Builder, Content};
@@ -32,9 +35,12 @@ use crate::filters::{self, Order, Scope, Sort, Status};
 use crate::form::Form;
 use crate::issues::{ISSUE, PERIODICAL};
 use crate::kind::Kind;
+use crate::kindle;
+use crate::reading_copies;
 use crate::roles::{self, Roles};
 use crate::scans;
 use crate::sealed::Plain;
+use crate::shops;
 use crate::sources::Source;
 use crate::words::{self, Turn, Words};
 use crate::{import, metadata};
@@ -313,12 +319,14 @@ pub async fn add_with(
         });
     }
 
+    let reading = share::to_read(user).await?;
     let (format, meta) = metadata::inspect(format, &filename, data.clone()).await?;
+    drop(reading);
     let title = meta.title.clone();
     let book_id = import::create_book_from_upload(
         &state.pool,
         &state.store,
-        user,
+        Ok(user),
         library_id,
         &meta,
         format,
@@ -386,7 +394,9 @@ pub async fn put_format(
     auth::ensure_library_write(&state.pool, &user, library_id).await?;
     let claimed = metadata::supported(&received.claimed)?;
     let (data, filename) = (received.data, received.filename);
+    let reading = share::to_read(&user).await?;
     let (format, _) = metadata::inspect(claimed, &filename, data.clone()).await?;
+    drop(reading);
     audit::detail("format", format);
 
     let sha = sha256(&data).await?;
@@ -469,15 +479,20 @@ pub async fn remove_format(
     audit::detail("format", format.as_str());
     let mut tx = state.pool.begin().await?;
     // One change at a time for a book, which may also have been deleted.
-    let formats: Vec<String> = sqlx::query_scalar(
-        "SELECT f.format FROM (SELECT id FROM books \
-           WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL \
-           FOR UPDATE) b JOIN book_formats f ON f.book_id = b.id",
+    let book: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM books WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL \
+         FOR NO KEY UPDATE",
     )
     .bind(book_id)
     .bind(library)
-    .fetch_all(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
+    // Apart, to see what the change before this one left.
+    let formats: Vec<String> =
+        sqlx::query_scalar("SELECT format FROM book_formats WHERE book_id = $1")
+            .bind(book)
+            .fetch_all(&mut *tx)
+            .await?;
     if !formats.contains(&format) {
         return Err(no_format());
     }
@@ -637,6 +652,21 @@ pub struct ListQuery {
 }
 
 impl ListQuery {
+    /// Adds the order asked for `books b`, by title if none is.
+    pub fn push_order(
+        &self,
+        query: &mut QueryBuilder<Postgres>,
+        scope: &Scope,
+    ) -> Result<(), AppError> {
+        let sort = self.sort.unwrap_or(Sort::Title);
+        if matches!(sort, Sort::Status) && !scope.is_personal {
+            return Err(AppError::MissingRight(Right::Personal.name()));
+        }
+        query.push(" ORDER BY ");
+        sort.push(query, self.order, scope.user);
+        Ok(())
+    }
+
     /// Without words to find, by title.
     pub fn part(limit: i64, offset: i64) -> Self {
         Self {
@@ -681,6 +711,35 @@ struct BookSummary {
     to_check: bool,
 }
 
+/// The columns of a library that come from Calibre, as the forms need them.
+pub async fn columns_of(pool: &PgPool, library: Uuid) -> sqlx::Result<Vec<Value>> {
+    let columns: Vec<(String, String, String, bool, String)> = sqlx::query_as(
+        // Several imports can have brought many.
+        "SELECT label, name, datatype, is_multiple, CASE WHEN datatype = 'enumeration' \
+           AND sum(octet_length(display::text)) OVER (ORDER BY name, id) < 2000000 \
+           THEN display::text ELSE '{}' END \
+         FROM custom_columns WHERE library_id = $1 ORDER BY name, id LIMIT $2",
+    )
+    .bind(library)
+    .bind(MAX_COLUMNS)
+    .fetch_all(pool)
+    .await?;
+    let columns = columns
+        .iter()
+        .map(|(label, name, datatype, is_multiple, display)| {
+            let display: Value = serde_json::from_str(display).unwrap_or_default();
+            json!({
+                "label": label,
+                "name": name,
+                "datatype": datatype,
+                "is_multiple": is_multiple,
+                "choices": display["enum_values"],
+            })
+        })
+        .collect();
+    Ok(columns)
+}
+
 /// Some of the books found, by their identifiers.
 pub struct Page {
     pub books: Vec<Uuid>,
@@ -691,10 +750,20 @@ pub struct Page {
 
 /// Finds the books of a scope, in the order asked.
 pub async fn find(state: &AppState, scope: &Scope, q: &ListQuery) -> Result<Page, AppError> {
+    find_up_to(200, state, scope, q).await
+}
+
+/// The same, up to a number of books.
+pub async fn find_up_to(
+    most: i64,
+    state: &AppState,
+    scope: &Scope,
+    q: &ListQuery,
+) -> Result<Page, AppError> {
     if matches!(q.sort, Some(Sort::Status)) && !scope.is_personal {
         return Err(AppError::MissingRight(Right::Personal.name()));
     }
-    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let limit = q.limit.unwrap_or(50).clamp(1, most);
     let offset = q.offset.unwrap_or(0).max(0);
     let search = q.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
 
@@ -803,7 +872,7 @@ async fn list_books(
          COALESCE((SELECT array_agg(lg.code ORDER BY bl.position) FROM book_languages bl \
            JOIN languages lg ON lg.id = bl.language_id WHERE bl.book_id = b.id), '{}') AS languages, \
          (SELECT name FROM publishers p WHERE p.id = b.publisher_id) AS publisher, \
-         to_char(b.pubdate AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS published, \
+         issue_date(b.pubdate, b.date_precision) AS published, \
          to_char(b.added_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS added, \
          b.cover_color, ",
     );
@@ -866,6 +935,7 @@ struct BookDetailRow {
     languages: Vec<String>,
     calibre_rating: Option<i16>,
     status: String,
+    last_format: Option<String>,
 }
 
 async fn book_detail(
@@ -878,11 +948,13 @@ async fn book_detail(
         "SELECT b.id, b.library_id, \
          (SELECT name FROM libraries l WHERE l.id = b.library_id) AS library, \
          b.kind, b.title, b.title_sort, b.author_sort, b.series_index, \
-         b.pubdate::text AS pubdate, b.isbn, b.comments, b.has_cover, \
+         issue_date(b.pubdate, b.date_precision) AS pubdate, b.isbn, b.comments, b.has_cover, \
          b.previous_cover_key IS NOT NULL AS previous_cover, \
          NULLIF(b.calibre_rating, 0) AS calibre_rating, \
          COALESCE((SELECT r.status FROM reading_status r \
            WHERE r.book_id = b.id AND r.user_id = $2), 'unread') AS status, \
+         (SELECT format FROM reading_positions p WHERE p.book_id = b.id AND p.user_id = $2 \
+           ORDER BY updated_at DESC LIMIT 1) AS last_format, \
          (SELECT name FROM series s WHERE s.id = b.series_id) AS series, \
          (SELECT name FROM publishers p WHERE p.id = b.publisher_id) AS publisher, \
          COALESCE((SELECT array_agg(a.name ORDER BY ba.position) FROM book_authors ba \
@@ -903,9 +975,12 @@ async fn book_detail(
     let row = row.ok_or_else(|| AppError::rejected("book_not_found", "no such book"))?;
     let (role, can_download) = auth::library_access(&state.pool, &user, row.library_id).await?;
 
-    let formats: Vec<(String, i64, String, Option<i64>)> = sqlx::query_as(
-        "SELECT format, file_size, original_name, original_size FROM book_formats \
-         WHERE book_id = $1 ORDER BY format",
+    type Format = (String, i64, String, Option<i64>, Option<String>);
+    let formats: Vec<Format> = sqlx::query_as(
+        "SELECT f.format, f.file_size, f.original_name, f.original_size, r.reason \
+         FROM book_formats f LEFT JOIN reading_copies r ON r.book_id = f.book_id \
+           AND r.format = f.format AND r.source_key = f.object_key \
+         WHERE f.book_id = $1 ORDER BY f.format",
     )
     .bind(book_id)
     .fetch_all(&state.pool)
@@ -924,30 +999,7 @@ async fn book_detail(
     .fetch_all(&state.pool)
     .await?;
 
-    let columns: Vec<(String, String, String, bool, String)> = sqlx::query_as(
-        // Several imports can have brought many.
-        "SELECT label, name, datatype, is_multiple, CASE WHEN datatype = 'enumeration' \
-           AND sum(octet_length(display::text)) OVER (ORDER BY name, id) < 2000000 \
-           THEN display::text ELSE '{}' END \
-         FROM custom_columns WHERE library_id = $1 ORDER BY name, id LIMIT $2",
-    )
-    .bind(row.library_id)
-    .bind(MAX_COLUMNS)
-    .fetch_all(&state.pool)
-    .await?;
-    let columns: Vec<Value> = columns
-        .iter()
-        .map(|(label, name, datatype, is_multiple, display)| {
-            let display: Value = serde_json::from_str(display).unwrap_or_default();
-            json!({
-                "label": label,
-                "name": name,
-                "datatype": datatype,
-                "is_multiple": is_multiple,
-                "choices": display["enum_values"],
-            })
-        })
-        .collect();
+    let columns = columns_of(&state.pool, row.library_id).await?;
 
     // Those who can ask for metadata are told where the record would go.
     let sources = match role.as_str() {
@@ -956,6 +1008,15 @@ async fn book_detail(
     };
     let sources = sources.iter().filter(|source| source.knows(row.kind));
     let sources: Vec<Value> = sources.map(Source::describe).collect();
+
+    let wanted = shops::Wanted {
+        title: &row.title,
+        author: row.authors.first().map(String::as_str),
+        isbn: row.isbn.as_deref(),
+        identifiers: &identifiers,
+        languages: &row.languages,
+    };
+    let offers = shops::offers(&shops::all(&state.settings).await?, &wanted);
 
     let scan = scans::describe(&state.pool, book_id).await?;
     let completion = complete::describe(&mut *state.pool.acquire().await?, book_id).await?;
@@ -967,6 +1028,8 @@ async fn book_detail(
         // Its pages that are only images, or null.
         "scan": scan,
         "sources": sources,
+        // Links to sites where it can be looked for.
+        "offers": offers,
         "can_write": role != "read",
         "can_manage": role == "admin",
         "custom_columns": columns,
@@ -995,12 +1058,16 @@ async fn book_detail(
         // From 0 to 5, by halves.
         "calibre_rating": row.calibre_rating.map(|rating| f64::from(rating) / 2.0),
         "status": user.has(Right::Personal).then_some(row.status),
-        "formats": formats.iter().map(|(format, size, name, original)| json!({
+        // The one read last, which the book may no longer have.
+        "last_format": row.last_format.filter(|_| user.has(Right::Personal)),
+        "formats": formats.iter().map(|(format, size, name, original, unreadable)| json!({
             "format": format,
             "size": size,
             "name": name,
             // Before the file was made smaller, if it was.
             "original_size": original,
+            // Why it cannot be read online: `protected`, `failed`, or null.
+            "unreadable": unreadable,
         })).collect::<Vec<_>>(),
         "identifiers": identifiers.iter().map(|(t, v)| json!({"type": t, "val": v})).collect::<Vec<_>>(),
         "custom": customs.iter().map(|(l, v)| json!({"label": l, "value": v})).collect::<Vec<_>>(),
@@ -1025,8 +1092,8 @@ pub async fn book_cover(
     let key = cover.ok_or_else(|| AppError::rejected("no_cover", "the book has no cover"))?;
     let store = state.store.clone();
     let load = move || Ok(store.load(&key)?);
-    let bytes = state.comics.cover(user.id, load).await?;
-    Ok(([(header::CONTENT_TYPE, "image/jpeg")], bytes).into_response())
+    let cover = state.comics.cover(user.who(), load).await?;
+    Ok(([(header::CONTENT_TYPE, "image/jpeg")], cover.body()).into_response())
 }
 
 fn content_type(format: &str) -> &'static str {
@@ -1035,8 +1102,8 @@ fn content_type(format: &str) -> &'static str {
         "PDF" => "application/pdf",
         "CBZ" => "application/vnd.comicbook+zip",
         "CBR" => "application/vnd.comicbook-rar",
-        "MOBI" => "application/x-mobipocket-ebook",
-        "AZW3" => "application/vnd.amazon.ebook",
+        "MOBI" | "PRC" => "application/x-mobipocket-ebook",
+        "AZW3" | "AZW" => "application/vnd.amazon.ebook",
         "TXT" => "text/plain",
         _ => "application/octet-stream",
     }
@@ -1132,7 +1199,13 @@ async fn read_format(
     Path((book_id, format)): Path<(Uuid, String)>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let file = open_format(&state, &user, book_id, &format).await?;
+    let mut file = open_format(&state, &user, book_id, &format).await?;
+    if kindle::is_format(&file.format) {
+        // Tells first that the original is missing.
+        file.stored_key()?;
+        file.object_key = Some(reading_copies::stored(&state.pool, book_id, &file.format).await?);
+        file.format = "EPUB".to_string();
+    }
     file.serve(&state, Disposition::Inline, &headers).await
 }
 
@@ -1156,6 +1229,7 @@ async fn read_part(
 ) -> Result<Option<Response>, AppError> {
     let (store, key) = (state.store.clone(), file.stored_key()?);
     let start = range.start;
+    let place = share::to_send(file.reader.user.who()).await?;
     let Some(part) = blocking(move || Ok(store.open_range(&key, range)?)).await? else {
         return Ok(None);
     };
@@ -1167,7 +1241,7 @@ async fn read_part(
             (StatusCode::RANGE_NOT_SATISFIABLE, size).into_response(),
         ));
     }
-    let (_, body) = send(move || Ok(part.plain)).await?;
+    let (_, body) = send(place, file.reader.clone(), move || Ok(part.plain)).await?;
     let headers = [
         (header::CONTENT_TYPE, content_type(&file.format).to_string()),
         (header::CONTENT_LENGTH, len.to_string()),
@@ -1187,6 +1261,28 @@ pub struct FormatFile {
     object_key: Option<String>,
     original_name: String,
     can_download: bool,
+    reader: Reader,
+}
+
+/// Who receives a file.
+#[derive(Clone)]
+struct Reader {
+    pool: PgPool,
+    user: AuthUser,
+    library: Uuid,
+    /// Takes the file away, instead of reading it in the interface.
+    downloads: bool,
+}
+
+impl Reader {
+    /// Refuses who lost their access since the file was asked for: a large one can take hours.
+    async fn still(&self) -> Result<(), AppError> {
+        let can_download = auth::still_reads(&self.pool, &self.user, self.library).await?;
+        match can_download || !self.downloads {
+            true => Ok(()),
+            false => Err(AppError::NoDownload),
+        }
+    }
 }
 
 impl FormatFile {
@@ -1199,11 +1295,12 @@ impl FormatFile {
 
     /// Sends the file, or the part of it that is asked.
     async fn serve(
-        self,
+        mut self,
         state: &AppState,
         disposition: Disposition,
         headers: &HeaderMap,
     ) -> Result<Response, AppError> {
+        self.take(disposition);
         // Changes when the file is replaced, so that nobody mixes parts of two files.
         let digest = Sha256::digest(self.stored_key()?);
         let etag = format!("\"{}\"", hex::encode(&digest[..8]));
@@ -1228,13 +1325,20 @@ impl FormatFile {
         Ok(response)
     }
 
+    /// What is checked again while the file is sent depends on what it is for.
+    fn take(&mut self, disposition: Disposition) {
+        self.reader.downloads = matches!(disposition, Disposition::Attachment);
+    }
+
     async fn into_response(
-        self,
+        mut self,
         state: &AppState,
         disposition: Disposition,
     ) -> Result<Response, AppError> {
+        self.take(disposition);
         let (store, key) = (state.store.clone(), self.stored_key()?);
-        let (len, body) = send(move || store.open(&key)).await?;
+        let place = share::to_send(self.reader.user.who()).await?;
+        let (len, body) = send(place, self.reader, move || store.open(&key)).await?;
         let disposition = disposition.named(&self.original_name, &self.format.to_lowercase());
         let mut response = (
             [
@@ -1256,10 +1360,14 @@ impl FormatFile {
 /// Sends a stored file as it is decrypted. If the file turns out to be damaged,
 /// the response breaks off, so the client does not take it for a whole file.
 async fn send(
+    place: OwnedSemaphorePermit,
+    reader: Reader,
     open: impl FnOnce() -> anyhow::Result<Plain> + Send + 'static,
 ) -> Result<(Option<u64>, Body), AppError> {
     /// Read at a time, on a thread that is not held while the client is slow.
-    const BLOCK: u64 = 256 * 1024;
+    const BLOCK: u64 = 64 * 1024;
+    /// Between two checks of the rights of the reader.
+    const OFTEN: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 120 });
 
     fn next(mut plain: Plain) -> std::io::Result<Option<(Vec<u8>, Plain)>> {
         let mut block = Vec::new();
@@ -1277,10 +1385,20 @@ async fn send(
     let Some((block, plain)) = first else {
         return Ok((len, Body::empty()));
     };
-    let rest = stream::try_unfold(plain, |plain| async {
-        tokio::task::spawn_blocking(move || next(plain)).await?
+    let start = (plain, reader, auth::Again::every(OFTEN));
+    let rest = stream::try_unfold(start, |(plain, reader, mut again)| async move {
+        let still = again.check(reader.still()).await;
+        still.map_err(|e| std::io::Error::other(format!("{e:?}")))?;
+        let next = tokio::task::spawn_blocking(move || next(plain)).await??;
+        Ok::<_, std::io::Error>(next.map(|(block, plain)| (block, (plain, reader, again))))
     });
-    let body = stream::iter([Ok(block)]).chain(rest);
+    // Kept until the client has everything, or leaves.
+    let body = stream::iter([Ok::<_, std::io::Error>(block)])
+        .chain(rest)
+        .map(move |block| {
+            let _ = &place;
+            block
+        });
     Ok((len, Body::from_stream(body)))
 }
 
@@ -1310,17 +1428,25 @@ pub async fn open_format(
         object_key,
         original_name,
         can_download,
+        reader: Reader {
+            pool: state.pool.clone(),
+            user: user.clone(),
+            library: library_id,
+            downloads: false,
+        },
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use axum::http::{header, StatusCode};
-    use serde_json::json;
+    use axum::body::Body;
+    use axum::http::{header, Request, StatusCode};
+    use futures_util::StreamExt;
+    use serde_json::{json, Value};
     use sqlx::PgPool;
     use uuid::Uuid;
 
-    use crate::test_support::{epub, index, pdf, TestApp};
+    use crate::test_support::{epub, index, pdf, TestApp, Token};
 
     #[sqlx::test]
     async fn a_file_is_sent_whatever_its_name(pool: PgPool) {
@@ -1362,6 +1488,115 @@ mod tests {
                 assert!(!name.is_empty() || named.contains(encoded), "{named}");
             }
         }
+    }
+
+    #[sqlx::test]
+    async fn a_file_stops_once_its_reader_lost_access(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let who = app.member(library, "read", true).await;
+        let book = app.book(library, "EPUB", &vec![7; 300 << 10]).await;
+        for (range, is_member) in [("bytes=0-", true), ("bytes=0-", false), ("none", false)] {
+            app.join(library, &who, "read", true).await;
+            let request = Request::get(format!("/api/books/{book}/formats/EPUB/read"));
+            let request = request.header(header::RANGE, range);
+            let answer = app.start(&who, request, Body::empty()).await;
+            assert!(answer.status().is_success());
+            let mut content = answer.into_body().into_data_stream();
+            assert!(content.next().await.unwrap().is_ok());
+            if !is_member {
+                sqlx::query("DELETE FROM library_members WHERE library_id = $1")
+                    .bind(library)
+                    .execute(&app.pool)
+                    .await
+                    .unwrap();
+            }
+            let rest: Vec<_> = content.collect().await;
+            assert_eq!(rest.iter().all(Result::is_ok), is_member, "{range}");
+        }
+    }
+
+    #[sqlx::test]
+    async fn what_matters_to_a_reader_is_checked_again(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let who = app.member(library, "read", true).await;
+        let program = app.program(&who, None, None).await;
+        let book = app.book(library, "EPUB", &vec![7; 300 << 10]).await;
+        let set = "UPDATE library_members SET can_download = ";
+        for (who, path, change, goes_on) in [
+            (&who, "/read", format!("{set}false"), true),
+            (&who, "", format!("{set}false"), false),
+            (&program, "", format!("{set}false"), false),
+            (
+                &program,
+                "",
+                "UPDATE users SET email = 'b@example.org'".into(),
+                true,
+            ),
+            (
+                &program,
+                "",
+                "UPDATE api_tokens SET rights = '{catalogue}'".into(),
+                false,
+            ),
+        ] {
+            sqlx::query(sqlx::AssertSqlSafe(format!("{set}true")))
+                .execute(&app.pool)
+                .await
+                .unwrap();
+            let request = Request::get(format!("/api/books/{book}/formats/EPUB{path}"));
+            let answer = app.start(who, request, Body::empty()).await;
+            assert!(answer.status().is_success());
+            let mut content = answer.into_body().into_data_stream();
+            assert!(content.next().await.unwrap().is_ok());
+            sqlx::query(sqlx::AssertSqlSafe(change.clone()))
+                .execute(&app.pool)
+                .await
+                .unwrap();
+            let rest: Vec<_> = content.collect().await;
+            assert_eq!(rest.iter().all(Result::is_ok), goes_on, "{path} {change}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_database_that_is_absent_for_a_moment_stops_nothing() {
+        use crate::{auth::Again, error::AppError};
+        let mut again = Again::every(std::time::Duration::ZERO);
+        let absent = async { Err(AppError::Database(sqlx::Error::PoolTimedOut)) };
+        assert!(again.check(absent).await.is_ok());
+        let refused = async { Err(AppError::Forbidden) };
+        assert!(again.check(refused).await.is_err());
+    }
+
+    #[sqlx::test]
+    async fn two_files_removed_at_once_do_not_leave_a_book_without_any(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let who = app.member(library, "read_write", true).await;
+        let book = app.book(library, "EPUB", b"content").await;
+        let path = format!("/books/{book}/formats?replace=true");
+        let sent = app.send_file(&who, &path, "a.pdf", &pdf(&["Sheet"])).await;
+        assert_eq!(sent.0, StatusCode::OK);
+        // Someone else removes the other one.
+        let mut tx = app.pool.begin().await.unwrap();
+        for query in [
+            "SELECT FROM books WHERE id = $1 FOR NO KEY UPDATE",
+            "DELETE FROM book_formats WHERE book_id = $1 AND format = 'EPUB'",
+        ] {
+            sqlx::query(query)
+                .bind(book)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        }
+        let request = Request::delete(format!("/api/books/{book}/formats/PDF"));
+        let removed = app.start(&who, request, Body::empty());
+        let (removed, ()) = tokio::join!(removed, async {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            tx.commit().await.unwrap();
+        });
+        assert!(removed.status().is_client_error());
     }
 
     #[sqlx::test]
@@ -1411,6 +1646,55 @@ mod tests {
         drop(export);
         app.remove_replaced().await;
         assert!(app.store.load(&key).is_err());
+    }
+
+    #[sqlx::test]
+    async fn a_file_that_a_task_reads_is_replaced_and_removed(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", true).await;
+        let book = app.book(library, "EPUB", &epub(&["Whales"])).await;
+        let path = format!("/books/{book}/formats");
+        app.send_file(&writer, &path, "a.pdf", &pdf(&["Old"])).await;
+
+        for replaced in [true, false] {
+            // As the task that writes the text of a file: twice in its row.
+            let mut task = app.pool.begin().await.unwrap();
+            // It is not the one that gives up.
+            sqlx::query("SET LOCAL deadlock_timeout = '30s'")
+                .execute(&mut *task)
+                .await
+                .unwrap();
+            let write =
+                "UPDATE book_formats SET index_tries = index_tries + 1 WHERE format = 'PDF'";
+            sqlx::query(write).execute(&mut *task).await.unwrap();
+            let change = async {
+                if replaced {
+                    let path = format!("{path}?replace=true");
+                    let new = pdf(&["New"]);
+                    return app.send_file(&writer, &path, "b.pdf", &new).await.0;
+                }
+                app.delete(&writer, &format!("/v1{path}/PDF")).await
+            };
+            let meet = async {
+                let waits = "SELECT count(*) FROM pg_stat_activity \
+                     WHERE datname = current_database() AND wait_event_type = 'Lock'";
+                while sqlx::query_scalar::<_, i64>(waits)
+                    .fetch_one(&app.pool)
+                    .await
+                    .unwrap()
+                    == 0
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                sqlx::query(write).execute(&mut *task).await.unwrap();
+                task.commit().await.unwrap();
+            };
+            let both = async { tokio::join!(change, meet) };
+            let both = tokio::time::timeout(std::time::Duration::from_secs(30), both).await;
+            let (status, ()) = both.expect("the change waits for the task");
+            assert!(status.is_success(), "replaced: {replaced}, {status}");
+        }
     }
 
     #[sqlx::test]
@@ -1472,7 +1756,7 @@ mod tests {
         assert_eq!(kept["position"], json!({ "cfi": "x" }));
         let mut now = app.get_json(&writer, &format!("/books/{book}")).await;
         assert_eq!(now["formats"][0]["name"], "Other");
-        for field in ["formats", "status"] {
+        for field in ["formats", "status", "last_format"] {
             now[field] = record[field].clone();
         }
         assert_eq!(now, record);
@@ -1485,6 +1769,106 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(actions, ["book.format", "book.format_replace"]);
+    }
+
+    #[sqlx::test]
+    async fn a_book_can_be_looked_for_in_the_shops(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", true).await;
+        let reader = app.member(library, "read", false).await;
+        let admin = app.member(library, "admin", false).await;
+        sqlx::query(
+            "UPDATE users SET is_global_admin = TRUE WHERE id = (SELECT user_id \
+             FROM library_members WHERE library_id = $1 AND role = 'admin')",
+        )
+        .bind(library)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let settings = "/admin/settings/absent";
+        let book = app.book(library, "EPUB", &epub(&["One"])).await;
+        let path = format!("/books/{book}");
+        let offers = async || -> Vec<(String, String)> {
+            let record = app.get_json(&reader, &path).await;
+            let offers = record["offers"].as_array().unwrap().iter();
+            let text = |value: &Value| value.as_str().unwrap().to_string();
+            offers
+                .map(|o| (text(&o["name"]), text(&o["url"])))
+                .collect()
+        };
+        assert_eq!(offers().await.len(), 4);
+        let edit = json!({ "title": "Été", "authors": ["Zoé", "Ann"], "languages": ["fr"],
+            "identifiers": [{ "type": "isbn", "val": "9782070360024" },
+                { "type": "amazon_de", "val": "B00DEUTSCH" }] });
+        assert_eq!(app.patch(&writer, &path, edit).await, StatusCode::OK);
+        let found = offers().await;
+        let first = "https://www.amazon.fr/s?k=9782070360024";
+        assert_eq!(found[0], ("Amazon.fr".into(), first.into()));
+        let page = "https://www.amazon.de/dp/B00DEUTSCH";
+        assert!(found.contains(&("Amazon.de".into(), page.into())));
+
+        // Those chosen before sites had languages. What was removed does not come back.
+        let before = r#"[{"name":"Mine","url":"https://x.org/?q={query}","enabled":true},
+            {"name":"A","url":"https://www.amazon.fr/s?k={query}","enabled":true},
+            {"name":"Off","url":"https://y.org/?q={query}","enabled":false}]"#;
+        sqlx::query("INSERT INTO app_settings (key, value) VALUES ('shops', $1)")
+            .bind(before)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let names = |found: Vec<(String, String)>| -> Vec<String> {
+            found.into_iter().map(|(name, _)| name).collect()
+        };
+        assert_eq!(names(offers().await), ["A", "Mine"]);
+        let shops = app.get_json(&admin, settings).await;
+        assert_eq!(shops["shops"][1]["languages"], json!(["fra"]));
+        assert_eq!(shops["known"].as_array().unwrap().len(), 9);
+
+        // The administrator chooses the languages, whatever the share of absent books.
+        let change = json!({ "share": 0, "shops": [
+            { "name": "A", "url": "https://www.amazon.fr/s?k={query}", "enabled": true, "languages": [] },
+            { "name": "Mine", "url": "https://x.org/?q={query}", "enabled": true, "languages": ["French"] } ] });
+        assert_eq!(
+            app.put_json(&reader, settings, change.clone()).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(app.put_json(&admin, settings, change).await, StatusCode::OK);
+        assert_eq!(names(offers().await), ["Mine", "A"]);
+        let wrong = json!({ "shops": [{ "name": "A", "url": "https://x.org/?q={query}",
+            "enabled": true, "languages": ["blabla"] }] });
+        assert_eq!(
+            app.put_json(&admin, settings, wrong).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            app.put_json(&admin, settings, json!({ "shops": [] })).await,
+            StatusCode::OK
+        );
+        assert_eq!(offers().await, []);
+    }
+
+    #[sqlx::test]
+    async fn the_format_read_last_is_told_to_its_reader(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let ada = app.member(library, "read", true).await;
+        let bob = app.member(library, "read", true).await;
+        let book = app.book(library, "EPUB", &epub(&["One"])).await;
+        let other = app.book(library, "EPUB", &epub(&["Two"])).await;
+        let last = async |who: &Token, book: Uuid| {
+            let record = app.get_json(who, &format!("/books/{book}")).await;
+            record["last_format"].clone()
+        };
+        assert_eq!(last(&ada, book).await, Value::Null);
+        let at = format!("/books/{book}/position");
+        for format in ["epub", "PDF", "EPUB", "PDF"] {
+            let place = json!({ "format": format, "position": { "page": 1 } });
+            assert_eq!(app.put_json(&ada, &at, place).await, StatusCode::OK);
+            assert_eq!(last(&ada, book).await, format.to_uppercase());
+        }
+        assert_eq!(last(&bob, book).await, Value::Null);
+        assert_eq!(last(&ada, other).await, Value::Null);
     }
 
     #[sqlx::test]

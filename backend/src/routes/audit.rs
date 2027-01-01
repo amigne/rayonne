@@ -38,7 +38,7 @@ async fn everything(
     Query(filter): Query<Filter>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_global_admin(&user)?;
-    list(&state, None, filter).await
+    list(&state, &user, None, filter).await
 }
 
 async fn of_library(
@@ -48,7 +48,7 @@ async fn of_library(
     Query(filter): Query<Filter>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
-    list(&state, Some(library_id), filter).await
+    list(&state, &user, Some(library_id), filter).await
 }
 
 #[derive(sqlx::FromRow)]
@@ -66,6 +66,7 @@ struct Row {
 
 async fn list(
     state: &AppState,
+    user: &AuthUser,
     library_id: Option<Uuid>,
     filter: Filter,
 ) -> Result<Json<Value>, AppError> {
@@ -75,6 +76,7 @@ async fn list(
          a.actor, a.action, a.outcome, l.name AS library, a.target_kind, a.target, a.details \
          FROM audit_log a LEFT JOIN libraries l ON l.id = a.library_id \
          WHERE ($1::uuid IS NULL OR a.library_id = $1) \
+         AND (a.library_id IS NULL OR a.library_id <> ALL($7)) \
          AND ($2::bigint IS NULL OR a.id < $2) \
          AND ($3::text IS NULL OR a.action = $3 OR starts_with(a.action, $3 || '.')) \
          AND ($4::text IS NULL OR a.outcome = $4) \
@@ -88,6 +90,7 @@ async fn list(
     .bind(text(filter.outcome))
     .bind(text(filter.q).map(|q| q.trim().to_string()))
     .bind(PAGE + 1)
+    .bind(&user.hidden)
     .fetch_all(&state.pool)
     .await?;
     let more = rows.len() as i64 > PAGE;

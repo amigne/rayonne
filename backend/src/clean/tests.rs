@@ -9,8 +9,13 @@ use crate::test_support::{image, rar, zip};
 
 /// Cleans on a thread where tools can be waited for, as the server does.
 async fn run(format: &'static str, data: &[u8]) -> (Outcome, Log) {
+    let (outcome, log, _) = run_with(format, data, Kept::default()).await;
+    (outcome, log)
+}
+
+async fn run_with(format: &'static str, data: &[u8], kept: Kept) -> Cleaning {
     let data = data.to_vec();
-    let work = tokio::task::spawn_blocking(move || clean(format, &data));
+    let work = tokio::task::spawn_blocking(move || clean(format, &data, &kept));
     work.await.unwrap()
 }
 
@@ -125,7 +130,6 @@ async fn files_that_nothing_refers_to_are_removed() {
             "META-INF/com.apple.ibooks.display-options.xml",
             "META-INF/container.xml",
             "OEBPS/book.opf",
-            "OEBPS/images/alone.jpg",
             "OEBPS/images/cover.jpg",
             "OEBPS/text/1.xhtml",
             "mimetype",
@@ -136,9 +140,10 @@ async fn files_that_nothing_refers_to_are_removed() {
     assert_eq!(codes(&log, "cover.jpg"), [Code::RemovedUnused]);
     let junk = "META-INF/calibre_bookmarks.txt";
     assert_eq!(codes(&log, junk), [Code::RemovedJunk]);
-    // The book lists it: a script may use it.
-    assert!(codes(&log, "OEBPS/images/alone.jpg").contains(&Code::KeptListed));
-    assert!(!codes(&log, "OEBPS/images/cover.jpg").contains(&Code::KeptListed));
+    // To be in the list of the files is not enough, and its line goes too.
+    assert_eq!(codes(&log, "OEBPS/images/alone.jpg"), [Code::RemovedUnused]);
+    let package = String::from_utf8_lossy(&files["OEBPS/book.opf"]);
+    assert!(!package.contains("alone") && package.contains("images/cover.jpg"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -162,6 +167,8 @@ async fn what_may_be_used_is_kept() {
     for page in [
         "<html><body><p>a</p><img src='../IMAGES/Extra.JPG'/></body></html>",
         "<html><body><p>a</p><img srcset='../images/extra.jpg 2x'/></body></html>",
+        "<html><body><p>a</p><img src='..\\images\\extra.jpg'/></body></html>",
+        "<html><body><p>a</p><img src='..%5Cimages%5cextra.jpg'/></body></html>",
         "<html><body><p>a</p><img data-late='../images/extra.jpg'/></body></html>",
         "<html><body><p>a</p><script>show('extra.jpg')</script></body></html>",
         "<html><body><p onclick=\"show('extra.jpg')\">a</p></body></html>",
@@ -207,7 +214,8 @@ async fn an_address_in_another_encoding_leads_to_its_file() {
 #[tokio::test]
 async fn copies_become_one_file() {
     let whale = noise(ImageFormat::Jpeg, 1);
-    let page = "<html><head><link href='../b/style.css' rel='stylesheet'/></head><body>\
+    let page = "<html><head><link href='../b/style.css' rel='stylesheet'/>\
+        <link href='../a/style.css'/><link href='../c/other.css'/></head><body>\
         <p style='background: url(\"../images/two%20b.jpg\")'>Text</p>\
         <img alt='two b.jpg' src='../images/one.jpg'/><img src='../images/two%20b.jpg#x'/>\
         <svg xmlns:xlink='x'><image xlink:href='../images/two%20b.jpg'/></svg></body></html>";
@@ -437,11 +445,13 @@ async fn protected_signed_and_damaged_files_are_left_alone() {
     // Fonts that are only disguised.
     let fonts = encryption("http://www.idpf.org/2008/embedding");
     let font: &[u8] = &[9; 2000];
+    let styled = b"<html><head><style>@font-face { src: url(../g.otf) }</style></head>\
+                   <body><p>a</p></body></html>";
     let data = book(
         &(item("f", "f.otf", "font/otf") + &item("g", "g.otf", "font/otf")),
         "",
         &[
-            page,
+            (PAGE, styled),
             unused,
             ("META-INF/encryption.xml", fonts.as_bytes()),
             ("OEBPS/f.otf", font),
@@ -470,19 +480,27 @@ async fn protected_signed_and_damaged_files_are_left_alone() {
 fn the_result_goes_from_one_process_to_the_other() {
     let mut log = Log::default();
     log.add(Code::Converted, "1.bmp", Some("1.png"), Some((9, 5)));
+    let hidden = || {
+        vec![Hidden {
+            index: 3,
+            name: "a.epub".to_string(),
+            packed: 9,
+            stays: false,
+        }]
+    };
     let refused = Reason::Refused(Difference::Image, "é".to_string());
     for outcome in [
         || Outcome::Cleaned(b"PK new".to_vec()),
         || Outcome::Unchanged,
         || Outcome::Left(Reason::TooLarge),
     ] {
-        let answer = pack(outcome(), log.clone()).unwrap();
-        assert_eq!(unpack(answer), Some((outcome(), log.clone())));
+        let answer = pack((outcome(), log.clone(), hidden())).unwrap();
+        assert_eq!(unpack(answer), Some((outcome(), log.clone(), hidden())));
     }
-    let answer = pack(Outcome::Left(refused), log).unwrap();
+    let answer = pack((Outcome::Left(refused), log, Vec::new())).unwrap();
     assert_eq!(unpack(answer[..answer.len() - 1].to_vec()), None);
     assert_eq!(unpack(vec![1]), None);
-    let (outcome, _) = unpack(answer).unwrap();
+    let (outcome, ..) = unpack(answer).unwrap();
     assert!(matches!(outcome, Outcome::Left(Reason::Refused(Difference::Image, f)) if f == "é"));
 }
 
@@ -576,7 +594,8 @@ async fn small_files_that_need_much_memory_are_left() {
     let package = format!(
         "<package><manifest><item id='a' href='{long}' media-type='image/png'/>\
          <item id='b' href='b.png' media-type='image/png'/>\
-         <item id='c' href='c.css' media-type='text/css'/></manifest></package>"
+         <item id='c' href='c.css' media-type='text/css'/></manifest>\
+         <spine><itemref idref='a'/><itemref idref='c'/></spine></package>"
     );
     let book = zip(&[
         ("META-INF/container.xml", &container[..]),
@@ -633,6 +652,354 @@ async fn comics_keep_their_pages() {
     assert!(images::same(&files["p2.png"], &one) && images::same(&files["p10.png"], &two));
     assert_eq!(codes(&log, "p4.bmp"), [Code::ImageOrder]);
     assert_eq!(codes(&log, "Thumbs.db"), [Code::RemovedJunk]);
+}
+
+#[tokio::test]
+async fn listed_files_stay_when_something_may_need_them() {
+    let page = |more: &str| format!("<html><body><p>Text of whales</p>{more}</body></html>");
+    let image = noise(ImageFormat::Jpeg, 1);
+    let extra = item("extra", "extra.jpg", "image/jpeg");
+    // What the package says of it, what the page holds, and the code in the log.
+    let cases = [
+        (extra.clone(), "", "", Some(Code::RemovedUnused)),
+        (extra.clone(), "", "<img src='../extra.jpg'/>", None),
+        (extra.clone(), "<meta refines='#extra'>x</meta>", "", None),
+        (extra.replace("id='extra'", "id='Cover'"), "", "", None),
+        (
+            extra.replace("/>", " properties='cover-image'/>"),
+            "",
+            "",
+            None,
+        ),
+        (
+            extra.replace("/>", " properties='svg'/>"),
+            "",
+            "",
+            Some(Code::RemovedUnused),
+        ),
+        (
+            extra.replace("/>", " properties='data-nav'/>"),
+            "",
+            "",
+            Some(Code::KeptListed),
+        ),
+        // An address among other things.
+        (
+            extra.clone(),
+            "",
+            "<svg><rect mask='url(../extra.jpg#a)'/></svg>",
+            Some(Code::KeptNamed),
+        ),
+        (
+            extra.clone(),
+            "",
+            "<object><param name='FlashVars' value='a=1&amp;src=../extra.jpg'/></object>",
+            Some(Code::KeptNamed),
+        ),
+        (
+            extra.replace("/>", " unusual='x'/>"),
+            "",
+            "",
+            Some(Code::KeptListed),
+        ),
+        (
+            extra.replace("extra.jpg", "EXTRA.jpg"),
+            "",
+            "",
+            Some(Code::KeptListed),
+        ),
+        (
+            extra.clone(),
+            "",
+            "<script>show('ex' + 'tra.jpg')</script>",
+            Some(Code::KeptScript),
+        ),
+        // Another listed page has the script, and nothing leads to it either.
+        (
+            extra.clone() + &item("s", "s.js", "text/javascript"),
+            "",
+            "",
+            Some(Code::KeptScript),
+        ),
+    ];
+    for (items, head, more, code) in cases {
+        let page = page(more);
+        let data = book(
+            &items,
+            head,
+            &[
+                (PAGE, page.as_bytes()),
+                ("OEBPS/extra.jpg", &image),
+                ("OEBPS/s.js", b"start()"),
+                ("unused", &[7; 3000]),
+            ],
+        );
+        let (files, log) = cleaned("EPUB", &data).await;
+        let is_kept = code != Some(Code::RemovedUnused);
+        assert_eq!(files.contains_key("OEBPS/extra.jpg"), is_kept, "{items}");
+        let found = codes(&log, "OEBPS/extra.jpg");
+        assert!(code.is_none_or(|c| found.contains(&c)), "{items} {found:?}");
+        let said = [Code::KeptListed, Code::KeptScript, Code::RemovedUnused];
+        assert!(
+            code.is_some() || !found.iter().any(|c| said.contains(c)),
+            "{items} {found:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn unusual_packages_keep_their_table_of_contents_and_images() {
+    let image = noise(ImageFormat::Jpeg, 1);
+    let page = "<html><body><p>Text of whales</p><img src='../w.jpg'/></body></html>";
+    // In UTF-16, without saying so. In UTF-8, the bytes of its accents would be wrong.
+    let page = page.replace("Text", "Été");
+    let page: Vec<u8> = page.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let items = item("w", "w.jpg", "image/jpeg") + &item("n", "toc.ncx", "text/xml");
+    let files: [(&str, &[u8]); 4] = [
+        (PAGE, &page),
+        ("OEBPS/w.jpg", &image),
+        ("OEBPS/toc.ncx", b"<ncx/>"),
+        ("unused", &[7; 3000]),
+    ];
+    let (outcome, log) = run("EPUB", &book(&items, "", &files)).await;
+    for name in ["OEBPS/w.jpg", "OEBPS/toc.ncx"] {
+        assert!(!codes(&log, name).contains(&Code::RemovedUnused), "{log:?}");
+    }
+    if let Outcome::Cleaned(file) = outcome {
+        let files = unpacked(&file);
+        assert!(files.contains_key("OEBPS/w.jpg") && files.contains_key("OEBPS/toc.ncx"));
+    }
+}
+
+#[tokio::test]
+async fn a_text_with_a_null_is_still_read() {
+    let image = noise(ImageFormat::Jpeg, 1);
+    let page = b"<html><head><link rel='stylesheet' href='../s.css'/></head><body>a</body></html>";
+    for style in [
+        "p { background: url(w.jpg) }\0".to_string(),
+        format!("p {{ background: url(w.jpg) }}{}", "\0".repeat(5000)),
+    ] {
+        let items = item("w", "w.jpg", "image/jpeg") + &item("s", "s.css", "text/css");
+        let files: [(&str, &[u8]); 4] = [
+            (PAGE, page),
+            ("OEBPS/w.jpg", &image),
+            ("OEBPS/s.css", style.as_bytes()),
+            ("OEBPS/unused.bin", &[7; 3000]),
+        ];
+        let (files, _) = cleaned("EPUB", &book(&items, "", &files)).await;
+        assert!(files.contains_key("OEBPS/w.jpg"));
+    }
+}
+
+#[tokio::test]
+async fn names_in_an_old_encoding_are_not_written_again() {
+    let page = image(ImageFormat::Png, 200, 200);
+    let mut data = zip(&[
+        ("XXXX_1.png", &page),
+        ("XXXX_2.png", &page),
+        ("Thumbs.db", b"a"),
+    ]);
+    // Two Japanese letters in Shift-JIS.
+    for i in 0..data.len() - 4 {
+        if &data[i..i + 4] == b"XXXX" {
+            data[i..i + 4].copy_from_slice(b"\x91\xe6\x98\x62");
+        }
+    }
+    let (outcome, _) = run("CBZ", &data).await;
+    assert_eq!(outcome, Outcome::Left(Reason::Names));
+}
+
+#[tokio::test]
+async fn names_in_utf_8_are_all_marked_so() {
+    // The first page is written again. The second one, already as small as it can be, is copied.
+    let small = noise(ImageFormat::Jpeg, 1);
+    let mut data = zip(&[
+        ("\u{c9}t\u{e9}/1.bmp", &image(ImageFormat::Bmp, 200, 200)),
+        ("\u{c9}t\u{e9}/2.jpg", &small),
+        ("Thumbs.db", b"a"),
+    ]);
+    // As programs that do not say it: the flag is 8 bytes after the start of an entry in the
+    // list, and 6 after that of a file.
+    let marks = |data: &[u8]| -> Vec<usize> {
+        let starts = |i: &usize| match &data[*i..*i + 4] {
+            b"PK\x01\x02" => Some(i + 9),
+            b"PK\x03\x04" => Some(i + 7),
+            _ => None,
+        };
+        (0..data.len() - 4).filter_map(|i| starts(&i)).collect()
+    };
+    for mark in marks(&data) {
+        data[mark] &= !8;
+    }
+    let (outcome, _) = run("CBZ", &data).await;
+    let Outcome::Cleaned(file) = outcome else {
+        panic!("{outcome:?}")
+    };
+    let marks = marks(&file);
+    assert_eq!(marks.len(), 4);
+    assert!(marks.iter().all(|mark| file[*mark] & 8 != 0));
+}
+
+#[tokio::test]
+async fn a_comic_keeps_its_comment() {
+    let page = image(ImageFormat::Png, 200, 200);
+    let mut data = zip(&[("1.png", &page), ("Thumbs.db", b"a")]);
+    // At the end, after its length.
+    let end = data.len();
+    data[end - 2..].copy_from_slice(&9u16.to_le_bytes());
+    data.extend(b"ComicInfo");
+    let (outcome, _) = run("CBZ", &data).await;
+    let Outcome::Cleaned(file) = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert_eq!(open_zip(&file[..]).unwrap().comment(), b"ComicInfo");
+}
+
+#[tokio::test]
+async fn files_that_only_need_each_other_are_removed() {
+    let (one, two) = (noise(ImageFormat::Jpeg, 1), noise(ImageFormat::Jpeg, 2));
+    // The page of the book has a fallback; those that nothing opens have one too.
+    let items = "<item id='a' href='a.xhtml' media-type='application/xhtml+xml' fallback='b'/>\
+                 <item id='b' href='b.xhtml' media-type='application/xhtml+xml' fallback='a'/>\
+                 <item id='c' href='c.pdf' media-type='application/pdf' fallback='d'/>\
+                 <item id='d' href='d.jpg' media-type='image/jpeg'/>\
+                 <item id='e' href='e.jpg' media-type='image/jpeg'></item>\
+                 <item id='ncx' href='toc.ncx' media-type='application/x-dtbncx+xml'/>";
+    let ncx = b"<ncx><navMap><navPoint><navLabel><text>One</text></navLabel>\
+                <content src='text/1.xhtml'/></navPoint></navMap></ncx>";
+    let data = book(
+        items,
+        "",
+        &[
+            (
+                PAGE,
+                b"<html><body><p>a</p><a href='../c.pdf'>b</a></body></html>",
+            ),
+            (
+                "OEBPS/a.xhtml",
+                b"<html><body><a href='b.xhtml'>b</a></body></html>",
+            ),
+            (
+                "OEBPS/b.xhtml",
+                b"<html><body><img src='e.jpg'/></body></html>",
+            ),
+            ("OEBPS/c.pdf", b"%PDF-1.4"),
+            ("OEBPS/d.jpg", &one),
+            ("OEBPS/e.jpg", &two),
+            ("OEBPS/toc.ncx", ncx),
+        ],
+    );
+    let (files, _) = cleaned("EPUB", &data).await;
+    let names: Vec<&str> = files.keys().map(String::as_str).collect();
+    let expected = [
+        "META-INF/container.xml",
+        "OEBPS/book.opf",
+        "OEBPS/c.pdf",
+        "OEBPS/d.jpg",
+        PAGE,
+        "OEBPS/toc.ncx",
+        "mimetype",
+    ];
+    assert_eq!(names, expected);
+    let package = String::from_utf8_lossy(&files["OEBPS/book.opf"]);
+    assert!(
+        !package.contains("</item>") && !package.contains("e.jpg"),
+        "{package}"
+    );
+    let package = crate::xml::parse_lenient(&package).unwrap();
+    let items = package
+        .descendants()
+        .filter(|n| n.has_tag_name("item") || n.tag_name().name() == "item");
+    assert_eq!(items.count(), 4);
+}
+
+/// The other books in a file: where they are, and whether they stay.
+fn found(hidden: &[Hidden]) -> Vec<(&str, bool)> {
+    hidden.iter().map(|h| (&*h.name, h.stays)).collect()
+}
+
+#[tokio::test]
+async fn other_books_leave_the_file_with_their_line() {
+    let page = b"<html><body><p>Text of whales</p><a href='linked.bin'>More</a></body></html>";
+    let inner = |title: &str| book("", title, &[(PAGE, title.as_bytes())]);
+    let (listed, alone, linked) = (inner("One"), inner("Two"), inner("Three"));
+    let useless = noise(ImageFormat::Bmp, 1);
+    let items = item("other", "other%20one.epub", "application/epub+zip")
+        + &item("linked", "text/linked.bin", "application/octet-stream");
+    let data = book(
+        &items,
+        "",
+        &[
+            (PAGE, page),
+            ("OEBPS/other one.epub", &listed),
+            // Whatever their name.
+            ("forgotten.dat", &alone),
+            ("OEBPS/text/linked.bin", &linked),
+            ("useless.epub", &useless),
+        ],
+    );
+    let (outcome, log, hidden) = run_with("EPUB", &data, Kept::default()).await;
+    let Outcome::Cleaned(file) = outcome else {
+        panic!("{outcome:?}")
+    };
+    let expected = [
+        ("OEBPS/other one.epub", false),
+        ("forgotten.dat", false),
+        ("OEBPS/text/linked.bin", true),
+    ];
+    assert_eq!(found(&hidden), expected);
+    assert_eq!(super::hidden(&data, hidden[0].index).unwrap(), listed);
+    // What becomes of them is only known once they are in the library.
+    assert_eq!(codes(&log, "forgotten.dat"), []);
+    assert_eq!(codes(&log, "useless.epub"), [Code::RemovedUnused]);
+    let files = unpacked(&file);
+    assert_eq!(files["OEBPS/text/linked.bin"], linked);
+    assert!(!files.contains_key("OEBPS/other one.epub") && !files.contains_key("forgotten.dat"));
+    let package = String::from_utf8_lossy(&files["OEBPS/book.opf"]);
+    assert!(!package.contains("other"), "{package}");
+    assert!(package.contains("text/linked.bin") && package.contains("text/1.xhtml"));
+    // Nothing more the second time.
+    let (outcome, _, hidden) = run_with("EPUB", &file, Kept::default()).await;
+    assert_eq!(outcome, Outcome::Unchanged);
+    assert_eq!(found(&hidden), [("OEBPS/text/linked.bin", true)]);
+
+    // Those that must stay do.
+    for kept in [
+        Kept {
+            all: true,
+            ..Default::default()
+        },
+        Kept {
+            some: (0..9).collect(),
+            ..Default::default()
+        },
+    ] {
+        let (outcome, _, hidden) = run_with("EPUB", &data, kept).await;
+        assert!(hidden.iter().all(|h| h.stays) && hidden.len() == 3);
+        let Outcome::Cleaned(file) = outcome else {
+            panic!("{outcome:?}")
+        };
+        let files = unpacked(&file);
+        assert_eq!(files["OEBPS/other one.epub"], listed);
+        assert_eq!(files["forgotten.dat"], alone);
+    }
+}
+
+#[test]
+fn an_epub_is_known_by_its_content() {
+    let whole = book("", "", &[(PAGE, b"x")]);
+    assert!(is_epub(&whole));
+    // Its end is missing: it is no useless file all the same.
+    assert!(is_epub(&whole[..whole.len() / 2]));
+    let container: &[(&str, &[u8])] = &[("META-INF/container.xml", b"<container/>")];
+    assert!(is_epub(&zip(container)));
+    let late: &[(&str, &[u8])] = &[("a", b"b"), ("mimetype", b"application/epub+zip\n")];
+    assert!(is_epub(&zip(late)));
+    assert!(!is_epub(&zip(&[(
+        "a.txt",
+        b"mimetypeapplication/epub+zip"
+    )])));
+    assert!(!is_epub(b"PK") && !is_epub(b"mimetypeapplication/epub+zip"));
 }
 
 #[tokio::test]

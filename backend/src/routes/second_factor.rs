@@ -120,17 +120,23 @@ async fn setup(
     Json(req): Json<Confirmation>,
 ) -> Result<Json<Value>, AppError> {
     confirm(&state, &user, &req.password).await?;
+    let already_on = || AppError::rejected("already_on", "the second factor is already on");
     if is_on(&state.pool, user.id).await? {
-        let message = "the second factor is already on".to_string();
-        return Err(AppError::Rejected("already_on", message));
+        return Err(already_on());
     }
     let secret = auth::new_totp_secret();
     let sealed = totp_secret::seal(state.settings.master_key(), user.id, &secret)?;
-    sqlx::query("UPDATE users SET totp_pending_secret = $1 WHERE id = $2")
-        .bind(&sealed)
-        .bind(user.id)
-        .execute(&state.pool)
-        .await?;
+    // It may have been turned on meanwhile.
+    let kept = sqlx::query(
+        "UPDATE users SET totp_pending_secret = $1 WHERE id = $2 AND totp_secret IS NULL",
+    )
+    .bind(&sealed)
+    .bind(user.id)
+    .execute(&state.pool)
+    .await?;
+    if kept.rows_affected() == 0 {
+        return Err(already_on());
+    }
     let url = auth::totp_url(&secret, &user.email)?;
     Ok(Json(json!({
         "secret": secret,

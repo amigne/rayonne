@@ -1,6 +1,6 @@
 //! What can be left out of an EPUB, or made smaller.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
 use sha2::{Digest, Sha256};
@@ -8,7 +8,10 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::log::{Code, Log};
 use super::refs::{self, Ref};
-use super::{images, is_junk, png_name, read, Change, Entry, Plan, Reason, Source};
+use super::{
+    images, is_epub, is_junk, png_name, read, Change, Entry, Hidden, Kept, Plan, Reason, Source,
+    MAX_HIDDEN,
+};
 use crate::text::resolve;
 
 /// All the pages, style sheets and other texts of a book, which stay in memory.
@@ -72,16 +75,18 @@ pub(super) struct Doc {
     pub text: String,
     pub refs: Vec<Ref>,
     pub scripts: Vec<String>,
+    loose: Vec<String>,
     /// Its addresses do not start from its folder.
     pub based: bool,
 }
 
 impl Doc {
     pub fn new(name: &str, class: Class, content: &[u8]) -> Self {
-        let (text, editable) = match std::str::from_utf8(content) {
-            Ok(text) => (text.to_string(), !declares_other(text)),
+        let (text, editable) = match (utf_16(content), std::str::from_utf8(content)) {
+            (Some(encoding), _) => (encoding.decode(content).0.into_owned(), false),
+            (None, Ok(text)) => (text.to_string(), !declares_other(text)),
             // Another encoding, which the start of the file may give.
-            Err(_) => (encoding_rs::UTF_8.decode(content).0.into_owned(), false),
+            (None, Err(_)) => (encoding_rs::UTF_8.decode(content).0.into_owned(), false),
         };
         let folder = match name.rsplit_once('/') {
             // There, addresses start from the root.
@@ -105,16 +110,37 @@ impl Doc {
             text,
             refs: found.refs,
             scripts: found.scripts,
+            loose: found.loose,
             based: found.based,
         }
+    }
+
+    fn has_script(&self) -> bool {
+        self.class == Class::Script || !self.scripts.is_empty()
     }
 
     /// Texts where a file can be named in any way, in small letters.
     fn free_texts(&self) -> Vec<String> {
         let whole = matches!(self.class, Class::Script | Class::Other) || self.based;
         let whole = whole.then(|| self.text.to_lowercase());
-        let scripts = self.scripts.iter().map(|s| s.to_lowercase());
+        let scripts = self.scripts.iter().chain(&self.loose);
+        let scripts = scripts.map(|s| s.to_lowercase());
         whole.into_iter().chain(scripts).collect()
+    }
+}
+
+/// Whether a content is in UTF-16 without saying so: every other byte of its Latin letters is null.
+fn utf_16(content: &[u8]) -> Option<&'static encoding_rs::Encoding> {
+    let start = &content[..content.len().min(4096)];
+    let count = |first: usize| start.iter().skip(first).step_by(2).filter(|b| **b == 0);
+    let (even, odd) = (count(0).count(), count(1).count());
+    let is_most = |some: usize, others: usize| some * 6 > start.len() && some > others * 8;
+    if start.starts_with(b"<\0") || is_most(odd, even) {
+        Some(encoding_rs::UTF_16LE)
+    } else if start.starts_with(b"\0<") || is_most(even, odd) {
+        Some(encoding_rs::UTF_16BE)
+    } else {
+        None
     }
 }
 
@@ -147,6 +173,13 @@ pub(super) struct Names {
 
 fn loosely(name: &str) -> String {
     name.nfc().collect::<String>().to_lowercase()
+}
+
+/// An address as browsers read it: programs for Windows can write `\` for `/`.
+fn turned(path: &str) -> String {
+    path.replace('\\', "/")
+        .replace("%5C", "/")
+        .replace("%5c", "/")
 }
 
 /// A name whose letters depend on an encoding that nobody tells, less these letters.
@@ -191,7 +224,15 @@ impl Names {
         }
         // Some readers accept what is not quite right.
         let undecoded = resolve(folder, &path.replace('%', "%25"));
-        for wanted in [wanted, undecoded, resolve("", path)] {
+        let turned = turned(path);
+        let ways = [
+            wanted,
+            undecoded,
+            resolve("", path),
+            resolve(folder, &turned),
+            resolve("", &turned),
+        ];
+        for wanted in ways {
             if let Some(found) = self.loose.get(&loosely(&wanted)) {
                 return (found.clone(), false);
             }
@@ -203,12 +244,24 @@ impl Names {
     /// written in another encoding, and what they have in common.
     fn guess(&self, folder: &str, r: &Ref) -> Option<(&String, &[usize])> {
         let (path, _) = refs::local(&r.value)?;
+        let path = &turned(path);
         [resolve(folder, path), resolve("", path)]
             .iter()
             .filter(|wanted| !wanted.is_ascii())
             .find_map(|wanted| self.rough.get_key_value(&roughly(wanted)))
             .map(|(name, files)| (name, files.as_slice()))
     }
+}
+
+/// Attributes of an item that lead to others.
+const LEADING: [&str; 3] = ["fallback", "fallback-style", "media-overlay"];
+
+/// The names of items that a value can give, also as anchors.
+fn ids_in(value: &str) -> Vec<String> {
+    let words = value.split_whitespace();
+    words
+        .map(|w| w.rsplit('#').next().unwrap_or(w).to_string())
+        .collect()
 }
 
 /// Where a file is listed in a package document.
@@ -220,6 +273,19 @@ struct Item {
     media_type: Option<(Range<usize>, String)>,
     /// Something else depends on it.
     has_role: bool,
+    need: Need,
+    /// Items that take its place, or go with it.
+    needs: Vec<String>,
+}
+
+/// Whether the package document alone makes a file part of the book.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Need {
+    /// It is in the reading order, or it is the cover or a table of contents.
+    Yes,
+    /// Its line says more than usual, or cannot be removed.
+    Maybe,
+    No,
 }
 
 struct Book<'a> {
@@ -229,7 +295,11 @@ struct Book<'a> {
     hashes: Vec<[u8; 32]>,
     names: Names,
     items: HashMap<usize, Vec<Item>>,
+    /// The files of each item, by its name.
+    ids: HashMap<String, Vec<usize>>,
     protected: HashSet<usize>,
+    /// EPUB files, which are other books.
+    hidden: BTreeSet<usize>,
     /// Files in the book.
     used: HashSet<usize>,
     /// Where each file is referred to: a text, a reference, and whether it is sure.
@@ -241,17 +311,27 @@ fn count_marks(content: &[u8]) -> usize {
     content.iter().filter(|b| matches!(b, b'<' | b'=')).count()
 }
 
-pub(super) fn plan(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result<Plan, Reason> {
+pub(super) fn plan(
+    zip: &mut Source,
+    entries: &[Entry],
+    kept: &Kept,
+    log: &mut Log,
+) -> Result<Plan, Reason> {
     let protected = protections(zip, entries)?;
     let mut docs = BTreeMap::new();
     let (mut classes, mut hashes) = (Vec::new(), Vec::new());
     let (mut size, mut marks, mut found) = (0, 0, 0);
+    let mut hidden = BTreeSet::new();
     for (i, entry) in entries.iter().enumerate() {
         let content = match entry.folder {
             true => Vec::new(),
             false => read(zip, i)?,
         };
-        let class = match entry.folder || protected.contains(&entry.name) {
+        let is_other = !protected.contains(&entry.name) && is_epub(&content);
+        if is_other {
+            hidden.insert(i);
+        }
+        let class = match entry.folder || is_other || protected.contains(&entry.name) {
             true => Class::Media,
             false => class(&entry.name, &content),
         };
@@ -292,16 +372,40 @@ pub(super) fn plan(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result
         hashes,
         names,
         items: HashMap::new(),
+        ids: HashMap::new(),
         protected,
+        hidden,
         used: HashSet::new(),
         places: HashMap::new(),
     };
     let packages = book.packages()?;
     book.follow(&packages, log);
     let mut plan = Plan::default();
+    let mut taken = 0;
+    for i in book.hidden.clone() {
+        let mut stays = book.used.contains(&i) || kept.all || kept.some.contains(&i);
+        // Those that are too many stay too.
+        taken += usize::from(!stays);
+        stays |= taken > MAX_HIDDEN;
+        if stays {
+            book.used.insert(i);
+        } else {
+            plan.changes.insert(i, Change::Remove);
+        }
+        plan.hidden.push(Hidden {
+            index: i,
+            name: entries[i].name.clone(),
+            packed: entries[i].packed,
+            stays,
+        });
+    }
+    if kept.just_look {
+        return Ok(plan);
+    }
     for (i, entry) in entries.iter().enumerate() {
         let folder_of_junk = entry.folder && is_junk(&entry.name);
-        if folder_of_junk || !(entry.folder || book.used.contains(&i)) {
+        let is_left = entry.folder || book.used.contains(&i) || book.hidden.contains(&i);
+        if folder_of_junk || !is_left {
             let code = match is_junk(&entry.name) {
                 true => Code::RemovedJunk,
                 false => Code::RemovedUnused,
@@ -411,14 +515,18 @@ impl Book<'_> {
                 return Err(Reason::Damaged);
             }
             // Words that may be the name of an item.
-            let mut words = HashSet::new();
-            for a in tags.iter().flat_map(|t| &t.attributes) {
-                if !matches!(a.name, "id" | "href" | "media-type") && !a.name.starts_with("xmlns") {
-                    let value = a.decoded();
-                    words.extend(value.split_whitespace().map(|w| {
-                        let word = w.rsplit('#').next().unwrap_or(w);
-                        word.to_string()
-                    }));
+            let (mut words, mut outside) = (HashSet::new(), HashSet::new());
+            for tag in &tags {
+                for a in &tag.attributes {
+                    if !matches!(a.name, "id" | "href" | "media-type")
+                        && !a.name.starts_with("xmlns")
+                    {
+                        let found = ids_in(&a.decoded());
+                        if tag.name != "item" {
+                            outside.extend(found.iter().cloned());
+                        }
+                        words.extend(found);
+                    }
                 }
             }
             for (at, tag) in tags.iter().enumerate().filter(|(_, t)| t.name == "item") {
@@ -444,6 +552,40 @@ impl Book<'_> {
                 let depends = tag.attributes.iter().any(|a| {
                     !matches!(a.name, "id" | "href" | "media-type") && !a.value.trim().is_empty()
                 });
+                let given = |name: &str| tag.get(name).map(|a| a.decoded()).unwrap_or_default();
+                let media_type = given("media-type").trim().to_ascii_lowercase();
+                let stem = r.value.rsplit('/').next().unwrap_or_default();
+                let stem = stem.rsplit_once('.').map_or(stem, |(stem, _)| stem);
+                // Readers take it when none is declared.
+                let is_cover = media_type.starts_with("image/")
+                    && [&*id, stem].iter().any(|n| n.eq_ignore_ascii_case("cover"));
+                let properties = given("properties");
+                let is_first = properties
+                    .split_whitespace()
+                    .any(|p| matches!(p, "nav" | "cover-image"));
+                // These only say what is in it.
+                let has_role = properties.split_whitespace().any(|p| {
+                    let content = ["svg", "mathml", "scripted", "remote-resources", "switch"];
+                    !content.contains(&p)
+                });
+                let unusual = tag.attributes.iter().any(|a| {
+                    let usual = ["id", "href", "media-type", "properties"];
+                    let is_usual = usual.contains(&a.name) || LEADING.contains(&a.name);
+                    !is_usual && !a.value.trim().is_empty()
+                });
+                let need = if outside.contains(&id)
+                    || is_first
+                    || is_cover
+                    || media_type == "application/x-dtbncx+xml"
+                    || r.value.to_ascii_lowercase().ends_with(".ncx")
+                {
+                    Need::Yes
+                } else if unusual || has_role || end.is_none() {
+                    Need::Maybe
+                } else {
+                    Need::No
+                };
+                let needs: Vec<String> = LEADING.iter().flat_map(|a| ids_in(&given(a))).collect();
                 let start = doc.text[..tag.range.start].trim_end().len();
                 for file in self.names.find(&doc.folder, &r).0 {
                     listed_files += 1;
@@ -451,12 +593,15 @@ impl Book<'_> {
                         return Err(Reason::TooLarge);
                     }
                     let media_type = tag.get("media-type");
+                    self.ids.entry(id.clone()).or_default().push(file);
                     self.items.entry(file).or_default().push(Item {
                         doc: *index,
                         range: start..end.unwrap_or(tag.range.end),
                         href: r.range.start,
                         media_type: media_type.map(|a| (a.range(), a.decoded())),
                         has_role: depends || end.is_none() || words.contains(&id),
+                        need,
+                        needs: needs.clone(),
                     });
                 }
             }
@@ -474,10 +619,20 @@ impl Book<'_> {
             }
         }
         waiting.extend(packages);
-        waiting.extend(self.items.keys());
+        // To list a file is not to use it.
+        let mut doubtful: BTreeSet<usize> = BTreeSet::new();
+        for (i, items) in &self.items {
+            let needs = |need| items.iter().any(|item| item.need == need);
+            if needs(Need::Yes) || self.protected.contains(i) {
+                waiting.push_back(*i);
+            } else if needs(Need::Maybe) {
+                doubtful.insert(*i);
+            }
+        }
         // Something other than the list of the files leads there.
         let mut led: HashSet<usize> = waiting.iter().copied().collect();
-        led.retain(|i| !self.items.contains_key(i));
+        waiting.extend(&doubtful);
+        let mut scripted: Option<BTreeSet<usize>> = None;
         let mut named: HashSet<usize> = HashSet::new();
         let mut guessed: HashSet<&String> = HashSet::new();
         let items = self.items.values().flatten();
@@ -486,6 +641,16 @@ impl Book<'_> {
             while let Some(i) = waiting.pop_front() {
                 if !self.used.insert(i) {
                     continue;
+                }
+                let needs = self
+                    .items
+                    .get(&i)
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|x| &x.needs);
+                for file in needs.filter_map(|id| self.ids.get(id)).flatten() {
+                    led.insert(*file);
+                    waiting.push_back(*file);
                 }
                 let Some(doc) = self.docs.get(&i) else {
                     continue;
@@ -503,12 +668,27 @@ impl Book<'_> {
                     for file in files {
                         let places = self.places.entry(file).or_default();
                         places.push((i, number, exact));
-                        if !listing && file != i {
+                        if listing && exact {
+                            continue;
+                        }
+                        if listing {
+                            // Its line can only go if it is surely that of this file.
+                            doubtful.insert(file);
+                        } else if file != i {
                             led.insert(file);
                         }
                         waiting.push_back(file);
                     }
                 }
+            }
+            // A script can build the name of any file that is listed.
+            let listed = self.items.keys().filter_map(|i| self.docs.get(i));
+            if scripted.is_none() && (self.has_scripts() || listed.clone().any(Doc::has_script)) {
+                let others = self.items.keys().filter(|i| !self.used.contains(i));
+                let others: BTreeSet<usize> = others.copied().collect();
+                waiting.extend(&others);
+                scripted = Some(others);
+                continue;
             }
             // Then those that a script or an unknown file could name.
             let texts: Vec<String> = self
@@ -530,20 +710,28 @@ impl Book<'_> {
                 break;
             }
         }
+        let scripted = scripted.unwrap_or_default();
         for (i, entry) in self.entries.iter().enumerate() {
-            let alone = !led.contains(&i) && self.items.contains_key(&i);
-            if named.contains(&i) {
-                log.add(Code::KeptNamed, &entry.name, None, None);
-            } else if alone && !self.items[&i].iter().any(|item| item.has_role) {
-                log.add(Code::KeptListed, &entry.name, None, None);
+            if self.hidden.contains(&i) || led.contains(&i) {
+                continue;
             }
+            let code = if named.contains(&i) {
+                Code::KeptNamed
+            } else if doubtful.contains(&i) {
+                Code::KeptListed
+            } else if scripted.contains(&i) {
+                Code::KeptScript
+            } else {
+                continue;
+            };
+            log.add(code, &entry.name, None, None);
         }
     }
 
     fn has_scripts(&self) -> bool {
         self.used.iter().any(|i| {
             let doc = self.docs.get(i);
-            doc.is_some_and(|d| d.class == Class::Script || !d.scripts.is_empty())
+            doc.is_some_and(Doc::has_script)
         })
     }
 
@@ -682,6 +870,12 @@ impl Book<'_> {
         };
         for (i, entry) in self.entries.iter().enumerate() {
             let last = match plan.changes.get(&i) {
+                Some(Change::Remove) => {
+                    for item in self.items.get(&i).into_iter().flatten() {
+                        edit(item.doc, item.range.clone(), String::new());
+                    }
+                    continue;
+                }
                 Some(Change::Merge(first)) => *first,
                 _ => i,
             };

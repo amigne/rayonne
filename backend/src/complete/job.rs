@@ -18,16 +18,18 @@ use super::covers::{self, Better, Poor, Proposed};
 use super::decide::{Case, Change, Decision, Doubt, Field, Origin, Said, Values};
 use super::judge::{Question, Verdict};
 use super::{
-    before, current, origins, put_origin, set_pages, undo, write, write_cover, Provenance,
+    before, current, is_empty, origins, put_origin, set_pages, undo, write, write_cover, Provenance,
 };
 use crate::ai::Model;
 use crate::audit;
 use crate::batches::ask_all;
 use crate::discarded;
 use crate::error::AppError;
+use crate::import::EMBEDDED;
 use crate::isbn::{self, Edition};
 use crate::kind::Kind;
 use crate::languages;
+use crate::metadata::title_from_filename;
 use crate::names::{self, Spellings};
 use crate::periodicals::decide::{suspicion, Found as Publications};
 use crate::periodicals::{self, clues, Clues, Seen};
@@ -74,6 +76,8 @@ struct Job {
     /// What the other sources say was already written.
     draft: bool,
     with_ai: bool,
+    /// Whether the AI can write about what no source knows.
+    with_unknown: bool,
     /// Who asked for it, if someone did.
     user_id: Option<Uuid>,
 }
@@ -150,7 +154,8 @@ impl Completer {
         let jobs: Vec<Job> = sqlx::query_as(
             "SELECT c.book_id, b.library_id, b.title, b.kind, c.answers, \
              c.queued_at::text AS asked_at, c.tries, c.draft, \
-             l.completes_with_ai AS with_ai, r.started_by AS user_id \
+             l.completes_with_ai AS with_ai, l.completes_unknown AS with_unknown, \
+             r.started_by AS user_id \
              FROM completions c JOIN books b ON b.id = c.book_id \
              JOIN libraries l ON l.id = b.library_id \
              LEFT JOIN completion_runs r ON r.id = c.run_id \
@@ -159,7 +164,7 @@ impl Completer {
              AND (c.queued_at < now() - interval '1 day' OR NOT EXISTS ( \
                SELECT FROM book_formats f WHERE f.book_id = b.id AND f.object_key IS NOT NULL \
                AND (f.format IN ('EPUB', 'CBZ') AND f.clean_key IS DISTINCT FROM f.object_key \
-                 OR f.format IN ('EPUB', 'PDF', 'CBZ', 'CBR') \
+                 OR f.format IN ('EPUB', 'PDF', 'CBZ', 'CBR', 'AZW3', 'AZW', 'MOBI', 'PRC') \
                  AND f.isbn_key IS DISTINCT FROM f.object_key))) \
              ORDER BY c.run_id IS NOT NULL, c.queued_at, c.book_id LIMIT $1",
         )
@@ -391,7 +396,7 @@ impl Completer {
         let better = match &poor {
             Some(_) => {
                 let proposed = case.decide().covers;
-                covers::better(&self.pool, &self.store, sources, &proposed).await?
+                covers::better(&self.pool, &self.store, &self.pace, sources, &proposed).await?
             }
             None => None,
         };
@@ -419,7 +424,7 @@ impl Completer {
         let mut tx = self.pool.begin().await?;
         // As every change of a book does, so that they come one after the other.
         let isbn: Option<Option<String>> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT {} FROM books b WHERE b.id = $1 AND b.deleted_at IS NULL FOR UPDATE",
+            "SELECT {} FROM books b WHERE b.id = $1 AND b.deleted_at IS NULL FOR NO KEY UPDATE",
             isbn::OF_BOOK
         )))
         .bind(job.book_id)
@@ -541,10 +546,15 @@ impl Completer {
                 .bind(job.book_id)
                 .fetch_optional(&self.pool)
                 .await?;
-        if let Some(verdict) = known.flatten() {
-            return Ok(Some(verdict.0));
+        if let Some(Json(verdict)) = known.flatten() {
+            // Sources know it since: this is another question.
+            if !verdict.is_alone() || case.said.is_empty() {
+                return Ok(Some(verdict).filter(|v| job.with_unknown || !v.is_alone()));
+            }
         }
-        let Some(question) = Question::of(case, decision) else {
+        let question = Question::of(case, decision);
+        let alone = || Question::alone(case, decision).filter(|_| job.with_unknown);
+        let Some(question) = question.or_else(alone) else {
             return Ok(None);
         };
         let Some(model) = Model::resolve(&self.settings).await? else {
@@ -701,7 +711,9 @@ async fn drafted(db: &mut PgConnection, job: &Job) -> Result<Drafted, AppError> 
     let origins = origins(&mut *db, job.book_id).await?;
     let is_ours = |field: &Field| {
         let origin = origins.get(field);
-        origin.is_some_and(|o| matches!(o.origin, Origin::Source | Origin::Ai) && !o.confirmed)
+        origin.is_some_and(|o| {
+            !o.confirmed && matches!(o.origin, Origin::Source | Origin::Ai | Origin::AiAlone)
+        })
     };
     let values = before
         .values
@@ -751,10 +763,36 @@ async fn case(
             None => origins.remove(&field),
         };
     }
-    let title_built = sqlx::query_scalar("SELECT title_built FROM books WHERE id = $1")
-        .bind(book)
-        .fetch_one(&mut *db)
-        .await?;
+    // It says nothing of the subject.
+    if let Some(Value::Array(tags)) = current.get_mut(&Field::Tags) {
+        tags.retain(|tag| tag != EMBEDDED);
+    }
+    current.retain(|_, value| !is_empty(value));
+    let (title_built, named): (bool, Option<bool>) =
+        sqlx::query_as("SELECT title_built, title_is_file_name FROM books WHERE id = $1")
+            .bind(book)
+            .fetch_one(&mut *db)
+            .await?;
+    // Without a word about it, the name of a file tells.
+    let is_from_file = origins
+        .get(&Field::Title)
+        .is_some_and(|title| title.origin == Origin::File);
+    let title_is_file_name = is_from_file
+        && match named {
+            Some(named) => named,
+            None => {
+                let files: Vec<String> =
+                    sqlx::query_scalar("SELECT original_name FROM book_formats WHERE book_id = $1")
+                        .bind(book)
+                        .fetch_all(&mut *db)
+                        .await?;
+                let title = current.get(&Field::Title).and_then(Value::as_str);
+                files
+                    .iter()
+                    // `original_name` has no extension.
+                    .any(|name| title == Some(&*title_from_filename(&format!("{name}.x"))))
+            }
+        };
     let origins = origins
         .into_iter()
         .map(|(f, o)| (f, (o.origin, o.confirmed)));
@@ -765,6 +803,7 @@ async fn case(
         candidates,
         unanswered,
         title_built,
+        title_is_file_name,
         about: None,
     })
 }
