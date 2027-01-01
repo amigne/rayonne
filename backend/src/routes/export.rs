@@ -497,9 +497,9 @@ mod tests {
         use futures_util::StreamExt;
         let app = TestApp::new(pool);
         let library = app.library().await;
-        // More than what waits for a client.
-        // Nor does it get smaller in the archive.
-        let mut large = vec![0; 4 << 20];
+        // More than what waits for a client. The archive sends up to 8 MiB as a single block, and this
+        // does not get smaller in it.
+        let mut large = vec![0; 10 << 20];
         rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut large);
         app.book(library, "EPUB", &large).await;
         let admin = app.member(library, "admin", false).await;

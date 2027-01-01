@@ -870,8 +870,35 @@ async fn two_programs_do_not_overwrite_each_other(pool: PgPool) {
     assert_eq!(statuses, [200, 412]);
 }
 
-/// Goes on until there is nothing more, and keeps a copy: titles by book.
+/// Changes are told once all the transactions of the database have ended, even that of PostgreSQL when
+/// it cleans the tables by itself.
+async fn is_busy(pool: &PgPool) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() \
+         AND backend_xid IS NOT NULL)",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// Reads all the changes until now, as [`follow_now`].
 async fn follow(
+    program: &Program<'_>,
+    copy: &mut std::collections::BTreeMap<String, String>,
+    next: &mut Option<String>,
+) -> usize {
+    for _ in 0..1000 {
+        if !is_busy(&program.app.pool).await {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    follow_now(program, copy, next).await
+}
+
+/// Goes on until there is nothing more, and keeps a copy: titles by book.
+async fn follow_now(
     program: &Program<'_>,
     copy: &mut std::collections::BTreeMap<String, String>,
     next: &mut Option<String>,
@@ -1074,7 +1101,7 @@ async fn a_change_that_ends_late_is_not_missed(pool: PgPool) {
         json!({ "title": "Quick" }),
     )
     .await;
-    follow(&program, &mut copy, &mut next).await;
+    follow_now(&program, &mut copy, &mut next).await;
     tx.commit().await.unwrap();
     follow(&program, &mut copy, &mut next).await;
     assert_eq!(copy[&slow.to_string()], "Slow");

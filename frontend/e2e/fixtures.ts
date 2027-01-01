@@ -191,6 +191,11 @@ export const test = base.extend<Fixtures & Options>({
   // Only known once the server runs.
   // eslint-disable-next-line no-empty-pattern
   baseURL: async ({}, use) => use(process.env.E2E_URL),
+  page: async ({ page }, use) => {
+    await use(page);
+    // A test can end while one of its routes still waits for the server.
+    if (!page.isClosed()) await page.unrouteAll({ behavior: 'ignoreErrors' });
+  },
   newAccount: async ({ request, baseURL }, use) => use(() => createAccount(request, baseURL!)),
   newPerson: async ({ browser, language }, use) => {
     const contexts: BrowserContext[] = [];
