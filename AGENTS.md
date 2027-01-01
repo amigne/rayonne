@@ -68,7 +68,8 @@ pnpm dev
 
 ## Checks
 
-CI runs all of these, and all must pass before a merge.
+All of these must pass before a merge into `dev` or `master`, and CI runs them all there. For
+work on a version, run those that your change [concerns](#what-ci-runs).
 
 ```bash
 .github/check-version.sh
@@ -126,6 +127,30 @@ shelves, of dragged books and of reloaded pages in Firefox too. It needs its bro
 own accounts and libraries. When one fails, `pnpm exec playwright show-trace` opens the
 trace kept in `frontend/test-results/`; CI keeps them as an artifact of the run.
 
+### What CI runs
+
+For `dev`, `master` and tags, everything. For a push to `issue/**`, a pull request to `dev-X.Y.Z`
+and its merge, only what the changed files concern:
+
+| Changed | Checks |
+|---|---|
+| Server | Server, interface, browser tests, image |
+| Interface | Interface, browser tests, image |
+| Tests of the interface | Interface, and browser tests for `frontend/e2e/` |
+| Documentation | Interface, whose tests read the guides. Also the server for `docs/api*` and `docs/source-modules/` |
+| Workflows, scripts, `Dockerfile`, lock files, anything else | Everything |
+
+- A part is never checked halfway: all its tests run, as a change can break others. Browser tests
+  are the exception: they only run in French, unless everything runs.
+- What passed on a branch is not run again for its pull request, nor for its merge, if the files
+  are the same. So open the pull request once the branch is checked, and bring the branch up to
+  date with `dev-X.Y.Z` first if they changed the same parts.
+- The image is only built from the pull request on. The security checks always run.
+
+`.github/choose-checks.sh` decides, and `.github/choose-checks-test.sh` tests it: when a test
+starts to read files of another part, change both. Tests are shared between several machines. To
+run one of the shares of the server: `.github/test-server.sh 1/3`.
+
 ## Rules for the code
 
 - Code, comments, commit messages, issues, pull requests and developer
@@ -182,7 +207,7 @@ and published once the fix is released.
 
 For each issue:
 
-1. Make the change, and run the checks above.
+1. Make the change, and run the checks that it concerns.
 2. Commit, push the branch, and wait for CI to pass.
 3. Open a pull request to `dev-X.Y.Z`, and wait for CI to pass there too.
 4. Merge it with a merge commit, then delete the branch.

@@ -1,7 +1,7 @@
 name: CI
 
-# Issue branches are checked before their pull request is opened, and the
-# others after each merge.
+# Work on a version only runs what it concerns: see choose-checks.sh. Everything runs for
+# `dev` and `master`.
 on:
   push:
     branches: ["issue/**", dev, "dev-*", master]
@@ -21,9 +21,36 @@ env:
 permissions:
   contents: read
 
-# Branch protection requires these jobs by name: renaming one means updating
-# the protection rules too.
+# Branch protection requires `Version`, `Backend (Rust)`, `Frontend (Svelte)` and
+# `End-to-end (browser)` by name: renaming one means updating the protection rules too. Those
+# made of several jobs give the result of all of them, and pass if there was nothing to do.
 jobs:
+  changes:
+    name: Choose the checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      full: ${{ steps.choose.outputs.full }}
+      server: ${{ steps.choose.outputs.server }}
+      interface: ${{ steps.choose.outputs.interface }}
+      browser: ${{ steps.choose.outputs.browser }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: choose
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref_name }}
+          BASE: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: .github/choose-checks.sh
+
   version:
     name: Version
     runs-on: ubuntu-latest
@@ -33,9 +60,45 @@ jobs:
           persist-credentials: false
       - name: Check that all packages have the version of VERSION
         run: .github/check-version.sh
+      - name: Test the choice of the checks
+        run: .github/choose-checks-test.sh
 
-  backend:
-    name: Backend (Rust)
+  backend-code:
+    name: Server, code
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          # The same version as rust-toolchain.toml and the Dockerfile.
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Build
+        run: cargo build --locked
+
+  backend-tests:
+    name: Server, tests ${{ matrix.share }}
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    strategy:
+      # Shows all the failures at once.
+      fail-fast: false
+      matrix:
+        share: [1/3, 2/3, 3/3]
     runs-on: ubuntu-latest
     # API tests create one database each on this server.
     services:
@@ -74,10 +137,10 @@ jobs:
         with:
           # The same version as rust-toolchain.toml and the Dockerfile.
           toolchain: 1.100.1
-          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend
+          save-if: ${{ matrix.share == '1/3' }}
       - name: Install the tools that read books
         run: >-
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends
@@ -87,17 +150,27 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/.github/get-models.sh" "$RUNNER_TEMP/pp-ocr"
           echo "RAYONNE_PPOCR_DIR=$RUNNER_TEMP/pp-ocr" >> "$GITHUB_ENV"
-      - name: Format
-        run: cargo fmt --all --check
-      - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
-      - name: Build
-        run: cargo build --locked
       - name: Tests
-        run: cargo test --locked
+        run: '"$GITHUB_WORKSPACE/.github/test-server.sh" ${{ matrix.share }}'
+
+  backend:
+    name: Backend (Rust)
+    needs: [changes, backend-code, backend-tests]
+    # Also when one failed or was cancelled: a job that is skipped would count as passed.
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      RESULTS: ${{ toJSON(needs) }}
+    steps:
+      - name: Give the result of the jobs
+        run: >-
+          jq -e '.changes.result == "success"
+          and all(.[]; .result == "success" or .result == "skipped")' <<<"$RESULTS"
 
   frontend:
     name: Frontend (Svelte)
+    needs: changes
+    if: needs.changes.outputs.interface == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -126,8 +199,15 @@ jobs:
       - name: Build
         run: pnpm run build
 
-  end-to-end:
-    name: End-to-end (browser)
+  browser-tests:
+    name: Browser, tests ${{ matrix.share }}
+    needs: changes
+    if: needs.changes.outputs.browser == 'true'
+    strategy:
+      # Shows all the failures at once.
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -156,6 +236,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend
+          save-if: ${{ matrix.share == 1 }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: frontend/package.json
@@ -178,13 +259,30 @@ jobs:
       - name: Install the browsers
         run: pnpm exec playwright install --with-deps --only-shell chromium firefox
       - name: Tests
-        run: pnpm run test:e2e
+        # In French only for work on a version.
+        run: >-
+          pnpm run test:e2e --shard=${{ matrix.share }}/4
+          ${{ needs.changes.outputs.full == 'false' && '--project=french' || '' }}
       # Traces show each step of a failed test: `pnpm exec playwright show-trace`.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: end-to-end-failures
+          name: end-to-end-failures-${{ matrix.share }}
           path: |
             frontend/playwright-report/
             frontend/test-results/
           retention-days: 7
+
+  end-to-end:
+    name: End-to-end (browser)
+    needs: [changes, browser-tests]
+    # Also when one failed or was cancelled: a job that is skipped would count as passed.
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      RESULTS: ${{ toJSON(needs) }}
+    steps:
+      - name: Give the result of the jobs
+        run: >-
+          jq -e '.changes.result == "success"
+          and all(.[]; .result == "success" or .result == "skipped")' <<<"$RESULTS"
