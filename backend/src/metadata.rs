@@ -219,12 +219,33 @@ const NO_DATE: &str = "0101-01-01";
 /// A day, a month or a year, with anything after it: only what is told.
 fn date(text: &str) -> Option<String> {
     let text = text.trim();
+    if let Some(next) = next_midnight(text) {
+        return Some(next);
+    }
     [10, 7, 4]
         .into_iter()
         .filter_map(|length| text.get(..length))
         .find(|date| issues::read_date(date).is_some())
         .filter(|date| !NO_DATE.starts_with(date))
         .map(str::to_string)
+}
+
+/// Programs such as Calibre write a day as its start, where the book was described, but in
+/// universal time: east of Greenwich, this is the evening of the day before. A moment with minutes
+/// or seconds is only what it says.
+fn next_midnight(text: &str) -> Option<String> {
+    let (day, time) = text.split_once('T')?;
+    let zones = ["Z", "+00:00", "+0000"];
+    let time = zones.iter().find_map(|zone| time.strip_suffix(zone))?;
+    let hour: u32 = time.get(..2)?.parse().ok()?;
+    let rest = time.get(2..)?.split('.').next()?;
+    // India is half an hour away from the others. Noon is the middle of a day, and not its start.
+    let is_start = matches!(rest, ":00" | ":00:00" | ":30" | ":30:00");
+    if !is_start || !(13..24).contains(&hour) {
+        return None;
+    }
+    let (day, precision) = issues::read_date(day)?;
+    (precision == issues::Precision::Day).then(|| issues::next_day(&day))?
 }
 
 pub fn node_text(n: Node) -> String {
@@ -314,7 +335,7 @@ pub fn zip_entry_within(zip: &mut Zip, name: &str, budget: &mut u64) -> Result<V
 /// Finds the package document (OPF) of an EPUB. Returns its folder and content.
 pub fn open_package(zip: &mut Zip) -> Result<(String, String)> {
     let container = zip_entry(zip, CONTAINER, MAX_ENTRY_BYTES)?;
-    let container = String::from_utf8(container)?;
+    let container = xml::decoded(container)?;
     let opf_path = {
         let container = xml::simple(&container)?;
         let doc = xml::parse(&container)?;
@@ -331,7 +352,7 @@ pub fn open_package(zip: &mut Zip) -> Result<(String, String)> {
         .rsplit_once('/')
         .map(|(d, _)| d.to_string())
         .unwrap_or_default();
-    let opf = String::from_utf8(zip_entry(zip, &opf_path, MAX_ENTRY_BYTES)?)?;
+    let opf = xml::decoded(zip_entry(zip, &opf_path, MAX_ENTRY_BYTES)?)?;
     Ok((opf_dir, xml::simple(&opf)?))
 }
 
@@ -963,6 +984,61 @@ mod tests {
         assert_eq!(meta.title, "L\u{2019}Été & l\u{2019}hiver");
         assert_eq!(meta.pubdate, None, "Calibre knew none");
         assert_eq!(crate::text::epub(&book).unwrap()[0].text, "Some text");
+    }
+
+    #[test]
+    fn a_day_is_that_of_the_place_where_it_was_written() {
+        for (written, expected) in [
+            ("2009-12-31T23:00:00+00:00", Some("2010-01-01")),
+            ("2024-02-28T22:00:00Z", Some("2024-02-29")),
+            ("2023-06-30T18:30:00+00:00", Some("2023-07-01")),
+            // West of Greenwich, and in the middle of a day.
+            ("2010-01-01T05:00:00+00:00", Some("2010-01-01")),
+            ("2010-01-01T12:00:00Z", Some("2010-01-01")),
+            // A moment, and a place that is told.
+            ("2010-01-01T21:14:07Z", Some("2010-01-01")),
+            ("2010-01-01T23:00:00+01:00", Some("2010-01-01")),
+            ("2010-01-01", Some("2010-01-01")),
+            ("2010-01", Some("2010-01")),
+            ("0101-01-01T00:00:00+00:00", None),
+            ("2010-13-01T23:00:00Z", Some("2010")),
+        ] {
+            assert_eq!(date(written).as_deref(), expected, "{written}");
+        }
+    }
+
+    #[test]
+    fn a_package_in_an_old_encoding_is_read() {
+        let container = "<?xml version='1.0' encoding='ISO-8859-1'?><!-- \u{e9} -->\
+            <container><rootfile full-path='a.opf'/></container>";
+        let package = |encoding: &str| {
+            format!(
+                "<?xml version='1.0'{encoding}?>\
+                 <package xmlns:dc='http://purl.org/dc/elements/1.1/'><metadata>\
+                 <dc:title>\u{c9}t\u{e9}</dc:title></metadata>\
+                 <manifest><item id='c' href='c.html'/></manifest>\
+                 <spine><itemref idref='c'/></spine></package>"
+            )
+        };
+        let latin = |text: &str| -> Vec<u8> { text.chars().map(|c| c as u8).collect() };
+        let wide = |text: &str| -> Vec<u8> {
+            let units = text.encode_utf16().flat_map(u16::to_le_bytes);
+            [0xFF, 0xFE].into_iter().chain(units).collect()
+        };
+        let title = |package: Vec<u8>| {
+            let files: [(&str, &[u8]); 3] = [
+                (CONTAINER, &latin(container)),
+                ("a.opf", &package),
+                ("c.html", b"<p>Some text</p>"),
+            ];
+            of_epub(&zip(&files)).map(|meta| meta.title).ok()
+        };
+        let summer = Some("\u{c9}t\u{e9}".to_string());
+        assert_eq!(title(latin(&package(" encoding=\"ISO-8859-1\""))), summer);
+        assert_eq!(title(wide(&package(" encoding='UTF-16'"))), summer);
+        assert_eq!(title(package(" encoding='utf-8'").into_bytes()), summer);
+        // Nothing tells what it is.
+        assert_eq!(title(latin(&package(""))), None);
     }
 
     #[test]

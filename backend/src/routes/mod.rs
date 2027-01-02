@@ -35,7 +35,7 @@ mod scans;
 mod search;
 mod second_factor;
 mod tokens;
-mod trash;
+pub mod trash;
 pub mod v1;
 
 pub use admin::keep_removing_invitations;

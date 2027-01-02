@@ -1239,6 +1239,54 @@ mod tests {
         }
     }
 
+    /// Programs that write an archive in one go put the size of each file after it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sizes_that_come_after_a_page_are_not_needed() {
+        use std::io::Write;
+        use zip::CompressionMethod::{Bzip2, Deflated, Stored};
+        const BLOCK: usize = crate::sealed::CHUNK_LEN;
+        let pages = [noise(2 * BLOCK, 1), noise(3 * BLOCK, 2)];
+        for method in [Stored, Deflated, Bzip2] {
+            let make = |padding: usize| {
+                let options = zip::write::SimpleFileOptions::default();
+                let mut zip = zip::ZipWriter::new_stream(Vec::new());
+                let padding = vec![b'a'; padding];
+                for (name, method, content) in [
+                    ("a.txt", Stored, &padding),
+                    ("1.jpg", method, &pages[0]),
+                    ("2.jpg", method, &pages[1]),
+                ] {
+                    let options = options.compression_method(method);
+                    zip.start_file(name, options).unwrap();
+                    zip.write_all(content).unwrap();
+                }
+                zip.finish().unwrap().into_inner()
+            };
+            let end = {
+                let mut zip = zip::ZipArchive::new(Cursor::new(make(0))).unwrap();
+                let page = zip.by_index_raw(1).unwrap();
+                (page.data_start().unwrap() + page.compressed_size()) as usize
+            };
+            // What follows the page is in the same block, in the next one, or in both.
+            for before in [0, 1, 8, 15, 40] {
+                let data = make(8 * BLOCK - before - end);
+                let (_, store) = stored(&data);
+                let pages = pages.clone();
+                let read = move || {
+                    let opened = Comic::open_parts(&store, COUNTED_KEY, None).unwrap();
+                    let (comic, _) = opened.unwrap();
+                    for (number, page) in pages.iter().enumerate() {
+                        comic.fetch(number).unwrap();
+                        let read = comic.page(number);
+                        let read = read.unwrap_or_else(|e| panic!("{method} {before}: {e:?}"));
+                        assert!(read.1[..] == page[..], "{method} {before}");
+                    }
+                };
+                tokio::task::spawn_blocking(read).await.unwrap();
+            }
+        }
+    }
+
     #[test]
     fn archives_are_refused_by_their_parts_as_whole() {
         let pages: &[(&str, &[u8])] = &[("1.jpg", b"first page"), ("2.jpg", b"second page")];

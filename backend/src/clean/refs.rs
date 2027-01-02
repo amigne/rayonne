@@ -238,9 +238,48 @@ const NAMES: [&str; 14] = [
 /// Enough for any book. Each one takes far more memory than its text: beyond, the search stops.
 pub const MAX_REFS: usize = 2_000_000;
 
+/// Files that the document type of a page names, such as external entities.
+fn in_declarations(text: &str) -> Vec<Ref> {
+    let mut refs = Vec::new();
+    let starts = text.match_indices("<!");
+    for (start, _) in starts.take(MAX_REFS) {
+        let rest = &text[start..];
+        if !["<!ENTITY", "<!DOCTYPE"]
+            .iter()
+            .any(|name| rest.starts_with(name))
+        {
+            continue;
+        }
+        let end = rest[2..]
+            .find(['<', '>', '['])
+            .map_or(rest.len(), |end| end + 2);
+        let mut at = 0;
+        while let Some(open) = rest[at..end].find(['"', '\'']) {
+            let from = at + open + 1;
+            let quote = &rest[from - 1..from];
+            let Some(len) = rest[from..end].find(quote) else {
+                break;
+            };
+            refs.push(Ref {
+                range: start + from..start + from + len,
+                value: html_escape::decode_html_entities(&rest[from..from + len])
+                    .trim()
+                    .to_string(),
+                exact: false,
+                typed: false,
+            });
+            at = from + len + 1;
+        }
+    }
+    refs
+}
+
 /// What a page, an SVG image or any other XML file refers to.
 pub fn in_markup(text: &str) -> Found {
-    let mut found = Found::default();
+    let mut found = Found {
+        refs: in_declarations(text),
+        ..Found::default()
+    };
     for tag in tags(text) {
         if found.refs.len() > MAX_REFS {
             return found;
@@ -312,12 +351,22 @@ pub fn in_markup(text: &str) -> Found {
         let content = |name| &text[from..from + end_of(&text[from..], name)];
         match tag.name.as_str() {
             "script" => found.scripts.push(content("script").to_string()),
-            "style" => found
-                .refs
-                .extend(in_css(content("style")).into_iter().map(|r| Ref {
+            "style" => {
+                let css = content("style");
+                found.refs.extend(in_css(css).into_iter().map(|r| Ref {
                     range: from + r.range.start..from + r.range.end,
                     ..r
-                })),
+                }));
+                // Entities are read in the pages that are XML, and not in the others.
+                if css.contains('&') {
+                    let decoded = html_escape::decode_html_entities(css);
+                    found.refs.extend(in_css(&decoded).into_iter().map(|r| Ref {
+                        range: from..from + css.len(),
+                        exact: false,
+                        ..r
+                    }));
+                }
+            }
             _ => {}
         }
     }

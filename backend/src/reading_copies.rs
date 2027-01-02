@@ -206,6 +206,20 @@ impl Maker {
 
     /// Nothing waits for the text of such a file: it has none.
     async fn refuse(&self, job: &Job, reason: &str) -> Result<()> {
+        // A copy of this very file, made by a former version, is better than none.
+        let has_copy = sqlx::query(
+            "UPDATE reading_copies SET version = $4, tries = 0 WHERE book_id = $1 AND format = $2 \
+             AND source_key = $3 AND object_key IS NOT NULL",
+        )
+        .bind(job.book_id)
+        .bind(&job.format)
+        .bind(&job.object_key)
+        .bind(kindle::VERSION)
+        .execute(&self.pool)
+        .await?;
+        if has_copy.rows_affected() > 0 {
+            return Ok(());
+        }
         let mut tx = self.pool.begin().await?;
         // Locks the file first, like the other jobs.
         let current = sqlx::query(
@@ -448,6 +462,18 @@ mod tests {
         // The former one is read until the new one is there.
         let read = format!("/books/{book}/formats/AZW3/read");
         assert_eq!(app.get(&reader, &read).await.0, StatusCode::OK);
+        // It also stays when a new one cannot be made, which is not tried again.
+        sqlx::query("UPDATE reading_copies SET try_key = source_key, tries = 100")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        make(&app).await;
+        assert_eq!(copy(&app).await.as_ref(), Some(&first));
+        assert_eq!(app.get(&reader, &read).await.0, StatusCode::OK);
+        sqlx::query("UPDATE reading_copies SET version = version - 1")
+            .execute(&app.pool)
+            .await
+            .unwrap();
         make(&app).await;
         let second = copy(&app).await.unwrap();
         assert_ne!(first, second);

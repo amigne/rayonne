@@ -239,6 +239,43 @@ async fn the_language_is_found_from_the_first_pages(pool: PgPool) {
     assert_eq!(progress["problems"], json!([]));
 }
 
+/// The file is replaced while its pages are being read.
+#[sqlx::test]
+async fn the_pages_of_a_former_file_are_forgotten(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    let file = mixed_pdf(&[Sheet::Scan(FRENCH)]);
+    let book = app.book(library, "PDF", &file).await;
+    languages(&app, &admin, book, &["fra"]).await;
+    index(&app).await;
+    // The new one was looked at too before the end of the reading.
+    let replaced = "CREATE FUNCTION replaced() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+           UPDATE book_formats SET object_key = object_key || '-new', \
+             scan_key = object_key || '-new'; \
+           RETURN NEW; \
+         END $$; \
+         CREATE TRIGGER replaced AFTER UPDATE OF tries ON scan_pages FOR EACH STATEMENT \
+         WHEN (pg_trigger_depth() = 0) EXECUTE FUNCTION replaced()";
+    sqlx::raw_sql(replaced).execute(&app.pool).await.unwrap();
+    // The file itself is the former one.
+    let key: String = sqlx::query_scalar("SELECT object_key FROM book_formats")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(reader(&app).await.next().await.unwrap());
+    let now: String = sqlx::query_scalar("SELECT object_key FROM book_formats")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(now.starts_with(&format!("{key}-new")), "{now}");
+    let read: i64 = sqlx::query_scalar("SELECT count(*) FROM scan_pages WHERE state <> 'waiting'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(read, 0);
+}
+
 #[sqlx::test]
 async fn a_file_is_fetched_once_for_all_its_pages(pool: PgPool) {
     let app = TestApp::new(pool);

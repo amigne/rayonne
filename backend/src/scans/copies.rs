@@ -224,9 +224,15 @@ impl Copier {
                         "failed"
                     }
                 };
+                // A copy of this very file stays, even if its text is a little older.
                 sqlx::query(
-                    "UPDATE scan_copies SET state = 'refused', reason = $3, source_key = $4, \
-                     made_from = $5, object_key = NULL, size = 0, tries = 0 \
+                    "UPDATE scan_copies c SET made_from = $5, tries = 0, \
+                     state = CASE WHEN has_copy THEN 'ready' ELSE 'refused' END, \
+                     reason = CASE WHEN has_copy THEN NULL ELSE $3 END, \
+                     source_key = $4, object_key = CASE WHEN has_copy THEN c.object_key END, \
+                     size = CASE WHEN has_copy THEN c.size ELSE 0 END \
+                     FROM (SELECT object_key IS NOT NULL AND source_key = $4 AS has_copy \
+                       FROM scan_copies WHERE book_id = $1 AND format = $2) known \
                      WHERE book_id = $1 AND format = $2",
                 )
                 .bind(job.book_id)

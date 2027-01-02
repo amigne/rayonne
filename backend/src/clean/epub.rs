@@ -444,9 +444,9 @@ fn protections(zip: &mut Source, entries: &[Entry]) -> Result<HashSet<String>, R
     if count_marks(&content) > MAX_MARKS {
         return Err(Reason::TooLarge);
     }
-    let text = std::str::from_utf8(&content).map_err(|_| Reason::Protected)?;
+    let text = crate::xml::decoded(content).map_err(|_| Reason::Protected)?;
     let mut waiting = 0;
-    for tag in refs::tags(text) {
+    for tag in refs::tags(&text) {
         match tag.name.as_str() {
             "encrypteddata" => waiting += 1,
             "encryptionmethod" => {

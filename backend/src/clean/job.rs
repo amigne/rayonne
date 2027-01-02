@@ -24,6 +24,7 @@ use crate::discarded;
 use crate::error::AppError;
 use crate::import::{self, Embedded};
 use crate::metadata;
+use crate::routes::trash::left_in_trash;
 use crate::storage::EncryptedStore;
 
 const POLL: Duration = Duration::from_secs(10);
@@ -203,6 +204,8 @@ impl Cleaner {
         };
         let mut foreseen = Foreseen::default();
         let mut taken: BTreeMap<usize, Taken> = BTreeMap::new();
+        // Those of the first pass: the last one may say nothing of them.
+        let mut first: Vec<Hidden> = Vec::new();
         // Again without those that could not be taken out: they stay in the file.
         let (outcome, log, taken_out) = loop {
             let (outcome, mut log, hidden) = match apart::clean(format, &data, kept.clone()).await {
@@ -217,6 +220,12 @@ impl Cleaner {
             };
             let is_new = matches!(outcome, Outcome::Cleaned(_));
             if matches!(outcome, Outcome::Left(_)) {
+                // The file stays as it is, and the books that it gave are in the library.
+                let given = first.iter().filter_map(|one| {
+                    let done = taken.get(&one.index).filter(|done| done.is_found())?;
+                    Some(done.as_kept().decision(one))
+                });
+                log.put_first(given.collect());
                 break (outcome, log, None);
             }
             let known = kept.some.len();
@@ -251,6 +260,9 @@ impl Cleaner {
                 taken.insert(one.index, done);
             }
             if kept.some.len() > known {
+                if first.is_empty() {
+                    first = hidden;
+                }
                 continue;
             }
             let decisions = hidden.iter().filter_map(|one| {
@@ -282,6 +294,19 @@ impl Cleaner {
                 };
                 self.record(&job, reason.code(), detail, &log).await?;
             }
+        }
+        if in_trash && !job.simulation {
+            // Restored meanwhile: the books that it holds can be taken out now.
+            sqlx::query(
+                "UPDATE book_formats f SET clean_key = NULL, clean_tries = 0 FROM books b \
+                 WHERE b.id = f.book_id AND b.id = $1 AND f.format = $2 \
+                 AND b.deleted_at IS NULL AND f.clean_log @> $3",
+            )
+            .bind(job.book_id)
+            .bind(&job.format)
+            .bind(left_in_trash())
+            .execute(&self.pool)
+            .await?;
         }
         Ok(true)
     }
@@ -518,6 +543,11 @@ impl Cleaner {
     async fn later(&mut self, job: &Job, error: anyhow::Error) -> Result<bool> {
         tracing::warn!(book = %job.book_id, error = %format!("{error:#}"), "file unavailable");
         self.unavailable.push(job.object_key.clone());
+        // A simulation only looks once: it waits a little before it says so.
+        if job.simulation && job.clean_tries + 1 < MAX_TRIES {
+            self.postponed.push(job.object_key.clone());
+            return Ok(true);
+        }
         self.record(job, UNAVAILABLE, None, &Log::default()).await?;
         Ok(true)
     }
@@ -792,6 +822,20 @@ impl Taken {
             code,
             book,
             title: Some(title),
+        }
+    }
+
+    /// The same, when the file that holds it stays as it is.
+    fn as_kept(&self) -> Self {
+        let code = match self.code {
+            Code::EpubTaken => Code::EpubCopied,
+            Code::EpubKnown => Code::EpubKnownKept,
+            code => code,
+        };
+        Self {
+            code,
+            book: self.book,
+            title: self.title.clone(),
         }
     }
 
@@ -1136,6 +1180,81 @@ mod tests {
         work(&app).await;
         assert_eq!(titles(&app, library).await, ["Inner", "Outer"]);
         assert_eq!(decision(&app, "Outer").await.0, "epub_taken");
+    }
+
+    /// Someone restores the book between the moment its file is read and the end of its cleaning.
+    #[sqlx::test]
+    async fn a_book_restored_meanwhile_gives_those_that_it_holds(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", true).await;
+        let inner = epub("Inner", &[], false);
+        let outer = epub("Outer", &[("inner.epub", &inner)], false);
+        app.upload(&writer, library, "outer.epub", &outer).await;
+        let path = format!("/books/{}/trash", book_named(&app, "Outer").await);
+        app.post_json(&writer, &path, json!({})).await;
+        let restored = "CREATE FUNCTION restored() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+               UPDATE books SET deleted_at = NULL WHERE id = NEW.book_id; RETURN NEW; \
+             END $$; \
+             CREATE TRIGGER restored AFTER UPDATE OF clean_log ON book_formats \
+             FOR EACH ROW EXECUTE FUNCTION restored()";
+        sqlx::raw_sql(restored).execute(&app.pool).await.unwrap();
+        work(&app).await;
+        assert_eq!(titles(&app, library).await, ["Inner", "Outer"]);
+        assert_eq!(decision(&app, "Outer").await.0, "epub_taken");
+    }
+
+    #[sqlx::test]
+    async fn a_simulation_waits_for_a_storage_that_comes_back(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let owner = app.member(library, "admin", true).await;
+        app.upload(&owner, library, "c.cbz", &comic(1)).await;
+        let book: Uuid =
+            sqlx::query_scalar("UPDATE book_formats SET clean_key = object_key RETURNING book_id")
+                .fetch_one(&app.pool)
+                .await
+                .unwrap();
+        let key = column(&app, book, "object_key").await;
+        let key = key.as_str().unwrap();
+        let file = app.store.load(key).unwrap();
+        let path = format!("/libraries/{library}/cleaning");
+        let result = || async {
+            let result = sqlx::query_scalar("SELECT result FROM cleaning_files");
+            let result: Option<String> = result.fetch_one(&app.pool).await.unwrap();
+            result
+        };
+        for comes_back in [true, false] {
+            app.post_json(&owner, &path, json!({ "simulation": true }))
+                .await;
+            app.store.delete(key).unwrap();
+            // Each starts as after the time that it waits.
+            work(&app).await;
+            assert_eq!(result().await, None);
+            work(&app).await;
+            assert_eq!(result().await, None);
+            if comes_back {
+                app.store.store_as(key, &file).unwrap();
+            }
+            work(&app).await;
+            let expected = if comes_back { "cleaned" } else { UNAVAILABLE };
+            assert_eq!(result().await.as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_file_that_stays_as_it_is_still_tells_the_books_that_it_gave() {
+        let one = Hidden {
+            index: 3,
+            name: "inner.epub".to_string(),
+            packed: 10,
+            stays: false,
+        };
+        let given = Taken::new(&one, None, "Inner".to_string());
+        assert_eq!(given.decision(&one).after, Some(0));
+        let kept = given.as_kept().decision(&one);
+        assert_eq!((kept.code, kept.after), (Code::EpubCopied, None));
+        assert_eq!(kept.to.as_deref(), Some("Inner"));
     }
 
     #[sqlx::test]

@@ -423,11 +423,13 @@ impl Reader {
         let has_text: Option<bool> = sqlx::query_scalar(
             "SELECT text_key IS NOT DISTINCT FROM object_key FROM book_formats \
              WHERE book_id = $1 AND format = $2 AND scan_key = object_key \
+             AND object_key = $3 \
              AND EXISTS (SELECT FROM scans s WHERE s.book_id = $1 AND s.format = $2 \
                AND s.state = 'waiting') FOR UPDATE",
         )
         .bind(job.book_id)
         .bind(&job.format)
+        .bind(&job.object_key)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(has_text) = has_text else {
