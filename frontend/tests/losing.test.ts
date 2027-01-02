@@ -529,9 +529,7 @@ describe('the notes of a reader', () => {
     await user.type(screen.getByRole('textbox'), ' and after');
     await user.click(screen.getByRole('checkbox', { name: /Partager/ }));
     const note = 'Before and after';
-    await waitFor(() =>
-      expect(save).toHaveBeenLastCalledWith('n', { note, color: 'blue', shared: true }),
-    );
+    await waitFor(() => expect(save).toHaveBeenLastCalledWith('n', { note, shared: true }));
     expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe(note);
   });
 

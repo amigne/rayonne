@@ -285,6 +285,12 @@ export class EpubView {
     return back === 'shown' ? 'lost' : 'left';
   }
 
+  /** Its pages go from right to left. */
+  get isRtl(): boolean {
+    const { metadata } = (this.#book.packaging ?? {}) as { metadata?: { direction?: string } };
+    return metadata?.direction === 'rtl';
+  }
+
   turn(forward: boolean): void {
     if (this.#isGoing) {
       this.#turn = forward;
