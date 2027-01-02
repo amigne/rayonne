@@ -81,7 +81,7 @@
         (data) => this.onDataRange(begin, new Uint8Array(data)),
         () => {
           // PDF.js would wait for ever.
-          if (!task?.destroyed) error = $t('pdf_interrupted');
+          if (!task?.destroyed) isCut = true;
         },
       );
     }
@@ -111,6 +111,8 @@
 
   let container = $state<HTMLDivElement>();
   let error = $state('');
+  /** A part of the file did not come. */
+  let isCut = $state(false);
   let ready = $state(false);
   let givePassword = $state<((password: string) => void) | null>(null);
   let wrongPassword = $state(false);
@@ -412,6 +414,12 @@
 </script>
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if isCut}
+  <p class="error" role="alert">
+    {$t('pdf_interrupted')}
+    <button type="button" onclick={onReload}>{$t('part_retry')}</button>
+  </p>
+{/if}
 {#if missing}<PartMissing {...missing} {onReload} />{/if}
 {#if givePassword}
   <form onsubmit={unlock}>
@@ -421,7 +429,7 @@
     </label>
     <button type="submit" class="primary">{$t('open')}</button>
   </form>
-{:else if !ready && !error}
+{:else if !ready && !error && !isCut}
   <p class="muted">{$t('loading')}</p>
 {/if}
 

@@ -29,12 +29,14 @@ est coupée entre-temps, choisissez **Réessayer**.
 Rayonne retient votre place, et la retrouve sur un autre appareil. Un message vous prévient
 quand elle n'a pas pu être enregistrée.
 
-- Tournez les pages avec les boutons ou les flèches du clavier.
+- Tournez les pages avec les boutons ou les flèches du clavier. Dans un EPUB écrit de droite à gauche,
+  la flèche gauche avance.
 - **Double page** montre deux pages côte à côte.
 - **Manga** lit une bande dessinée de droite à gauche.
 - Dans un PDF, les boutons + et − changent la taille.
-- Dans un EPUB, un lien vers une note ou un chapitre l'affiche, et **Reprendre ma lecture** vous
-  ramène à votre place. Un lien vers un site s'ouvre dans un autre onglet.
+- Dans un EPUB ou un PDF, un lien vers une note ou un chapitre l'affiche, et **Reprendre ma lecture**
+  vous ramène à votre place. C'est aussi le cas après être allé à une de vos annotations. Un lien vers
+  un site s'ouvre dans un autre onglet.
 
 ## Annoter
 

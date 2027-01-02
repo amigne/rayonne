@@ -16,6 +16,8 @@ const pages = vi.hoisted(() => ({
   ends: [] as string[],
   asked: [] as string[],
   drawn: [] as string[][],
+  turns: [] as boolean[],
+  isRtl: false,
 }));
 vi.mock('../src/lib/epub-files', () => ({
   openBook: async () => ({ book: {}, files: { takeError: () => undefined, close() {} } }),
@@ -46,7 +48,12 @@ vi.mock('../src/lib/epub', () => ({
     highlight(cfis: string[]) {
       pages.drawn.push(cfis);
     }
-    turn() {}
+    get isRtl() {
+      return pages.isRtl;
+    }
+    turn(forward: boolean) {
+      pages.turns.push(forward);
+    }
     close() {}
   },
 }));
@@ -58,7 +65,7 @@ const back = () => screen.queryByRole('button', { name: /Reprendre ma lecture/ }
 let put: MockInstance<typeof api.putPosition>;
 
 beforeEach(() => {
-  Object.assign(pages, { place: 'start', ends: [], asked: [], drawn: [] });
+  Object.assign(pages, { place: 'start', ends: [], asked: [], drawn: [], turns: [], isRtl: false });
   vi.spyOn(api, 'getPosition').mockResolvedValue({ position: null } as never);
   vi.spyOn(api, 'readerSettings').mockResolvedValue({ settings: null } as never);
   vi.spyOn(api, 'annotations').mockResolvedValue({ annotations: [], shared: [] });
@@ -111,6 +118,11 @@ describe('the place in a book', () => {
     await userEvent.click(back()!);
     expect(pages.asked.at(-1)).toBe('start');
     await waitFor(() => expect(back()).toBeNull());
+    put.mockClear();
+    // Without turning a page.
+    await waitFor(() => expect(put).toHaveBeenCalledWith('a', 'EPUB', { cfi: 'start' }, false), {
+      timeout: 2000,
+    });
     expect(put.mock.calls.map(([, , place]) => place)).not.toContainEqual({ cfi: 'note' });
   });
 
@@ -175,15 +187,17 @@ it('the button of annotations tells whether they are shown', async () => {
   expect(list.getAttribute('aria-expanded')).toBe('true');
 });
 
+function openComic(count: number, decode: () => Promise<void>) {
+  vi.spyOn(api, 'comicPages').mockResolvedValue({ pages: count } as never);
+  Object.assign(URL, { createObjectURL: () => 'blob:', revokeObjectURL() {} });
+  HTMLImageElement.prototype.decode = decode;
+  render(Reader, { bookId: 'a', format: 'CBZ', onBack: vi.fn() });
+}
+const damaged = () => Promise.reject(new Error('damaged'));
+
 describe('a comic whose pages are all on screen', () => {
   const read = async (count: number, decode: () => Promise<void>) => {
-    vi.spyOn(api, 'comicPages').mockResolvedValue({ pages: count } as never);
-    vi.stubGlobal(
-      'URL',
-      Object.assign(URL, { createObjectURL: () => 'blob:', revokeObjectURL() {} }),
-    );
-    HTMLImageElement.prototype.decode = decode;
-    render(Reader, { bookId: 'a', format: 'CBZ', onBack: vi.fn() });
+    openComic(count, decode);
     await waitFor(() => expect(put).toHaveBeenCalled(), { timeout: 2000 });
     return put.mock.calls.at(-1)![3];
   };
@@ -191,7 +205,7 @@ describe('a comic whose pages are all on screen', () => {
   it('is not read when there are more', async () =>
     expect(await read(3, async () => {})).toBe(false));
   it('is not read when its page did not come', async () =>
-    expect(await read(1, () => Promise.reject(new Error('damaged')))).toBe(false));
+    expect(await read(1, damaged)).toBe(false));
 });
 
 it('a note being typed holds the page, and is saved when the book is closed', async () => {
@@ -239,4 +253,105 @@ it('a protected book says why it cannot be read', async () => {
   vi.stubGlobal('fetch', async () => new Response(JSON.stringify(refusal), { status: 400 }));
   render(Reader, { bookId: 'a', format: 'AZW3', onBack: vi.fn() });
   await screen.findByText(/^Ce fichier est protégé par son vendeur/);
+});
+
+describe('a comic', () => {
+  it('is not read when its last page did not come', async () => {
+    const user = userEvent.setup();
+    let left = 1;
+    openComic(2, () => (left-- > 0 ? Promise.resolve() : damaged()));
+    await screen.findByRole('img');
+    await user.click(button(/Suivant/));
+    await screen.findByText(messages.fr.page_unreadable);
+    await waitFor(() => expect(put).toHaveBeenLastCalledWith('a', 'CBZ', { page: 1 }, false), {
+      timeout: 2000,
+    });
+    left = 1;
+    await user.click(button('Réessayer'));
+    await waitFor(() => expect(put).toHaveBeenLastCalledWith('a', 'CBZ', { page: 1 }, true), {
+      timeout: 2000,
+    });
+  });
+
+  it('can have a bookmark before its page is there', async () => {
+    vi.mocked(api.getPosition).mockResolvedValue({ position: { page: 3 } } as never);
+    const create = vi.spyOn(api, 'createAnnotation').mockResolvedValue({ id: 'n' });
+    openComic(9, () => new Promise(() => {}));
+    await userEvent.click(await screen.findByRole('button', { name: /Marquer/ }));
+    expect(create).toHaveBeenCalledWith('a', expect.objectContaining({ location: { page: 3 } }));
+  });
+
+  it('is no longer said to be loading once its first page failed', async () => {
+    openComic(1, damaged);
+    await screen.findByRole('alert');
+    expect(screen.getByRole('status').textContent).toBe('');
+  });
+
+  it('keeps its direction when its settings could not be read at first', async () => {
+    const user = userEvent.setup();
+    const save = vi.spyOn(api, 'saveReaderSettings').mockResolvedValue({});
+    const settings = { double_page: false, rtl: true };
+    vi.mocked(api.readerSettings).mockRejectedValueOnce(down).mockRejectedValueOnce(down);
+    vi.mocked(api.readerSettings).mockResolvedValue({ settings });
+    openComic(3, async () => {});
+    await user.click(await screen.findByRole('button', { name: /Double page/ }));
+    expect(save).not.toHaveBeenCalled();
+    await user.click(button(/Double page/));
+    await user.click(button(/Double page/));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls.every(([, sent]) => sent.rtl)).toBe(true);
+    expect(button('Manga').getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
+it.each([true, false])('the arrows follow the direction of the book (%s)', async (isRtl) => {
+  pages.isRtl = isRtl;
+  await open();
+  await userEvent.keyboard('{ArrowLeft}{ArrowRight}');
+  expect(pages.turns).toEqual([isRtl, !isRtl]);
+});
+
+it('a book can be asked for again when the server asks to wait', async () => {
+  vi.mocked(api.getPosition).mockRejectedValueOnce(new ApiError(429, 'wait', 'too_many_requests'));
+  render(Reader, { bookId: 'a', format: 'EPUB', onBack: vi.fn() });
+  await userEvent.click(await screen.findByRole('button', { name: 'Réessayer' }));
+  await waitFor(() => expect(button(/Suivant/)).toHaveProperty('disabled', false));
+});
+
+describe('passages that could not be highlighted', () => {
+  const fail = async () => {
+    const create = vi.spyOn(api, 'createAnnotation').mockRejectedValue(down);
+    const { unmount } = await open();
+    events().selected(true);
+    await waitFor(() => expect(button(/Surligner/)).toHaveProperty('disabled', false));
+    await userEvent.click(button(/Surligner/));
+    await screen.findByText(/Ce passage n’est pas surligné/);
+    expect(unsaved.onPage).toBe(true);
+    return { create, unmount };
+  };
+  it('are sent once more when the book is closed', async () => {
+    const { create, unmount } = await fail();
+    create.mockResolvedValue({ id: 'n' });
+    unmount();
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    expect(notices.list.filter(({ text }) => text.includes('surligné'))).toEqual([]);
+  });
+  it('are told when they still cannot be', async () => {
+    const { unmount } = await fail();
+    unmount();
+    await waitFor(() =>
+      expect(notices.list.at(-1)?.text).toMatch(/n’est pas surligné.*Some words/),
+    );
+  });
+});
+
+it('sharing a passage leaves its note as it is on the server', async () => {
+  const one = { id: 'n', format: 'EPUB', location: { cfi: 'p' }, excerpt: 'Words', color: 'blue' };
+  const annotations = [{ ...one, note: 'Loaded', shared: false }];
+  vi.mocked(api.annotations).mockResolvedValue({ annotations, shared: [] } as never);
+  const update = vi.spyOn(api, 'updateAnnotation').mockResolvedValue({});
+  await open();
+  await userEvent.click(button(/Annotations/));
+  await userEvent.click(screen.getByRole('checkbox'));
+  expect(update).toHaveBeenCalledExactlyOnceWith('n', { shared: true });
 });

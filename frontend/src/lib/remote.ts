@@ -1,6 +1,6 @@
 // Reads large files piece by piece.
 
-import { ApiError } from './api';
+import { isFinal } from './api';
 import { receive, type Received } from './download';
 
 /** A file whose parts can be read separately. */
@@ -55,8 +55,7 @@ async function insist<T>(tries: number, signal: AbortSignal, action: () => Promi
       return await action();
     } catch (e) {
       failures += 1;
-      const refused = e instanceof ApiError && e.status < 500;
-      if (signal.aborted || refused || failures === tries) throw e;
+      if (signal.aborted || isFinal(e) || failures === tries) throw e;
       await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** failures));
     }
   }

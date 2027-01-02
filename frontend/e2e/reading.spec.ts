@@ -353,6 +353,30 @@ for (const name of ['newer.azw3', 'older.mobi']) {
   });
 }
 
+for (const isRtl of [false, true]) {
+  const way = isRtl ? 'from right to left' : 'from left to right';
+  test(`the arrows turn the pages of an EPUB ${way}, also from its text`, async ({
+    page,
+    person,
+  }) => {
+    await person.createLibrary(unique('Reading'));
+    await person.addBooks(epub('Arabesque', 'A. Author', 4, '', [], true, isRtl));
+    const record = await person.open('Arabesque');
+    await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+    await readers[0].shown(page, 1);
+    const [forward, back] = isRtl ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft'];
+    await page.keyboard.press(forward);
+    await readers[0].shown(page, 2);
+    // The text has its own window, which takes the keys once it is touched.
+    await page.frameLocator('.reader__epub iframe').getByText('Text of the chapter.').click();
+    await page.keyboard.press(forward);
+    await readers[0].shown(page, 3);
+    await page.keyboard.press(back);
+    await readers[0].shown(page, 2);
+    await expect(page.getByTitle(person.t('document_text'))).toBeVisible();
+  });
+}
+
 test('the links of an EPUB are followed, with a way back', async ({ page, person }) => {
   await person.createLibrary(unique('Reading'));
   await person.addBooks(linked('Adam Bede'));

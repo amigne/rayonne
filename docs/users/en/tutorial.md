@@ -5,7 +5,8 @@ and a book in the EPUB format, for example from
 [Project Gutenberg](https://www.gutenberg.org/ebooks/).
 
 You also need a recent browser: Chrome or Edge 125 or later, Safari 18 or later, or a Firefox
-that still receives updates. Older ones may not show PDFs.
+that still receives updates. Older ones may not show PDFs. Rayonne was tried with the engine of Safari,
+but not with Safari itself on a Mac, an iPhone or an iPad.
 
 1. [Sign in](#1-sign-in)
 2. [Create a library](#2-create-a-library)

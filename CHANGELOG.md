@@ -59,6 +59,15 @@ The database is updated when the server starts: make a backup first. Downloading
 - The failures of an upload are shown even if its message was closed. An import from Nextcloud whose access
   is over asks to sign in again. An export says when its download did not start, and when it was stopped
   because it was too slow.
+- Reader of comics: passed pages no longer go on loading, the left page of two is shown without waiting
+  for the right one, a bookmark is put on the right page even before it is there, and a last page that
+  cannot be read no longer marks the comic as read. The direction of reading is no longer lost when the
+  settings could not be read.
+- Reader of EPUBs: the arrows follow books written from right to left, **Back to where I was** saves the
+  place at once, and the text has a name for screen readers.
+- A document can be asked for again when the server asks to wait, or when the reading of a PDF is
+  interrupted. Passages that could not be highlighted are sent once more when the document is closed, and
+  sharing a note no longer replaces what was written on another device.
 - A missing S3 bucket is no longer taken for files that are already deleted.
 - The audit log no longer says that books went to the trash when they were already there.
 - With the supplied `docker-compose.yml`, large searches and the restoration of a large database no longer

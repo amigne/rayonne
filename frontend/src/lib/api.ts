@@ -93,6 +93,10 @@ export class ApiError extends Error {
   }
 }
 
+/** The server would answer the same again. It is not so when it only asks to wait. */
+export const isFinal = (e: unknown): boolean =>
+  e instanceof ApiError && e.status < 500 && e.status !== 429;
+
 /** Why something was not done, as the server tells it. */
 export interface Refused {
   error: string;

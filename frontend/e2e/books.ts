@@ -71,7 +71,8 @@ export function png(width: number, height: number, colour: [number, number, numb
 /**
  * An EPUB with short chapters: "Chapter 1", "Chapter 2"… With `ending`, the last one is
  * longer, and its table of contents leads to a heading in it. It does not use the files
- * of `unused`. Without `hasNav`, the file of its table of contents is missing.
+ * of `unused`. Without `hasNav`, the file of its table of contents is missing. Its pages can go
+ * from right to left.
  */
 export function epub(
   title: string,
@@ -80,6 +81,7 @@ export function epub(
   ending = '',
   unused: [string, Buffer][] = [],
   hasNav = true,
+  isRtl = false,
 ): Sample {
   const numbers = Array.from({ length: chapters }, (_, i) => i + 1);
   const page = (body: string): string =>
@@ -102,7 +104,7 @@ export function epub(
 <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata>
 <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
 ${numbers.map((n) => `<item id="c${n}" href="c${n}.xhtml" media-type="application/xhtml+xml"/>`).join('')}
-</manifest><spine>${numbers.map((n) => `<itemref idref="c${n}"/>`).join('')}</spine></package>`;
+</manifest><spine${isRtl ? ' page-progression-direction="rtl"' : ''}>${numbers.map((n) => `<itemref idref="c${n}"/>`).join('')}</spine></package>`;
   return {
     name: `${title}.epub`,
     mimeType: 'application/epub+zip',

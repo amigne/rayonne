@@ -29,12 +29,14 @@ connection is lost meanwhile, choose **Try again**.
 Rayonne remembers your place, and finds it again on another device. A message tells you when
 it could not be saved.
 
-- Turn the pages with the buttons or the arrow keys.
+- Turn the pages with the buttons or the arrow keys. In an EPUB written from right to left, the left
+  arrow goes forward.
 - **Double page** shows two pages side by side.
 - **Manga** reads a comic from right to left.
 - In a PDF, the + and − buttons change the size.
-- In an EPUB, a link to a note or a chapter shows it, and **Back to where I was** takes you
-  back. A link to a website opens in another tab.
+- In an EPUB or a PDF, a link to a note or a chapter shows it, and **Back to where I was** takes you
+  back. It also does after you go to one of your annotations. A link to a website opens in another
+  tab.
 
 ## Annotating
 

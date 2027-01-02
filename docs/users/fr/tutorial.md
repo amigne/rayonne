@@ -5,7 +5,8 @@ compte, et un livre au format EPUB, par exemple du
 [Projet Gutenberg](https://www.gutenberg.org/browse/languages/fr).
 
 Il faut aussi un navigateur récent : Chrome ou Edge 125 ou plus, Safari 18 ou plus, ou un
-Firefox qui reçoit encore des mises à jour. Les plus anciens peuvent ne pas afficher les PDF.
+Firefox qui reçoit encore des mises à jour. Les plus anciens peuvent ne pas afficher les PDF. Rayonne a
+été essayé avec le moteur de Safari, mais pas avec Safari lui-même sur un Mac, un iPhone ou un iPad.
 
 1. [Se connecter](#1-se-connecter)
 2. [Créer une bibliothèque](#2-créer-une-bibliothèque)

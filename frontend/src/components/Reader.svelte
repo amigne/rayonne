@@ -1,7 +1,14 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
-  import { api, ApiError, type Annotation, type Place, type ReaderSettings } from '../lib/api';
+  import {
+    api,
+    ApiError,
+    isFinal,
+    type Annotation,
+    type Place,
+    type ReaderSettings,
+  } from '../lib/api';
   import { dialogs } from '../lib/dialogs.svelte';
   import { download, type Received } from '../lib/download';
   import { EpubView, type EpubEvents } from '../lib/epub';
@@ -64,10 +71,14 @@
   let lastPage = $state(0);
   let startPage = $state(0);
   let comic = $state<ComicPages>();
+  /** Why no page of the comic is on screen. */
+  let pageError = $state('');
   let openedPage: number | null = null;
   /** Where the pages of the PDF are. */
   let pdfPlace: Place | null = null;
   let settings = $state<ReaderSettings>({ double_page: false, rtl: false });
+  /** Those that the server has could not be read: what was changed since, which is all we know. */
+  let unread: Partial<ReaderSettings> | null = null;
   // PDFs. The pages are counted from 1 here.
   let pdfFile = $state.raw<PartialFile | null>(null);
   let pdfStart = $state<PdfLocation | null>(null);
@@ -83,7 +94,7 @@
   /** The note being typed, which is only sent once it is left. */
   let typed = $state.raw<{ of: Annotation; note: string } | null>(null);
   const isTyped = $derived(typed !== null && typed.note !== (typed.of.note ?? ''));
-  holdPage(() => (isTyped || drafts.size > 0) && 'changes');
+  holdPage(() => (isTyped || drafts.size > 0 || unkept !== null) && 'changes');
   onDestroy(() => {
     if (typed && isTyped) void saveNote(typed.of, typed.note);
     // Those that could not be saved are sent once more, and told if they still cannot be.
@@ -103,7 +114,11 @@
   /** A highlight with a note, whose deletion was asked for. */
   let removing = $state.raw<Annotation | null>(null);
   let gone = false;
-  onDestroy(() => (gone = true));
+  onDestroy(() => {
+    gone = true;
+    // Once more, then told.
+    if (unkept) void keep();
+  });
 
   let epub: EpubView | null = null;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -216,6 +231,8 @@
       renewed: applyEpubTheme,
       // Shows the highlighted passages again in each section.
       rendered: () => {
+        // Screen readers say it before the text.
+        for (const frame of el.querySelectorAll('iframe')) frame.title = $t('document_text');
         applyEpubTheme();
         showHighlights();
       },
@@ -327,6 +344,7 @@
       if (!before?.cfi || (await goToCfi(before.cfi, again)) !== 'shown') return;
     }
     looking = false;
+    if (kind === 'epub' && epub?.place) savePos({ cfi: epub.place }, epub.isWhole);
     if (kind === 'pdf') showPdf(before);
     else if (kind === 'comic') void comic?.show(before?.page ?? 0);
     before = null;
@@ -379,12 +397,12 @@
       try {
         await annotate(location, excerpt, 'yellow');
       } catch (e) {
-        const why = $explain(e);
+        const [left, why] = [all.slice(i), $explain(e)];
         if (gone) {
-          const text = `${$t('highlight_not_saved')} ${why} «\u00a0${excerpt}\u00a0»`;
-          notices.add({ text, error: true });
+          const lost = left.map((passage) => `«\u00a0${passage.excerpt}\u00a0»`).join(' ');
+          notices.add({ text: `${$t('highlight_not_saved')} ${why} ${lost}`, error: true });
         } else {
-          unkept = { passages: [...all.slice(i), ...takeUnkept()], why };
+          unkept = { passages: [...left, ...takeUnkept()], why };
         }
         break;
       }
@@ -471,13 +489,13 @@
   async function share(a: Annotation, box: HTMLInputElement): Promise<void> {
     const shared = box.checked;
     error = '';
-    // The one that was just typed may still be on its way.
+    // The one that was just typed may still be on its way. Otherwise the note stays as it is on
+    // the server: it can have been changed on another device.
     const draft = drafts.get(a.id);
-    const note = draft?.note ?? a.note;
     try {
-      await api.updateAnnotation(a.id, { note, color: a.color, shared });
+      await api.updateAnnotation(a.id, { ...(draft && { note: draft.note }), shared });
       a.shared = shared;
-      a.note = note;
+      if (draft) a.note = draft.note;
       if (draft && drafts.get(a.id) === draft) drafts.delete(a.id);
     } catch (e) {
       box.checked = !shared;
@@ -511,6 +529,7 @@
     kind = opened;
     error = '';
     ready = opening = canRetry = preparing = false;
+    pageError = '';
     received = cut = null;
 
     (async () => {
@@ -522,14 +541,15 @@
           api.getPosition(bookId, fmt).then((r) => r.position),
           api
             .readerSettings(bookId)
-            .then((r) => r.settings)
+            .then(({ settings }) => ({ settings }))
             .catch(() => null),
         ]);
         if (cancelled) return;
         received = null;
         preparing = false;
         opening = opened === 'epub';
-        settings = kept ?? { double_page: opened === 'epub', rtl: false };
+        settings = kept?.settings ?? { double_page: opened === 'epub', rtl: false };
+        unread = kept ? null : {};
         await loadAnnotations(fmt);
         if (cancelled) return;
         if ('read' in content && opened === 'epub') {
@@ -550,6 +570,8 @@
             before = saved;
           }
           startPage = Math.min(wanted ? wanted - 1 : (saved?.page ?? 0), content.pages - 1);
+          // Also before it is there.
+          page = lastPage = startPage;
           pageCount = content.pages;
         }
       } catch (e) {
@@ -557,7 +579,7 @@
         preparing = false;
         error = $explain(e);
         // A refusal would be the same again.
-        canRetry = !(e instanceof ApiError && e.status < 500);
+        canRetry = !isFinal(e);
         leaving.abort();
       }
     })();
@@ -588,13 +610,28 @@
     if (e.defaultPrevented || dialogs.any) return;
     const { target } = e;
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
-    turnPage((e.key === 'ArrowRight') !== (kind === 'comic' && settings.rtl));
+    const isRtl = kind === 'comic' ? settings.rtl : kind === 'epub' && epub?.isRtl === true;
+    turnPage((e.key === 'ArrowRight') !== isRtl);
   }
 
   function changeSettings(change: Partial<ReaderSettings>): void {
     settings = { ...settings, ...change };
-    api.saveReaderSettings(bookId, settings).catch(() => {});
     epub?.setDouble(settings.double_page);
+    void keepSettings(change).catch(() => {});
+  }
+
+  /** The server takes them all at once: those that could not be read are asked for first. */
+  async function keepSettings(change: Partial<ReaderSettings>): Promise<void> {
+    if (unread) {
+      unread = { ...unread, ...change };
+      const kept = (await api.readerSettings(bookId)).settings;
+      // Another change was faster.
+      if (!unread) return;
+      settings = { ...settings, ...kept, ...unread };
+      unread = null;
+      epub?.setDouble(settings.double_page);
+    }
+    await api.saveReaderSettings(bookId, settings);
   }
 </script>
 
@@ -746,7 +783,7 @@
     <div class="reader__main">
       {#if kind === 'epub' || kind === 'comic'}
         <!-- The figures are not read aloud each time that they change. -->
-        <p class="spoken" role="status">{ready || !error ? stage : ''}</p>
+        <p class="spoken" role="status">{ready || !(error || pageError) ? stage : ''}</p>
         {#if !ready && !error && !(kind === 'comic' && pageCount)}<Waiting
             text={stage}
             {received}
@@ -793,8 +830,9 @@
             start={startPage}
             double={settings.double_page}
             rtl={settings.rtl}
-            onShown={() => (ready = true)}
-            onTurn={(from, to) => {
+            bind:error={pageError}
+            onTurn={(from, to, isShown) => {
+              ready ||= isShown;
               // Also when the page itself is touched to turn it.
               if (openedPage === null) openedPage = from;
               else if (from !== openedPage) looking = false;
@@ -802,7 +840,7 @@
               lastPage = to;
               // All the pages can be on screen at once, once they came.
               const turned = page !== startPage || (page === 0 && ready);
-              savePos({ page }, turned && lastPage >= pageCount - 1);
+              savePos({ page }, isShown && turned && lastPage >= pageCount - 1);
             }}
           />
         {/if}
