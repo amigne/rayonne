@@ -17,6 +17,7 @@ use super::straight::{self, Grey};
 use super::tesseract::Reading;
 use crate::apart;
 use crate::content::Content;
+use crate::db::Tries;
 use crate::passages;
 use crate::poppler::PdfError;
 use crate::reading_copies::{JOIN, KEY};
@@ -100,16 +101,21 @@ pub async fn start(db: &mut PgConnection, books: &[Uuid]) -> sqlx::Result<u64> {
 
 /// Leaves the pages that wait, until someone asks for them. Returns the number of books.
 pub async fn stop(pool: &PgPool, library: Uuid) -> sqlx::Result<u64> {
-    let files: Vec<(Uuid, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+    let query = format!(
         "WITH left_out AS (UPDATE scan_pages p SET second_asked = false, second_version = e.version \
            FROM books b, ocr_engines e WHERE b.id = p.book_id AND b.library_id = $1 \
            AND e.name = $2 AND {AWAITED} RETURNING p.book_id, p.format) \
          SELECT DISTINCT book_id, format FROM left_out ORDER BY 1, 2"
-    )))
-    .bind(library)
-    .bind(paddle::NAME)
-    .fetch_all(pool)
-    .await?;
+    );
+    // Many pages at once, some of which are being read.
+    let mut tries = Tries::default();
+    let files: Vec<(Uuid, String)> = loop {
+        let files = sqlx::query_as(sqlx::AssertSqlSafe(query.as_str()));
+        match files.bind(library).bind(paddle::NAME).fetch_all(pool).await {
+            Err(e) if tries.again(&e) => {}
+            files => break files?,
+        }
+    };
     // The search gets the pages by groups: those of the last one too.
     for (book, format) in &files {
         let mut tx = pool.begin().await?;
@@ -261,6 +267,7 @@ impl Reader {
         let kept = if is_better { &second } else { first };
         let is_poor = words.is_some_and(|words| words.share(kept).is_poor());
         let mut tx = self.pool.begin().await?;
+        super::lock(&mut tx, job.book_id, &job.format).await?;
         // Not if the file was replaced, or the page read by the other engine, meanwhile.
         let is_same = sqlx::query(
             "UPDATE scan_pages p SET second_version = $4, second_asked = false, is_poor = $5 \

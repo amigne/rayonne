@@ -120,6 +120,8 @@ struct Entry {
     moved_to: Option<Uuid>,
     /// What was done to each of several books, instead of this entry.
     each: Vec<(&'static str, Entry)>,
+    /// Whether there were several, even if nothing changed for any of them.
+    is_several: bool,
     target_kind: Option<&'static str>,
     target_id: Option<Uuid>,
     target: Option<String>,
@@ -158,9 +160,12 @@ pub async fn each<T>(
         Err(e) if is_refused(e) => "refused",
         Err(_) => "failed",
     };
+    let mut all = all.lock().unwrap();
+    all.is_several = true;
     if !entry.skipped {
-        all.lock().unwrap().each.push((outcome, entry));
+        all.each.push((outcome, entry));
     }
+    drop(all);
     done
 }
 
@@ -386,10 +391,11 @@ async fn save(pool: &PgPool, action: &str, status: StatusCode) {
         there.details.insert("move".to_string(), "in".into());
         entries.push(there);
     }
+    // None if nothing changed for any of them.
     let several = std::mem::take(&mut entries[0].each);
-    let entries: Vec<_> = match several.is_empty() {
-        true => entries.into_iter().map(|entry| (outcome, entry)).collect(),
-        false => several,
+    let entries: Vec<_> = match entries[0].is_several {
+        false => entries.into_iter().map(|entry| (outcome, entry)).collect(),
+        true => several,
     };
     for (outcome, mut entry) in entries {
         // Nobody can fill the log, or hide something in it, with what does not work.
@@ -661,6 +667,7 @@ mod tests {
         };
         let several = Entry {
             each: vec![("failed", of_one()), ("success", of_one())],
+            is_several: true,
             ..of_one()
         };
         let several = Arc::new(Mutex::new(several));

@@ -173,7 +173,9 @@ pub async fn put_file(
     .await?
     .ok_or_else(|| AppError::rejected("book_not_found", "no such book"))?;
     let current: Option<(String, Option<String>, i64)> = sqlx::query_as(
-        "SELECT original_name, object_key, file_size FROM book_formats WHERE book_id = $1 AND format = $2",
+        // Locked, or a cleaning that ends now would leave its file to nobody.
+        "SELECT original_name, object_key, file_size FROM book_formats \
+         WHERE book_id = $1 AND format = $2 FOR NO KEY UPDATE",
     )
     .bind(book_id)
     .bind(file.format)

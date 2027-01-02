@@ -6,6 +6,21 @@ Changes that matter to those who use or run Rayonne. The format follows
 
 ## [Unreleased]
 
+The database is updated when the server starts: make a backup first. Downloading
+`docker-compose.yml` again is recommended: it gives the database more shared memory.
+
+### Fixed
+
+- Moving or changing many books goes on when the database is absent for a moment, and its end is always
+  told. A change of many books that takes more than an hour is given up, and changes nothing.
+- Deleting a book or one of its files no longer fails when something else changes it at the same moment.
+- Files are no longer left in the storage, or temporary files on the disk, when the server stops suddenly
+  or when a file is replaced while it is being cleaned.
+- A missing S3 bucket is no longer taken for files that are already deleted.
+- The audit log no longer says that books went to the trash when they were already there.
+- With the supplied `docker-compose.yml`, large searches and the restoration of a large database no longer
+  lack shared memory.
+
 ## [0.1.0] - 2027-01-01
 
 The database is updated when the server starts: make a backup first, which is needed to go back to

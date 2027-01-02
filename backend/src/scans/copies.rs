@@ -19,6 +19,7 @@ use super::layer::{self, Page};
 use super::tesseract::Reading;
 use super::{second, MIN_CONFIDENCE};
 use crate::content::{Builder, Content};
+use crate::discarded;
 use crate::poppler::{self, Input, PdfError};
 use crate::storage::EncryptedStore;
 
@@ -261,16 +262,24 @@ impl Copier {
 
     /// Name and size of the copy in storage.
     async fn stored(&self, file: Content) -> Result<(String, i64), Problem> {
-        let (store, size) = (self.store.clone(), file.len() as i64);
-        let key = tokio::task::spawn_blocking(move || store.store(&file))
-            .await
-            .map_err(|e| anyhow!(e))?
-            .map_err(Problem::Unavailable)?;
+        let stored = discarded::store(&self.pool, &self.store, &file).await;
+        let (key, size, _) = stored.map_err(Problem::Unavailable)?;
         Ok((key, size))
     }
 
     async fn keep(&self, job: &Job, (key, size): (String, i64)) -> Result<()> {
-        // Not if the original was replaced or deleted in the meantime.
+        let kept = self.keep_if_same(job, &key, size).await;
+        if !matches!(kept, Ok(true)) {
+            // If this fails too, it is removed two days later.
+            discarded::unused(&self.pool, &[&key]).await.ok();
+        }
+        kept?;
+        Ok(())
+    }
+
+    /// Returns false if the original was replaced or deleted in the meantime.
+    async fn keep_if_same(&self, job: &Job, key: &str, size: i64) -> sqlx::Result<bool> {
+        let mut tx = self.pool.begin().await?;
         let kept = sqlx::query(
             "UPDATE scan_copies c SET state = 'ready', reason = NULL, source_key = $3, \
              made_from = $4, object_key = $5, size = $6, tries = 0 \
@@ -281,21 +290,16 @@ impl Copier {
         .bind(&job.format)
         .bind(&job.source)
         .bind(job.changes)
-        .bind(&key)
+        .bind(key)
         .bind(size)
-        .execute(&self.pool)
-        .await;
-        if !matches!(&kept, Ok(kept) if kept.rows_affected() > 0) {
-            // When the database stops answering, the copy may be saved all the same.
-            let used =
-                sqlx::query_scalar("SELECT EXISTS (SELECT FROM scan_copies WHERE object_key = $1)");
-            if let Ok(false) = used.bind(&key).fetch_one(&self.pool).await {
-                let store = self.store.clone();
-                tokio::task::spawn_blocking(move || store.delete(&key)).await??;
-            }
+        .execute(&mut *tx)
+        .await?;
+        if kept.rows_affected() == 0 {
+            return Ok(false);
         }
-        kept?;
-        Ok(())
+        discarded::kept(&mut tx, key).await?;
+        tx.commit().await?;
+        Ok(true)
     }
 }
 

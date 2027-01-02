@@ -315,6 +315,7 @@ impl Reader {
     /// Leaves a file until its language is installed.
     async fn miss(&self, job: &Job, code: &str) -> Result<()> {
         let mut tx = self.pool.begin().await?;
+        super::lock(&mut tx, job.book_id, &job.format).await?;
         sqlx::query(
             "UPDATE scans SET state = 'language', missing = $3, language = NULL \
              WHERE book_id = $1 AND format = $2 AND state = 'waiting'",

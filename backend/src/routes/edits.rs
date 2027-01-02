@@ -17,7 +17,7 @@ use super::AppState;
 use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::complete::together::{self, Together};
-use crate::db;
+use crate::db::{Patience, Tries};
 use crate::error::AppError;
 
 /// Changes of the same person that can go on at the same time.
@@ -222,6 +222,8 @@ async fn undo(
 
 /// A change says that it goes on.
 const OFTEN: Duration = Duration::from_secs(30);
+/// A change keeps the books that it changes, and one of the places: others wait for it.
+const LONGEST: Duration = Duration::from_secs(3600);
 /// For a second connection, while a change has one.
 const PATIENCE: Duration = Duration::from_millis(100);
 
@@ -243,17 +245,21 @@ impl Work {
         static PLACES: Semaphore = Semaphore::const_new(4);
         let work = async {
             let _place = PLACES.acquire().await;
-            let mut tries = 1;
-            let done = loop {
-                match self.change_all(&pool, &books).await {
-                    Err((AppError::Database(e), _)) if db::is_deadlock(&e) && tries < db::TRIES => {
-                        tries += 1
-                    }
-                    done => break done,
+            let done = tokio::time::timeout(LONGEST, self.change_surely(&pool, &books)).await;
+            let done = done.unwrap_or_else(|_| {
+                let why = "this change took too long, and nothing was changed";
+                Err((AppError::rejected("edit_too_long", why), None))
+            });
+            let Err((why, book)) = done else { return };
+            if matches!(why, AppError::Database(_) | AppError::Internal(_)) {
+                tracing::error!(error = ?why, "changing many books");
+            }
+            let failure = (why.describe(), book);
+            let patience = Patience::new();
+            while let Err(e) = self.failed(&pool, &failure).await {
+                if !patience.again(&e).await {
+                    return tracing::error!(error = %e, "changing many books");
                 }
-            };
-            if let Err(e) = self.end(&pool, done).await {
-                tracing::error!(error = %e, "changing many books");
             }
         };
         // It can wait for its turn, or for the books that another change has: it is not lost.
@@ -284,8 +290,19 @@ impl Work {
         }
     }
 
-    /// Changes all the books, or none.
-    async fn change_all(&self, pool: &PgPool, books: &[Uuid]) -> Result<usize, Failure> {
+    /// Same as [`Self::change_all`], even if others stop it.
+    async fn change_surely(&self, pool: &PgPool, books: &[Uuid]) -> Result<(), Failure> {
+        let mut tries = Tries::default();
+        loop {
+            match self.change_all(pool, books).await {
+                Err((AppError::Database(e), _)) if tries.again(&e) => {}
+                done => return done,
+            }
+        }
+    }
+
+    /// Changes all the books and says so, or nothing at all.
+    async fn change_all(&self, pool: &PgPool, books: &[Uuid]) -> Result<(), Failure> {
         let whole = |e: AppError| (e, None);
         let mut tx = pool.begin().await.map_err(|e| whole(e.into()))?;
         // It can have been withdrawn since the request.
@@ -330,51 +347,63 @@ impl Work {
                 self.tell(pool, Some(place as i32 + 1)).await;
             }
         }
+        // With the change itself: it could otherwise be made without anybody knowing it.
+        self.changed(&mut tx, changed)
+            .await
+            .map_err(|e| whole(e.into()))?;
         tx.commit().await.map_err(|e| whole(e.into()))?;
-        Ok(changed)
+        Ok(())
     }
 
-    async fn end(&self, pool: &PgPool, done: Result<usize, Failure>) -> sqlx::Result<()> {
-        let mut tx = pool.begin().await?;
-        let (outcome, changed) = match done {
-            Ok(changed) => {
-                sqlx::query(
-                    "UPDATE book_edits SET is_over = true, seen_at = now(), done = total, \
-                     changed = $2 WHERE id = $1",
-                )
-                .bind(self.id)
-                .bind(changed as i32)
-                .execute(&mut *tx)
-                .await?;
-                ("success", changed)
-            }
-            Err((why, book)) => {
-                if matches!(why, AppError::Database(_) | AppError::Internal(_)) {
-                    tracing::error!(error = ?why, "changing many books");
-                }
-                sqlx::query(
-                    "UPDATE book_edits SET is_over = true, seen_at = now(), error = $2, \
-                     error_book = (SELECT title FROM books WHERE id = $3 AND library_id = $4) \
-                     WHERE id = $1",
-                )
-                .bind(self.id)
-                .bind(why.describe())
-                .bind(book)
-                .bind(self.library)
-                .execute(&mut *tx)
-                .await?;
-                ("failed", 0)
-            }
-        };
-        if changed > 0 || outcome == "failed" {
-            let mut details = json!({ "fields": self.fields, "books": changed });
-            if self.change.is_none() {
-                details["undo"] = true.into();
-            }
-            let (library, user) = (Some(self.library), Some(self.user));
-            audit::ended(&mut tx, "book.edit", outcome, library, user, details).await?;
+    async fn changed(&self, db: &mut PgConnection, changed: usize) -> sqlx::Result<()> {
+        sqlx::query(
+            "UPDATE book_edits SET is_over = true, seen_at = now(), done = total, changed = $2 \
+             WHERE id = $1",
+        )
+        .bind(self.id)
+        .bind(changed as i32)
+        .execute(&mut *db)
+        .await?;
+        match changed {
+            0 => Ok(()),
+            _ => self.write(db, "success", changed).await,
         }
+    }
+
+    async fn failed(&self, pool: &PgPool, (why, book): &(Value, Option<Uuid>)) -> sqlx::Result<()> {
+        let mut tx = pool.begin().await?;
+        let ended = sqlx::query(
+            "UPDATE book_edits SET is_over = true, seen_at = now(), error = $2, \
+             error_book = (SELECT title FROM books WHERE id = $3 AND library_id = $4) \
+             WHERE id = $1 AND NOT is_over",
+        )
+        .bind(self.id)
+        .bind(why)
+        .bind(book)
+        .bind(self.library)
+        .execute(&mut *tx)
+        .await?;
+        // The database kept the change, and its answer was lost.
+        if ended.rows_affected() == 0 {
+            return Ok(());
+        }
+        self.write(&mut tx, "failed", 0).await?;
         tx.commit().await
+    }
+
+    /// Writes the entry of the journal.
+    async fn write(
+        &self,
+        db: &mut PgConnection,
+        outcome: &str,
+        changed: usize,
+    ) -> sqlx::Result<()> {
+        let mut details = json!({ "fields": self.fields, "books": changed });
+        if self.change.is_none() {
+            details["undo"] = true.into();
+        }
+        let (library, user) = (Some(self.library), Some(self.user));
+        audit::ended(db, "book.edit", outcome, library, user, details).await
     }
 }
 
@@ -709,5 +738,34 @@ mod tests {
             app.post(&writer, &undo_of(&id), json!({})).await,
             StatusCode::FORBIDDEN
         );
+    }
+
+    #[sqlx::test]
+    async fn a_change_is_made_with_its_end_or_not_at_all(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", false).await;
+        let all = books(&app, library, 3).await;
+        let path = format!("/libraries/{library}/books/edit");
+        let asked = json!({ "books": all, "change": { "tags": { "add": ["New"] } } });
+        let end = "UPDATE ON book_edits FOR EACH ROW WHEN (NEW.is_over AND NEW.error IS NULL)";
+        app.fail(end, "P0001", 1).await;
+        let (_, failed) = done(&app, &writer, &path, asked.clone()).await;
+        assert!(failed["error"]["code"].is_string(), "{failed}");
+        assert_eq!(record(&app, &writer, all[0]).await["tags"], json!([]));
+
+        // Another change stopped it, and then the database was absent when the failure was written.
+        app.fail(end, "40P01", 2).await;
+        let (_, made) = done(&app, &writer, &path, asked.clone()).await;
+        assert_eq!(
+            (&made["error"], &made["changed"]),
+            (&Value::Null, &json!(3))
+        );
+        app.fail(end, "P0001", 1).await;
+        let failure = "UPDATE ON book_edits FOR EACH ROW WHEN (NEW.error IS NOT NULL)";
+        app.fail(failure, "57P01", 1).await;
+        let (_, failed) = done(&app, &writer, &path, asked).await;
+        assert_eq!(failed["interrupted"], false);
+        assert!(failed["error"]["code"].is_string());
     }
 }

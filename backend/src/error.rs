@@ -81,6 +81,7 @@ pub const CODES: &[&str] = &[
     "display_invalid",
     "download_forbidden",
     "edit_not_found",
+    "edit_too_long",
     "email_invalid",
     "email_taken",
     "encrypted",

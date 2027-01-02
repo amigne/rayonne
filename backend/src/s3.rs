@@ -292,7 +292,10 @@ impl S3Store {
         })?;
         match answer.with_context(|| format!("{method} S3 {key}"))? {
             Ok(response) => Ok(Answer::Found(response)),
-            Err((StatusCode::NOT_FOUND, _)) => Ok(Answer::Missing),
+            // Without its bucket, nothing says that the object is gone.
+            Err((StatusCode::NOT_FOUND, text)) if !text.contains("NoSuchBucket") => {
+                Ok(Answer::Missing)
+            }
             Err((status, text)) => Err(anyhow!("{method} S3 {key}: {status} {text}")),
         }
     }
@@ -860,6 +863,15 @@ mod tests {
         store.delete("0123abcd").unwrap();
         assert!(store.get("0123abcd").is_err());
         store.delete("0123abcd").unwrap();
+
+        // Nothing says that a file is gone when its bucket is not there.
+        let nowhere = S3Store::new(S3Config {
+            bucket: format!("test-{}", uuid::Uuid::new_v4()),
+            ..config.clone()
+        })
+        .unwrap();
+        let refused = format!("{:#}", nowhere.delete("0123abcd").unwrap_err());
+        assert!(refused.contains("NoSuchBucket"), "{refused}");
 
         // The server checks who asks.
         let secret_key = "wrong".to_string();

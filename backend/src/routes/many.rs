@@ -16,6 +16,7 @@ use super::{trash, AppState};
 use crate::audit;
 use crate::auth::rights::Right;
 use crate::auth::{self, AuthUser};
+use crate::db::{self, Patience, Tries};
 use crate::error::AppError;
 use crate::filters::Scope;
 use crate::words;
@@ -227,7 +228,7 @@ impl Work {
         let (mut moved, mut stayed) = (0, 0);
         let mut error = None;
         for book in books {
-            let done = move_one(pool, self.user, book, (self.from, self.to), true).await;
+            let done = self.move_surely(pool, book).await;
             let mut named = None;
             match done {
                 Ok(()) => moved += 1,
@@ -262,14 +263,64 @@ impl Work {
             }
         }
 
+        let patience = Patience::new();
+        loop {
+            match self.end(pool, moved, &error).await {
+                Err(e) if patience.again(&e).await => {}
+                done => return done,
+            }
+        }
+    }
+
+    /// Moves a book, even if others stop it or if the database is absent for a moment.
+    async fn move_surely(&self, pool: &PgPool, book: Uuid) -> Result<(), AppError> {
+        let (mut tries, patience) = (Tries::default(), Patience::new());
+        let mut was_absent = false;
+        loop {
+            match move_one(pool, self.user, book, (self.from, self.to), true).await {
+                Err(AppError::Database(e)) if db::is_absent(&e) => {
+                    if !patience.again(&e).await {
+                        return Err(e.into());
+                    }
+                    was_absent = true;
+                    // It is not lost, as it would seem to whoever looks at it.
+                    let alive = sqlx::query("UPDATE book_moves SET seen_at = now() WHERE id = $1");
+                    alive.bind(self.id).execute(pool).await.ok();
+                }
+                Err(AppError::Database(e)) if tries.again(&e) => {}
+                // The database kept the move, and its answer was lost.
+                Err(AppError::Rejected("book_not_found", _))
+                    if was_absent && self.is_there(pool, book).await? =>
+                {
+                    return Ok(())
+                }
+                done => return done,
+            }
+        }
+    }
+
+    async fn is_there(&self, pool: &PgPool, book: Uuid) -> sqlx::Result<bool> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT FROM books WHERE id = $1 AND library_id = $2)")
+            .bind(book)
+            .bind(self.to)
+            .fetch_one(pool)
+            .await
+    }
+
+    async fn end(&self, pool: &PgPool, moved: i32, error: &Option<Value>) -> sqlx::Result<()> {
         let mut tx = pool.begin().await?;
-        sqlx::query(
-            "UPDATE book_moves SET is_over = true, seen_at = now(), error = $2 WHERE id = $1",
+        let ended = sqlx::query(
+            "UPDATE book_moves SET is_over = true, seen_at = now(), error = $2 \
+             WHERE id = $1 AND NOT is_over",
         )
         .bind(self.id)
-        .bind(&error)
+        .bind(error)
         .execute(&mut *tx)
         .await?;
+        // A first try was kept, and its answer was lost.
+        if ended.rows_affected() == 0 {
+            return Ok(());
+        }
         let outcome = match error {
             Some(_) => "failed",
             None => "success",
@@ -633,5 +684,27 @@ mod tests {
             app.post(&writer, &path, ask).await,
             StatusCode::TOO_MANY_REQUESTS
         );
+    }
+
+    #[sqlx::test]
+    async fn a_move_goes_on_after_the_failures_of_the_database(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let (from, to) = (app.library().await, app.library().await);
+        let writer = app.member(from, "read_write", true).await;
+        app.join(to, &writer, "read_write", true).await;
+        let all = books(&app, from, 3).await;
+        let moved = "UPDATE ON books FOR EACH ROW WHEN (NEW.library_id <> OLD.library_id)";
+        app.fail(moved, "40P01", 2).await;
+        app.fail(moved, "57P01", 1).await;
+        let end = "UPDATE ON book_moves FOR EACH ROW WHEN (NEW.is_over)";
+        app.fail(end, "57P01", 1).await;
+
+        let asked = json!({ "books": all, "library": to });
+        let path = format!("/libraries/{from}/books/move");
+        let started = app.post_json(&writer, &path, asked).await;
+        let end = over(&app, &writer, &started["id"]).await;
+        assert_eq!((&end["error"], &end["stayed"]), (&Value::Null, &json!([])));
+        assert_eq!(end["interrupted"], false);
+        assert_eq!(count(&app, to).await, (3, 0));
     }
 }

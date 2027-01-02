@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::Result;
 use sqlx::{PgConnection, PgPool};
 
-use crate::content::Content;
+use crate::content::{self, Content};
 use crate::storage::EncryptedStore;
 
 /// How many files to remove between two looks at the database.
@@ -175,6 +175,15 @@ pub async fn keep_removing(pool: PgPool, store: Arc<EncryptedStore>) {
             cleaned = Some(Instant::now());
             let store = store.clone();
             let before = SystemTime::now() - UNFINISHED;
+            let temporary = tokio::task::spawn_blocking(move || {
+                content::clean_temporary(&std::env::temp_dir(), before)
+            });
+            match temporary.await {
+                Ok(Ok(0)) => {}
+                Ok(Ok(removed)) => tracing::info!(removed, "old temporary files removed"),
+                Ok(Err(e)) => tracing::warn!(error = %e, "removing old temporary files"),
+                Err(e) => tracing::warn!(error = %e, "removing old temporary files"),
+            }
             let (pool, server) = (pool.clone(), tokio::runtime::Handle::current());
             let is_named = move |key: &str| server.block_on(is_named(&pool, key));
             match tokio::task::spawn_blocking(move || store.clean(before, &is_named)).await {

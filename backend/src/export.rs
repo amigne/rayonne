@@ -18,6 +18,7 @@ use uuid::Uuid;
 use crate::articles::{self, Article};
 use crate::calibre::is_moment;
 use crate::calibre_marks;
+use crate::content::EXPORT;
 use crate::issues::{Frequency, PERIODICAL};
 use crate::kind::Kind;
 use crate::languages;
@@ -668,7 +669,7 @@ struct TempFile(PathBuf);
 
 impl TempFile {
     fn new() -> Self {
-        Self(std::env::temp_dir().join(format!("rayonne-export-{}.db", Uuid::new_v4())))
+        Self(std::env::temp_dir().join(format!("{EXPORT}{}.db", Uuid::new_v4())))
     }
 }
 

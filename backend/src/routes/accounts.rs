@@ -251,11 +251,11 @@ async fn delete_account(
     Json(request): Json<Deletion>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_global_admin(&user)?;
-    let mut tries = 1;
+    let mut tries = db::Tries::default();
     let libraries = loop {
         match delete_once(&state.pool, id, &request).await {
             // Someone changed a book of these libraries at the same time.
-            Err(AppError::Database(e)) if db::is_deadlock(&e) && tries < db::TRIES => tries += 1,
+            Err(AppError::Database(e)) if tries.again(&e) => {}
             done => break done?,
         }
     };

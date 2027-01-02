@@ -16,6 +16,7 @@ use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
 
 use crate::calibre::CalibreLibrary;
+use crate::content::WEBDAV;
 use crate::error::AppError;
 
 /// Largest `metadata.db`: about ten times that of 50,000 books.
@@ -56,7 +57,7 @@ pub struct TempDir {
 
 impl TempDir {
     fn new() -> anyhow::Result<Self> {
-        let path = std::env::temp_dir().join(format!("rayonne-webdav-{}", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("{WEBDAV}{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&path).with_context(|| format!("creating {}", path.display()))?;
         Ok(Self { path })
     }

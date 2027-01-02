@@ -29,6 +29,7 @@ use crate::auth::{self, rights::Right, AuthUser, ReaderUser};
 use crate::comic::blocking;
 use crate::complete::{self, TO_CHECK};
 use crate::content::{Builder, Content};
+use crate::db::Tries;
 use crate::disposition::Disposition;
 use crate::error::AppError;
 use crate::filters::{self, Order, Scope, Sort, Status};
@@ -477,7 +478,26 @@ pub async fn remove_format(
     let library = edit::writable_book(&state, &user, book_id).await?;
     let format = format.to_uppercase();
     audit::detail("format", format.as_str());
-    let mut tx = state.pool.begin().await?;
+    let mut tries = Tries::default();
+    loop {
+        match take_format_away(&state.pool, (library, book_id), &format).await {
+            Err(AppError::Database(e)) if tries.again(&e) => {}
+            done => break done?,
+        }
+    }
+    // What cannot be removed from storage now will be later.
+    if let Err(e) = crate::discarded::remove_some(&state.pool, &state.store).await {
+        tracing::warn!(error = %format!("{e:#}"), "removing the file of a book");
+    }
+    Ok(Json(json!({ "id": book_id })))
+}
+
+async fn take_format_away(
+    pool: &sqlx::PgPool,
+    (library, book_id): (Uuid, Uuid),
+    format: &str,
+) -> Result<(), AppError> {
+    let mut tx = pool.begin().await?;
     // One change at a time for a book, which may also have been deleted.
     let book: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM books WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL \
@@ -493,7 +513,7 @@ pub async fn remove_format(
             .bind(book)
             .fetch_all(&mut *tx)
             .await?;
-    if !formats.contains(&format) {
+    if !formats.iter().any(|f| f == format) {
         return Err(no_format());
     }
     if formats.len() == 1 {
@@ -509,15 +529,11 @@ pub async fn remove_format(
          WHERE object_key IS NOT NULL ON CONFLICT DO NOTHING",
     )
     .bind(book_id)
-    .bind(&format)
+    .bind(format)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    // What cannot be removed from storage now will be later.
-    if let Err(e) = crate::discarded::remove_some(&state.pool, &state.store).await {
-        tracing::warn!(error = %format!("{e:#}"), "removing the file of a book");
-    }
-    Ok(Json(json!({ "id": book_id })))
+    Ok(())
 }
 
 fn no_format() -> AppError {
@@ -2062,5 +2078,69 @@ mod tests {
             assert!(feed.contains("<entry>"));
             assert_eq!(feed.contains("opds-spec.org/acquisition"), expected);
         }
+    }
+
+    #[sqlx::test]
+    async fn deleting_is_tried_again_when_others_stop_it(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let admin = app.member(library, "admin", true).await;
+        let book = app.book(library, "EPUB", &epub(&["Whales"])).await;
+        let path = format!("/books/{book}");
+        let formats = format!("{path}/formats");
+        app.send_file(&admin, &formats, "a.pdf", &pdf(&["Text"]))
+            .await;
+        app.fail("DELETE ON book_formats FOR EACH ROW", "40P01", 2)
+            .await;
+        let status = app.delete(&admin, &format!("/v1{formats}/PDF")).await;
+        assert!(status.is_success(), "{status}");
+
+        app.post(&admin, &format!("{path}/trash"), Value::Null)
+            .await;
+        app.fail("DELETE ON books FOR EACH ROW", "40P01", 2).await;
+        let status = app.delete(&admin, &path).await;
+        assert_eq!(status, StatusCode::OK);
+        let left = "SELECT count(*) FROM books";
+        let left: i64 = sqlx::query_scalar(left).fetch_one(&app.pool).await.unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[sqlx::test]
+    async fn a_file_cleaned_while_it_is_replaced_is_removed(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let writer = app.member(library, "read_write", true).await;
+        let book = app.book(library, "EPUB", &epub(&["Whales"])).await;
+        // What is listed stays so, for an export.
+        let _export = crate::discarded::Keep::new();
+        // As the end of a cleaning.
+        let mut cleaning = app.pool.begin().await.unwrap();
+        sqlx::query("UPDATE book_formats SET object_key = 'cleaned'")
+            .execute(&mut *cleaning)
+            .await
+            .unwrap();
+        let path = format!("/books/{book}/formats?replace=true");
+        let new = epub(&["Sharks"]);
+        let change = app.send_file(&writer, &path, "b.epub", &new);
+        let meet = async {
+            let waits = "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'";
+            loop {
+                let waits = sqlx::query_scalar::<_, i64>(waits).fetch_one(&app.pool);
+                if waits.await.unwrap() > 0 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            cleaning.commit().await.unwrap();
+        };
+        let ((status, _), ()) = tokio::join!(change, meet);
+        assert!(status.is_success());
+        let listed = "SELECT EXISTS (SELECT FROM discarded_files WHERE object_key = 'cleaned')";
+        let listed: bool = sqlx::query_scalar(listed)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        assert!(listed);
     }
 }
