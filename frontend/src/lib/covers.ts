@@ -1,5 +1,5 @@
 import { authBlob } from './api';
-import { coverVersions } from './books.svelte';
+import { coverVersion } from './books.svelte';
 
 /** A cover to load: that of a book that has one. */
 export interface Wanted {
@@ -47,7 +47,7 @@ export class Covers {
     private most = MOST,
   ) {}
 
-  private key = (id: string): string => `${id} ${coverVersions.get(id) ?? 0}`;
+  private key = (id: string): string => `${id} ${coverVersion(id)}`;
 
   /** The address of a cover that is already loaded. */
   get(id: string): string | null {

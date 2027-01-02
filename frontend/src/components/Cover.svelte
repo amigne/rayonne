@@ -1,6 +1,6 @@
 <script lang="ts">
   import { authBlob } from '../lib/api';
-  import { coverVersions } from '../lib/books.svelte';
+  import { coverVersion } from '../lib/books.svelte';
   import MadeCover from './MadeCover.svelte';
 
   let {
@@ -33,7 +33,7 @@
   const address = $derived(path);
   const wanted = $derived(hasCover);
   const elsewhere = $derived(loaded !== undefined);
-  const version = $derived(bookId ? (coverVersions.get(bookId) ?? 0) : 0);
+  const version = $derived(bookId ? coverVersion(bookId) : '');
 
   /** Once it is asked for, it stays. */
   let started = $state(false);

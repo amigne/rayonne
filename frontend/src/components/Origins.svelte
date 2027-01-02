@@ -14,7 +14,7 @@
   import SourceNames from './SourceNames.svelte';
 
   // Where the values of a book come from, and the way back.
-  let { book, onUndone }: { book: BookRecord; onUndone: () => void } = $props();
+  let { book, onUndone }: { book: BookRecord; onUndone: (id: string) => void } = $props();
 
   let busy = $state(false);
   let error = $state('');
@@ -46,9 +46,11 @@
   async function undo(): Promise<void> {
     busy = true;
     error = '';
+    // Someone can open another book in the meantime.
+    const { id } = book;
     try {
-      await api.undoCompletion(book.id);
-      onUndone();
+      await api.undoCompletion(id);
+      onUndone(id);
     } catch (e) {
       error = $explain(e);
     }

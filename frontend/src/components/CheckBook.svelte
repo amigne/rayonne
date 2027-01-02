@@ -17,6 +17,7 @@
   import { keepNewIdentifiers } from '../lib/identifiers';
   import { explain, shownTitle, t } from '../lib/i18n';
   import { isPeriodical } from '../lib/issues';
+  import { writes } from '../lib/moves.svelte';
   import { notices } from '../lib/notices.svelte';
   import { draft, holdDialog } from '../lib/unsaved.svelte';
   import IssueDate from './IssueDate.svelte';
@@ -98,7 +99,11 @@
 
   /** The next book to check, among those on screen behind. */
   async function another(than: typeof book): Promise<string | undefined> {
-    const libraries = browse.libraries.length ? browse.libraries : [than.library_id];
+    const shown = browse.libraries.length ? browse.libraries : [than.library_id];
+    // In the others, this person could confirm nothing.
+    const own = (await api.libraries()).libraries.filter(writes).map(({ id }) => id);
+    const libraries = shown.filter((id) => own.includes(id));
+    if (!libraries.length) return undefined;
     const { books } = await api.books(libraries, [
       ...filterParams({ ...$state.snapshot(browse.filters), to_check: true }),
       ['sort', browse.sort],

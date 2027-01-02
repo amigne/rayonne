@@ -117,9 +117,10 @@ def seen():
     """What the one who uses the server sees of it."""
     answers = {path: ask("GET", path) for path in ["/me", "/libraries", "/books?sort=title"]}
     for library in answers["/libraries"]["libraries"]:
-        for path in ["trash", "members"]:
-            path = f"/libraries/{library['id']}/{path}"
-            answers[path] = ask("GET", path)
+        path = f"/libraries/{library['id']}"
+        answers[f"{path}/members"] = ask("GET", f"{path}/members")
+        # How the next ones are asked for is not data, and can change.
+        answers[f"{path}/trash"] = ask("GET", f"{path}/trash")["books"]
     books = [book["id"] for book in answers["/books?sort=title"]["books"]]
     if len(books) != 4:
         sys.exit(f"{len(books)} books instead of 4")

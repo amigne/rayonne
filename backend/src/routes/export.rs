@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::io::{self, Write};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -76,6 +76,8 @@ pub struct Export {
     with_text: bool,
     books: i64,
     step: Mutex<(Step, Instant)>,
+    /// It was stopped because its client took too little.
+    slow: AtomicBool,
     progress: Progress,
 }
 
@@ -126,6 +128,7 @@ impl Exports {
             with_text,
             books,
             step: Mutex::new((Step::Ready, Instant::now())),
+            slow: AtomicBool::new(false),
             progress: Progress::default(),
         };
         exports.insert(ticket.clone(), Arc::new(export));
@@ -143,7 +146,7 @@ impl Exports {
         let export = exports.get(ticket).cloned().ok_or_else(expired)?;
         let is_full = running(&exports) >= MAX_RUNNING;
         let mut step = export.step.lock().unwrap();
-        if step.0 != Step::Ready || step.1.elapsed() >= TICKET {
+        if step.0 != Step::Ready || is_late(*step) {
             return Err(expired());
         }
         if is_full {
@@ -153,6 +156,11 @@ impl Exports {
         drop(step);
         Ok(export)
     }
+}
+
+/// Nobody followed the link in time.
+fn is_late((step, since): (Step, Instant)) -> bool {
+    step == Step::Ready && since.elapsed() >= TICKET
 }
 
 fn running(exports: &HashMap<String, Arc<Export>>) -> usize {
@@ -218,10 +226,11 @@ async fn progress(
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
     let export = state.exports.find(&ticket)?;
-    if export.library != library_id {
+    let step = *export.step.lock().unwrap();
+    if export.library != library_id || is_late(step) {
         return Err(expired());
     }
-    let state = match export.step() {
+    let state = match step.0 {
         Step::Ready => "ready",
         Step::Running => "running",
         Step::Done => "done",
@@ -231,6 +240,7 @@ async fn progress(
     let unknown_languages = export.progress.unknown_languages.lock().unwrap();
     Ok(Json(json!({
         "state": state,
+        "slow": export.slow.load(Ordering::Relaxed),
         "books": export.progress.books.load(Ordering::Relaxed),
         "total": export.books,
         "bytes": export.progress.bytes.load(Ordering::Relaxed),
@@ -400,7 +410,7 @@ impl Blocks {
         let block = Bytes::from(std::mem::take(&mut self.pending));
         let (size, start) = (block.len(), Instant::now());
         let send = async { tokio::time::timeout(STALLED, self.blocks.send(Ok(block))).await };
-        match self.handle.block_on(send) {
+        let sent = match self.handle.block_on(send) {
             Ok(Ok(())) if self.pace.is_enough(size, start.elapsed()) => Ok(()),
             Ok(Ok(())) => Err(io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -414,7 +424,14 @@ impl Blocks {
                 io::ErrorKind::TimedOut,
                 "the download does not advance",
             )),
+        };
+        if sent
+            .as_ref()
+            .is_err_and(|e| e.kind() == io::ErrorKind::TimedOut)
+        {
+            self.export.slow.store(true, Ordering::Relaxed);
         }
+        sent
     }
 }
 
@@ -464,6 +481,12 @@ mod tests {
         let status = app.get(&stranger, &elsewhere).await.0;
         assert_eq!(status, StatusCode::BAD_REQUEST);
 
+        // Nobody followed the link in time.
+        let long_ago = Instant::now().checked_sub(TICKET).unwrap();
+        assert!(is_late((Step::Ready, long_ago)));
+        assert!(!is_late((Step::Ready, Instant::now())));
+        assert!(!is_late((Step::Running, long_ago)));
+
         let link = format!("/exports/{ticket}");
         let (status, headers, data) = app.get_with(&nobody, &link, &[]).await;
         assert_eq!(status, StatusCode::OK);
@@ -477,6 +500,7 @@ mod tests {
         );
         let end = app.get_json(&admin, &follow).await;
         assert_eq!((&end["state"], &end["books"]), (&json!("done"), &json!(1)));
+        assert_eq!(end["slow"], false);
         assert_eq!(app.get(&nobody, &link).await.0, StatusCode::BAD_REQUEST);
     }
 

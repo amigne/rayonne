@@ -739,8 +739,8 @@ pub fn spec() -> Value {
             "/libraries/{id}/trash": {
                 "get": { "summary": "Trashed books, 200 at a time, the last ones first (write access)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
-                        { "name": "offset", "in": "query", "description": "How many books to skip: those that are already known", "schema": { "type": "integer", "minimum": 0, "default": 0 } } ],
-                    "responses": { "200": obj("{ books, more }. `more`: whether others follow"), "403": obj("Write access required") } }
+                        { "name": "after", "in": "query", "description": "The `next` of the former answer", "schema": { "type": "string" } } ],
+                    "responses": { "200": obj("{ books, next }. `next`: where the others start, or null"), "403": obj("Write access required") } }
             },
             "/books": {
                 "get": { "summary": "Books of several libraries, or of all the user's", "security": secured(),
@@ -1320,7 +1320,7 @@ pub fn spec() -> Value {
                         { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
                         { "name": "ticket", "in": "path", "required": true, "schema": { "type": "string" } }
                     ],
-                    "responses": { "200": obj("{ state: ready|running|done|failed, books, total, bytes, missing_count, missing, unknown_languages }") } }
+                    "responses": { "200": obj("{ state: ready|running|done|failed, slow, books, total, bytes, missing_count, missing, unknown_languages }") } }
             },
             "/exports/{ticket}": {
                 "get": { "summary": "Download an export. The ticket is enough, without a session",

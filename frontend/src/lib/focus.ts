@@ -1,5 +1,7 @@
 // Keyboard focus in the panels that cover the page.
 
+import { tick } from 'svelte';
+
 const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
 /** What can take the focus in a panel, in order. */
@@ -45,4 +47,23 @@ export function holdPage(): () => void {
     page.style.overflow = overflow;
     document.body.style.paddingRight = paddingRight;
   };
+}
+
+/**
+ * Gives the focus to the first of these selectors that is there once the page has changed, when what
+ * had it goes away. The panel itself is the last resort.
+ */
+export async function refocus(
+  panel: HTMLElement | undefined,
+  ...selectors: string[]
+): Promise<void> {
+  await tick();
+  if (!panel?.isConnected) return;
+  for (const selector of selectors) {
+    const found = panel.querySelector<HTMLElement>(selector);
+    if (!found) continue;
+    found.focus();
+    return;
+  }
+  panel.focus();
 }

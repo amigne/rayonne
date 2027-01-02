@@ -36,6 +36,8 @@
 
   let choices = $state.raw<Choice[]>([]);
   let chosen = $state('');
+  /** Goes up each time that someone chooses. */
+  let picks = 0;
   const sizes = new SvelteMap<string, [number, number]>();
   let reading = $state(true);
   let unread = $state(false);
@@ -66,6 +68,13 @@
   function choose(key: string): void {
     chosen = key;
     cover = choices.find((choice) => choice.key === key)?.blob ?? null;
+  }
+
+  /** Another image that is still coming no longer matters. */
+  function pickShown(key: string): void {
+    picks += 1;
+    busy = false;
+    choose(key);
   }
 
   onMount(async () => {
@@ -103,7 +112,6 @@
     searching = false;
   }
 
-  let picks = 0;
   /** Shows an image that the person brings, and chooses it. */
   async function bring(image: () => Promise<Blob>, why: (e: unknown) => string): Promise<void> {
     error = '';
@@ -182,7 +190,7 @@
         />
       </span>
       <span class="caption">
-        <input type="radio" name={uid} checked={!chosen} onchange={() => choose('')} />
+        <input type="radio" name={uid} checked={!chosen} onclick={() => pickShown('')} />
         <span>{$t('cover_current')}</span>
       </span>
     </label>
@@ -205,7 +213,7 @@
             name={uid}
             checked={chosen === key}
             aria-describedby={`${uid}-${key}`}
-            onchange={() => choose(key)}
+            onclick={() => pickShown(key)}
           />
           <span>{label}</span>
         </span>

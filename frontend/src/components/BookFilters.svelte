@@ -96,6 +96,12 @@
     published: ['published_from', 'published_to'],
   } as const;
 
+  const LAST_DAY = '9999-12-31';
+  /** Browsers let people type years of six digits. */
+  function setDay(bound: 'from' | 'to' | 'published_from' | 'published_to', day: string): void {
+    if (day.length <= LAST_DAY.length) browse.filters[bound] = day;
+  }
+
   /** What a criterion is set to, in short, or ''. */
   function summary(criterion: Criterion): string {
     const { filters } = browse;
@@ -227,6 +233,7 @@
       aria-pressed={browse.filters.to_check}
       onclick={() => (browse.filters.to_check = !browse.filters.to_check)}
     >
+      {#if browse.filters.to_check}<span aria-hidden="true">✓</span>{/if}
       {$t('to_check')} ({new Intl.NumberFormat($locale).format(toCheck)})
     </button>
   {/if}
@@ -320,15 +327,16 @@
           <input
             id="{id}-{from}"
             type="date"
-            bind:value={browse.filters[from]}
-            max={browse.filters[to]}
+            bind:value={() => browse.filters[from], (day) => setDay(from, day)}
+            max={browse.filters[to] || LAST_DAY}
           />
           <label for="{id}-{to}">{$t(`${criterion}_to`)}</label>
           <input
             id="{id}-{to}"
             type="date"
-            bind:value={browse.filters[to]}
+            bind:value={() => browse.filters[to], (day) => setDay(to, day)}
             min={browse.filters[from]}
+            max={LAST_DAY}
           />
         </div>
       {/if}

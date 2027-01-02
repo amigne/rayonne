@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../lib/api';
+  import { coversReplaced } from '../lib/books.svelte';
   import type { CompletionState } from '../lib/completion';
   import { countBooks, explain, fill, locale, t } from '../lib/i18n';
   import { presence, tellLate } from '../lib/late';
@@ -50,15 +51,19 @@
     }),
   );
   /** What is left to do, to notice when books change. */
-  const left = ({ waiting, runs }: CompletionState): number =>
-    runs.reduce((sum, run) => sum + run.undoing, waiting);
+  const undoings = ({ runs }: CompletionState): number =>
+    runs.reduce((sum, run) => sum + run.undoing, 0);
+  const left = (now: CompletionState): number => now.waiting + undoings(now);
 
   async function load(): Promise<void> {
     try {
       const now = await api.completion(libraryId);
       const moved = completion && left(now) < left(completion);
+      const undone = completion && undoings(now) < undoings(completion);
       completion = now;
       stale = '';
+      // Their covers are again those from before.
+      if (undone) coversReplaced();
       if (moved) onChanged();
     } catch (e) {
       stale = $explain(e);

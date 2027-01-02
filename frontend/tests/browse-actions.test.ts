@@ -6,6 +6,8 @@ import Browse from '../src/components/Browse.svelte';
 import { api } from '../src/lib/api';
 import { browse, noFilters } from '../src/lib/browse.svelte';
 import { messages } from '../src/lib/i18n';
+import { moves } from '../src/lib/moves.svelte';
+import { notices } from '../src/lib/notices.svelte';
 
 const fr = messages.fr;
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name });
@@ -64,7 +66,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function open() {
+async function open(covered = false) {
   const user = userEvent.setup();
   const nothing = vi.fn();
   render(Browse, {
@@ -75,6 +77,7 @@ async function open() {
     onLogout: nothing,
     onPreferences: nothing,
     onShowHidden: nothing,
+    covered,
   });
   await screen.findAllByText(/2 documents/);
   return user;
@@ -164,4 +167,62 @@ it('closes the members of a library with it', async () => {
   expect(within(screen.getByRole('dialog')).queryByText(fr.share_library)).not.toBeNull();
   browse.libraries = ['l2'];
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+it.each([true, false])('the key that deletes acts on what is on screen (%s)', async (covered) => {
+  const trash = vi.spyOn(moves, 'trash').mockResolvedValue();
+  const user = await open(covered);
+  await manage(user);
+  await user.click(screen.getByRole('menuitem', { name: fr.select_books }));
+  await user.click(button(/Emma/));
+  (document.activeElement as HTMLElement).blur();
+  await user.keyboard('{Delete}');
+  expect(trash).toHaveBeenCalledTimes(covered ? 0 : 1);
+});
+
+it('tells what failed in an upload whose message was closed', async () => {
+  let refuse: (why: unknown) => void = () => {};
+  vi.spyOn(api, 'uploadBook').mockReturnValue(new Promise((_, no) => (refuse = no)));
+  notices.clear();
+  await open();
+  const drop = new Event('drop', { bubbles: true, cancelable: true });
+  const file = new File(['x'], 'emma.epub');
+  const items = [{ kind: 'file', getAsFile: () => file, webkitGetAsEntry: () => null }];
+  Object.assign(drop, { dataTransfer: { types: ['Files'], items } });
+  document.querySelector('[data-drop=l1]')!.dispatchEvent(drop);
+  await waitFor(() => expect(notices.list).toHaveLength(1));
+  notices.close(notices.list[0]!.id);
+  refuse(new TypeError('Failed to fetch'));
+  await waitFor(() => expect(notices.list[0]?.upload?.failed).toBe(1));
+});
+
+it('numbers all the chosen books, also those that left the filters', async () => {
+  vi.spyOn(api, 'sharedValues').mockResolvedValue({
+    total: 1,
+    names: {},
+    values: {},
+    columns: [],
+  } as never);
+  const kept = vi.spyOn(api, 'keptBooks').mockResolvedValue({ books: ['a'] });
+  const change = vi.spyOn(api, 'editTogether').mockRejectedValue(new TypeError('offline'));
+  const user = await open();
+  browse.filters = { ...noFilters(), type: ['book'] };
+  await manage(user);
+  await user.click(screen.getByRole('menuitem', { name: fr.select_books }));
+  await user.click(button(/Emma/));
+  await user.click(button(fr.choose_actions));
+  await user.click(screen.getByRole('menuitem', { name: fr.edit_metadata }));
+  await user.click(await screen.findByLabelText(fr.edit_numbers));
+  await user.click(button(fr.edit_review));
+  kept.mockClear();
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /1 document/ }));
+  await waitFor(() => expect(change).toHaveBeenCalledOnce());
+  expect(kept.mock.calls[0]).toEqual([
+    'l1',
+    [
+      ['sort', 'title'],
+      ['order', 'asc'],
+    ],
+    ['a'],
+  ]);
 });

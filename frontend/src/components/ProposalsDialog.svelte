@@ -4,6 +4,7 @@
   import { languageName } from '../lib/languages';
   import Modal from './Modal.svelte';
   import ProposalReview, { type State } from './ProposalReview.svelte';
+  import Question from './Question.svelte';
   import SourceChoice, {
     answerLanguage,
     firstAsked,
@@ -37,12 +38,19 @@
   let round = $state(0);
 
   let saving = $state(false);
+  let changed = $state(false);
+  /** Searching again would lose what was chosen. */
+  let sure = $state(false);
 
   const asking = $derived(Object.values(states).some((s) => s.asking));
   $effect(() => () => (round = -1));
 
-  function ask(e: Event): void {
+  function search(e: Event): void {
     e.preventDefault();
+    if (changed) sure = true;
+    else ask();
+  }
+  function ask(): void {
     if (asking || !asked.length) return;
     round += 1;
     states = Object.fromEntries(asked.map((id) => [id, { asking: true }]));
@@ -61,7 +69,7 @@
 </script>
 
 <Modal title={$t('src_complete')} {onClose} busy={saving} wide>
-  <form class="ask" onsubmit={ask}>
+  <form class="ask" onsubmit={search}>
     <SourceChoice
       sources={original.sources}
       bind:asked
@@ -83,6 +91,7 @@
       sources={original.sources}
       {states}
       bind:saving
+      bind:changed
       onSaved={() => onSaved(original.id)}
       onEdited={() => onEdited(original.id)}
     >
@@ -94,6 +103,17 @@
     </ProposalReview>
   {/key}
 </Modal>
+
+{#if sure}
+  <Question
+    title={$t('unsaved')}
+    action={$t('unsaved_discard')}
+    onYes={ask}
+    onClose={() => (sure = false)}
+  >
+    {$t('unsaved_hint')}
+  </Question>
+{/if}
 
 <style>
   .ask {

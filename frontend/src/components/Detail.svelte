@@ -2,7 +2,7 @@
   import { untrack } from 'svelte';
   import { fly, fade } from 'svelte/transition';
   import { api, authBlob, saveBlob, type BookRecord } from '../lib/api';
-  import { coverVersions } from '../lib/books.svelte';
+  import { coverReplaced } from '../lib/books.svelte';
   import { dialogs } from '../lib/dialogs.svelte';
   import { draggedFormat, dropped, hasFiles } from '../lib/drop';
   import { readerOf } from '../lib/formats';
@@ -195,7 +195,7 @@
       editing = false;
       completing = false;
     }
-    coverVersions.set(id, (coverVersions.get(id) ?? 0) + 1);
+    coverReplaced(id);
     onChanged();
     await reload(id);
   }
@@ -211,8 +211,18 @@
     }
   }
 
+  // Many books were changed, and this one may be among them. Those that moved leave the screen.
+  let changes = moves.done;
+  $effect(() => {
+    if (moves.done === changes) return;
+    changes = moves.done;
+    untrack(() => {
+      if (!moves.last.includes(bookId)) void reload(bookId);
+    });
+  });
+
   function onEdited(id: string): void {
-    coverVersions.set(id, (coverVersions.get(id) ?? 0) + 1);
+    coverReplaced(id);
     void onFilesChanged(id);
   }
 
@@ -221,7 +231,7 @@
     error = '';
     try {
       await api.previousCover(id);
-      coverVersions.set(id, (coverVersions.get(id) ?? 0) + 1);
+      coverReplaced(id);
       await onFilesChanged();
     } catch (e) {
       failed(id, name, e);
@@ -635,7 +645,7 @@
         </section>
       {/if}
 
-      <Origins {book} onUndone={onFilesChanged} />
+      <Origins {book} onUndone={onEdited} />
 
       {#if (book.formats ?? []).length || book.can_write}
         <section>

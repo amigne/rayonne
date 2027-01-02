@@ -75,6 +75,7 @@
     onLogout,
     onPreferences,
     onShowHidden,
+    covered = false,
   }: {
     onOpen: (bookId: string) => void;
     onRead: (bookId: string, format: string, at: Destination) => void;
@@ -83,6 +84,8 @@
     onLogout: () => void;
     onPreferences: () => void;
     onShowHidden: () => void;
+    /** A record is open over the books. */
+    covered?: boolean;
   } = $props();
 
   /** Books shown by a search, which only gives the best ones. */
@@ -516,8 +519,14 @@
     choice = null;
     const upload = new Upload();
     const sent = upload.send(to.id, files);
-    notices.add({ text: $fill($t('upload_to'), { name: to.name }), error: false, upload });
-    if ((await sent) && !gone && browse.libraries.includes(to.id)) await refresh();
+    const notice = { text: $fill($t('upload_to'), { name: to.name }), error: false, upload };
+    const shown = notices.add(notice);
+    const changed = await sent;
+    // The message may have been closed; what failed still matters.
+    if (upload.failed && !notices.change(shown, {}) && !notices.isCleared(shown)) {
+      notices.add(notice);
+    }
+    if (changed && !gone && browse.libraries.includes(to.id)) await refresh();
   }
 
   $effect(() => {
@@ -633,7 +642,8 @@
   ]);
   /** Keys for the books chosen, from the list, the bar or the page itself. */
   function onChosenKey(e: KeyboardEvent): void {
-    if (e.defaultPrevented || !isChoosing || dialogs.any || !(e.target instanceof Element)) return;
+    if (e.defaultPrevented || !isChoosing || dialogs.any || covered) return;
+    if (!(e.target instanceof Element)) return;
     if (e.target !== document.body && !e.target.closest('.booklist, .choice')) return;
     const isMenu = e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
     if (e.key === 'Escape') chooseNothing();
@@ -1158,8 +1168,8 @@
     libraryId={library}
     {chosen}
     inOrder={async () => {
-      const { filters, order } = request;
-      return (await api.keptBooks(library, [...filters, ...order], chosen)).books;
+      // Without the filters, which some of them may no longer match.
+      return (await api.keptBooks(library, request.order, chosen)).books;
     }}
     onStarted={() => (showEdit = false)}
     onClose={() => (showEdit = false)}

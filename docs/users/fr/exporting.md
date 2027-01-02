@@ -16,7 +16,8 @@ Il faut en être administrateur.
 1. Choisissez **Exporter** dans **Gérer**, puis **Télécharger**.
 2. Attendez la fin du téléchargement, sans le mettre en pause ni vous déconnecter, ce qui
    l'arrête. Il s'arrête aussi si la connexion reçoit moins de 32 Mo en dix minutes. S'il
-   s'arrête, il faut recommencer.
+   s'arrête, il faut recommencer : la fenêtre dit si c'était trop lent. Si rien ne démarre, autorisez
+   les téléchargements dans votre navigateur, puis choisissez **Réessayer**.
 3. Décompressez l'archive ZIP.
 4. Dans Calibre, ouvrez le menu des bibliothèques, puis *Changer/créer une
    bibliothèque*, et désignez le dossier décompressé.

@@ -103,6 +103,16 @@ it('tells about a refusal, and can start again', async () => {
   await button('Se connecter à Nextcloud');
 });
 
+it('asks to sign in again once the access is over', async () => {
+  const { user } = await open();
+  granted = true;
+  await pause();
+  imports.mockRejectedValueOnce(new ApiError(400, '', 'nextcloud_expired'));
+  await user.click(await button('Confirmer l’import'));
+  await button('Se connecter à Nextcloud');
+  expect(screen.queryByRole('button', { name: 'Confirmer l’import' })).toBeNull();
+});
+
 it('gives the access up when this is cancelled or closed', async () => {
   const { user, unmount } = await open();
   await user.click(await button('Renoncer'));
