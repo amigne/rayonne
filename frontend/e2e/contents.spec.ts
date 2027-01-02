@@ -10,6 +10,11 @@ test('opening a book at one of its chapters', async ({ person }) => {
     expect(frame.getByRole('heading', { name, exact: true })).toBeInViewport();
 
   const record = await openRead(person, 'Ulysses', 'Chapter 3');
+  // The files come first: the list of the chapters can be long.
+  const titles = await record.getByRole('heading', { level: 3 }).allTextContents();
+  const formats = titles.indexOf(person.t('formats'));
+  expect(formats).toBeGreaterThan(-1);
+  expect(titles[formats + 1]).toContain(person.t('contents'));
   const chapters = record.getByRole('button', { name: /^Chapter/ });
   await expect(chapters).toHaveCount(8);
   await chapters.nth(2).click();
