@@ -9,6 +9,10 @@ Changes that matter to those who use or run Rayonne. The format follows
 The database is updated when the server starts: make a backup first. Downloading
 `docker-compose.yml` again is recommended: it gives the database more shared memory.
 
+### Changed
+
+- The page of a document shows its files before its contents.
+
 ### Fixed
 
 - Moving or changing many books goes on when the database is absent for a moment, and its end is always

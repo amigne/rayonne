@@ -637,14 +637,6 @@
 
       <Origins {book} onUndone={onFilesChanged} />
 
-      <Contents
-        {book}
-        readable={openable.map((f) => f.format)}
-        bind:editing={listing}
-        onRead={read}
-        {onChanged}
-      />
-
       {#if (book.formats ?? []).length || book.can_write}
         <section>
           <h3>{$t('formats')}</h3>
@@ -683,6 +675,14 @@
           {/if}
         </section>
       {/if}
+
+      <Contents
+        {book}
+        readable={openable.map((f) => f.format)}
+        bind:editing={listing}
+        onRead={read}
+        {onChanged}
+      />
 
       <Appreciation
         bookId={book.id}
