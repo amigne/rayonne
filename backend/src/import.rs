@@ -80,7 +80,7 @@ pub async fn create_book_from_upload(
             .await?
             .ok_or_else(|| AppError::rejected("book_not_found", "no such book"))?;
         }
-        let kind = Kind::of_formats([format]);
+        let kind = Kind::of_files([format], meta.is_manga);
         let book_id = insert_upload(&mut tx, library_id, meta, kind, cover.as_deref()).await?;
         sqlx::query(
             "INSERT INTO book_formats \
@@ -403,6 +403,9 @@ pub struct Stored {
     pub key: String,
     pub size: i64,
     pub sha256: String,
+    /// It is a comic that says so.
+    #[serde(default)]
+    pub is_manga: bool,
 }
 
 /// Imports a whole folder at once.
@@ -432,6 +435,7 @@ pub async fn import(
                     key: store.store(&bytes)?,
                     size: bytes.len() as i64,
                     sha256: hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&bytes)),
+                    is_manga: crate::metadata::is_manga(bytes.into()),
                 });
             }
         }
@@ -648,7 +652,10 @@ pub async fn import_book(
         None => None,
     };
     let formats = book.formats.iter().map(|f| f.format.as_str());
-    let kind = book.kind.unwrap_or_else(|| Kind::of_formats(formats));
+    let kind = book.kind.unwrap_or_else(|| {
+        let is_manga = files.iter().any(|file| file.is_manga);
+        Kind::of_files(formats, is_manga)
+    });
     let calibre_uuid = (!book.uuid.is_empty()).then_some(book.uuid.as_str());
 
     // PostgreSQL takes `infinity`, which is no date to show.
@@ -705,7 +712,7 @@ pub async fn import_book(
     add_languages(&mut *db, library_id, book_id, &book.languages).await?;
 
     if book.kind.is_some() {
-        complete::told_type(&mut *db, book_id).await?;
+        complete::told_types(&mut *db, &[book_id]).await?;
     }
     let mut identifiers = BTreeMap::new();
     for (typ, val) in &book.identifiers {

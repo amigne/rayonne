@@ -161,7 +161,7 @@ async fn estimate(
     let comics: i64 = match comics_in_a_day {
         Some(_) => {
             let mut query = count(NOT_QUEUED);
-            query.push(" AND b.kind = 'comic'");
+            query.push(" AND b.kind IN ('comic', 'manga')");
             query.build_query_scalar().fetch_one(&state.pool).await?
         }
         None => 0,

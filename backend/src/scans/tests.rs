@@ -430,7 +430,7 @@ async fn comics_and_illustrations_are_not_read(pool: PgPool) {
         .book(library, "PDF", &mixed_pdf(&[Sheet::Scan(FRENCH)]))
         .await;
     let path = format!("/books/{comic}");
-    app.patch(&admin, &path, json!({ "type": "comic" })).await;
+    app.patch(&admin, &path, json!({ "type": "manga" })).await;
     let photograph = crate::test_support::image(image::ImageFormat::Png, 1240, 1754);
     let sheets = [
         Sheet::Text(TEXT),

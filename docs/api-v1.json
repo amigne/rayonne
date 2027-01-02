@@ -290,6 +290,7 @@
             "enum": [
               "book",
               "comic",
+              "manga",
               "newspaper",
               "magazine"
             ],
@@ -655,6 +656,7 @@
             "enum": [
               "book",
               "comic",
+              "manga",
               "newspaper",
               "magazine"
             ],
@@ -691,6 +693,7 @@
             "enum": [
               "book",
               "comic",
+              "manga",
               "newspaper",
               "magazine"
             ],
@@ -807,6 +810,7 @@
                 "enum": [
                   "book",
                   "comic",
+                  "manga",
                   "newspaper",
                   "magazine"
                 ],

@@ -88,7 +88,7 @@ pub async fn start(db: &mut PgConnection, books: &[Uuid]) -> sqlx::Result<u64> {
         "WITH asked AS (UPDATE scan_pages p SET second_asked = true, second_tries = 0, \
            second_version = NULL FROM scans s JOIN books b ON b.id = s.book_id, ocr_engines e \
            WHERE s.book_id = p.book_id AND s.format = p.format AND s.state = 'done' \
-           AND s.book_id = ANY($1) AND b.kind <> 'comic' AND p.state = 'read' \
+           AND s.book_id = ANY($1) AND b.kind NOT IN ('comic', 'manga') AND p.state = 'read' \
            AND e.name = $2 AND string_to_array(p.language, '+') <@ e.languages \
            RETURNING p.book_id) SELECT count(DISTINCT book_id) FROM asked",
     )
@@ -187,7 +187,7 @@ impl Reader {
              LATERAL (SELECT bool_or(p.second_asked) AS asked FROM scan_pages p \
                WHERE p.book_id = s.book_id AND p.format = s.format AND {AWAITED}) p \
              WHERE s.state = 'done' AND p.asked IS NOT NULL AND b.deleted_at IS NULL \
-             AND b.kind <> 'comic' AND f.scan_key = f.object_key AND f.object_key <> ALL($1) \
+             AND b.kind NOT IN ('comic', 'manga') AND f.scan_key = f.object_key AND f.object_key <> ALL($1) \
              ORDER BY p.asked DESC, s.queued_at, s.book_id LIMIT 1"
         )))
         .bind(&self.unavailable)

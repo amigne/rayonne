@@ -16,7 +16,7 @@ saved, as an ordinary edit that appears as such in the audit log.
 | Series and number | yes | when it is sure | yes | no | yes |
 | Publisher, date, language, ISBN | yes | yes | yes | yes | yes |
 
-The Grand Comics Database is only asked about comics.
+The Grand Comics Database is only asked about comics, manga included.
 
 A value that several sources agree on is shown once, with all of them. One that
 only the AI gives is marked as such. Models make mistakes, above all about dates,

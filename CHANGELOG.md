@@ -13,10 +13,14 @@ The database is updated when the server starts: make a backup first. Downloading
 
 - The line of each file that is added fills as it is sent, with the percentage, then says that the server
   processes it. The button that adds a format to a book does the same.
+- Manga are a type of their own, and open from right to left. A CBZ or a CBR that says it is one is added as
+  a manga, and comics that are already there can be changed all at once, with nothing else lost.
 
 ### Changed
 
 - The page of a document shows its files before its contents.
+- *Reading direction* takes the place of the button *Manga*, and is also there for the PDF and EPUB files of
+  comics and manga. The direction chosen before for a comic is kept.
 
 ### Fixed
 

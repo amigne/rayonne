@@ -29,10 +29,11 @@ use crate::calibre::{CalibreBook, CalibreFile, CalibreLibrary};
 use crate::calibre_dir::CalibreDir;
 use crate::error::AppError;
 use crate::import::{self, ImportOutcome, Stored};
+use crate::poppler::Input;
 use crate::routes::edit::MAX_COVER_BYTES;
 use crate::storage::{self, EncryptedStore};
 use crate::webdav::{self, WebDavSource, MAX_DATABASE_BYTES};
-use crate::{audit, complete, nextcloud};
+use crate::{apart, audit, complete, nextcloud};
 
 /// Imports that work at the same time.
 const AT_ONCE: usize = 3;
@@ -798,6 +799,8 @@ impl Run<'_> {
                 self.keep(&current, None).await?;
                 continue;
             }
+            let is_comic = matches!(file.format.as_deref(), Some("CBZ" | "CBR"));
+            let is_manga = is_comic && book.kind.is_none() && is_manga(&to).await;
             let key = known.map_or_else(EncryptedStore::new_name, |f| f.file.key.clone());
             current.files.retain(|f| f.file.format != file.format);
             current.files.push(CurrentFile {
@@ -807,6 +810,7 @@ impl Run<'_> {
                     key: key.clone(),
                     size: 0,
                     sha256: String::new(),
+                    is_manga,
                 },
                 stored: false,
             });
@@ -969,6 +973,7 @@ impl Run<'_> {
             key: key.clone(),
             size: 0,
             sha256: String::new(),
+            is_manga: false,
         };
         let mut current = Current::default();
         current.files.push(CurrentFile {
@@ -1147,6 +1152,15 @@ impl Run<'_> {
         self.works().await?;
         Ok(done)
     }
+}
+
+/// Whether a comic says that it is a manga. One that cannot be read is imported all the same.
+async fn is_manga(path: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let said = apart::read_json(apart::Task::Manga, Input::File(&file)).await;
+    said.unwrap_or(false)
 }
 
 async fn work<T: Send + 'static>(

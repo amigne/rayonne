@@ -106,6 +106,8 @@ export class EpubView {
   /** Pages were turned meanwhile, forward or not. */
   #turn: boolean | null = null;
   #double: boolean;
+  /** From right to left, unless the book says otherwise. */
+  #rtl: boolean;
   #shownDouble: boolean;
   #error: unknown;
   /** The last place was not found because its section did not come. */
@@ -124,7 +126,9 @@ export class EpubView {
     double: boolean,
     events: EpubEvents,
     files: EpubFiles | null = null,
+    rtl = false,
   ) {
+    this.#rtl = rtl;
     this.#files = files;
     this.#book = book;
     this.#el = el;
@@ -177,6 +181,9 @@ export class EpubView {
     await this.#wait(Promise.race([this.#book.opened, this.#failed]), OPEN_MS);
     // epub.js only has it with the table of contents, but always looks into it.
     (this.#book as { pageList?: unknown }).pageList ??= { pageFromCfi: () => -1, destroy() {} };
+    const metadata = this.#metadata;
+    // It can also say that it does not matter.
+    if (!['ltr', 'rtl'].includes(metadata.direction ?? '')) metadata.direction = null;
     this.#joinNotes();
   }
 
@@ -285,10 +292,27 @@ export class EpubView {
     return back === 'shown' ? 'lost' : 'left';
   }
 
+  get #metadata(): { direction?: string | null } {
+    return (this.#book.packaging as unknown as { metadata?: object } | undefined)?.metadata ?? {};
+  }
+
+  /** The book says in which direction its pages go. */
+  get hasDirection(): boolean {
+    return !!this.#metadata.direction;
+  }
+
   /** Its pages go from right to left. */
   get isRtl(): boolean {
-    const { metadata } = (this.#book.packaging ?? {}) as { metadata?: { direction?: string } };
-    return metadata?.direction === 'rtl';
+    return this.hasDirection ? this.#metadata.direction === 'rtl' : this.#rtl;
+  }
+
+  /** For a book that says nothing of it. */
+  setRtl(rtl: boolean): void {
+    if (this.#rtl === rtl) return;
+    this.#rtl = rtl;
+    if (this.hasDirection || !this.place) return;
+    this.#renew();
+    void this.#show(this.place);
   }
 
   turn(forward: boolean): void {
@@ -427,6 +451,7 @@ export class EpubView {
       width: this.#el.clientWidth,
       height: this.#el.clientHeight,
       spread: this.#double ? 'auto' : 'none',
+      defaultDirection: this.#rtl ? 'rtl' : 'ltr',
       resizeOnOrientationChange: false,
     });
     this.rendition = on;

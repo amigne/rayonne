@@ -213,7 +213,7 @@ impl Reader {
                WHERE bl.book_id = b.id ORDER BY bl.position) AS codes \
              FROM scans s JOIN book_formats f ON f.book_id = s.book_id AND f.format = s.format \
              {JOIN} JOIN books b ON b.id = s.book_id \
-             WHERE s.state = 'waiting' AND b.deleted_at IS NULL AND b.kind <> 'comic' \
+             WHERE s.state = 'waiting' AND b.deleted_at IS NULL AND b.kind NOT IN ('comic', 'manga') \
              AND f.scan_key = f.object_key AND f.object_key <> ALL($1) \
              AND (f.format <> 'EPUB' OR f.clean_key = f.object_key \
                OR s.queued_at < now() - interval '1 day') \

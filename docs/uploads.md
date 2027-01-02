@@ -171,7 +171,7 @@ names.
 | EPUB | package document: title, authors, language, publisher, description, subjects, date, identifiers, Calibre series, cover |
 | PDF | document information and XMP: title, authors. Cover: first page |
 | AZW3, AZW, MOBI, PRC | its own records: title, authors, language, publisher, description, subjects, date, ISBN, cover |
-| CBZ, CBR | `ComicInfo.xml`: title, series and number, writers and pencillers, language, publisher, summary, genres and tags, date. Cover: first page |
+| CBZ, CBR | `ComicInfo.xml`: title, series and number, writers and pencillers, language, publisher, summary, genres and tags, date, and whether it is a manga. Cover: first page |
 
 A language that is not [one that Calibre knows](calibre.md#languages) is left out.
 

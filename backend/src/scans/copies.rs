@@ -503,7 +503,7 @@ pub async fn describe(pool: &PgPool, book: Uuid) -> sqlx::Result<Value> {
          JOIN books b ON b.id = s.book_id \
          LEFT JOIN scan_copies c ON c.book_id = s.book_id AND c.format = s.format \
            AND (c.state = 'waiting' OR c.source_key = f.object_key) \
-         WHERE s.book_id = $1 AND b.kind <> 'comic' AND {POSSIBLE} \
+         WHERE s.book_id = $1 AND b.kind NOT IN ('comic', 'manga') AND {POSSIBLE} \
          AND (c.state IS NOT NULL OR EXISTS (SELECT FROM ocr_engines WHERE name = 'qpdf'))"
     )))
     .bind(book)
@@ -525,7 +525,7 @@ pub async fn ask(pool: &PgPool, book: Uuid) -> sqlx::Result<bool> {
         "INSERT INTO scan_copies (book_id, format) SELECT s.book_id, s.format FROM scans s \
          JOIN book_formats f ON f.book_id = s.book_id AND f.format = s.format \
          JOIN books b ON b.id = s.book_id \
-         WHERE s.book_id = $1 AND b.kind <> 'comic' AND {POSSIBLE} \
+         WHERE s.book_id = $1 AND b.kind NOT IN ('comic', 'manga') AND {POSSIBLE} \
          AND EXISTS (SELECT FROM ocr_engines WHERE name = 'qpdf') \
          ON CONFLICT (book_id, format) DO UPDATE \
          SET state = CASE WHEN scan_copies.state = 'ready' THEN 'ready' ELSE 'waiting' END"

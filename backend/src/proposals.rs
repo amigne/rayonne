@@ -6,7 +6,6 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::error::AppError;
-use crate::kind::Kind;
 use crate::languages;
 use crate::names::{self, Field, Spellings};
 use crate::roles::{self, Roles};
@@ -160,7 +159,7 @@ pub async fn check(
             }
         }
     }
-    if record.kind == Kind::Comic && record.roles.is_empty() && !facts.roles.is_empty() {
+    if record.kind.is_comic() && record.roles.is_empty() && !facts.roles.is_empty() {
         let roles = facts.roles.into_iter().map(|(role, names)| {
             let names = names.into_iter().take(MAX_AUTHORS).map(Some);
             let names = names.filter_map(|name| text(name, MAX_NAME_CHARS));

@@ -110,7 +110,7 @@ impl Description {
         let types: Vec<Kind> = list(&said["types"], "types")?
             .into_iter()
             .filter_map(Kind::from_name)
-            .filter(|kind| !kind.is_periodical())
+            .filter(|kind| matches!(kind, Kind::Book | Kind::Comic))
             .collect();
         if types.is_empty() {
             return Err(Wrong::field("types"));
@@ -183,7 +183,7 @@ impl<'a> Question<'a> {
     pub fn about(record: &'a Record) -> Self {
         let codes = record.languages.iter();
         Self {
-            kind: record.kind,
+            kind: record.kind.in_sources(),
             isbn: record.isbn.as_deref().and_then(isbn13),
             title: &record.title,
             authors: &record.authors,
@@ -437,6 +437,12 @@ pub(super) mod tests {
         let read = Description::read(&description()).unwrap();
         assert_eq!(read.languages, ["fra"]);
         assert_eq!(read.types, [Kind::Book]);
+        // Manga are asked about as comics, which all modules know.
+        let record = Record {
+            kind: Kind::Manga,
+            ..record("Ghosts", None)
+        };
+        assert_eq!(json!(Question::about(&record))["type"], "comic");
         assert_eq!(read.fields, ["title"]);
         assert_eq!(read.seconds_between_requests, 1.0);
         for (field, value) in [

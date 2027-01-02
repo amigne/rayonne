@@ -13,6 +13,7 @@ use super::books::{book_library, open_format};
 use super::AppState;
 use crate::auth::{self, AuthUser};
 use crate::error::AppError;
+use crate::kind::Kind;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -69,8 +70,8 @@ async fn comic_page(
 #[derive(Serialize, Deserialize, sqlx::FromRow)]
 struct ReaderSettings {
     double_page: bool,
-    /// Pages go from right to left, as in manga.
-    rtl: bool,
+    /// Pages go from right to left. None for the direction of the type.
+    rtl: Option<bool>,
 }
 
 async fn get_settings(
@@ -87,7 +88,11 @@ async fn get_settings(
     .bind(book_id)
     .fetch_optional(&state.pool)
     .await?;
-    Ok(Json(json!({ "settings": settings })))
+    let kind: Option<Kind> = sqlx::query_scalar("SELECT kind FROM books WHERE id = $1")
+        .bind(book_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    Ok(Json(json!({ "settings": settings, "type": kind })))
 }
 
 async fn put_settings(
@@ -171,6 +176,18 @@ mod tests {
         assert_eq!(app.get_json(&two, &path).await["settings"], Value::Null);
         let other = format!("/books/{other_book}/reader-settings");
         assert_eq!(app.get_json(&one, &other).await["settings"], Value::Null);
+
+        // Who only chose the double page follows the type of the document.
+        let change = json!({ "type": "manga" });
+        let writer = app.member(library, "read_write", false).await;
+        app.patch(&writer, &format!("/books/{book}"), change).await;
+        let found = app.get_json(&two, &path).await;
+        assert_eq!(found, json!({ "settings": null, "type": "manga" }));
+        app.put_json(&two, &path, json!({ "double_page": true }))
+            .await;
+        let kept = json!({ "double_page": true, "rtl": null });
+        assert_eq!(app.get_json(&two, &path).await["settings"], kept);
+
         let outsider = app.user().await;
         let status = app.put_json(&outsider, &path, manga).await;
         assert_eq!(status, StatusCode::FORBIDDEN);

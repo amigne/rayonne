@@ -82,7 +82,7 @@ async fn progress(
          CROSS JOIN LATERAL (SELECT count(*) AS pages, count(*) FILTER (WHERE state <> 'waiting') AS done, \
            count(*) FILTER (WHERE {AWAITED}) AS again \
            FROM scan_pages p WHERE book_id = s.book_id AND format = s.format) p \
-         WHERE b.library_id = $1 AND b.deleted_at IS NULL AND b.kind <> 'comic'"
+         WHERE b.library_id = $1 AND b.deleted_at IS NULL AND b.kind NOT IN ('comic', 'manga')"
     )))
     .bind(library)
     .fetch_one(&state.pool)
@@ -94,7 +94,7 @@ async fn progress(
            (SELECT count(*) FROM scan_pages p WHERE p.book_id = s.book_id \
             AND p.format = s.format AND p.is_poor AND NOT {AWAITED}) AS poor \
            FROM scans s JOIN books b ON b.id = s.book_id \
-           WHERE b.library_id = $1 AND b.deleted_at IS NULL AND b.kind <> 'comic') p \
+           WHERE b.library_id = $1 AND b.deleted_at IS NULL AND b.kind NOT IN ('comic', 'manga')) p \
          WHERE failed > 0 OR poor > 0 OR missing IS NOT NULL ORDER BY title, format LIMIT $2"
     )))
     .bind(library)

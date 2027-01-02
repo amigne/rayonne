@@ -839,7 +839,7 @@ fn read(source: &str, record: &Record, found: Found) -> Option<Said> {
     };
     set(Field::Title, text(Some(matched.title), MAX_NAME_CHARS * 2));
     set(Field::Authors, list(matched.authors));
-    if record.kind == Kind::Comic {
+    if record.kind.is_comic() {
         let roles = facts.roles.into_iter();
         let roles: Map<String, Value> = roles
             .filter_map(|(role, names)| Some((role.name().to_string(), list(names)?)))

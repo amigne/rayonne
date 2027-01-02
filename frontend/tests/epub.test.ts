@@ -446,3 +446,25 @@ test('highlights are drawn once, and leave with the annotation', async () => {
   view.highlight([]);
   expect(shownView.highlights).toEqual({});
 });
+
+test('the direction is that of the file, or else the one asked for', async () => {
+  const packaging = { metadata: { direction: 'default' as string | null } };
+  book.packaging = packaging;
+  book.spine = { each: () => {} };
+  await view.open();
+  const started = view.start(['saved']);
+  await settle();
+  await shown('saved');
+  await started;
+  expect([view.hasDirection, view.isRtl]).toEqual([false, false]);
+  view.setRtl(true);
+  await settle();
+  expect(view.isRtl).toBe(true);
+  // Laid out again, at the same place.
+  expect(renditions).toHaveLength(2);
+  expect(last().asked[0].place).toBe('saved');
+  packaging.metadata.direction = 'ltr';
+  expect([view.hasDirection, view.isRtl]).toEqual([true, false]);
+  view.setRtl(false);
+  expect(renditions).toHaveLength(2);
+});

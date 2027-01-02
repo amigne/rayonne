@@ -919,12 +919,12 @@ pub fn spec() -> Value {
             "/books/{id}/reader-settings": {
                 "get": { "summary": "The user's reading mode for this book, or null", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ settings: { double_page, rtl } }") } },
+                    "responses": { "200": obj("{ settings: { double_page, rtl }, type }. Without rtl, a manga is read from right to left, and the others from left to right") } },
                 "put": { "summary": "Save the user's reading mode for this book", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object",
-                        "required": ["double_page", "rtl"],
-                        "properties": { "double_page": { "type": "boolean" }, "rtl": { "type": "boolean" } } } } } },
+                        "required": ["double_page"],
+                        "properties": { "double_page": { "type": "boolean" }, "rtl": { "type": ["boolean", "null"], "description": "From right to left. Null for the direction of the type" } } } } } },
                     "responses": { "200": obj("Saved") } }
             },
             "/books/{id}/formats/{format}": {

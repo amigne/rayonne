@@ -146,8 +146,10 @@ or replace it.
 
 ## Choosing the type
 
-Each document is a **Book**, a **Comic**, a **Newspaper** or a **Magazine**. Manga are comics.
-A CBZ or CBR file is added as a comic, and any other one as a book. A few minutes
+Each document is a **Book**, a **Comic**, a **Manga**, a **Newspaper** or a **Magazine**. A manga opens
+from right to left, and is a comic for all the rest. A CBZ or CBR file is added as a comic, or as a manga
+if it says so, and any other one as a book. To turn a whole series into manga, filter it and change the type
+of all its volumes at once. A few minutes
 later, Rayonne recognises newspapers and magazines among PDF and EPUB files, if the library
 [completes its new documents](#new-books-completed-by-themselves).
 

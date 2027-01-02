@@ -2,16 +2,22 @@
 
 ## Types of documents
 
-Each document has a `type`: `book`, `comic` (manga included), `newspaper` or `magazine`. The
+Each document has a `type`: `book`, `comic`, `manga`, `newspaper` or `magazine`. A manga is a comic that
+is read from right to left, and nothing else differs: sources and source modules know it as a comic. The
 API and the database call all of them books.
 
-- A new document whose file is a CBZ or a CBR is a comic, and any other one a book.
+- A new document whose file is a CBZ or a CBR is a comic, or a manga if the `Manga` field of its
+  `ComicInfo.xml` is `Yes` or `YesAndRightToLeft`. Any other one is a book.
   The background work can then find that a book is
   [an issue of a newspaper or a magazine](metadata.md#newspapers-and-magazines), if the library
   completes its new documents.
 - After that, only people who can write to the library change it, with
   `PATCH /books/{id}`, or `PUT /libraries/{id}/books/type` for several. Files that are
-  added or replaced never do. Nothing else in the record changes.
+  added or replaced never do. Nothing else in the record changes. A document that is completed by itself is
+  looked for again, except between `comic` and `manga`.
+- It gives the direction of reading of comics and manga, until a reader chooses another one for a document
+  (`PUT /books/{id}/reader-settings`, where `rtl` is null for that of the type). That of an EPUB comes first
+  from its file.
 - An OPDS catalogue gives it as a category of each entry, whose scheme is
   `urn:rayonne:type`.
 - [Calibre](calibre.md#what-calibre-has-no-field-for) gets it in a custom column.
@@ -23,7 +29,7 @@ of the values is enough: *author* Hugo or Dumas, **and** *format* EPUB.
 
 | Parameter | Meaning |
 | --- | --- |
-| `type` | `book`, `comic`, `newspaper` or `magazine` |
+| `type` | `book`, `comic`, `manga`, `newspaper` or `magazine` |
 | `author`, `series`, `tag`, `publisher` | Exact names, as given by `/libraries/{id}/suggestions`. `author` finds all the people of a comic |
 | `publication` | Names of newspapers or magazines, as given by `/libraries/{id}/publications` |
 | `frequency` | `daily`, `weekly`, `monthly` or `other`: that of the publication |

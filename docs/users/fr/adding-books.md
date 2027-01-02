@@ -150,9 +150,10 @@ langues du document : retirez-la alors, ou remplacez-la.
 
 ## Choisir le type
 
-Chaque document est un **Livre**, une **Bande dessinée**, un **Journal** ou un **Magazine**. Les
-mangas sont des bandes dessinées. Un fichier CBZ ou CBR est ajouté comme bande dessinée, et tout
-autre fichier comme livre. Quelques minutes plus tard, Rayonne reconnaît les journaux et les magazines
+Chaque document est un **Livre**, une **Bande dessinée**, un **Manga**, un **Journal** ou un
+**Magazine**. Un manga s'ouvre de droite à gauche, et c'est une bande dessinée pour tout le reste. Un fichier
+CBZ ou CBR est ajouté comme bande dessinée, ou comme manga s'il le dit, et tout autre fichier comme livre.
+Pour faire des mangas de toute une série, filtrez-la et changez le type de tous ses tomes à la fois. Quelques minutes plus tard, Rayonne reconnaît les journaux et les magazines
 parmi les PDF et les EPUB, si la bibliothèque
 [complète ses nouveaux documents](#les-nouveaux-livres-complétés-tout-seuls).
 

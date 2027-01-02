@@ -18,6 +18,7 @@ use crate::audit;
 use crate::auth::{self, rights::Right, AuthUser};
 use crate::error::AppError;
 use crate::filters::{Filters, Scope};
+use crate::kind::Kind;
 use crate::records::{self, Record};
 use crate::routes::edit::{self, BookEdit};
 use crate::routes::v1::{self, spec};
@@ -181,7 +182,7 @@ fn build() -> Vec<Tool> {
     let mut found = object(json!({
         "id": id("To give to the other tools"),
         "library_id": id("The library that has it"),
-        "type": text("book, comic, newspaper or magazine"),
+        "type": text("book, comic, manga (read from right to left), newspaper or magazine"),
         "title": text("Its title"),
         "authors": words("The main people"),
         "link": link(),
@@ -236,7 +237,7 @@ fn build() -> Vec<Tool> {
             input(&[], json!({
                 "query": text("What to find, in the language of the documents. All the words must be in the same passage: give one to three that matter, not a sentence. If nothing is found, use fewer or others"),
                 "libraries": list(id("A library"), "Only these libraries"),
-                "type": list(json!({ "type": "string", "enum": ["book", "comic", "newspaper", "magazine"] }), "Only these types"),
+                "type": list(json!({ "type": "string", "enum": Kind::ALL }), "Only these types"),
                 "authors": words("By any of these people"),
                 "series": words("In any of these series"),
                 "publications": words("Issues of any of these newspapers or magazines"),

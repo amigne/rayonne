@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type CustomColumn, type SharedValues } from '../lib/api';
-  import { types } from '../lib/browse.svelte';
+  import { isComic, types } from '../lib/browse.svelte';
   import { editTogether } from '../lib/edits.svelte';
   import { countBooks, explain, fill, issueDate, t } from '../lib/i18n';
   import { languageName } from '../lib/languages';
@@ -63,9 +63,7 @@
     (shared?.columns ?? []).filter((c) => !['composite', 'comments'].includes(c.datatype)),
   );
   const type = $derived(entries.type?.value || shared?.values.type?.value || '');
-  const isOfComics = $derived(
-    type === 'comic' || roles.some((role) => shared?.names[role]?.length),
-  );
+  const isOfComics = $derived(isComic(type) || roles.some((role) => shared?.names[role]?.length));
 
   const nameOf = (name: string): string => {
     if (name.startsWith('#')) return columns.find((c) => `#${c.label}` === name)?.name ?? name;
