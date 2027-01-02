@@ -244,8 +244,10 @@ async fn the_language_is_found_from_the_first_pages(pool: PgPool) {
 async fn the_pages_of_a_former_file_are_forgotten(pool: PgPool) {
     let app = TestApp::new(pool);
     let library = app.library().await;
-    app.book(library, "PDF", &mixed_pdf(&[Sheet::Scan(FRENCH)]))
-        .await;
+    let admin = app.member(library, "admin", false).await;
+    let file = mixed_pdf(&[Sheet::Scan(FRENCH)]);
+    let book = app.book(library, "PDF", &file).await;
+    languages(&app, &admin, book, &["fra"]).await;
     index(&app).await;
     // The new one was looked at too before the end of the reading.
     let replaced = "CREATE FUNCTION replaced() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
