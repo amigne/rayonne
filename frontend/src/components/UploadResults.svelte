@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { explain, t } from '../lib/i18n';
+  import { explain, sending, t } from '../lib/i18n';
   import type { Item } from '../lib/upload.svelte';
+  import Filling from './Filling.svelte';
 
   let { items }: { items: Item[] } = $props();
 </script>
@@ -8,10 +9,11 @@
 <ul>
   {#each items as item, i (i)}
     <li class={item.state}>
+      {#if item.state === 'uploading'}<Filling name={item.name} sent={item.sent} />{/if}
       <span class="name">{item.name}</span>
       <span class="status">
         {#if item.state === 'waiting'}{$t('upload_waiting')}
-        {:else if item.state === 'uploading'}{$t('uploading')}
+        {:else if item.state === 'uploading'}{$sending(item.sent)}
         {:else if item.state === 'imported'}{$t('upload_ok')} · {item.title ?? item.name}
         {:else if item.state === 'restored'}{$t('upload_restored')} · {item.title ?? item.name}
         {:else if item.state === 'duplicate'}{$t('upload_duplicate')}
@@ -34,6 +36,9 @@
     overflow: auto;
   }
   li {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
@@ -52,6 +57,10 @@
   .status {
     overflow-wrap: anywhere;
     color: var(--muted);
+  }
+  /* Readable over the part that is filled. */
+  .uploading .status {
+    color: var(--ink);
   }
   .imported .status {
     color: var(--success);

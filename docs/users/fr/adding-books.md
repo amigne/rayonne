@@ -24,6 +24,9 @@ iraient. Si plusieurs bibliothèques sont affichées, il demande **Dans quelle b
 et ne propose que celles où vous pouvez écrire. L'avancement et les résultats s'affichent en
 bas à droite.
 
+La ligne d'un fichier se remplit pendant son envoi, avec le pourcentage. Elle indique ensuite
+*Traitement…* pendant que le serveur vérifie et range le fichier, ce qui peut durer un peu s'il est gros.
+
 Rayonne lit dans chaque fichier le titre, les auteurs, la couverture et le reste. Pour
 chaque fichier, vous voyez :
 

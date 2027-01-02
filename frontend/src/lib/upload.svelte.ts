@@ -7,6 +7,8 @@ export type ItemState = 'waiting' | 'uploading' | 'imported' | 'restored' | 'dup
 export interface Item {
   name: string;
   state: ItemState;
+  /** The part that is sent, from 0 to 1, once it is known. */
+  sent?: number;
   /** Title of the book, once it is there. */
   title?: string;
   error?: unknown;
@@ -55,7 +57,9 @@ export class Upload {
       }
       item.state = 'uploading';
       try {
-        const { status, title } = await api.uploadBook(library, file);
+        const { status, title } = await api.uploadBook(library, file, (sent) => {
+          item.sent = sent;
+        });
         item.title = title;
         item.state = status === 'duplicate' || status === 'restored' ? status : 'imported';
         changed ||= status !== 'duplicate';
