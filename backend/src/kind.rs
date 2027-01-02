@@ -1,6 +1,6 @@
-//! What a document is: a book, a comic, a newspaper or a magazine.
+//! What a document is: a book, a comic, a manga, a newspaper or a magazine.
 //!
-//! The format of its files says it when it is added. After that, only people change it.
+//! Its files say it when it is added. After that, only people change it.
 
 use serde::{Deserialize, Serialize};
 
@@ -10,19 +10,27 @@ use serde::{Deserialize, Serialize};
 pub enum Kind {
     #[default]
     Book,
-    /// Manga included.
     Comic,
+    /// A comic that is read from right to left.
+    Manga,
     Newspaper,
     Magazine,
 }
 
 impl Kind {
-    pub const ALL: [Self; 4] = [Self::Book, Self::Comic, Self::Newspaper, Self::Magazine];
+    pub const ALL: [Self; 5] = [
+        Self::Book,
+        Self::Comic,
+        Self::Manga,
+        Self::Newspaper,
+        Self::Magazine,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Book => "book",
             Self::Comic => "comic",
+            Self::Manga => "manga",
             Self::Newspaper => "newspaper",
             Self::Magazine => "magazine",
         }
@@ -32,15 +40,29 @@ impl Kind {
         Self::ALL.into_iter().find(|kind| kind.name() == name)
     }
 
-    /// What a new document with files in these formats most likely is. Nothing
-    /// tells newspapers and magazines from books.
-    pub fn of_formats<'a>(formats: impl IntoIterator<Item = &'a str>) -> Self {
+    /// What a new document with files in these formats most likely is. A comic can say that it
+    /// is a manga. Nothing tells newspapers and magazines from books.
+    pub fn of_files<'a>(formats: impl IntoIterator<Item = &'a str>, is_manga: bool) -> Self {
         let mut formats = formats.into_iter().peekable();
         let comic = formats.peek().is_some() && formats.all(|f| matches!(f, "CBZ" | "CBR"));
-        if comic {
+        match (comic, is_manga) {
+            (true, true) => Self::Manga,
+            (true, false) => Self::Comic,
+            (false, _) => Self::Book,
+        }
+    }
+
+    /// Whether it is told with drawings. Manga are comics for all but the direction of reading.
+    pub fn is_comic(self) -> bool {
+        matches!(self, Self::Comic | Self::Manga)
+    }
+
+    /// What the sources know it as: they do not tell manga from other comics.
+    pub fn in_sources(self) -> Self {
+        if self.is_comic() {
             Self::Comic
         } else {
-            Self::Book
+            self
         }
     }
 
@@ -95,7 +117,7 @@ mod tests {
             (&["PDF"], Kind::Book),
             (&[], Kind::Book),
         ] {
-            assert_eq!(Kind::of_formats(formats.iter().copied()), kind);
+            assert_eq!(Kind::of_files(formats.iter().copied(), false), kind);
         }
     }
 
@@ -156,13 +178,13 @@ mod tests {
             "identifiers": [{ "type": "isbn", "val": "9780441172719" }] });
         app.patch(&writer, &path, edit).await;
         let before = app.get_json(&writer, &path).await;
-        for kind in ["newspaper", "comic", "magazine", "book"] {
+        for kind in ["newspaper", "comic", "manga", "magazine", "book"] {
             let edit = json!({ "type": kind });
             assert_eq!(app.patch(&writer, &path, edit).await, StatusCode::OK);
             let mut now = app.get_json(&writer, &path).await;
             assert_eq!(now["type"], kind);
             // Catalogues of books are not asked about the news.
-            let books = kind == "book" || kind == "comic";
+            let books = ["book", "comic", "manga"].contains(&kind);
             assert_eq!(now["sources"].as_array().unwrap().is_empty(), !books);
             now["sources"] = before["sources"].clone();
             // It is completed again, as what it is.
@@ -177,6 +199,121 @@ mod tests {
         let reader = app.member(library, "read", true).await;
         let status = app.patch(&reader, &path, json!({ "type": "comic" })).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    fn comic_that_says(more: &str) -> Vec<u8> {
+        let page = image(::image::ImageFormat::Png, 4, 4);
+        let info = format!("<ComicInfo><Title>Volume</Title>{more}</ComicInfo>");
+        zip(&[("1.png", &page), ("ComicInfo.xml", info.as_bytes())])
+    }
+
+    #[sqlx::test]
+    async fn comics_say_that_they_are_manga(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let (library, back) = (app.library().await, app.library().await);
+        let writer = app.member(library, "read_write", false).await;
+        for (title, more, expected) in [
+            ("a", "<Manga>YesAndRightToLeft</Manga>", "manga"),
+            ("b", "<Manga>Yes</Manga>", "manga"),
+            ("c", "<Manga>No</Manga>", "comic"),
+            ("d", "<Manga>Unknown</Manga>", "comic"),
+            ("e", "<LanguageISO>ja</LanguageISO>", "comic"),
+        ] {
+            let file = comic_that_says(&format!("{more}<!--{title}-->"));
+            let path = format!("/libraries/{library}/books");
+            let (status, sent) = app
+                .send_file(&writer, &path, &format!("{title}.cbz"), &file)
+                .await;
+            assert_eq!(status, StatusCode::OK, "{sent}");
+            let book = sent["book_id"].as_str().or(sent["id"].as_str()).unwrap();
+            let found = app.get_json(&writer, &format!("/books/{book}")).await;
+            assert_eq!(found["type"], expected, "{more}");
+        }
+
+        // From a library of Calibre, which has no column for the type.
+        let folder = std::env::temp_dir().join(format!("rayonne-manga-{}", Uuid::new_v4()));
+        crate::export::export(&app.pool, &app.store, library, &folder)
+            .await
+            .unwrap();
+        let mut exported = CalibreLibrary::open(&folder).unwrap();
+        for book in &mut exported.books {
+            book.kind = None;
+        }
+        crate::import::import(&app.pool, &app.store, back, &exported)
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(&folder).ok();
+        let count = |kind: Kind| {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM books WHERE library_id = $1 AND kind = $2",
+            )
+            .bind(back)
+            .bind(kind)
+            .fetch_one(&app.pool)
+        };
+        assert_eq!(count(Kind::Manga).await.unwrap(), 2);
+        assert_eq!(count(Kind::Comic).await.unwrap(), 3);
+    }
+
+    #[sqlx::test]
+    async fn a_comic_that_becomes_a_manga_is_not_looked_for_again(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        sqlx::query("UPDATE libraries SET completes = true")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let writer = app.member(library, "read_write", false).await;
+        let mut books = Vec::new();
+        for title in ["One", "Two", "Three"] {
+            let book = titled(&app, library, title, Kind::Comic).await;
+            sqlx::query(
+                "INSERT INTO completions (book_id, state) VALUES ($1, 'done') \
+                 ON CONFLICT (book_id) DO UPDATE SET state = 'done'",
+            )
+            .bind(book)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO book_doubts (book_id, field, reason, choices) \
+                 VALUES ($1, 'publisher', 'disagree', '[]')",
+            )
+            .bind(book)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+            books.push(book);
+        }
+        let state = async |book: Uuid| {
+            let found = app.get_json(&writer, &format!("/books/{book}")).await;
+            let doubts = found["completion"]["doubts"].as_array().unwrap().len();
+            json!([found["type"], found["completion"]["state"], doubts])
+        };
+        let path = format!("/libraries/{library}/books/type");
+        let change = json!({ "type": "manga", "books": books[..2] });
+        let reader = app.member(library, "read", false).await;
+        let refused = app.put_json(&reader, &path, change.clone()).await;
+        assert_eq!(refused, StatusCode::FORBIDDEN);
+        assert_eq!(app.put_json(&writer, &path, change).await, StatusCode::OK);
+        let one = format!("/books/{}", books[2]);
+        app.patch(&writer, &one, json!({ "type": "manga" })).await;
+        for book in &books {
+            assert_eq!(state(*book).await, json!(["manga", "done", 1]));
+        }
+        let found = app.get_json(&writer, &one).await;
+        assert_eq!(found["completion"]["origins"]["type"]["origin"], "person");
+        // It is asked about as something else.
+        app.patch(&writer, &one, json!({ "type": "book" })).await;
+        assert_eq!(state(books[2]).await, json!(["book", "waiting", 0]));
+
+        for (query, count) in [
+            ("type=manga", 2),
+            ("type=comic", 0),
+            ("type=comic&type=manga&type=book", 3),
+        ] {
+            assert_eq!(listed(&app, &reader, library, query).await.len(), count);
+        }
     }
 
     #[sqlx::test]

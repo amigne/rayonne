@@ -32,7 +32,8 @@ it could not be saved.
 - Turn the pages with the buttons or the arrow keys. In an EPUB written from right to left, the left
   arrow goes forward.
 - **Double page** shows two pages side by side.
-- **Manga** reads a comic from right to left.
+- A manga opens from right to left, and a comic from left to right. **Reading direction** changes it for the
+  document you read, and for you only. The direction that an EPUB gives itself comes first.
 - In a PDF, the + and − buttons change the size.
 - In an EPUB or a PDF, a link to a note or a chapter shows it, and **Back to where I was** takes you
   back. It also does after you go to one of your annotations. A link to a website opens in another

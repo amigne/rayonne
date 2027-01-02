@@ -95,6 +95,8 @@ pub enum Task {
     Clean(&'static str, clean::Kept),
     /// The EPUB file at this place in another one.
     Hidden(usize),
+    /// Whether a comic says that it is a manga.
+    Manga,
     /// How many pages a comic has.
     Count,
     /// The content of an entry of a comic, as it is.
@@ -165,6 +167,7 @@ impl Task {
             Self::Declared => ("declared", String::new()),
             Self::Pictures(wanted) => ("pictures", json!(wanted).to_string()),
             Self::Pages => ("pages", String::new()),
+            Self::Manga => ("manga", String::new()),
             Self::Count => ("count", String::new()),
             Self::Clean(format, kept) => ("clean", json!((format, kept)).to_string()),
             Self::Hidden(index) => ("hidden", index.to_string()),
@@ -189,6 +192,7 @@ impl Task {
             }
             "hidden" => Self::Hidden(detail.parse().context("place of the file")?),
             "pages" => Self::Pages,
+            "manga" => Self::Manga,
             "count" => Self::Count,
             "text" => Self::Text,
             "kindle" => Self::Kindle,
@@ -233,6 +237,7 @@ impl Task {
                 let cleaning = clean::clean(format, &file, &kept);
                 Ok(clean::pack(cleaning).map_err(anyhow::Error::from)?.into())
             }
+            Self::Manga => json(&metadata::is_manga(file)),
             Self::Count => json(&Comic::open(file)?.page_count()),
             Self::Entry(entry) => Ok(Comic::open(file)?.entry_here(entry)?),
             Self::Color => json(&cover::color(&file)),

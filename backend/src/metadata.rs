@@ -57,6 +57,9 @@ pub struct ExtractedMeta {
     /// `YYYY-MM-DD`
     pub pubdate: Option<String>,
     pub tags: Vec<String>,
+    /// A comic says that it is a manga.
+    #[serde(default)]
+    pub is_manga: bool,
     /// JPEG image.
     pub cover: Option<Vec<u8>>,
 }
@@ -637,6 +640,12 @@ fn comic(data: Bytes) -> Result<ExtractedMeta, AppError> {
     Ok(meta)
 }
 
+/// Whether a comic says that it is a manga. One that cannot be read says nothing.
+pub fn is_manga(data: Bytes) -> bool {
+    let info = Comic::open(data).ok().and_then(|comic| comic.info());
+    info.is_some_and(|xml| comic_info(&xml).is_manga)
+}
+
 /// Reads `ComicInfo.xml`, written by ComicRack and most comic managers.
 fn comic_info(xml: &[u8]) -> ExtractedMeta {
     let (xml, _, _) = encoding_rs::UTF_8.decode(xml);
@@ -690,6 +699,7 @@ fn comic_info(xml: &[u8]) -> ExtractedMeta {
         series,
         pubdate,
         tags,
+        is_manga: matches!(field("Manga").as_deref(), Some("Yes" | "YesAndRightToLeft")),
         ..ExtractedMeta::default()
     }
 }

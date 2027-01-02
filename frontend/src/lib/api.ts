@@ -281,8 +281,8 @@ export interface User {
 
 export interface ReaderSettings {
   double_page: boolean;
-  /** Pages go from right to left, as in manga. */
-  rtl: boolean;
+  /** Pages go from right to left. Null for the direction of the type. */
+  rtl: boolean | null;
 }
 
 /** What a rating is about: the book, or one of its files for `ebook`. */
@@ -1494,7 +1494,7 @@ export const api = {
   comicPages(id: string, format: string): Promise<{ pages: number }> {
     return request(`/books/${id}/formats/${format}/pages`);
   },
-  readerSettings(id: string): Promise<{ settings: ReaderSettings | null }> {
+  readerSettings(id: string): Promise<{ settings: ReaderSettings | null; type: DocumentType }> {
     return request(`/books/${id}/reader-settings`);
   },
   saveReaderSettings(id: string, settings: ReaderSettings): Promise<unknown> {

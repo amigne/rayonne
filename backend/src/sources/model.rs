@@ -9,7 +9,7 @@ use crate::error::AppError;
 use crate::kind::Kind;
 
 const INSTRUCTIONS: &str = "\
-You help librarians to complete the records of their documents: books, comics, and \
+You help librarians to complete the records of their documents: books, comics, manga, and \
 issues of newspapers and magazines. You get the record of one document, as JSON, and \
 propose values that a person will check before saving them.
 
@@ -53,6 +53,7 @@ fn schema(lookup: &Lookup) -> Value {
     let what = match record.kind {
         Kind::Book => "book",
         Kind::Comic => "comic",
+        Kind::Manga => "manga",
         Kind::Newspaper | Kind::Magazine => "issue",
     };
     let text =

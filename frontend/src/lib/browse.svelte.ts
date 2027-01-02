@@ -9,8 +9,10 @@ export type ViewMode = 'list' | 'grid' | 'shelves' | 'carousel';
 export type Status = 'unread' | 'reading' | 'read';
 
 /** What a document is. */
-export const types = ['book', 'comic', 'newspaper', 'magazine'] as const;
+export const types = ['book', 'comic', 'manga', 'newspaper', 'magazine'] as const;
 export type DocumentType = (typeof types)[number];
+/** Told with drawings. Manga are comics for all but the direction of reading. */
+export const isComic = (type: string): boolean => type === 'comic' || type === 'manga';
 
 export const sorts = [
   'title',

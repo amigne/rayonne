@@ -6,7 +6,7 @@
   import { dialogs } from '../lib/dialogs.svelte';
   import { draggedFormat, dropped, hasFiles } from '../lib/drop';
   import { readerOf } from '../lib/formats';
-  import type { Status } from '../lib/browse.svelte';
+  import { isComic, type Status } from '../lib/browse.svelte';
   import { holdPage, keepFocus } from '../lib/focus';
   import {
     byline,
@@ -314,7 +314,7 @@
 
   /** Who did what in a comic. */
   function credits(b: BookRecord): { role: string; names: string }[] {
-    if (b.type !== 'comic' || !Object.keys(b.roles).length) return [];
+    if (!isComic(b.type) || !Object.keys(b.roles).length) return [];
     const all = [...roles.map((role) => [role, b.roles[role] ?? []] as const)];
     return [...all, ['none', withoutRole(b)] as const]
       .filter(([, names]) => names.length)

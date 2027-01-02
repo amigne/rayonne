@@ -24,7 +24,7 @@ You need to be one of its administrators.
 
 The archive has the books, the covers and the metadata, but not the books in the trash,
 nor anyone's annotations and ratings. A column added to
-the library, _Document type_, tells books, comics, newspapers and magazines apart, and others
+the library, _Document type_, tells books, comics, manga, newspapers and magazines apart, and others
 describe the issues of the latter and their articles: keep them for Rayonne to find them again. If a file is missing, `missing-files.txt` in the
 folder lists it. Calibre does not take languages that it does not know: they are left out, and
 the dialog tells which ones.

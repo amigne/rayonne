@@ -141,7 +141,7 @@ pub async fn read(pool: &PgPool, user: &AuthUser, books: &[Uuid]) -> Result<Vec<
            CASE WHEN EXISTS (SELECT FROM completions w WHERE w.book_id = b.id \
              AND w.state = 'waiting') THEN 'record' END, \
            CASE WHEN EXISTS (SELECT FROM scans w WHERE w.book_id = b.id AND w.state = 'waiting' \
-             AND b.kind <> 'comic' AND EXISTS (SELECT FROM ocr_engines)) THEN 'scan' END, \
+             AND b.kind NOT IN ('comic', 'manga') AND EXISTS (SELECT FROM ocr_engines)) THEN 'scan' END, \
            CASE WHEN EXISTS (SELECT FROM book_formats f WHERE f.book_id = b.id \
              AND f.object_key IS NOT NULL AND f.format IN {with_text} \
              AND f.text_key IS DISTINCT FROM f.object_key) THEN 'text' END], NULL) AS pending, \

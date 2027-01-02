@@ -24,7 +24,7 @@ Il faut en être administrateur.
 
 L'archive contient les livres, les couvertures et les métadonnées, mais pas les livres de
 la corbeille, ni les annotations et les notes de chacun. Une colonne ajoutée à la
-bibliothèque, _Document type_, distingue livres, bandes dessinées, journaux et magazines, et
+bibliothèque, _Document type_, distingue livres, bandes dessinées, mangas, journaux et magazines, et
 d'autres décrivent les numéros de ces derniers et leurs articles : gardez-les pour que Rayonne les retrouve. Si un fichier manque, le
 dossier contient sa liste dans `missing-files.txt`. Calibre n'accepte pas les langues qu'il ne
 connaît pas : elles sont laissées de côté, et la fenêtre dit lesquelles.

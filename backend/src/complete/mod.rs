@@ -23,6 +23,7 @@ use crate::ai::Usage;
 use crate::error::AppError;
 use crate::import::{self, EMBEDDED};
 use crate::issues::{self, read_date, IssueEdit};
+use crate::kind::Kind;
 use crate::names;
 use crate::roles;
 use crate::routes::edit::{self, BookEdit, Taken};
@@ -220,10 +221,14 @@ pub async fn edit_by_person(
             .execute(&mut *db)
             .await?;
     }
-    if changed.contains(&Field::Type) {
+    let kind = |values: &Values| {
+        let name = values.get(&Field::Type)?.as_str()?;
+        Some(Kind::from_name(name)?.in_sources())
+    };
+    if changed.contains(&Field::Type) && kind(&before) != kind(&after) {
         chosen_types(&mut *db, library, &[book], None).await?;
     } else if change.kind().is_some() {
-        told_type(&mut *db, book).await?;
+        told_types(&mut *db, &[book]).await?;
     }
     let names_it = [Field::Isbn, Field::Title, Field::Authors];
     if changed.iter().any(|field| names_it.contains(field)) {
@@ -288,11 +293,12 @@ pub async fn named_by_person(
     Ok(())
 }
 
-/// Someone said that the type of a document is right.
-pub async fn told_type(db: &mut PgConnection, book: Uuid) -> sqlx::Result<()> {
-    set_origin(&mut *db, book, &[Field::Type], Origin::Person, &[]).await?;
-    sqlx::query("DELETE FROM book_doubts WHERE book_id = $1 AND field = 'type'")
-        .bind(book)
+/// Someone said that the type of these documents is right, or what it is among those that are the
+/// same for the sources: what is known of them stays.
+pub async fn told_types(db: &mut PgConnection, books: &[Uuid]) -> sqlx::Result<()> {
+    named_by_person(&mut *db, books, &[Field::Type]).await?;
+    sqlx::query("DELETE FROM book_doubts WHERE book_id = ANY($1) AND field = 'type'")
+        .bind(books)
         .execute(db)
         .await?;
     Ok(())

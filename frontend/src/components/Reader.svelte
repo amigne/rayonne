@@ -9,6 +9,7 @@
     type Place,
     type ReaderSettings,
   } from '../lib/api';
+  import { isComic, type DocumentType } from '../lib/browse.svelte';
   import { dialogs } from '../lib/dialogs.svelte';
   import { download, type Received } from '../lib/download';
   import { EpubView, type EpubEvents } from '../lib/epub';
@@ -76,9 +77,19 @@
   let openedPage: number | null = null;
   /** Where the pages of the PDF are. */
   let pdfPlace: Place | null = null;
-  let settings = $state<ReaderSettings>({ double_page: false, rtl: false });
+  let settings = $state<ReaderSettings>({ double_page: false, rtl: null });
   /** Those that the server has could not be read: what was changed since, which is all we know. */
   let unread: Partial<ReaderSettings> | null = null;
+  /** Of the document. */
+  let type = $state<DocumentType>();
+  /** The EPUB says in which direction it is read. */
+  let isDirected = $state(false);
+  /** Comics only differ by the direction in which they are read. */
+  const hasDirection = $derived(
+    kind === 'comic' ||
+      (isComic(type ?? '') && (kind === 'pdf' || (kind === 'epub' && ready && !isDirected))),
+  );
+  const rtl = $derived(settings.rtl ?? type === 'manga');
   // PDFs. The pages are counted from 1 here.
   let pdfFile = $state.raw<PartialFile | null>(null);
   let pdfStart = $state<PdfLocation | null>(null);
@@ -251,7 +262,14 @@
         else tellCut(why, () => void epub?.again(), $t('images_missing'));
       },
     };
-    const view = new EpubView(book, el, settings.double_page, events, files);
+    const view = new EpubView(
+      book,
+      el,
+      settings.double_page,
+      events,
+      files,
+      isComic(type ?? '') && rtl,
+    );
     epub = view;
     await view.open();
     const found = passage ? await findPassage(book, passage).catch(() => null) : null;
@@ -266,6 +284,7 @@
     const places = [found, saved?.cfi].filter((place) => typeof place === 'string');
     const shown = await view.start(places);
     if (epub !== view) return;
+    isDirected = view.hasDirection;
     ready = true;
     // The file can have been replaced since, or be slow. The place is then kept until pages
     // are turned, and can be asked for again.
@@ -541,14 +560,15 @@
           api.getPosition(bookId, fmt).then((r) => r.position),
           api
             .readerSettings(bookId)
-            .then(({ settings }) => ({ settings }))
+            .then(({ settings, type }) => ({ settings, type }))
             .catch(() => null),
         ]);
         if (cancelled) return;
         received = null;
         preparing = false;
         opening = opened === 'epub';
-        settings = kept?.settings ?? { double_page: opened === 'epub', rtl: false };
+        settings = kept?.settings ?? { double_page: opened === 'epub', rtl: null };
+        type = kept?.type;
         unread = kept ? null : {};
         await loadAnnotations(fmt);
         if (cancelled) return;
@@ -610,26 +630,32 @@
     if (e.defaultPrevented || dialogs.any) return;
     const { target } = e;
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
-    const isRtl = kind === 'comic' ? settings.rtl : kind === 'epub' && epub?.isRtl === true;
+    const isRtl = kind === 'epub' ? epub?.isRtl === true : hasDirection && rtl;
     turnPage((e.key === 'ArrowRight') !== isRtl);
   }
 
   function changeSettings(change: Partial<ReaderSettings>): void {
     settings = { ...settings, ...change };
-    epub?.setDouble(settings.double_page);
+    showSettings();
     void keepSettings(change).catch(() => {});
+  }
+
+  function showSettings(): void {
+    epub?.setDouble(settings.double_page);
+    epub?.setRtl(isComic(type ?? '') && rtl);
   }
 
   /** The server takes them all at once: those that could not be read are asked for first. */
   async function keepSettings(change: Partial<ReaderSettings>): Promise<void> {
     if (unread) {
       unread = { ...unread, ...change };
-      const kept = (await api.readerSettings(bookId)).settings;
+      const { settings: kept, type: now } = await api.readerSettings(bookId);
       // Another change was faster.
       if (!unread) return;
       settings = { ...settings, ...kept, ...unread };
       unread = null;
-      epub?.setDouble(settings.double_page);
+      type = now;
+      showSettings();
     }
     await api.saveReaderSettings(bookId, settings);
   }
@@ -716,14 +742,10 @@
       >
         {@render label('◫', $t('double_page'))}
       </button>
-      {#if kind === 'comic'}
-        <button
-          class={settings.rtl ? 'active' : ''}
-          aria-pressed={settings.rtl}
-          title={$t('manga_hint')}
-          onclick={() => changeSettings({ rtl: !settings.rtl })}
-        >
-          {$t('manga')}
+      {#if hasDirection}
+        {const way = $derived($t(rtl ? 'reading_rtl' : 'reading_ltr'))}
+        <button aria-label={way} title={way} onclick={() => changeSettings({ rtl: !rtl })}>
+          {@render label(rtl ? '←' : '→', $t('reading_direction'), true)}
         </button>
       {/if}
       <button
@@ -805,6 +827,7 @@
                 .join('')
                 .replace(/\s/g, '')}
               double={settings.double_page}
+              rtl={hasDirection && rtl}
               highlights={[...annotations, ...sharedByOthers].map(({ id, location }) => ({
                 id,
                 location,
@@ -829,7 +852,7 @@
             count={pageCount}
             start={startPage}
             double={settings.double_page}
-            rtl={settings.rtl}
+            {rtl}
             bind:error={pageError}
             onTurn={(from, to, isShown) => {
               ready ||= isShown;

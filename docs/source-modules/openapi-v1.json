@@ -385,7 +385,7 @@
                 "comic"
               ]
             },
-            "description": "What it knows. It is not asked about other types."
+            "description": "What it knows. It is not asked about other types. Manga are comics."
           },
           "languages": {
             "type": "array",

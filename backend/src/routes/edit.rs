@@ -286,15 +286,22 @@ async fn change_types_once(
 ) -> Result<usize, AppError> {
     let mut tx = pool.begin().await?;
     // In the same order as other changes of many books.
-    let mut query = QueryBuilder::new("SELECT b.id FROM books b WHERE b.kind <> ");
+    let mut query = QueryBuilder::new("SELECT b.id, b.kind FROM books b WHERE b.kind <> ");
     query.push_bind(change.kind).push(" AND ");
     scope.push(&mut query);
     if let Some(books) = &change.books {
         query.push(" AND b.id = ANY(").push_bind(books).push(")");
     }
     query.push(" ORDER BY b.id FOR NO KEY UPDATE OF b");
-    let changed = query.build_query_scalar().fetch_all(&mut *tx).await;
-    let changed: Vec<Uuid> = changed.map_err(words::error)?;
+    let found = query.build_query_as().fetch_all(&mut *tx).await;
+    let found: Vec<(Uuid, Kind)> = found.map_err(words::error)?;
+    let changed: Vec<Uuid> = found.iter().map(|(id, _)| *id).collect();
+    // A comic that becomes a manga is the same for the sources.
+    let (same, others): (Vec<_>, Vec<_>) = found
+        .iter()
+        .partition(|(_, kind)| kind.in_sources() == change.kind.in_sources());
+    let ids = |books: Vec<&(Uuid, Kind)>| books.iter().map(|(id, _)| *id).collect();
+    let (same, others): (Vec<Uuid>, Vec<Uuid>) = (ids(same), ids(others));
     sqlx::query("UPDATE books SET last_modified = now(), kind = $2 WHERE id = ANY($1)")
         .bind(&changed)
         .bind(change.kind)
@@ -303,8 +310,11 @@ async fn change_types_once(
     issues::forget_weeks(&mut tx, &changed).await?;
     // The number or the date comes first according to the type.
     issues::rebuild_titles(&mut tx, Among::Books(&changed)).await?;
-    if !changed.is_empty() {
-        complete::chosen_types(&mut tx, scope.libraries[0], &changed, Some(user)).await?;
+    if !same.is_empty() {
+        complete::told_types(&mut tx, &same).await?;
+    }
+    if !others.is_empty() {
+        complete::chosen_types(&mut tx, scope.libraries[0], &others, Some(user)).await?;
     }
     tx.commit().await?;
     Ok(changed.len())

@@ -144,7 +144,7 @@ pub async fn find(
     let record = lookup.record;
     let code = record.languages.first().and_then(|l| languages::find(l));
     let language = code.map(|language| language.code);
-    let comic = record.kind == Kind::Comic;
+    let comic = record.kind.is_comic();
 
     if let Some(isbn) = record.isbn.as_deref().and_then(isbn13) {
         // Older books often have the short one only.

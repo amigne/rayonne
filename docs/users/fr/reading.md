@@ -32,7 +32,8 @@ quand elle n'a pas pu être enregistrée.
 - Tournez les pages avec les boutons ou les flèches du clavier. Dans un EPUB écrit de droite à gauche,
   la flèche gauche avance.
 - **Double page** montre deux pages côte à côte.
-- **Manga** lit une bande dessinée de droite à gauche.
+- Un manga s'ouvre de droite à gauche, et une bande dessinée de gauche à droite. **Sens de lecture** le
+  change pour le document que vous lisez, et pour vous seul. Le sens qu'un EPUB donne lui-même passe avant.
 - Dans un PDF, les boutons + et − changent la taille.
 - Dans un EPUB ou un PDF, un lien vers une note ou un chapitre l'affiche, et **Reprendre ma lecture**
   vous ramène à votre place. C'est aussi le cas après être allé à une de vos annotations. Un lien vers

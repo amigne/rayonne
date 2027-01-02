@@ -18,6 +18,8 @@ const pages = vi.hoisted(() => ({
   drawn: [] as string[][],
   turns: [] as boolean[],
   isRtl: false,
+  hasDirection: true,
+  asRtl: [] as boolean[],
 }));
 vi.mock('../src/lib/epub-files', () => ({
   openBook: async () => ({ book: {}, files: { takeError: () => undefined, close() {} } }),
@@ -51,6 +53,13 @@ vi.mock('../src/lib/epub', () => ({
     get isRtl() {
       return pages.isRtl;
     }
+    get hasDirection() {
+      return pages.hasDirection;
+    }
+    setRtl(rtl: boolean) {
+      pages.asRtl.push(rtl);
+    }
+    setDouble() {}
     turn(forward: boolean) {
       pages.turns.push(forward);
     }
@@ -66,6 +75,7 @@ let put: MockInstance<typeof api.putPosition>;
 
 beforeEach(() => {
   Object.assign(pages, { place: 'start', ends: [], asked: [], drawn: [], turns: [], isRtl: false });
+  Object.assign(pages, { hasDirection: true, asRtl: [] });
   vi.spyOn(api, 'getPosition').mockResolvedValue({ position: null } as never);
   vi.spyOn(api, 'readerSettings').mockResolvedValue({ settings: null } as never);
   vi.spyOn(api, 'annotations').mockResolvedValue({ annotations: [], shared: [] });
@@ -292,7 +302,7 @@ describe('a comic', () => {
     const save = vi.spyOn(api, 'saveReaderSettings').mockResolvedValue({});
     const settings = { double_page: false, rtl: true };
     vi.mocked(api.readerSettings).mockRejectedValueOnce(down).mockRejectedValueOnce(down);
-    vi.mocked(api.readerSettings).mockResolvedValue({ settings });
+    vi.mocked(api.readerSettings).mockResolvedValue({ settings, type: 'comic' });
     openComic(3, async () => {});
     await user.click(await screen.findByRole('button', { name: /Double page/ }));
     expect(save).not.toHaveBeenCalled();
@@ -300,7 +310,7 @@ describe('a comic', () => {
     await user.click(button(/Double page/));
     await waitFor(() => expect(save).toHaveBeenCalled());
     expect(save.mock.calls.every(([, sent]) => sent.rtl)).toBe(true);
-    expect(button('Manga').getAttribute('aria-pressed')).toBe('true');
+    button(messages.fr.reading_rtl);
   });
 });
 
@@ -354,4 +364,59 @@ it('sharing a passage leaves its note as it is on the server', async () => {
   await userEvent.click(button(/Annotations/));
   await userEvent.click(screen.getByRole('checkbox'));
   expect(update).toHaveBeenCalledExactlyOnceWith('n', { shared: true });
+});
+
+describe('a manga', () => {
+  const settle = (rtl: boolean | null, type = 'manga') =>
+    vi
+      .mocked(api.readerSettings)
+      .mockResolvedValue({ settings: { double_page: false, rtl }, type } as never);
+  const { reading_ltr: toRight, reading_rtl: toLeft } = messages.fr;
+
+  it.each([
+    ['manga', null, toLeft],
+    ['manga', false, toRight],
+    ['comic', null, toRight],
+    ['comic', true, toLeft],
+  ])(
+    'opens in its direction, unless someone chose another one (%s, %s)',
+    async (type, rtl, way) => {
+      settle(rtl, type);
+      openComic(3, async () => {});
+      await screen.findByRole('button', { name: way });
+    },
+  );
+
+  it('keeps its direction when only the double page is chosen', async () => {
+    settle(null);
+    const save = vi.spyOn(api, 'saveReaderSettings').mockResolvedValue({});
+    openComic(3, async () => {});
+    await userEvent.click(await screen.findByRole('button', { name: /Double page/ }));
+    expect(save).toHaveBeenLastCalledWith('a', { double_page: true, rtl: null });
+    await userEvent.click(button(toLeft));
+    expect(save).toHaveBeenLastCalledWith('a', { double_page: true, rtl: false });
+    button(toRight);
+  });
+
+  it('in EPUB follows its file first', async () => {
+    settle(null);
+    await open();
+    expect(screen.queryByRole('button', { name: /Sens de lecture/ })).toBeNull();
+  });
+
+  it('in EPUB has the direction of its type when its file has none', async () => {
+    settle(null);
+    vi.spyOn(api, 'saveReaderSettings').mockResolvedValue({});
+    pages.hasDirection = false;
+    await open();
+    await userEvent.click(button(toLeft));
+    expect(pages.asRtl.at(-1)).toBe(false);
+  });
+});
+
+it('a book has no choice of direction', async () => {
+  pages.hasDirection = false;
+  vi.mocked(api.readerSettings).mockResolvedValue({ settings: null, type: 'book' });
+  await open();
+  expect(screen.queryByRole('button', { name: /Sens de lecture/ })).toBeNull();
 });

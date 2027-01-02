@@ -27,12 +27,12 @@ use tesseract::{Line, Reading};
 
 /// Whether the pages of the file `f` of the book `b` are still to be read, in SQL. It is
 /// not the case without the program that reads them.
-pub const AWAITED: &str = "(b.kind <> 'comic' AND EXISTS (SELECT FROM scans s, ocr_engines e \
+pub const AWAITED: &str = "(b.kind NOT IN ('comic', 'manga') AND EXISTS (SELECT FROM scans s, ocr_engines e \
      WHERE e.name = 'tesseract' AND s.book_id = f.book_id AND s.format = f.format AND s.state = 'waiting'))";
 
 /// The same for the pages that tell what the book is. They are not waited for longer than
 /// a day.
-pub const ENDS_AWAITED: &str = "(b.kind <> 'comic' AND EXISTS (SELECT FROM scans s, ocr_engines e \
+pub const ENDS_AWAITED: &str = "(b.kind NOT IN ('comic', 'manga') AND EXISTS (SELECT FROM scans s, ocr_engines e \
      WHERE e.name = 'tesseract' AND s.book_id = f.book_id AND s.format = f.format AND s.state = 'waiting' \
      AND NOT s.ends_read AND s.queued_at > now() - interval '1 day'))";
 
@@ -188,7 +188,7 @@ pub async fn start(db: &mut PgConnection, books: &[Uuid], again: bool) -> sqlx::
     let started: Vec<(Uuid, String)> = sqlx::query_as(
         "UPDATE scans s SET state = 'waiting', by_hand = true, queued_at = clock_timestamp(), \
          ends_read = false, missing = NULL, language = CASE WHEN $2 THEN NULL ELSE language END \
-         FROM books b WHERE b.id = s.book_id AND s.book_id = ANY($1) AND b.kind <> 'comic' \
+         FROM books b WHERE b.id = s.book_id AND s.book_id = ANY($1) AND b.kind NOT IN ('comic', 'manga') \
          AND s.state <> 'waiting' AND ($2 OR s.state <> 'done' OR EXISTS ( \
            SELECT FROM scan_pages p WHERE p.book_id = s.book_id AND p.format = s.format \
            AND p.state = 'failed')) \
@@ -243,7 +243,7 @@ pub async fn describe(pool: &PgPool, book: Uuid) -> sqlx::Result<Value> {
          FROM scans s JOIN scan_pages p ON p.book_id = s.book_id AND p.format = s.format \
          JOIN books b ON b.id = s.book_id \
          JOIN book_formats f ON f.book_id = s.book_id AND f.format = s.format \
-         WHERE s.book_id = $1 AND b.kind <> 'comic' AND f.scan_key = f.object_key \
+         WHERE s.book_id = $1 AND b.kind NOT IN ('comic', 'manga') AND f.scan_key = f.object_key \
          AND p.state <> 'picture' \
          GROUP BY s.book_id, s.format ORDER BY s.format LIMIT 1",
         second = second::AWAITED,

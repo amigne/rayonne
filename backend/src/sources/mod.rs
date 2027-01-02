@@ -450,8 +450,8 @@ impl Source {
     pub fn knows(&self, kind: Kind) -> bool {
         match self {
             Self::Ai(_) => true,
-            Self::GrandComics { .. } => kind == Kind::Comic,
-            Self::Module(module) => module.description.types.contains(&kind),
+            Self::GrandComics { .. } => kind.is_comic(),
+            Self::Module(module) => module.description.types.contains(&kind.in_sources()),
             _ => !kind.is_periodical(),
         }
     }

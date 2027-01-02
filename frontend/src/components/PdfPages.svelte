@@ -44,6 +44,7 @@
     start,
     found,
     double,
+    rtl = false,
     highlights,
     onTurn,
     onFollow,
@@ -55,6 +56,8 @@
     /** Text to mark on the first page shown, without its spaces. */
     found?: string;
     double: boolean;
+    /** Of two pages side by side, the first one is on the right. */
+    rtl?: boolean;
     highlights: PdfHighlight[];
     /** `moved` tells whether the user left the page shown first, `read` whether they saw the end. */
     onTurn: (at: PdfLocation, count: number, moved: boolean, read: boolean) => void;
@@ -437,7 +440,7 @@
   <!-- PDF.js needs a scrolling element with an absolute position. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div
-    class="scroll"
+    class={['scroll', { rtl }]}
     bind:this={container}
     tabindex="0"
     role="document"
@@ -485,5 +488,11 @@
   .scroll :global(.found div) {
     background: var(--accent);
     opacity: 0.25;
+  }
+  .rtl :global(.spread) {
+    direction: rtl;
+  }
+  .rtl :global(.page) {
+    direction: ltr;
   }
 </style>

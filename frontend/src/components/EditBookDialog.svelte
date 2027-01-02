@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type BookRecord, type Publication } from '../lib/api';
-  import { types, type DocumentType } from '../lib/browse.svelte';
+  import { isComic, types, type DocumentType } from '../lib/browse.svelte';
   import { keepNewIdentifiers, repeatedType } from '../lib/identifiers';
   import { explain, fill, shownTitle, t, tFor } from '../lib/i18n';
   import { bookDate, dateChange, frequencies, isPeriodical, type Frequency } from '../lib/issues';
@@ -326,7 +326,7 @@
       />
     </label>
 
-    {#if form.type === 'comic'}
+    {#if isComic(form.type)}
       {#each roles as role, i (role)}
         <ListInput
           bind:this={roleLists[i]}

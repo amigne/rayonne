@@ -581,3 +581,57 @@ for (const [name, book, path] of [
     await expect(person.button('next')).toBeEnabled();
   });
 }
+
+test('a manga opens from right to left, whatever its format', async ({ person }) => {
+  const { page } = person;
+  await person.createLibrary(unique('Manga'));
+  const info = '<ComicInfo><Title>Akira</Title><Manga>YesAndRightToLeft</Manga></ComicInfo>';
+  await person.addBooks(comic('Akira', 4, info), pdf('Uzumaki'), epub('Nana', 'Ai Yazawa'));
+  for (const title of ['Uzumaki', 'Nana']) {
+    const record = await person.open(title);
+    await record.getByRole('button', { name: person.t('edit_metadata') }).click();
+    const form = person.dialog(person.t('edit_metadata'));
+    await form.locator('select').first().selectOption('manga');
+    await form.getByRole('button', { name: person.t('save'), exact: true }).click();
+    await expect(form).toBeHidden();
+    await record.getByRole('button', { name: person.t('close') }).click();
+  }
+  const read = async (title: string) => {
+    const record = await person.open(title);
+    await record.getByRole('button', { name: person.t('read'), exact: true }).click();
+  };
+  const chapter = (n: number) =>
+    page.frameLocator('.reader__epub iframe').getByRole('heading', { name: `Chapter ${n}` });
+  const bar = page.locator('.reader__bar');
+  const shown = {
+    Akira: (n: number) => expect(bar).toContainText(`${n} / 4`),
+    Uzumaki: (n: number) => expect(bar).toContainText(`${n} / 4`),
+    Nana: (n: number) => expect(chapter(n)).toBeInViewport(),
+  };
+  for (const [title, at] of Object.entries(shown)) {
+    await read(title);
+    await at(1);
+    await person.button('reading_rtl').focus();
+    await page.keyboard.press('ArrowLeft');
+    await at(2);
+    await page.keyboard.press('ArrowRight');
+    await at(1);
+    await person.button('reading_rtl').click();
+    await expect(person.button('reading_ltr')).toBeVisible();
+    await at(1);
+    await page.keyboard.press('ArrowRight');
+    await at(2);
+    await person.button('back').click();
+    await person
+      .dialog(title)
+      .getByRole('button', { name: person.t('close') })
+      .click();
+  }
+  // Of two pages side by side, the first one is on the right.
+  await read('Uzumaki');
+  await person.button('reading_ltr').click();
+  await person.button('double_page').click();
+  const left = async (n: number) =>
+    (await page.locator(`.pdfViewer .page[data-page-number="${n}"]`).boundingBox())!.x;
+  await expect.poll(async () => (await left(2)) > (await left(3))).toBe(true);
+});

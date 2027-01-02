@@ -333,7 +333,7 @@ impl Module {
         if !new.may_be_kept {
             forget(lookup.pool, self.id).await?;
         }
-        let is_right = new.types.contains(&lookup.record.kind);
+        let is_right = new.types.contains(&lookup.record.kind.in_sources());
         Ok((is_right && (new.may_be_kept || lookup.by_hand)).then_some(new))
     }
 
