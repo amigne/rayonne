@@ -37,6 +37,7 @@ The database is updated when the server starts: make a backup first. Downloading
   publication, unless other issues rely on them.
 - A volume 2.5 is no longer read as 2, nor "Marabout 2003" as March. The types of the identifiers of a
   Calibre library are recognised in capitals too.
+- The images offered as cover no longer overlap their names and their buttons, and are shown whole.
 - A missing S3 bucket is no longer taken for files that are already deleted.
 - The audit log no longer says that books went to the trash when they were already there.
 - With the supplied `docker-compose.yml`, large searches and the restoration of a large database no longer

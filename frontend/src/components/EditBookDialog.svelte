@@ -523,7 +523,7 @@
     font-size: var(--text-sm);
     color: var(--muted);
   }
-  form :global(input:not([type='file'])),
+  form :global(input:not([type='file'], [type='radio'], [type='checkbox'])),
   select,
   textarea {
     width: 100%;

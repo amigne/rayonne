@@ -1,4 +1,4 @@
-import { comic, png } from './books';
+import { comic, epub, png } from './books';
 import { expect, test, unique } from './fixtures';
 
 // The cover of a document, chosen among the images that are available.
@@ -56,4 +56,66 @@ test('a cover is chosen, seen before it is saved, and kept', async ({ person }) 
   await expect(page.locator('.notice')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(person.books).toHaveCount(1);
+});
+
+test('the images offered as cover do not overlap their names', async ({ person }) => {
+  const { page } = person;
+  await person.createLibrary(unique('Tiles'));
+  const info =
+    '<ComicInfo><Pages><Page Image="0"/><Page Image="2" Type="FrontCover"/></Pages></ComicInfo>';
+  await person.addBooks(comic('Nemo', 4, info), epub('Bare', 'Ada Reader', 1));
+
+  for (const [title, images] of [
+    ['Nemo', 4],
+    ['Bare', 2],
+  ] as const) {
+    const record = await person.open(title);
+    await record.getByRole('button', { name: person.t('edit_metadata'), exact: true }).click();
+    const form = person.dialog(person.t('edit_metadata'));
+    const choice = form.getByRole('group', { name: person.t('cover_choice'), exact: true });
+    // A wide image, then the smallest screen.
+    await choice.getByLabel(person.t('replace_cover')).setInputFiles({
+      name: 'wide.png',
+      mimeType: 'image/png',
+      buffer: png(900, 300, [20, 90, 160]),
+    });
+    const tiles = choice.locator('.choice');
+    await expect(tiles).toHaveCount(images);
+    await expect(choice.getByRole('radio', { name: person.t('new_cover') })).toBeChecked();
+    const size = page.viewportSize()!;
+    for (const width of [size.width, 360]) {
+      await page.setViewportSize({ width, height: size.height });
+      const faults = await tiles.evaluateAll((all) =>
+        all.flatMap((tile, i) => {
+          const box = (element: Element) => element.getBoundingClientRect();
+          const outer = box(tile);
+          const place = box(tile.querySelector('.image')!);
+          const image = box(tile.querySelector('.image > *')!);
+          const radio = box(tile.querySelector('input')!);
+          const name = box(tile.querySelector('.caption span')!);
+          const inside = (a: DOMRect, b: DOMRect) =>
+            a.left >= b.left - 1 &&
+            a.right <= b.right + 1 &&
+            a.top >= b.top - 1 &&
+            a.bottom <= b.bottom + 1;
+          return [
+            !inside(image, place) && 'the image leaves its place',
+            ![place, radio, name].every((part) => inside(part, outer)) && 'a part leaves the tile',
+            place.bottom > Math.min(radio.top, name.top) && 'the image is under its name',
+            radio.right > name.left && 'the button is over the name',
+            (radio.width > 24 || radio.width !== radio.height) && 'the button has another size',
+            place.height !== box(all[0].querySelector('.image')!).height && 'places differ',
+          ]
+            .filter(Boolean)
+            .map((fault) => `${i}: ${fault}`);
+        }),
+      );
+      expect(faults, `${title}, ${width} pixels`).toEqual([]);
+    }
+    await page.setViewportSize(size);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: person.t('unsaved_discard') }).click();
+    await expect(form).toHaveCount(0);
+    await page.keyboard.press('Escape');
+  }
 });
