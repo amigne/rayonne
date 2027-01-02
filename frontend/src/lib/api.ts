@@ -163,8 +163,41 @@ export async function refusal(answer: Response): Promise<ApiError> {
   return new ApiError(answer.status, data?.error ?? answer.statusText, data?.code, data?.params);
 }
 
+/** Called with the part of a file that is sent, from 0 to 1. */
+export type OnSent = (sent: number) => void;
+
+/** Does as `fetch`, which does not tell how much of the body is sent. */
+function post(
+  address: string,
+  headers: Record<string, string>,
+  body: FormData,
+  onSent: OnSent,
+): Promise<Response> {
+  return new Promise((done, failed) => {
+    const call = new XMLHttpRequest();
+    call.open('POST', address);
+    for (const [name, value] of Object.entries(headers)) call.setRequestHeader(name, value);
+    call.upload.onprogress = ({ lengthComputable, loaded, total }) => {
+      if (lengthComputable && total) onSent(loaded / total);
+    };
+    call.upload.onload = () => onSent(1);
+    call.onload = () => {
+      const type = call.getResponseHeader('content-type');
+      done(
+        new Response(call.responseText || null, {
+          status: call.status,
+          statusText: call.statusText,
+          headers: type ? { 'Content-Type': type } : {},
+        }),
+      );
+    };
+    call.onerror = call.onabort = () => failed(new TypeError('Failed to fetch'));
+    call.send(body);
+  });
+}
+
 /** The caller says what the server answers: it is not checked. */
-async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, opts: RequestInit = {}, onSent?: OnSent): Promise<T> {
   const headers: Record<string, string> = { ...((opts.headers as Record<string, string>) ?? {}) };
   const token = getToken();
   if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -172,7 +205,10 @@ async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
   if (opts.body && !headers['Content-Type'] && !(opts.body instanceof FormData))
     headers['Content-Type'] = 'application/json';
 
-  const res = await fetch(`/api${path}`, { ...opts, headers });
+  const res =
+    onSent && opts.body instanceof FormData
+      ? await post(`/api${path}`, headers, opts.body, onSent)
+      : await fetch(`/api${path}`, { ...opts, headers });
   if (!res.ok) {
     // Someone else may have signed in since.
     if (res.status === 401 && getToken() === token) setToken(null);
@@ -1135,23 +1171,23 @@ export const api = {
   uploadBook(
     libraryId: string,
     file: File,
+    onSent?: OnSent,
   ): Promise<{ status: string; book_id: string; format: string; title?: string }> {
     const form = new FormData();
     form.append('file', file, file.name);
-    return request(`/libraries/${libraryId}/books`, { method: 'POST', body: form });
+    return request(`/libraries/${libraryId}/books`, { method: 'POST', body: form }, onSent);
   },
   /** Gives a file to a book. The answer says what became of it. */
   addFormat(
     bookId: string,
     file: File,
     { replace, elsewhere }: { replace: boolean; elsewhere: boolean },
+    onSent?: OnSent,
   ): Promise<{ status: 'added' | 'replaced' | 'unchanged'; format: string }> {
     const form = new FormData();
     form.append('file', file, file.name);
-    return request(`/books/${bookId}/formats?replace=${replace}&elsewhere=${elsewhere}`, {
-      method: 'POST',
-      body: form,
-    });
+    const path = `/books/${bookId}/formats?replace=${replace}&elsewhere=${elsewhere}`;
+    return request(path, { method: 'POST', body: form }, onSent);
   },
   importCalibre(libraryId: string, path: string, commit = false): Promise<ImportAnswer> {
     return request(`/libraries/${libraryId}/import`, {

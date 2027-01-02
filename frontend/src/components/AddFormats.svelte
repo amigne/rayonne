@@ -1,10 +1,11 @@
 <script lang="ts">
   import { api, ApiError, type BookRecord } from '../lib/api';
   import type { Dropped } from '../lib/drop';
-  import { explain, fill, t } from '../lib/i18n';
+  import { explain, fill, sending, t } from '../lib/i18n';
   import { notices } from '../lib/notices.svelte';
   import { formatOf, FORMATS } from '../lib/upload.svelte';
   import { holdDuring } from '../lib/unsaved.svelte';
+  import Filling from './Filling.svelte';
   import Modal from './Modal.svelte';
 
   let {
@@ -19,6 +20,9 @@
   } = $props();
 
   let input = $state<HTMLInputElement>();
+
+  /** The file that leaves, and the part that is sent, once it is known. */
+  let leaving = $state.raw<{ name: string; sent?: number } | null>(null);
 
   interface Question {
     title: string;
@@ -35,6 +39,8 @@
     gone = true;
     question?.answer(false);
   });
+
+  const sends = $derived(busy && !question ? leaving : null);
 
   function ask(what: Omit<Question, 'answer'>): Promise<boolean> {
     return new Promise((resolve) => {
@@ -101,6 +107,7 @@
       for (const file of files) await send(to, file, replaced.includes(file), false);
     } finally {
       busy = false;
+      leaving = null;
     }
   }
 
@@ -110,9 +117,12 @@
     replace: boolean,
     elsewhere: boolean,
   ): Promise<void> {
+    leaving = { name: file.name };
     try {
       const { status, format } = await holdDuring(
-        api.addFormat(to.id, file, { replace, elsewhere }),
+        api.addFormat(to.id, file, { replace, elsewhere }, (sent) => {
+          leaving = { name: file.name, sent };
+        }),
       );
       const text = $fill($t(`format_${status}`), { format, title: to.title });
       notices.add({ text, error: false });
@@ -142,8 +152,9 @@
   }
 </script>
 
-<button class="link" onclick={() => input?.click()} disabled={busy}>
-  {busy && !question ? $t('uploading') : $t('format_add')}
+<button class={['link', sends && 'sends']} onclick={() => input?.click()} disabled={busy}>
+  {#if sends}<Filling name={sends.name} sent={sends.sent} />{/if}
+  {sends ? $sending(sends.sent) : $t('format_add')}
 </button>
 <input
   bind:this={input}
@@ -172,6 +183,11 @@
 {/if}
 
 <style>
+  .sends {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+  }
   p {
     margin: 0 0 var(--space-3);
     overflow-wrap: anywhere;

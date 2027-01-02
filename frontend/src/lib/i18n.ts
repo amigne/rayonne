@@ -1458,6 +1458,8 @@ export const messages: Record<Locale, Dict> = {
     choose_files: 'Choisir des fichiers',
     supported_formats: 'Formats : EPUB, PDF, CBZ, CBR, AZW3, AZW, MOBI, PRC',
     uploading: 'Envoi…',
+    uploading_share: 'Envoi… {percent}\u00a0%',
+    upload_processing: 'Traitement…',
     upload_ok: 'Importé',
     upload_duplicate: 'Doublon',
     upload_error: 'Échec',
@@ -3157,6 +3159,8 @@ export const messages: Record<Locale, Dict> = {
     choose_files: 'Choose files',
     supported_formats: 'Formats: EPUB, PDF, CBZ, CBR, AZW3, AZW, MOBI, PRC',
     uploading: 'Uploading…',
+    uploading_share: 'Uploading… {percent}%',
+    upload_processing: 'Processing…',
     upload_ok: 'Imported',
     upload_duplicate: 'Duplicate',
     upload_error: 'Failed',
@@ -3481,6 +3485,13 @@ export const explain = derived([t, fill], ([$t, $fill]) => (error: unknown): str
   const key = `rejected_${error.code}`;
   const text = $t(key);
   return text === key ? unexpected(error, $t('error_generic')) : $fill(text, error.params);
+});
+
+/** What becomes of a file that leaves, from the part that is sent, if it is known. */
+export const sending = derived([t, fill], ([$t, $fill]) => (sent: number | undefined): string => {
+  if (sent === undefined) return $t('uploading');
+  if (sent >= 1) return $t('upload_processing');
+  return $fill($t('uploading_share'), { percent: Math.floor(sent * 100) });
 });
 
 /** The text says little: developers find the reason in the console. */

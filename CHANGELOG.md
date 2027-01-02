@@ -9,6 +9,11 @@ Changes that matter to those who use or run Rayonne. The format follows
 The database is updated when the server starts: make a backup first. Downloading
 `docker-compose.yml` again is recommended: it gives the database more shared memory.
 
+### Added
+
+- The line of each file that is added fills as it is sent, with the percentage, then says that the server
+  processes it. The button that adds a format to a book does the same.
+
 ### Changed
 
 - The page of a document shows its files before its contents.

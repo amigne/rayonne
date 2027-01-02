@@ -23,6 +23,9 @@ among the books on screen. While you drag them, Rayonne tells where they would g
 several libraries on screen, it asks **In which library?** and only offers those that you
 can write to. The progress and the results appear at the bottom right.
 
+The line of a file fills while it is sent, with the percentage. Then it says *Processing…* while the
+server checks and stores the file, which can take a while for a large one.
+
 Rayonne reads the title, the authors, the cover and the rest in each file. For each one,
 you see:
 
