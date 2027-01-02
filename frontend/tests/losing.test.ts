@@ -369,6 +369,8 @@ describe('what is typed in a record', () => {
     vi.spyOn(api, 'book').mockResolvedValue(record('a', 'Emma', { completion }));
     vi.spyOn(api, 'confirmBook').mockResolvedValue(undefined);
     vi.spyOn(api, 'books').mockResolvedValue({ books: [{ id: 'b' }] } as never);
+    const libraries = [{ id: 'l', name: 'Novels', role: 'admin' }];
+    vi.spyOn(api, 'libraries').mockResolvedValue({ libraries } as never);
     render(UnsavedDialog);
     render(Detail, props);
     await user.click(await screen.findByLabelText('Autre valeur'));

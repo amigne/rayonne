@@ -39,6 +39,8 @@ export interface ExportState {
   missing_count: number;
   /** The first files that could not be read. */
   missing: string[];
+  /** It stopped because the connection was too slow. */
+  slow?: boolean;
   /** Left out: Calibre does not know them. */
   unknown_languages?: string[];
 }
@@ -1387,8 +1389,13 @@ export const api = {
     });
   },
   /** The books of the trash after those that are on screen, and whether there are others. */
-  trash(libraryId: string, offset: number): Promise<{ books: TrashedBook[]; more: boolean }> {
-    return request(`/libraries/${libraryId}/trash?offset=${offset}`);
+  /** `next` is where the others start, if there are some: `after` for the next request. */
+  trash(
+    libraryId: string,
+    after: string | null,
+  ): Promise<{ books: TrashedBook[]; next: string | null }> {
+    const query = after === null ? '' : `?${new URLSearchParams({ after })}`;
+    return request(`/libraries/${libraryId}/trash${query}`);
   },
   trashBook(id: string): Promise<unknown> {
     return request(`/books/${id}/trash`, { method: 'POST' });

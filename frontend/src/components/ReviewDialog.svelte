@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { api, type BookRecord } from '../lib/api';
+  import { onMount, tick } from 'svelte';
+  import { api, ApiError, type BookRecord } from '../lib/api';
+  import { coverReplaced } from '../lib/books.svelte';
   import { explain, t } from '../lib/i18n';
   import { tellLate } from '../lib/late';
   import Modal from './Modal.svelte';
@@ -40,14 +41,20 @@
           queue = books.filter((b) => !later.has(b.id));
           if (!queue.length) break;
         }
-        current = await load(queue[0].id);
-        // Someone may have completed it, or reviewed it, in the meantime.
-        if (!current) await leave(true);
+        try {
+          current = await load(queue[0].id);
+          // Someone may have completed it, or reviewed it, in the meantime.
+          if (!current) await leave(true);
+        } catch (e) {
+          if (!isAbsent(e)) throw e;
+          forget();
+        }
       }
     } catch (e) {
       error = $explain(e);
     }
     busy = false;
+    await tick();
     top?.scrollIntoView({ block: 'nearest' });
     top?.focus();
   }
@@ -78,6 +85,14 @@
     };
   }
 
+  /** It was deleted, or is in a library that this person no longer has. */
+  const isAbsent = (e: unknown): boolean => e instanceof ApiError && e.code === 'book_not_found';
+  /** Goes on without the first book of the queue, which is no longer there. */
+  function forget(): void {
+    later.add(queue![0].id);
+    queue = queue!.slice(1);
+  }
+
   /** Takes the first book out of the queue, for good or not. */
   async function leave(reviewed: boolean): Promise<void> {
     const [first, ...rest] = queue!;
@@ -90,7 +105,10 @@
     if (busy) return;
     busy = true;
     try {
-      await leave(reviewed);
+      await leave(reviewed).catch((e: unknown) => {
+        if (!isAbsent(e)) throw e;
+        forget();
+      });
       done += 1;
     } catch (e) {
       error = $explain(e);
@@ -103,50 +121,58 @@
 </script>
 
 <Modal title={$t('review_title')} {onClose} busy={saving} wide>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if current && queue}
-    {const book = $derived(current.book)}
-    <header bind:this={top} tabindex="-1">
-      <h3>{book.title}</h3>
-      <p class="muted">
-        {[book.authors.join(', '), book.series].filter(Boolean).join(' · ')}
-      </p>
-      <p class="muted" role="status">{done + 1} / {done + queue.length}</p>
-    </header>
-    {#key book.id}
-      <ProposalReview
-        {book}
-        sources={current.sources}
-        states={current.states}
-        saveLabel={$t('review_save')}
-        bind:saving
-        onSaved={() => finish(true)}
-      >
-        {#snippet actions()}
-          <button
-            type="button"
-            class="ghost"
-            disabled={busy || saving}
-            onclick={() => finish(false)}
-          >
-            {$t('review_later')}
-          </button>
-          <button type="button" disabled={busy || saving} onclick={() => finish(true)}>
-            {$t('review_refuse')}
-          </button>
-        {/snippet}
-      </ProposalReview>
-    {/key}
-  {:else if busy}
-    <p class="muted">{$t('loading')}</p>
-  {:else if !error}
-    <p>{$t(later.size ? 'review_later_left' : 'review_done')}</p>
-  {/if}
+  <div bind:this={top} tabindex="-1">
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if current && queue}
+      {const book = $derived(current.book)}
+      <header>
+        <h3>{book.title}</h3>
+        <p class="muted">
+          {[book.authors.join(', '), book.series].filter(Boolean).join(' · ')}
+        </p>
+        <p class="muted" role="status">{done + 1} / {done + queue.length}</p>
+      </header>
+      {#key book.id}
+        <ProposalReview
+          {book}
+          sources={current.sources}
+          states={current.states}
+          saveLabel={$t('review_save')}
+          bind:saving
+          blocked={busy}
+          onSaved={() => {
+            coverReplaced(book.id);
+            void finish(true);
+          }}
+        >
+          {#snippet actions()}
+            <button
+              type="button"
+              class="ghost"
+              disabled={busy || saving}
+              onclick={() => finish(false)}
+            >
+              {$t('review_later')}
+            </button>
+            <button type="button" disabled={busy || saving} onclick={() => finish(true)}>
+              {$t('review_refuse')}
+            </button>
+          {/snippet}
+        </ProposalReview>
+      {/key}
+    {:else if busy}
+      <p class="muted">{$t('loading')}</p>
+    {:else if !error}
+      <p>{$t(later.size ? 'review_later_left' : 'review_done')}</p>
+    {/if}
+  </div>
 </Modal>
 
 <style>
-  header {
+  div {
     outline: none;
+  }
+  header {
     overflow-wrap: anywhere;
   }
   h3,

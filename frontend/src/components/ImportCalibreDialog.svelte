@@ -98,6 +98,8 @@
   async function leaveNextcloud(): Promise<void> {
     const ticket = access?.ticket;
     access = null;
+    // To import, one has to sign in again.
+    if (source === 'nextcloud') report = null;
     if (!ticket) return;
     const answer = await api.endNextcloud(libraryId, ticket).catch(() => ({ deleted: false }));
     if (answer.deleted) return;

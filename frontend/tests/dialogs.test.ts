@@ -386,16 +386,16 @@ it('a large trash comes in parts', async () => {
   const book = (id: string) => ({ id, title: id, authors: [], deleted_at: '2026-12-30T00:00:00Z' });
   const trash = vi
     .spyOn(api, 'trash')
-    .mockResolvedValueOnce({ books: [book('One'), book('Two')], more: true } as never)
+    .mockResolvedValueOnce({ books: [book('One'), book('Two')], next: 'after Two' } as never)
     // Someone else moved another book there in the meantime.
-    .mockResolvedValueOnce({ books: [book('Two'), book('Three')], more: false } as never);
+    .mockResolvedValueOnce({ books: [book('Two'), book('Three')], next: null } as never);
   const user = userEvent.setup();
   render(TrashDialog, { libraryId: 'l', canPurge: false, onClose: vi.fn(), onRestored: vi.fn() });
   await user.click(await screen.findByRole('button', { name: fr.show_more }));
   await screen.findByText('Three');
   expect(trash.mock.calls).toEqual([
-    ['l', 0],
-    ['l', 2],
+    ['l', null],
+    ['l', 'after Two'],
   ]);
   expect(screen.getAllByRole('listitem')).toHaveLength(3);
   expect(screen.queryByRole('button', { name: fr.show_more })).toBeNull();

@@ -31,8 +31,19 @@ export interface Book {
   to_check: boolean;
 }
 
-/** Goes up when the cover of a book is replaced: its address stays the same. */
-export const coverVersions = new SvelteMap<string, number>();
+const replaced = new SvelteMap<string, number>();
+let allReplaced = $state(0);
+
+/** Another one each time that the cover of a book is replaced: its address stays the same. */
+export const coverVersion = (id: string): string => `${allReplaced}.${replaced.get(id) ?? 0}`;
+
+export function coverReplaced(id: string): void {
+  replaced.set(id, (replaced.get(id) ?? 0) + 1);
+}
+/** Nobody knows which ones. */
+export function coversReplaced(): void {
+  allReplaced += 1;
+}
 
 const PAGE = 100;
 

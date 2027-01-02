@@ -3,7 +3,7 @@
 use axum::extract::{Path, Query, State};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::types::Json as Jsonb;
 use uuid::Uuid;
@@ -45,18 +45,30 @@ const PAGE: usize = 200;
 
 #[derive(Deserialize)]
 struct Shown {
-    /// How many are on screen already.
-    #[serde(default)]
-    offset: u32,
+    /// What the former answer gave as `next`.
+    after: Option<String>,
 }
+
+/// The place of a book in the trash: when it came, in microseconds, then its title. Others can leave
+/// in the meantime, which a number of books would not follow.
+#[derive(Serialize, Deserialize)]
+struct Place(i64, String, Uuid);
 
 async fn list_trash(
     State(state): State<AppState>,
     user: AuthUser,
     Path(library_id): Path<Uuid>,
-    Query(Shown { offset }): Query<Shown>,
+    Query(Shown { after }): Query<Shown>,
 ) -> Result<Json<Value>, AppError> {
     auth::ensure_library_write(&state.pool, &user, library_id).await?;
+    let after = after.map(|text| serde_json::from_str::<Place>(&text));
+    let after = after
+        .transpose()
+        .map_err(|_| AppError::rejected("bad_request", "`after` is not the `next` of an answer"))?;
+    let (at, title, id) = match after {
+        Some(Place(at, title, id)) => (Some(at), Some(title), Some(id)),
+        None => (None, None, None),
+    };
     type Trashed = (
         Uuid,
         Kind,
@@ -64,31 +76,41 @@ async fn list_trash(
         Option<Jsonb<Value>>,
         Vec<String>,
         String,
+        i64,
     );
     let mut books: Vec<Trashed> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT b.id, b.kind, b.title, CASE WHEN {PERIODICAL} THEN {ISSUE} END, \
          ARRAY(SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
                WHERE ba.book_id = b.id AND ba.main \
          AND b.kind NOT IN ('newspaper', 'magazine') ORDER BY ba.position LIMIT 10), \
-         to_char(b.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+         to_char(b.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+         (extract(epoch FROM b.deleted_at) * 1000000)::bigint \
          FROM books b WHERE b.library_id = $1 AND b.deleted_at IS NOT NULL \
-         ORDER BY b.deleted_at DESC, b.title, b.id LIMIT $2 OFFSET $3"
+         AND ($3::bigint IS NULL \
+           OR b.deleted_at < 'epoch'::timestamptz + $3 * interval '1 microsecond' \
+           OR (b.deleted_at = 'epoch'::timestamptz + $3 * interval '1 microsecond' \
+             AND (b.title, b.id) > ($4, $5))) \
+         ORDER BY b.deleted_at DESC, b.title, b.id LIMIT $2"
     )))
     .bind(library_id)
     .bind(PAGE as i64 + 1)
-    .bind(i64::from(offset))
+    .bind(at)
+    .bind(title)
+    .bind(id)
     .fetch_all(&state.pool)
     .await?;
     let more = books.len() > PAGE;
     books.truncate(PAGE);
+    let last = books.last().filter(|_| more);
+    let next = last.map(|(id, _, title, .., at)| json!(Place(*at, title.clone(), *id)).to_string());
     let books: Vec<Value> = books
         .into_iter()
-        .map(|(id, kind, title, issue, authors, deleted_at)| {
+        .map(|(id, kind, title, issue, authors, deleted_at, _)| {
             json!({ "id": id, "type": kind, "title": title, "issue": issue, "authors": authors,
                 "deleted_at": deleted_at })
         })
         .collect();
-    Ok(Json(json!({ "books": books, "more": more })))
+    Ok(Json(json!({ "books": books, "next": next })))
 }
 
 async fn trash_book(
@@ -340,7 +362,7 @@ mod tests {
             .get_json(&writer, &format!("/libraries/{library}/trash"))
             .await;
         assert_eq!(trash["books"][0]["id"], json!(book));
-        assert_eq!(trash["more"], json!(false));
+        assert_eq!(trash["next"], Value::Null);
 
         let status = app.post(&writer, &format!("{path}/restore"), EMPTY).await;
         assert_eq!(status, StatusCode::OK);
@@ -476,13 +498,25 @@ mod tests {
         .await
         .unwrap();
         let mut found = std::collections::HashSet::new();
-        for (offset, count, more) in [(0, 200, true), (200, 50, false), (250, 0, false)] {
-            let path = format!("/libraries/{library}/trash?offset={offset}");
-            let trash = app.get_json(&writer, &path).await;
-            let books = trash["books"].as_array().unwrap();
-            assert_eq!((books.len(), &trash["more"]), (count, &json!(more)));
-            found.extend(books.iter().map(|b| b["id"].to_string()));
+        let path = format!("/libraries/{library}/trash");
+        let trash = app.get_json(&writer, &path).await;
+        let books = trash["books"].as_array().unwrap();
+        assert_eq!(books.len(), 200);
+        found.extend(books.iter().map(|b| b["id"].as_str().unwrap().to_string()));
+        // Someone else restores some of them, the last one too: none of the others is skipped.
+        for book in books.iter().rev().take(3) {
+            let path = format!("/books/{}/restore", book["id"].as_str().unwrap());
+            assert_eq!(app.post(&writer, &path, EMPTY).await, StatusCode::OK);
         }
+        let after = [("after", trash["next"].as_str().unwrap())];
+        let after = reqwest::Url::parse_with_params("http://localhost", after).unwrap();
+        let path_after = format!("{path}?{}", after.query().unwrap());
+        let trash = app.get_json(&writer, &path_after).await;
+        let books = trash["books"].as_array().unwrap();
+        assert_eq!((books.len(), &trash["next"]), (50, &Value::Null));
+        found.extend(books.iter().map(|b| b["id"].as_str().unwrap().to_string()));
         assert_eq!(found.len(), 250);
+        let (status, _) = app.get(&writer, &format!("{path}?after=x")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 }

@@ -304,7 +304,7 @@
       {$fill($t('edit_summary'), { books: $countBooks(shared.total) })}
     </p>
     <dl>
-      {#each summary as { name, what } (name)}<dt>{name}</dt>
+      {#each summary as { name, what }, i (i)}<dt>{name}</dt>
         <dd>{what}</dd>{/each}
     </dl>
     {#if error}<p class="error" role="alert">{error}</p>{/if}

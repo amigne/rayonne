@@ -47,6 +47,18 @@ The database is updated when the server starts: make a backup first. Downloading
 - A volume 2.5 is no longer read as 2, nor "Marabout 2003" as March. The types of the identifiers of a
   Calibre library are recognised in capitals too.
 - The images offered as cover no longer overlap their names and their buttons, and are shown whole.
+- Windows about libraries and books: the focus no longer gets lost after a confirmation or from one review
+  to the next, and a book that someone else deleted or restored no longer stops the review nor stays in
+  the trash, whose next books are no longer skipped.
+- The former cover no longer stays on screen after a completion is undone or a review is saved, and an
+  open record shows what a change of many books did to it. Choosing the present cover cancels an image
+  that is still coming.
+- Numbering several books no longer leaves out those that stopped matching the filters. *Delete* no longer
+  acts on the chosen books behind an open record. *Confirm and next* only leads to books that can be
+  corrected, and a new search of proposals asks before it forgets what was chosen.
+- The failures of an upload are shown even if its message was closed. An import from Nextcloud whose access
+  is over asks to sign in again. An export says when its download did not start, and when it was stopped
+  because it was too slow.
 - A missing S3 bucket is no longer taken for files that are already deleted.
 - The audit log no longer says that books went to the trash when they were already there.
 - With the supplied `docker-compose.yml`, large searches and the restoration of a large database no longer

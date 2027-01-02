@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type Role } from '../lib/api';
+  import { refocus } from '../lib/focus';
   import { explain, t } from '../lib/i18n';
   import { presence, tellLate } from '../lib/late';
   import { follow } from '../lib/unsaved.svelte';
@@ -19,6 +20,7 @@
 
   let members = $state<Member[] | null>(null);
   let confirming = $state('');
+  let panel = $state<HTMLElement>();
   let error = $state('');
   const here = presence();
 
@@ -82,12 +84,23 @@
     return run(() => api.shareLibrary(libraryId, m.id, m.role, m.can_download));
   }
 
-  function remove(m: Member): Promise<void> {
-    return run(async () => {
+  function askRemove(id: string): void {
+    confirming = id;
+    void refocus(panel, `[data-member="${id}"] button`);
+  }
+  function keep(id: string): void {
+    confirming = '';
+    void refocus(panel, `[data-member="${id}"] .ask`);
+  }
+  async function remove(m: Member): Promise<void> {
+    const at = members?.indexOf(m) ?? 0;
+    await run(async () => {
       await api.removeMember(libraryId, m.id);
       confirming = '';
       members = (members ?? []).filter((other) => other.id !== m.id);
     });
+    const near = confirming || members?.[Math.min(at, members.length - 1)]?.id;
+    void refocus(panel, `[data-member="${near}"] button`);
   }
 </script>
 
@@ -95,20 +108,20 @@
   {#each roles as r (r)}<option value={r}>{$t(`role_${r}`)}</option>{/each}
 {/snippet}
 
-<div class="members">
+<div class="members" bind:this={panel} tabindex="-1">
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
   {#if members}
     <ul>
       {#each members as m (m.id)}
-        <li>
+        <li data-member={m.id}>
           <span class="email">
             {m.email}
             {#if !m.active}<span class="muted">({$t('account_off')})</span>{/if}
           </span>
           {#if confirming === m.id}
             <span class="error">{$t('remove_access_confirm')}</span>
-            <button class="ghost" disabled={busy} onclick={() => (confirming = '')}>
+            <button class="ghost" disabled={busy} onclick={() => keep(m.id)}>
               {$t('cancel')}
             </button>
             <button class="danger" disabled={busy} onclick={() => remove(m)}>
@@ -132,7 +145,7 @@
               />
               {$t('can_download')}
             </label>
-            <button class="ghost" disabled={busy} onclick={() => (confirming = m.id)}>
+            <button class="ghost ask" disabled={busy} onclick={() => askRemove(m.id)}>
               {$t('remove_access')}…
             </button>
           {/if}
@@ -161,6 +174,9 @@
 </div>
 
 <style>
+  .members {
+    outline: none;
+  }
   .members {
     display: flex;
     flex-direction: column;

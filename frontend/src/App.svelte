@@ -246,6 +246,7 @@
     onLogout={logout}
     onPreferences={() => (prefsOpen = true)}
     onShowHidden={() => (showHidden = true)}
+    covered={drawerBook !== null}
     onOpen={(id) => (drawerBook = id)}
     onRead={(id, format, passage) =>
       (view = { name: 'reader', bookId: id, format, passage, found: true })}

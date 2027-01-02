@@ -15,7 +15,9 @@ You need to be one of its administrators.
 
 1. Choose **Export** in **Manage**, then **Download**.
 2. Wait for the end of the download, without pausing it or signing out, which stops it. It also
-   stops when the connection takes less than 32 MB in ten minutes. If it stops, start again.
+   stops when the connection takes less than 32 MB in ten minutes. If it stops, start again: the window
+   says when this was too slow. If nothing starts, allow downloads in your browser, then choose
+   **Try again**.
 3. Unpack the ZIP archive.
 4. In Calibre, open the library menu, then *Switch/create library*, and choose the
    unpacked folder.

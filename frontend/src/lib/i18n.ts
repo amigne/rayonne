@@ -902,6 +902,10 @@ export const messages: Record<Locale, Dict> = {
     export_books: 'Documents',
     export_running: 'Téléchargement en cours. Vous pouvez fermer cette fenêtre.',
     export_done: 'Export terminé.',
+    export_waiting:
+      'Le téléchargement n’a pas commencé. Votre navigateur l’a peut-être bloqué, ou trop d’exports sont en cours.',
+    export_slow:
+      'Le téléchargement a été arrêté, car la connexion est trop lente\u00a0: l’archive est incomplète.',
     export_failed: 'Le téléchargement a été interrompu : l’archive est incomplète.',
     export_missing: 'Fichiers illisibles, absents de l’archive',
     export_unknown_languages: 'Langues que Calibre ne connaît pas, absentes de l’export',
@@ -2616,6 +2620,10 @@ export const messages: Record<Locale, Dict> = {
     export_books: 'Documents',
     export_running: 'Downloading. You can close this window.',
     export_done: 'Export complete.',
+    export_waiting:
+      'The download has not started. Your browser may have blocked it, or too many exports are running.',
+    export_slow:
+      'The download was stopped because the connection is too slow: the archive is incomplete.',
     export_failed: 'The download was interrupted: the archive is incomplete.',
     export_missing: 'Unreadable files, not in the archive',
     export_unknown_languages: 'Languages that Calibre does not know, not in the export',

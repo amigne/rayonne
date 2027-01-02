@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { coverVersions } from '../src/lib/books.svelte';
+import { coverReplaced } from '../src/lib/books.svelte';
 import { Covers } from '../src/lib/covers';
 
 /** Requests that were made, to answer one by one. */
@@ -37,7 +37,6 @@ function make(most?: { count: number; bytes: number }): Covers {
 beforeEach(() => {
   requests = [];
   revoked = [];
-  coverVersions.clear();
   let made = 0;
   vi.stubGlobal('Image', class {});
   URL.createObjectURL = () => `blob:${(made += 1)}`;
@@ -132,7 +131,7 @@ describe('covers loaded in advance', () => {
     const cover = covers.first('a');
     await requests[0].answer();
     await cover;
-    coverVersions.set('a', 1);
+    coverReplaced('a');
     expect(covers.get('a')).toBeNull();
     const changed = covers.first('a');
     await requests[1].answer();

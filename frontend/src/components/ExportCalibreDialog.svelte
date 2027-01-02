@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type ExportState } from '../lib/api';
+  import { api, ApiError, type ExportState } from '../lib/api';
   import { explain, t, locale } from '../lib/i18n';
   import { repeat } from '../lib/repeat';
   import Modal from './Modal.svelte';
@@ -7,7 +7,14 @@
   // The browser downloads by itself, so the dialog only shows how far the server is.
   let { libraryId, onClose }: { libraryId: string; onClose: () => void } = $props();
 
+  /** After this time, the browser did not follow the link, or the server refused it. */
+  const LATE_MS = 15_000;
+
   let ticket = $state('');
+  let url = '';
+  let late = $state(false);
+  /** The link is no longer good, without any download. */
+  let over = $state(false);
   let progress = $state<ExportState | null>(null);
   let withText = $state(false);
   /** Some of its scanned PDFs have a version with text. */
@@ -18,8 +25,27 @@
   let stale = $state('');
 
   const running = $derived(
-    ticket !== '' && progress?.state !== 'done' && progress?.state !== 'failed',
+    ticket !== '' && !over && progress?.state !== 'done' && progress?.state !== 'failed',
   );
+
+  const waiting = $derived(running && (!progress || progress.state === 'ready'));
+  $effect(() => {
+    late = false;
+    if (!waiting || !tries) return;
+    const timer = setTimeout(() => (late = true), LATE_MS);
+    return () => clearTimeout(timer);
+  });
+
+  /** How many times the browser was asked to download. */
+  let tries = $state(0);
+  function download(): void {
+    tries += 1;
+    const link = document.createElement('a');
+    link.href = url;
+    // Without this, an error would replace the application.
+    link.download = '';
+    link.click();
+  }
 
   async function start(): Promise<void> {
     busy = true;
@@ -28,11 +54,9 @@
     ticket = '';
     try {
       const ready = await api.exportCalibre(libraryId, withText);
-      const link = document.createElement('a');
-      link.href = ready.url;
-      // Without this, an error would replace the application.
-      link.download = '';
-      link.click();
+      url = ready.url;
+      over = false;
+      download();
       ticket = ready.ticket;
     } catch (e) {
       error = $explain(e);
@@ -58,7 +82,9 @@
         progress = now;
         stale = '';
       } catch (e) {
-        if (asked === ticket) stale = $explain(e);
+        if (asked !== ticket) return;
+        stale = $explain(e);
+        over = e instanceof ApiError && e.code === 'export_expired';
       }
     }, 1000);
   });
@@ -88,14 +114,16 @@
     </label>
   {/if}
   <div role="status">
-    {#if running}
+    {#if late}
+      <p>{$t('export_waiting')}</p>
+    {:else if running}
       <p class="muted">{$t('export_running')}</p>
     {:else if progress?.state === 'done'}
       <p>{$t('export_done')}</p>
     {/if}
   </div>
   {#if progress?.state === 'failed'}
-    <p class="error" role="alert">{$t('export_failed')}</p>
+    <p class="error" role="alert">{$t(progress.slow ? 'export_slow' : 'export_failed')}</p>
   {/if}
   {#if progress?.unknown_languages?.length}
     <p>{$t('export_unknown_languages')}{$t('colon')} {progress.unknown_languages.join(', ')}</p>
@@ -113,9 +141,13 @@
 
   <div class="actions">
     <button type="button" onclick={onClose}>{$t('close')}</button>
-    <button type="button" class="primary" onclick={start} disabled={busy || running}>
-      {$t('export_download')}
-    </button>
+    {#if late}
+      <button type="button" class="primary" onclick={download}>{$t('part_retry')}</button>
+    {:else}
+      <button type="button" class="primary" onclick={start} disabled={busy || running}>
+        {$t('export_download')}
+      </button>
+    {/if}
   </div>
 </Modal>
 

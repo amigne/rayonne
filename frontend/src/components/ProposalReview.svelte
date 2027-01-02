@@ -47,6 +47,8 @@
     saveLabel,
     actions,
     saving = $bindable(false),
+    blocked = false,
+    changed = $bindable(false),
     onSaved,
     onEdited,
   }: {
@@ -58,6 +60,10 @@
     actions?: Snippet;
     /** What was chosen is being saved. */
     saving?: boolean;
+    /** What is around is not ready for another answer. */
+    blocked?: boolean;
+    /** Something was chosen, which starting again would lose. */
+    changed?: boolean;
     onSaved: () => void;
     /** The texts are saved, but the cover was refused. */
     onEdited?: () => void;
@@ -111,6 +117,9 @@
   );
 
   holdDialog(() => count > 0 && 'changes');
+  $effect(() => {
+    changed = count > 0;
+  });
 
   /** What makes two spellings the same. Marks other than accents change the letters of many scripts. */
   function plain(text: string): string {
@@ -271,11 +280,14 @@
     return out;
   }
 
+  /** What follows can fail, and be tried again. */
+  let savedCover: string | undefined;
+
   async function save(e: Event): Promise<void> {
     e.preventDefault();
     tagInput?.commit();
     authorInput?.commit();
-    if (saving || !count || languageInput?.commit() === false) return;
+    if (saving || blocked || !count || languageInput?.commit() === false) return;
     saving = true;
     error = '';
     let isEdited = false;
@@ -286,7 +298,10 @@
         await api.editBook(original.id, edit);
         isEdited = true;
       }
-      if (taken.cover) await api.replaceCover(original.id, images[taken.cover].blob);
+      if (taken.cover && taken.cover !== savedCover) {
+        await api.replaceCover(original.id, images[taken.cover].blob);
+        savedCover = taken.cover;
+      }
       onSaved();
     } catch (err) {
       error = $explain(err);
@@ -535,7 +550,7 @@
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="actions">
       {@render actions?.()}
-      <button type="submit" disabled={saving || !count}>
+      <button type="submit" disabled={saving || blocked || !count}>
         {saving ? $t('saving_book') : `${saveLabel ?? $t('src_save')} (${count})`}
       </button>
     </div>
