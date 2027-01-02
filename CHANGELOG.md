@@ -16,6 +16,9 @@ The database is updated when the server starts: make a backup first. Downloading
 - Deleting a book or one of its files no longer fails when something else changes it at the same moment.
 - Files are no longer left in the storage, or temporary files on the disk, when the server stops suddenly
   or when a file is replaced while it is being cleaned.
+- A book or a comic that comes from Calibre with the date of a January 1 has its year alone, whenever the
+  library is imported, and those that 0.1.0 imported get it too. An export from Rayonne tells when it is
+  really that day, and an import reads it back.
 - A missing S3 bucket is no longer taken for files that are already deleted.
 - The audit log no longer says that books went to the trash when they were already there.
 - With the supplied `docker-compose.yml`, large searches and the restoration of a large database no longer

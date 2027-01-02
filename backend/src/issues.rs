@@ -389,26 +389,27 @@ impl IssueEdit {
     }
 }
 
-/// Tells how much is known of the date of a book that was exported, unless Calibre changed it
-/// since.
+/// Tells how much is known of the date of a book that comes from Calibre, which only has whole days
+/// and completes a year alone with January 1. An export of Rayonne says it in `known`, which counts
+/// unless the date was changed in Calibre since.
 pub async fn import_precision(
     db: &mut PgConnection,
     book: Uuid,
-    date: Option<&str>,
+    known: Option<&str>,
 ) -> sqlx::Result<()> {
-    let Some((first, precision)) = date.map(str::trim).and_then(read_date) else {
-        return Ok(());
-    };
-    if !matches!(precision, Precision::Month | Precision::Year) {
-        return Ok(());
-    }
+    let known = known.map(str::trim).and_then(read_date);
+    let (first, precision) = known
+        .filter(|(_, precision)| *precision != Precision::Week)
+        .unzip();
     sqlx::query(
-        "UPDATE books SET date_precision = $3 \
-         WHERE id = $1 AND pubdate = $2::timestamp AT TIME ZONE 'UTC'",
+        "UPDATE books SET date_precision = \
+           CASE WHEN pubdate = $2::timestamp AT TIME ZONE 'UTC' THEN $3 ELSE 'year' END \
+         WHERE id = $1 AND (pubdate = $2::timestamp AT TIME ZONE 'UTC' \
+           OR pubdate = date_trunc('year', pubdate AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')",
     )
     .bind(book)
     .bind(first)
-    .bind(precision.stored())
+    .bind(precision.and_then(Precision::stored))
     .execute(db)
     .await?;
     Ok(())

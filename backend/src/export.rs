@@ -410,7 +410,11 @@ impl Library {
         columns.push(column);
         for (mark, name, value) in ISSUE_COLUMNS {
             let has_it = match mark {
-                calibre_marks::DATE => format!("({PERIODICAL} OR b.date_precision IS NOT NULL)"),
+                // A January 1 that is really that day is told too: see `import_precision`.
+                calibre_marks::DATE => format!(
+                    "({PERIODICAL} OR b.date_precision IS NOT NULL OR b.pubdate = \
+                     date_trunc('year', b.pubdate AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')"
+                ),
                 _ => PERIODICAL.to_string(),
             };
             let values: Vec<(Uuid, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -1279,7 +1283,14 @@ tous pour un.</p>');
         let app = TestApp::new(pool);
         let library = app.library().await;
         let writer = app.member(library, "read_write", false).await;
-        let dates = ["1971", "1971-03", "1971-01-01", ""];
+        let dates = [
+            "1971",
+            "1971-03",
+            "1971-01-01",
+            "",
+            "1972-01-01",
+            "1971-01-02",
+        ];
         for (i, date) in dates.iter().enumerate() {
             let book = app.book(library, "EPUB", &[i as u8]).await;
             let edit = serde_json::json!({ "title": format!("Book {i}"), "pubdate": date });
@@ -1306,7 +1317,9 @@ tous pour un.</p>');
                 calibre
                     .execute_batch(
                         "DROP TRIGGER IF EXISTS books_update_trg; UPDATE books \
-                         SET pubdate = '1972-05-06 00:00:00+00:00' WHERE title = 'Book 0'",
+                         SET pubdate = '1972-05-06 00:00:00+00:00' WHERE title = 'Book 0'; \
+                         UPDATE books SET pubdate = '1973-01-01 00:00:00+00:00' \
+                         WHERE title = 'Book 4'",
                     )
                     .unwrap();
             }
@@ -1324,8 +1337,14 @@ tous pour un.</p>');
             .await
             .unwrap();
             let known: Vec<&str> = known.iter().map(|d| d.as_deref().unwrap_or("")).collect();
-            let expected = if changed { "1972-05-06" } else { "1971" };
-            assert_eq!(known, [expected, "1971-03", "1971-01-01", ""]);
+            let (first, last) = match changed {
+                true => ("1972-05-06", "1973"),
+                false => ("1971", "1972-01-01"),
+            };
+            assert_eq!(
+                known,
+                [first, "1971-03", "1971-01-01", "", last, "1971-01-02"]
+            );
         }
         std::fs::remove_dir_all(&folder).ok();
     }

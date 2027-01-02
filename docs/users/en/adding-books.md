@@ -92,6 +92,9 @@ You need to be an administrator of the library.
 4. **Confirm import** starts it. Books that are already there are left out: an import can
    be done again.
 
+Calibre completes the year of a book with January 1. Such a date becomes the year alone: if the book
+really came out that day, give it again in **Edit metadata**.
+
 The import goes on in the server: you can close the page, or turn your computer off. The library
 shows how far it is, and books appear there one by one. Elsewhere, a small button at the top of
 the page reminds you of the import in progress, and leads to it.
