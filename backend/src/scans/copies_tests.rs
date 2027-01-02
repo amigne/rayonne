@@ -180,6 +180,14 @@ async fn a_scan_gets_a_version_with_text(pool: PgPool) {
     let (status, file) = app.get(&admin, &asked).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(made["size"], file.len());
+    // It stays when it cannot be made again, and nothing tries for ever.
+    sqlx::query("UPDATE scan_copies SET made_from = -1, tries = 100")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    copy(&app).await;
+    assert_eq!(state(&app, &admin, book).await, made);
+    assert_eq!(app.get(&admin, &asked).await.1, file);
 
     // The words are on their pages, in the order of reading.
     for more in [&[][..], &["-raw"]] {

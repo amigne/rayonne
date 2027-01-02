@@ -19,6 +19,16 @@ The database is updated when the server starts: make a backup first. Downloading
 - A book or a comic that comes from Calibre with the date of a January 1 has its year alone, whenever the
   library is imported, and those that 0.1.0 imported get it too. An export from Rayonne tells when it is
   really that day, and an import reads it back.
+- Some pages of large CBZ files that were written in one go are no longer shown as damaged.
+- EPUB files whose description is in an old encoding can be added, and the day of their publication is
+  no longer the one before when they were made east of Greenwich.
+- The cleaning keeps the files that only the document type of a page names, those whose address is written
+  with entities in a style, and the bookmarks of Calibre. An archive inside a comic no longer prevents its
+  cleaning.
+- A book restored while it is being cleaned gives those that are inside it too. A simulation tries again
+  a file that the storage cannot give for a moment.
+- The version for reading of a Kindle file, and the PDF with the text of a scan, stay when they cannot be
+  made again. A file replaced while it is being read no longer gets the text of the former one.
 - A missing S3 bucket is no longer taken for files that are already deleted.
 - The audit log no longer says that books went to the trash when they were already there.
 - With the supplied `docker-compose.yml`, large searches and the restoration of a large database no longer

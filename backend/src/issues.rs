@@ -105,6 +105,13 @@ fn date(days: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// The day after one that is written `YYYY-MM-DD`.
+pub fn next_day(day: &str) -> Option<String> {
+    let mut parts = day.splitn(3, '-').map(|part| part.parse::<i64>().ok());
+    let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
+    Some(date(days(year, month, day) + 1))
+}
+
 /// The Monday of the first week of a year in ISO 8601: that of January 4.
 fn first_week(year: i64) -> i64 {
     let fourth = days(year, 1, 4);

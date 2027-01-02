@@ -20,6 +20,36 @@ const MAX_MARKS: usize = 4 * MAX_NODES as usize;
 /// Bytes that the parser copies to join sections of text: each one copies those before.
 const MAX_JOINED: usize = 256 << 20;
 
+/// The text of a file, in the encoding that it declares when it is not UTF-8.
+pub fn decoded(content: Vec<u8>) -> Result<String> {
+    let content = match String::from_utf8(content) {
+        // Zeros come from UTF-16, whose Latin letters are right in UTF-8 too.
+        Ok(text) if !text.contains('\0') => return Ok(text),
+        Ok(text) => text.into_bytes(),
+        Err(e) => e.into_bytes(),
+    };
+    let declared = || {
+        let start = content.get(..content.len().min(200))?;
+        let start = start.strip_prefix(b"<?xml")?;
+        let start =
+            String::from_utf8_lossy(&start[..memchr::memmem::find(start, b"?>")?]).into_owned();
+        let (_, given) = start.split_once("encoding")?;
+        let given = given.trim_start().strip_prefix('=')?.trim_start();
+        let quote = given.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        encoding_rs::Encoding::for_label(given[1..].split(quote).next()?.as_bytes())
+    };
+    let encoding = match encoding_rs::Encoding::for_bom(&content) {
+        Some((encoding, _)) => Some(encoding),
+        None if content.starts_with(b"<\0") => Some(encoding_rs::UTF_16LE),
+        None if content.starts_with(b"\0<") => Some(encoding_rs::UTF_16BE),
+        None => declared(),
+    };
+    let encoding = encoding.ok_or_else(|| anyhow::anyhow!("unknown encoding"))?;
+    let (text, _, is_wrong) = encoding.decode(&content);
+    anyhow::ensure!(!is_wrong, "not the encoding that it declares");
+    Ok(text.into_owned())
+}
+
 /// Parses a document that has a reasonable shape.
 pub fn parse(xml: &str) -> Result<Document<'_>> {
     ensure!(xml.len() <= MAX_BYTES, "the document is too long");

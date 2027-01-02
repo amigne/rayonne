@@ -127,6 +127,7 @@ async fn files_that_nothing_refers_to_are_removed() {
     assert_eq!(
         names,
         [
+            "META-INF/calibre_bookmarks.txt",
             "META-INF/com.apple.ibooks.display-options.xml",
             "META-INF/container.xml",
             "OEBPS/book.opf",
@@ -138,8 +139,7 @@ async fn files_that_nothing_refers_to_are_removed() {
     assert_eq!(files[PAGE], page);
     assert_eq!(codes(&log, "content"), [Code::RemovedUnused]);
     assert_eq!(codes(&log, "cover.jpg"), [Code::RemovedUnused]);
-    let junk = "META-INF/calibre_bookmarks.txt";
-    assert_eq!(codes(&log, junk), [Code::RemovedJunk]);
+    assert_eq!(codes(&log, "OEBPS/.DS_Store"), [Code::RemovedJunk]);
     // To be in the list of the files is not enough, and its line goes too.
     assert_eq!(codes(&log, "OEBPS/images/alone.jpg"), [Code::RemovedUnused]);
     let package = String::from_utf8_lossy(&files["OEBPS/book.opf"]);
@@ -159,6 +159,50 @@ async fn a_document_type_is_no_damage() {
     all.extend(files.iter().map(|(name, data)| (&**name, &**data)));
     let (files, _) = cleaned("EPUB", &zip(&all)).await;
     assert!(!files.contains_key("unused"));
+}
+
+/// In a page that is XML, a style can write any character as an entity, and its document type can
+/// name files.
+#[tokio::test]
+async fn files_that_entities_name_are_kept() {
+    let page = b"<?xml version='1.0'?><!DOCTYPE html [\n\
+        <!ENTITY chapter SYSTEM 'part.xml'>\n<!ENTITY note PUBLIC \"-//A//B\" \"note.xml\">]>\
+        <html><head><style>p { background: url(&quot;../images/a&amp;b.jpg&quot;) }</style>\
+        </head><body><p>a</p>&chapter;&note;</body></html>";
+    let picture = noise(ImageFormat::Jpeg, 1);
+    let data = book(
+        "",
+        "",
+        &[
+            (PAGE, page),
+            ("OEBPS/text/part.xml", b"<p>b</p>"),
+            ("OEBPS/text/note.xml", b"<p>c</p>"),
+            ("OEBPS/images/a&b.jpg", &picture),
+            ("OEBPS/images/other.jpg", &noise(ImageFormat::Jpeg, 2)),
+        ],
+    );
+    let (files, log) = cleaned("EPUB", &data).await;
+    for name in ["text/part.xml", "text/note.xml", "images/a&b.jpg"] {
+        assert!(files.contains_key(&format!("OEBPS/{name}")), "{name}");
+    }
+    assert_eq!(files[PAGE], page);
+    assert_eq!(codes(&log, "OEBPS/images/other.jpg"), [Code::RemovedUnused]);
+}
+
+/// Another archive is no text: it does not count as what could name the pages.
+#[tokio::test]
+async fn an_archive_inside_a_comic_does_not_prevent_its_cleaning() {
+    let inside = zip(&[("1.png", &[7; 3000])]);
+    let inside = [inside, vec![0xFF; 50 << 20]].concat();
+    let data = zip(&[
+        ("1.png", &noise(ImageFormat::Png, 1)),
+        ("other.cbz", &inside),
+        ("Thumbs.db", &[1; 200_000]),
+    ]);
+    let (files, _) = cleaned("CBZ", &data).await;
+    let names: Vec<&str> = files.keys().map(String::as_str).collect();
+    assert_eq!(names, ["1.png", "other.cbz"]);
+    assert!(files["other.cbz"] == inside);
 }
 
 #[tokio::test]

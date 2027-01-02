@@ -394,7 +394,6 @@ fn is_junk(name: &str) -> bool {
     let mut parts = name.trim_end_matches('/').split('/');
     let file = parts.next_back().unwrap_or(name);
     let names = [
-        "calibre_bookmarks.txt",
         "itunesmetadata.plist",
         "itunesartwork",
         "thumbs.db",
@@ -445,7 +444,10 @@ fn comic(zip: &mut Source, entries: &[Entry], log: &mut Log) -> Result<Plan, Rea
             names[i].clear();
         } else if !entry.folder && !crate::comic::is_page(&entry.name) {
             let content = read(zip, i)?;
-            if images::kind(&content).is_none() {
+            // Another archive does not name the pages of this one.
+            let starts: [&[u8]; 3] = [b"PK\x03\x04", b"Rar!\x1a\x07", b"7z\xbc\xaf\x27\x1c"];
+            let is_archive = starts.iter().any(|start| content.starts_with(start));
+            if images::kind(&content).is_none() && !is_archive {
                 // What is not text takes up to three times more room once it is replaced.
                 let content = String::from_utf8_lossy(&content);
                 if others.len() + content.len() > epub::MAX_TEXTS {
