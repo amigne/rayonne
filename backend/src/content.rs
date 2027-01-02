@@ -9,7 +9,9 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::ops::Deref;
 use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use axum::body::Bytes;
 
@@ -174,6 +176,42 @@ pub fn temporary() -> io::Result<File> {
     Ok(file)
 }
 
+/// Names of the temporary files and folders that a sudden stop can leave.
+pub const EXPORT: &str = "rayonne-export-";
+pub const WEBDAV: &str = "rayonne-webdav-";
+
+/// Removes what exports and imports left in the temporary folder when the server stopped
+/// suddenly. Another server can use the same folder: only what is older than any of them.
+pub fn clean_temporary(folder: &Path, before: SystemTime) -> io::Result<usize> {
+    let mut removed = 0;
+    for entry in std::fs::read_dir(folder)?.flatten() {
+        let name = entry.file_name();
+        let is_ours = name.to_str().is_some_and(|name| {
+            let id = name.strip_prefix(EXPORT).or(name.strip_prefix(WEBDAV));
+            // SQLite adds files next to its own.
+            let id = id.and_then(|id| id.get(..36));
+            id.is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+        });
+        // Not followed if it is a link.
+        let Ok(about) = entry.metadata() else {
+            continue;
+        };
+        if !is_ours || !about.modified().is_ok_and(|moment| moment < before) {
+            continue;
+        }
+        let done = match about.is_dir() {
+            true => std::fs::remove_dir_all(entry.path()),
+            false => std::fs::remove_file(entry.path()),
+        };
+        // It can be someone else's, and does not hold the others.
+        match done {
+            Ok(()) => removed += 1,
+            Err(e) => tracing::warn!(error = %e, "removing an old temporary file"),
+        }
+    }
+    Ok(removed)
+}
+
 #[cfg(test)]
 impl Content {
     /// A content in a temporary file, whatever its size.
@@ -208,5 +246,30 @@ mod tests {
         small.write_all(b"abc").unwrap();
         let small = small.finish().unwrap();
         assert!(small.file().is_none() && &small[..] == b"abc");
+    }
+
+    #[test]
+    fn what_a_sudden_stop_left_is_removed_later() {
+        let folder = std::env::temp_dir().join(format!("rayonne-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&folder).unwrap();
+        let id = uuid::Uuid::new_v4();
+        let export = folder.join(format!("{EXPORT}{id}.db"));
+        let import = folder.join(format!("{WEBDAV}{id}"));
+        let others = [
+            folder.join(format!("{EXPORT}of-someone.db")),
+            folder.join("x"),
+        ];
+        std::fs::create_dir(&import).unwrap();
+        std::fs::write(import.join("metadata.db"), b"x").unwrap();
+        for file in others.iter().chain([&export]) {
+            std::fs::write(file, b"x").unwrap();
+        }
+        let now = SystemTime::now();
+        let hour = std::time::Duration::from_secs(3600);
+        assert_eq!(clean_temporary(&folder, now - hour).unwrap(), 0);
+        assert_eq!(clean_temporary(&folder, now + hour).unwrap(), 2);
+        assert!(!export.exists() && !import.exists());
+        assert!(others.iter().all(|file| file.exists()));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

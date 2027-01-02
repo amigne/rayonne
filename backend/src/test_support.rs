@@ -400,6 +400,27 @@ impl TestApp {
         std::fs::read_dir(&self.dir).unwrap().count()
     }
 
+    /// From now on, the first `times` changes of this kind fail with this code of PostgreSQL.
+    /// `change` is such as `UPDATE ON books FOR EACH ROW WHEN (NEW.title = 'x')`.
+    pub async fn fail(&self, change: &str, code: &str, times: u32) {
+        let name = format!("fail_{}", Uuid::new_v4().simple());
+        // What a sequence counts stays when the transaction is undone.
+        let sql = format!(
+            "CREATE SEQUENCE {name}; \
+             CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+               IF nextval('{name}') <= {times} THEN \
+                 RAISE EXCEPTION 'a failure of the tests' USING ERRCODE = '{code}'; \
+               END IF; \
+               RETURN COALESCE(NEW, OLD); \
+             END $$; \
+             CREATE TRIGGER {name} BEFORE {change} EXECUTE FUNCTION {name}()"
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&self.pool)
+            .await
+            .unwrap();
+    }
+
     /// Removes the files that were replaced, once the exports of other tests are over.
     pub async fn remove_replaced(&self) {
         let left = "SELECT count(*) FROM discarded_files WHERE removable_at <= now()";

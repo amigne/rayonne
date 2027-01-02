@@ -605,6 +605,20 @@ async fn a_program_does_all_that_the_description_says(pool: PgPool) {
     assert_eq!(changes["more"], false);
     assert_eq!(changes["changes"][0]["id"], json!(copy));
 
+    // Nothing happens to a book that is already in the trash.
+    let entries = "SELECT count(*) FROM audit_log";
+    let before: i64 = sqlx::query_scalar(entries)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let chosen = json!({ "books": [second] });
+    program.done("post", "/books/trash", chosen).await;
+    let after: i64 = sqlx::query_scalar(entries)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(after, before);
+
     // Each book of the requests about several has an entry in the audit log.
     let entries: Vec<(String, String, Option<Uuid>)> = sqlx::query_as(
         "SELECT action, outcome, target_id FROM audit_log WHERE action IN ('book.edit', 'book.trash') \

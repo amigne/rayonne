@@ -97,7 +97,7 @@ async fn merge(
     }
     audit::target(field.name(), None, into);
 
-    let mut tries = 0;
+    let mut tries = db::Tries::default();
     let merged = loop {
         let mut tx = state.pool.begin().await?;
         match names::merge(&mut tx, field, library, into, &request.old.names).await {
@@ -108,8 +108,7 @@ async fn merge(
             Err(e) => {
                 let e = e.downcast::<sqlx::Error>().map_err(AppError::from)?;
                 // Someone saves a book with one of these names, and each waits for the other.
-                tries += 1;
-                if !db::is_deadlock(&e) || tries == db::TRIES {
+                if !tries.again(&e) {
                     return Err(e.into());
                 }
             }

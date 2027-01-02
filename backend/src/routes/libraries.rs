@@ -238,6 +238,11 @@ async fn upsert_member(
     audit::detail("role", req.role.as_str());
     audit::detail("can_download", req.can_download);
     let mut tx = state.pool.begin().await?;
+    // The library and then its members, like the deletion of an account.
+    sqlx::query("SELECT FROM libraries WHERE id = $1 FOR KEY SHARE")
+        .bind(library_id)
+        .execute(&mut *tx)
+        .await?;
     if req.role != "admin" {
         keep_an_admin(&mut tx, library_id, member).await?;
     }

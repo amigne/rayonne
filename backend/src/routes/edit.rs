@@ -8,7 +8,7 @@ use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::{PgConnection, QueryBuilder};
+use sqlx::{PgConnection, PgPool, QueryBuilder};
 use uuid::Uuid;
 
 use super::batches::MAX_CHOSEN;
@@ -20,7 +20,7 @@ use crate::calibre::is_moment;
 use crate::complete::decide::Field;
 use crate::complete::{self, covers};
 use crate::content::Content;
-use crate::db;
+use crate::db::Tries;
 use crate::discarded;
 use crate::error::AppError;
 use crate::filters::Scope;
@@ -211,11 +211,11 @@ pub async fn change(
 ) -> Result<(), AppError> {
     audit::detail("fields", edit.fields());
     let library_id = writable_book(state, user, book_id).await?;
-    let mut tries = 1;
+    let mut tries = Tries::default();
     loop {
         match change_once(state, library_id, book_id, edit, versions).await {
             // A merge of the same names waited for this one, which waited for it.
-            Err(AppError::Database(e)) if db::is_deadlock(&e) && tries < db::TRIES => tries += 1,
+            Err(AppError::Database(e)) if tries.again(&e) => {}
             done => return done,
         }
     }
@@ -263,31 +263,51 @@ async fn change_types(
     if change.books.as_ref().is_some_and(|b| b.len() > MAX_CHOSEN) {
         return Err(AppError::rejected("too_many_chosen", "too many books"));
     }
-    let mut tx = state.pool.begin().await?;
-    let mut query = QueryBuilder::new("UPDATE books b SET last_modified = now(), kind = ");
-    query.push_bind(change.kind).push(" WHERE b.kind <> ");
-    query.push_bind(change.kind).push(" AND ");
-    scope.push(&mut query);
-    if let Some(books) = change.books {
-        query.push(" AND b.id = ANY(").push_bind(books).push(")");
-    }
-    query.push(" RETURNING b.id");
-    let changed = query.build_query_scalar().fetch_all(&mut *tx).await;
-    let changed: Vec<Uuid> = changed.map_err(words::error)?;
-    issues::forget_weeks(&mut tx, &changed).await?;
-    // The number or the date comes first according to the type.
-    issues::rebuild_titles(&mut tx, Among::Books(&changed)).await?;
-    if !changed.is_empty() {
-        complete::chosen_types(&mut tx, scope.libraries[0], &changed, Some(user.id)).await?;
-    }
-    tx.commit().await?;
-    let changed = changed.len();
+    let mut tries = Tries::default();
+    let changed = loop {
+        match change_types_once(&state.pool, user.id, &scope, &change).await {
+            Err(AppError::Database(e)) if tries.again(&e) => {}
+            changed => break changed?,
+        }
+    };
     if changed == 0 {
         audit::skip();
     }
     audit::detail("type", change.kind.name());
     audit::detail("books", changed);
     Ok(Json(json!({ "changed": changed })))
+}
+
+async fn change_types_once(
+    pool: &PgPool,
+    user: Uuid,
+    scope: &Scope,
+    change: &TypeChange,
+) -> Result<usize, AppError> {
+    let mut tx = pool.begin().await?;
+    // In the same order as other changes of many books.
+    let mut query = QueryBuilder::new("SELECT b.id FROM books b WHERE b.kind <> ");
+    query.push_bind(change.kind).push(" AND ");
+    scope.push(&mut query);
+    if let Some(books) = &change.books {
+        query.push(" AND b.id = ANY(").push_bind(books).push(")");
+    }
+    query.push(" ORDER BY b.id FOR NO KEY UPDATE OF b");
+    let changed = query.build_query_scalar().fetch_all(&mut *tx).await;
+    let changed: Vec<Uuid> = changed.map_err(words::error)?;
+    sqlx::query("UPDATE books SET last_modified = now(), kind = $2 WHERE id = ANY($1)")
+        .bind(&changed)
+        .bind(change.kind)
+        .execute(&mut *tx)
+        .await?;
+    issues::forget_weeks(&mut tx, &changed).await?;
+    // The number or the date comes first according to the type.
+    issues::rebuild_titles(&mut tx, Among::Books(&changed)).await?;
+    if !changed.is_empty() {
+        complete::chosen_types(&mut tx, scope.libraries[0], &changed, Some(user)).await?;
+    }
+    tx.commit().await?;
+    Ok(changed.len())
 }
 
 impl BookEdit {

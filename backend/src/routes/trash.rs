@@ -10,8 +10,10 @@ use uuid::Uuid;
 
 use super::books::book_library;
 use super::AppState;
+use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::batches;
+use crate::db::Tries;
 use crate::discarded;
 use crate::error::AppError;
 use crate::issues::{ISSUE, PERIODICAL};
@@ -102,7 +104,7 @@ pub async fn trash(state: &AppState, user: &AuthUser, book_id: Uuid) -> Result<(
     let library_id = book_library(&state.pool, book_id).await?;
     auth::ensure_library_write(&state.pool, user, library_id).await?;
     // It can have moved to another library since.
-    sqlx::query(
+    let done = sqlx::query(
         "UPDATE books SET deleted_at = now() \
          WHERE id = $1 AND library_id = $2 AND deleted_at IS NULL",
     )
@@ -110,6 +112,10 @@ pub async fn trash(state: &AppState, user: &AuthUser, book_id: Uuid) -> Result<(
     .bind(library_id)
     .execute(&state.pool)
     .await?;
+    // Someone else did it at the same moment.
+    if done.rows_affected() == 0 {
+        audit::skip();
+    }
     Ok(())
 }
 
@@ -160,8 +166,21 @@ pub async fn purge_book(
 ) -> Result<Json<Value>, AppError> {
     let library_id = trashed_book_library(&state.pool, book_id).await?;
     auth::ensure_library_admin(&state.pool, &user, library_id).await?;
+    let mut tries = Tries::default();
+    loop {
+        match purge(&state.pool, library_id, book_id).await {
+            Err(AppError::Database(e)) if tries.again(&e) => {}
+            done => break done?,
+        }
+    }
+    if let Err(e) = discarded::remove_some(&state.pool, &state.store).await {
+        tracing::warn!(error = %e, "removing the files of a book");
+    }
+    Ok(Json(json!({ "id": book_id })))
+}
 
-    let mut tx = state.pool.begin().await?;
+async fn purge(pool: &sqlx::PgPool, library_id: Uuid, book_id: Uuid) -> Result<(), AppError> {
+    let mut tx = pool.begin().await?;
     // Locks the book, so that it cannot be restored or get a new cover meanwhile.
     let covers: (Option<String>, Option<String>) = sqlx::query_as(
         "SELECT cover_object_key, previous_cover_key FROM books \
@@ -196,10 +215,7 @@ pub async fn purge_book(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    if let Err(e) = discarded::remove_some(&state.pool, &state.store).await {
-        tracing::warn!(error = %e, "removing the files of a book");
-    }
-    Ok(Json(json!({ "id": book_id })))
+    Ok(())
 }
 
 #[cfg(test)]

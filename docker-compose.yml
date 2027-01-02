@@ -56,6 +56,9 @@ services:
     # PostgreSQL with pgvector, for the search by meaning.
     image: pgvector/pgvector:pg19@sha256:982950097fbc56a7e66f3e2a064d767c7421bd58cf879d9ea1e4be403e2bb837
     restart: unless-stopped
+    # Large queries, and indexes that are built again, share their memory there. The 64 MB that
+    # Docker gives are not enough for two at once.
+    shm_size: 256m
     environment:
       POSTGRES_USER: rayonne
       POSTGRES_PASSWORD: rayonne

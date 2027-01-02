@@ -20,6 +20,7 @@ use super::log::{self, Code, Decision, Log};
 use super::{Hidden, Kept, Outcome, Reason};
 use crate::apart::{self, Task};
 use crate::content::{Builder, Content};
+use crate::discarded;
 use crate::error::AppError;
 use crate::import::{self, Embedded};
 use crate::metadata;
@@ -668,36 +669,29 @@ impl Cleaner {
         log: &Log,
         taken_out: Option<Uuid>,
     ) -> Result<()> {
-        let store = self.store.clone();
-        let stored = tokio::task::spawn_blocking(move || {
-            let key = EncryptedStore::new_name();
-            let stored = store.store_from(&key, &new[..])?;
-            // The original goes: the new one must be readable.
-            if !store.digest(&key).is_ok_and(|read| read == stored) {
-                store.delete(&key).ok();
-                anyhow::bail!("the new file cannot be read again");
-            }
-            Ok((key, stored.1, stored.0))
-        });
-        let (key, sha, size) = match stored.await? {
-            Ok(stored) => stored,
-            Err(e) => {
-                self.later(job, e).await?;
-                return Ok(());
-            }
-        };
+        let (key, size, sha) =
+            match discarded::store(&self.pool, &self.store, &Content::from(new)).await {
+                Ok(stored) => stored,
+                Err(e) => {
+                    self.later(job, e).await?;
+                    return Ok(());
+                }
+            };
+        // The original goes: the new one must be readable.
+        let (store, name) = (self.store.clone(), key.clone());
+        let read = tokio::task::spawn_blocking(move || store.digest(&name)).await?;
+        if !read.is_ok_and(|read| read == (size, sha.clone())) {
+            discarded::unused(&self.pool, &[&key]).await?;
+            let why = anyhow::anyhow!("the new file cannot be read again");
+            self.later(job, why).await?;
+            return Ok(());
+        }
         let saved = self
             .save(job, old, (&key, &sha, size), log, taken_out)
             .await;
         if !matches!(saved, Ok(true)) {
-            // When the database stops answering, the file may be saved all the same.
-            let used = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM book_formats WHERE object_key = $1)",
-            );
-            if let Ok(false) = used.bind(&key).fetch_one(&self.pool).await {
-                let store = self.store.clone();
-                tokio::task::spawn_blocking(move || store.delete(&key).ok()).await?;
-            }
+            // If this fails too, it is removed two days later.
+            discarded::unused(&self.pool, &[&key]).await.ok();
         }
         saved?;
         Ok(())
@@ -773,6 +767,7 @@ impl Cleaner {
         .bind(old.len() as i64)
         .execute(&mut *tx)
         .await?;
+        discarded::kept(&mut tx, key).await?;
         done(&mut tx, job, "cleaned", old.len() as i64 - size).await?;
         tx.commit().await?;
         Ok(true)
@@ -1428,6 +1423,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(column(&app, book, "object_key").await, before);
+        app.remove_replaced().await;
         assert_eq!(app.stored_objects(), 1);
 
         // Too many originals wait: the disk could be full.
@@ -1437,5 +1433,31 @@ mod tests {
             .await
             .unwrap();
         assert!(!cleaner.next().await.unwrap());
+    }
+
+    #[sqlx::test]
+    async fn a_new_file_that_cannot_be_recorded_is_removed(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let book = app.book(library, "CBZ", &comic(1)).await;
+        let before = column(&app, book, "object_key").await;
+        let change = "UPDATE ON book_formats FOR EACH ROW WHEN (NEW.object_key <> OLD.object_key)";
+        app.fail(change, "P0001", 1).await;
+        let mut cleaner = Cleaner::new(app.pool.clone(), app.store.clone());
+        assert!(cleaner.next().await.is_err());
+        assert_eq!(column(&app, book, "object_key").await, before);
+        // It was listed before it was stored.
+        assert_eq!(app.stored_objects(), 2);
+        app.remove_replaced().await;
+        assert_eq!(app.stored_objects(), 1);
+
+        assert!(cleaner.next().await.unwrap());
+        assert_eq!(column(&app, book, "clean_result").await, "cleaned");
+        let listed: Vec<Value> =
+            sqlx::query_scalar("SELECT to_jsonb(object_key) FROM discarded_files")
+                .fetch_all(&app.pool)
+                .await
+                .unwrap();
+        assert_eq!(listed, [before]);
     }
 }

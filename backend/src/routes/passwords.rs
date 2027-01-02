@@ -236,11 +236,16 @@ async fn choose(
     let over = || AppError::rejected("link_over", "this link is over, or was already used");
     // Before the work, which must not keep a connection.
     let mut db = state.pool.acquire().await?;
-    find_link(&mut db, &req.token).await?.ok_or_else(over)?;
+    let (id, _) = find_link(&mut db, &req.token).await?.ok_or_else(over)?;
     drop(db);
     settings::validate_password(&req.password)?;
     let hash = auth::new_hash(&req.password).await?;
     let mut tx = state.pool.begin().await?;
+    // The account and then its link, as everywhere.
+    sqlx::query("SELECT FROM users WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     let found = find_link(&mut tx, &req.token).await?;
     let (id, email) = found.ok_or_else(over)?;
     write(&mut tx, id, &hash).await?;

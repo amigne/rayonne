@@ -237,6 +237,11 @@ impl Batches {
             problem,
         } = outcome;
         let mut tx = self.pool.begin().await?;
+        // The book and then its batch, as everywhere.
+        sqlx::query("SELECT FROM batch_books WHERE book_id = $1 FOR UPDATE")
+            .bind(book)
+            .execute(&mut *tx)
+            .await?;
         // Paid for, even if the batch was stopped in the meantime.
         for usage in usage {
             sqlx::query(

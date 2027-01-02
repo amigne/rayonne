@@ -306,5 +306,15 @@ pub async fn stop(pool: &PgPool, library: Uuid) -> sqlx::Result<u64> {
 
 #[cfg(test)]
 mod copies_tests;
+/// Locks a file before its pages, as everywhere.
+async fn lock(db: &mut sqlx::PgConnection, book: uuid::Uuid, format: &str) -> sqlx::Result<()> {
+    sqlx::query("SELECT FROM book_formats WHERE book_id = $1 AND format = $2 FOR UPDATE")
+        .bind(book)
+        .bind(format)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;
