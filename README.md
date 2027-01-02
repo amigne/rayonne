@@ -5,7 +5,7 @@ many, on your own server.
 
 - **Libraries** shared between people, each with their role, and imported from or
   exported to Calibre.
-- **Reading** of EPUB, PDF and comics in the browser, with annotations, resuming where
+- **Reading** of EPUB, PDF, Kindle files (AZW3, AZW, MOBI, PRC) and comics in the browser, with annotations, resuming where
   you stopped.
 - **Search** in the records and inside the books, by words or by meaning.
 - **Records** completed from public sources, with an AI if you want. What is not sure is marked, for a

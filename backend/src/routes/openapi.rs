@@ -737,9 +737,10 @@ pub fn spec() -> Value {
                     "responses": { "200": obj("{ books }: number of books asked about again"), "403": obj("Write access required") } }
             },
             "/libraries/{id}/trash": {
-                "get": { "summary": "Trashed books (write access)", "security": secured(),
-                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ books }"), "403": obj("Write access required") } }
+                "get": { "summary": "Trashed books, 200 at a time, the last ones first (write access)", "security": secured(),
+                    "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "offset", "in": "query", "description": "How many books to skip: those that are already known", "schema": { "type": "integer", "minimum": 0, "default": 0 } } ],
+                    "responses": { "200": obj("{ books, more }. `more`: whether others follow"), "403": obj("Write access required") } }
             },
             "/books": {
                 "get": { "summary": "Books of several libraries, or of all the user's", "security": secured(),
@@ -1396,11 +1397,12 @@ pub fn spec() -> Value {
             "/libraries/{id}/cleaning": {
                 "get": { "summary": "The last cleaning of files that was started, and its progress (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
-                    "responses": { "200": obj("{ new, run: {started_by, started_at, ended_at, stopped, files, waiting, cleaned, unchanged, kept, failed, given_up, saved} or null }. `new` files wait without being asked for"), "403": obj("Library admin required") } },
+                    "responses": { "200": obj("{ new, run: {started_by, started_at, ended_at, stopped, simulation, files, waiting, cleaned, unchanged, kept, failed, given_up, saved} or null }. `new` files wait without being asked for"), "403": obj("Library admin required") } },
                 "post": { "summary": "Clean the files of the library, or only those of { books: [id] }, again if they were already (library admin)", "security": secured(),
                     "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": {
-                        "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } }
+                        "books": { "type": "array", "maxItems": super::batches::MAX_CHOSEN, "items": { "type": "string", "format": "uuid" } },
+                        "simulation": { "type": "boolean", "default": false, "description": "Only says what would be done: the log tells it, and no file changes" }
                     } } } } },
                     "responses": { "200": obj("{ files }"), "400": obj("Code cleaning_running, cleaning_empty or too_many_chosen"), "403": obj("Library admin required") } }
             },
@@ -1416,7 +1418,8 @@ pub fn spec() -> Value {
                         { "name": "book", "in": "query", "schema": { "type": "string", "format": "uuid" } },
                         { "name": "before", "in": "query", "description": "A `number` of the log", "schema": { "type": "integer" } },
                         { "name": "after", "in": "query", "description": "The same, to follow the log: the oldest files come first", "schema": { "type": "integer" } },
-                        { "name": "whole", "in": "query", "description": "All the decisions about each file, instead of the first 100", "schema": { "type": "boolean" } }
+                        { "name": "whole", "in": "query", "description": "All the decisions about each file, instead of the first 100", "schema": { "type": "boolean" } },
+                        { "name": "simulation", "in": "query", "description": "What the last simulation says, instead of what was done", "schema": { "type": "boolean" } }
                     ],
                     "responses": { "200": obj("{ files: [{number, book_id, type, title, issue, format, at, result, detail: {difference, file}, decisions: [{code, file, to, before, after}], hidden, left_out}], more }. See docs/uploads.md"), "403": obj("Library admin required") } }
             },

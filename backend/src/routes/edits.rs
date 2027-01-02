@@ -768,4 +768,32 @@ mod tests {
         assert_eq!(failed["interrupted"], false);
         assert!(failed["error"]["code"].is_string());
     }
+
+    #[sqlx::test]
+    async fn changes_of_the_same_books_wait_for_each_other(pool: PgPool) {
+        let app = TestApp::new(pool);
+        let library = app.library().await;
+        let one = app.member(library, "read_write", false).await;
+        let other = app.member(library, "read_write", false).await;
+        let all = books(&app, library, 120).await;
+        let backwards: Vec<&Uuid> = all.iter().rev().collect();
+        let path = format!("/libraries/{library}/books/edit");
+        let add = |books: Value, tag: &str| json!({ "books": books, "change": { "tags": { "add": [tag] } } });
+        let (a, b, c, d) = tokio::join!(
+            done(&app, &one, &path, add(json!(all), "A")),
+            done(&app, &other, &path, add(json!(backwards), "B")),
+            done(&app, &one, &path, add(json!(backwards), "C")),
+            done(&app, &other, &path, add(json!(all), "D")),
+        );
+        for (_, end) in [a, b, c, d] {
+            assert_eq!(
+                (&end["error"], &end["changed"]),
+                (&Value::Null, &json!(120))
+            );
+        }
+        for book in [all[0], all[119]] {
+            let tags = record(&app, &one, book).await["tags"].clone();
+            assert_eq!(tags, json!(["A", "B", "C", "D"]));
+        }
+    }
 }
