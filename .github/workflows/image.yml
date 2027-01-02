@@ -95,6 +95,10 @@ jobs:
       - name: Smoke test
         if: needs.changes.outputs.image == 'true'
         run: .github/smoke-test.sh smoke-test
+      # The same on both processors.
+      - name: Update from the last release
+        if: needs.changes.outputs.image == 'true' && matrix.arch == 'amd64'
+        run: .github/update-test.sh smoke-test
 
       # Only `publish` can write packages: it receives the image as a file.
       - name: Export

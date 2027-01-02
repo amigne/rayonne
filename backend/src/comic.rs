@@ -1701,4 +1701,22 @@ mod tests {
         assert!(lock(&cache.open).is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    #[tokio::test]
+    async fn a_page_that_fails_at_its_end_gives_its_room_back() {
+        let person = (Uuid::new_v4(), false);
+        let cache = Arc::new(ComicCache::default());
+        for size in [1 << 20, (LARGE as usize) + (1 << 20)] {
+            let mut data = zip(&[("1.jpg", &noise(size, 7)), ("2.jpg", b"good")]);
+            // The last bytes of the first page, which its sum does not match any more.
+            let end = memchr::memmem::rfind(&data, b"PK\x03\x04").unwrap();
+            data[end - 20] ^= 1;
+            let comic = Arc::new(Comic::open(data).unwrap());
+            let comic = cache.insert(&size.to_string(), comic);
+            let asked = |number| cache.page(person, std::future::ready(Ok(comic.clone())), number);
+            assert!(asked(0).await.is_err());
+            assert_eq!(asked(1).await.unwrap().1.len(), 4);
+            assert!(cache.room(person, MAX_SENT_MIB).await.is_ok());
+        }
+    }
 }

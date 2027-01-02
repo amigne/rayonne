@@ -14,7 +14,8 @@ appears if you have the right to download in this library.
 You need to be one of its administrators.
 
 1. Choose **Export** in **Manage**, then **Download**.
-2. Wait for the end of the download, without pausing it. If it stops, start again.
+2. Wait for the end of the download, without pausing it or signing out, which stops it. It also
+   stops when the connection takes less than 32 MB in ten minutes. If it stops, start again.
 3. Unpack the ZIP archive.
 4. In Calibre, open the library menu, then *Switch/create library*, and choose the
    unpacked folder.
@@ -32,4 +33,5 @@ to **Export the PDFs with text instead of the scanned originals**.
 ## Your annotations and ratings
 
 - For one book: **Export my annotations and ratings for this book**, on its page.
-- For all of them: **Export my annotations, ratings and reviews**, in the preferences.
+- For all of them: **Export my annotations, ratings and reviews**, in the preferences. What you wrote
+  in a hidden library is left out, unless you are showing it.

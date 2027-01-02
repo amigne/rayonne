@@ -14,8 +14,9 @@ bouton n'apparaît que si vous avez le droit de télécharger dans cette bibliot
 Il faut en être administrateur.
 
 1. Choisissez **Exporter** dans **Gérer**, puis **Télécharger**.
-2. Attendez la fin du téléchargement, sans le mettre en pause. S'il s'arrête, il faut
-   recommencer.
+2. Attendez la fin du téléchargement, sans le mettre en pause ni vous déconnecter, ce qui
+   l'arrête. Il s'arrête aussi si la connexion reçoit moins de 32 Mo en dix minutes. S'il
+   s'arrête, il faut recommencer.
 3. Décompressez l'archive ZIP.
 4. Dans Calibre, ouvrez le menu des bibliothèques, puis *Changer/créer une
    bibliothèque*, et désignez le dossier décompressé.
@@ -33,4 +34,5 @@ fenêtre propose d'**Exporter les PDF avec texte à la place des originaux numé
 ## Vos annotations et vos notes
 
 - Pour un livre : **Exporter mes annotations et notes sur ce livre**, sur sa fiche.
-- Pour tous : **Exporter mes annotations, notes et critiques**, dans les préférences.
+- Pour tous : **Exporter mes annotations, notes et critiques**, dans les préférences. Ce que vous avez
+  écrit dans une bibliothèque masquée n'y figure pas, sauf si vous l'affichez.

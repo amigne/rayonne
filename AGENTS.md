@@ -104,6 +104,7 @@ CI also builds the Docker image and starts it:
 ```bash
 docker build -t ghcr.io/amigne/rayonne:smoke-test .
 .github/smoke-test.sh smoke-test
+.github/update-test.sh smoke-test   # from the last release, with data
 ```
 
 To test the storage in S3 too, start a server for it. CI does; without the variable,

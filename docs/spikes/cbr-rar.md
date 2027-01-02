@@ -31,10 +31,9 @@ are refused when they are added:
 
 ## Handling untrusted archives
 
-- Pages are decompressed in memory, one at a time. They are not written to
-  disk, so the paths inside an archive cannot be used to escape a folder. Only a comic
-  of more than 64 MiB is, as a whole, unencrypted and without a name, in the temporary
-  folder.
+- Pages are decompressed one at a time, and the paths inside an archive are never used to
+  write a file, so they cannot be used to escape a folder. A comic or a page of more than
+  64 MiB is, as a whole, unencrypted and without a name, in the temporary folder.
 - Each page, the RAR decoder's memory and the number of entries are limited.
 - The type of an archive comes from its content, not from its extension.
 - Open comics are cached in memory within a budget, and dropped when idle.
