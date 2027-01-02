@@ -94,6 +94,9 @@ Il faut être administrateur de la bibliothèque.
 4. **Confirmer l’import** le lance. Les livres déjà présents sont laissés de côté : un import
    peut être recommencé.
 
+Calibre complète l'année d'un livre avec le 1er janvier. Une telle date devient l'année seule : si le livre
+est vraiment sorti ce jour-là, indiquez-le à nouveau dans **Modifier les métadonnées**.
+
 L'import se fait sur le serveur : vous pouvez fermer la page, ou éteindre votre ordinateur. La
 bibliothèque montre où il en est, et les livres y apparaissent un par un. Ailleurs, un petit
 bouton en haut de la page rappelle l'import en cours et y ramène.

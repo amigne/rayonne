@@ -346,6 +346,61 @@ async fn years_completed_by_the_former_versions_are_years_again(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_january_1_that_came_from_calibre_becomes_a_year(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    // The type, whether it came from Calibre, the date, who gave it, and what is then shown.
+    let cases = [
+        ("book", true, "1971-01-01", None, "1971"),
+        ("comic", true, "1971-01-01", None, "1971"),
+        ("book", true, "1971-01-02", None, "1971-01-02"),
+        ("magazine", true, "1971-01-01", None, "1971-01-01"),
+        ("book", false, "1971-01-01", None, "1971-01-01"),
+        ("book", true, "1971-01-01", Some("person"), "1971-01-01"),
+        ("book", true, "1971-01-01", Some("file"), "1971-01-01"),
+        ("book", true, "1971-01-01", Some("sources"), "1971-01-01"),
+    ];
+    let mut ids = Vec::new();
+    for (i, (kind, from_calibre, date, origin, _)) in cases.iter().enumerate() {
+        let id: Uuid = sqlx::query_scalar(
+            "INSERT INTO books (library_id, title, kind, pubdate, calibre_id) \
+             VALUES ($1, 'A', $2, $3::timestamp AT TIME ZONE 'UTC', $4) RETURNING id",
+        )
+        .bind(library)
+        .bind(kind)
+        .bind(date)
+        .bind(from_calibre.then_some(i as i32 + 1))
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        if let Some(origin) = origin {
+            sqlx::query(
+                "INSERT INTO book_origins (book_id, field, origin) VALUES ($1, 'pubdate', $2)",
+            )
+            .bind(id)
+            .bind(origin)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        }
+        ids.push(id);
+    }
+    sqlx::raw_sql(include_str!("../../migrations/0006_calibre_years.sql"))
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    for (id, case) in ids.iter().zip(&cases) {
+        let date = "SELECT issue_date(pubdate, date_precision) FROM books WHERE id = $1";
+        let date: String = sqlx::query_scalar(date)
+            .bind(id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        assert_eq!(date, case.4, "{case:?}");
+    }
+}
+
+#[sqlx::test]
 async fn a_new_book_is_completed_and_can_be_put_back(pool: PgPool) {
     let app = TestApp::new(pool);
     let library = app.library().await;

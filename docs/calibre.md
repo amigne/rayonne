@@ -210,6 +210,10 @@ Calibre only has whole days. A book of which only the month or the year of publi
 the first day there, and what is known, such as `1971` or `1971-03`, in the column _Issue date_. An
 import reads it back, unless the date was changed in Calibre.
 
+Calibre completes a year alone with January 1. An import therefore takes the January 1 of a book or a
+comic for a year alone, unless _Issue date_ has this whole day. If it really is the day, give it again in
+Rayonne: an export then says so in this column.
+
 ### Newspapers and magazines
 
 An issue has the name of its publication as series, the title that Rayonne gives it as title, and
