@@ -41,8 +41,6 @@ use crate::storage::EncryptedStore;
 const MAX_IN_MEMORY: u64 = 16 << 20;
 /// Pages above this size are taken out one at a time, for everybody.
 const LARGE: u64 = 64 << 20;
-/// The signature, the sum and both sizes of a file, after it in a ZIP archive.
-const MAX_DESCRIPTOR: u64 = 24;
 /// Images are compressed already: a large page that packs this many times smaller was made to
 /// fill the disk.
 const MAX_RATIO: u64 = 50;
@@ -174,11 +172,6 @@ impl Archive {
     /// Where the data of an entry is in the file, and its size once unpacked.
     fn place(&mut self, entry: usize) -> Result<(Range<u64>, u64), AppError> {
         let is_rar5 = matches!(self, Self::Rar(..));
-        // What a ZIP archive that was written in one go says of a file comes after it.
-        let after = match self {
-            Self::Zip(..) => MAX_DESCRIPTOR,
-            _ => 0,
-        };
         let (start, packed, size) = match self {
             Self::Zip(zip, _) => {
                 let file = zip.by_index_raw(entry).map_err(zip_error)?;
@@ -212,7 +205,7 @@ impl Archive {
             Self::OldRar(None, ..) => (0, 0, 0),
         };
         check_size(packed, size)?;
-        Ok((start..start.saturating_add(packed + after), size))
+        Ok((start..start.saturating_add(packed), size))
     }
 }
 
@@ -1247,34 +1240,49 @@ mod tests {
     }
 
     /// Programs that write an archive in one go put the size of each file after it.
-    #[test]
-    fn sizes_that_come_after_a_page_are_fetched_too() {
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sizes_that_come_after_a_page_are_not_needed() {
         use std::io::Write;
+        use zip::CompressionMethod::{Bzip2, Deflated, Stored};
         const BLOCK: usize = crate::sealed::CHUNK_LEN;
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored);
-        let make = |size: usize| {
-            let mut zip = zip::ZipWriter::new_stream(Vec::new());
-            let pages = [noise(size, 1), noise(3 * BLOCK, 2)];
-            for (name, page) in ["1.jpg", "2.jpg"].iter().zip(&pages) {
-                zip.start_file(*name, options).unwrap();
-                zip.write_all(page).unwrap();
-            }
-            (zip.finish().unwrap().into_inner(), pages)
-        };
-        let start = {
-            let (data, pages) = make(BLOCK);
-            memchr::memmem::find(&data, &pages[0][..64]).unwrap()
-        };
-        // What follows the page is in the same block, in the next one, or in both.
-        for before in [0, 1, 8, 16, 40] {
-            let (data, pages) = make(4 * BLOCK - start - before);
-            let (_, store) = stored(&data);
-            let opened = Comic::open_parts(&store, COUNTED_KEY, None).unwrap();
-            let (comic, _) = opened.unwrap();
-            for (number, page) in pages.iter().enumerate() {
-                comic.fetch(number).unwrap();
-                assert!(comic.page(number).unwrap().1[..] == page[..], "{before}");
+        let pages = [noise(2 * BLOCK, 1), noise(3 * BLOCK, 2)];
+        for method in [Stored, Deflated, Bzip2] {
+            let make = |padding: usize| {
+                let options = zip::write::SimpleFileOptions::default();
+                let mut zip = zip::ZipWriter::new_stream(Vec::new());
+                let padding = vec![b'a'; padding];
+                for (name, method, content) in [
+                    ("a.txt", Stored, &padding),
+                    ("1.jpg", method, &pages[0]),
+                    ("2.jpg", method, &pages[1]),
+                ] {
+                    let options = options.compression_method(method);
+                    zip.start_file(name, options).unwrap();
+                    zip.write_all(content).unwrap();
+                }
+                zip.finish().unwrap().into_inner()
+            };
+            let end = {
+                let mut zip = zip::ZipArchive::new(Cursor::new(make(0))).unwrap();
+                let page = zip.by_index_raw(1).unwrap();
+                (page.data_start().unwrap() + page.compressed_size()) as usize
+            };
+            // What follows the page is in the same block, in the next one, or in both.
+            for before in [0, 1, 8, 15, 40] {
+                let data = make(8 * BLOCK - before - end);
+                let (_, store) = stored(&data);
+                let pages = pages.clone();
+                let read = move || {
+                    let opened = Comic::open_parts(&store, COUNTED_KEY, None).unwrap();
+                    let (comic, _) = opened.unwrap();
+                    for (number, page) in pages.iter().enumerate() {
+                        comic.fetch(number).unwrap();
+                        let read = comic.page(number);
+                        let read = read.unwrap_or_else(|e| panic!("{method} {before}: {e:?}"));
+                        assert!(read.1[..] == page[..], "{method} {before}");
+                    }
+                };
+                tokio::task::spawn_blocking(read).await.unwrap();
             }
         }
     }

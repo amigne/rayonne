@@ -19,7 +19,6 @@ The database is updated when the server starts: make a backup first. Downloading
 - A book or a comic that comes from Calibre with the date of a January 1 has its year alone, whenever the
   library is imported, and those that 0.1.0 imported get it too. An export from Rayonne tells when it is
   really that day, and an import reads it back.
-- Some pages of large CBZ files that were written in one go are no longer shown as damaged.
 - EPUB files whose description is in an old encoding can be added, and the day of their publication is
   no longer the one before when they were made east of Greenwich.
 - The cleaning keeps the files that only the document type of a page names, those whose address is written
