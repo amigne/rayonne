@@ -73,7 +73,8 @@ The choices of an AI have not been measured yet (December 2026), only the fixed 
 
 A date says only what is known: a day, a month or a year alone. Files, sources and the AI are read this
 way, and nothing is completed with "01". A date that says more completes one of the same year or month
-that says less, and never the contrary. A date that someone set to "Unknown" stays empty.
+that says less, and never the contrary. Two days of the same year are two different dates, and the choice
+between them is doubtful. A date that someone set to "Unknown" stays empty.
 
 A doubtful value marks the book as "To check". The mark is only shown to those who can edit the book,
 and never leaves the server: exports do not have it. Its page tells why, with the
@@ -98,7 +99,8 @@ except what someone changed since. The audit log has an entry for each book that
 
 - Books added alone go first. Those of an import follow, and only get what they lack.
 - When a source is out of order, the book waits for up to a day, with a longer pause after each
-  try. The sources that had answered are not asked again.
+  try. The sources that had answered are not asked again. One that refuses what it is asked would do so
+  again: the book does not wait for it, and the sources of other countries are asked.
 - Books that were there before are not completed unless an administrator of the library asks for it,
   for all those shown by the filters or for some of them.
 
@@ -143,7 +145,7 @@ A cover is not good enough when one of these is true (`cover::flaw`):
   neither exports to Calibre nor reading apps get them, since those make their own.
 - When someone writes the ISBN of a book without a cover, the sources are asked again.
 - When someone corrects the ISBN, the title, the authors or the type of a document that still waits, what the sources and the
-  AI said of the former one is forgotten, and they are asked again.
+  AI said of the former one is forgotten, and they are asked again. With another series, only the AI is.
 - The covers of the BnF are not used. The licence of its records does not say that it applies to
   images, which can belong to publishers.
 
@@ -359,7 +361,9 @@ A type that someone chose, or that comes from the column of Rayonne in Calibre, 
 publication that is there is used as it is, and nothing is asked. For another one, the national
 libraries, the ZDB and Wikidata are asked once, by ISSN, then by name and language. What they say of the
 publication is kept with it: its ISSN, its frequency, and the publisher and the language of the issue. A
-new publication is always to check.
+new publication is always to check. Once one of them knows the ISSN, those that do not answer are not
+waited for. Undoing the completion of the issue takes back the ISSN and the frequency that it gave, unless
+another issue was completed with them since.
 
 **Describing the issue.** The number, the date and the edition come from the names of the files, the
 metadata and the first page, in French, English, German and Spanish.

@@ -8,7 +8,8 @@ use serde_json::Value;
 
 use crate::kind::Kind;
 use crate::languages;
-use crate::sources::{date, isbn13, link, same_title, valid_isbn};
+use crate::sources::sru::is_same_person;
+use crate::sources::{author, date, isbn13, link, same_title, valid_isbn};
 use crate::sources::{Facts, Found, Matched, Record};
 use crate::text;
 
@@ -363,7 +364,11 @@ pub fn found(answer: &Value, record: &Record) -> Result<Option<Found>, Wrong> {
     }
     for one in results.into_iter().flatten() {
         let by_isbn = one.is_by_isbn(record);
-        if by_isbn || same_title(&one.title, &record.title) {
+        // Many books share a title.
+        let same_author = author(record).is_none_or(|own| {
+            one.authors.is_empty() || one.authors.iter().any(|name| is_same_person(name, own))
+        });
+        if by_isbn || same_author && same_title(&one.title, &record.title) {
             if let Some(found) = one.found(by_isbn) {
                 return Ok(Some(found));
             }
@@ -405,6 +410,21 @@ pub(super) mod tests {
             description: Some("Never sent".to_string()),
             roles: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_title_alone_is_not_enough_when_the_authors_differ() {
+        let record = record("Poems", None);
+        let is_found = |authors: Value| {
+            let answer = json!({ "results": [{ "title": "Poems", "authors": authors,
+                "publisher": "Example" }] });
+            found(&answer, &record).unwrap().is_some()
+        };
+        assert!(is_found(json!(["Ada Example"])));
+        assert!(is_found(json!(["Bob Other", "A. Example"])));
+        assert!(!is_found(json!(["Bob Other"])));
+        // It does not say who wrote it.
+        assert!(is_found(json!([])));
     }
 
     fn description() -> Value {

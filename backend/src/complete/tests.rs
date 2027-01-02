@@ -45,6 +45,8 @@ struct Shelves {
     entries: Arc<Mutex<Vec<Entry>>>,
     asked: Arc<Mutex<Vec<String>>>,
     busy: Arc<Mutex<bool>>,
+    /// It refuses what it is asked, and would always do so.
+    broken: Arc<Mutex<bool>>,
 }
 
 /// Stands in for the BnF, which speaks UNIMARC, and for the DNB, which speaks MARC 21.
@@ -63,6 +65,9 @@ async fn shelves(app: &TestApp, entries: &[Entry]) -> Shelves {
             .push(format!("{library} {query}"));
         if library == "bnf" && *shelves.busy.lock().unwrap() {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        if library == "bnf" && *shelves.broken.lock().unwrap() {
+            return StatusCode::BAD_REQUEST.into_response();
         }
         let mut found = String::new();
         for e in shelves.entries.lock().unwrap().iter() {
@@ -626,6 +631,72 @@ async fn a_source_out_of_order_is_asked_again(pool: PgPool) {
     }
     let own = pairs(&[("record", "unanswered")]);
     assert_eq!(to_check(&app, &writer, &path).await, own);
+}
+
+#[sqlx::test]
+async fn others_are_asked_when_a_source_fails_for_good(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    let german = Entry {
+        library: "dnb",
+        ..STRANGER
+    };
+    let shelves = shelves(&app, &[german]).await;
+    *shelves.broken.lock().unwrap() = true;
+    let french = format!("{}<dc:language>fr</dc:language>", with_isbn());
+    let path = add(&app, &writer, library, &epub("etranger", &french)).await;
+    work(&app).await;
+    let book = app.get_json(&writer, &path).await;
+    assert_eq!(book["completion"]["state"], "done");
+    assert_eq!(book["publisher"], "Gallimard", "{book}");
+}
+
+/// The AI was told of a series that is no longer that of the book.
+#[sqlx::test]
+async fn another_series_is_another_question_for_the_ai(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let writer = app.member(library, "read_write", false).await;
+    let shelves = shelves(&app, &[FOLIO]).await;
+    *shelves.busy.lock().unwrap() = true;
+    let path = add(&app, &writer, library, &epub("L'étranger", "")).await;
+    work(&app).await;
+    sqlx::query("UPDATE completions SET verdict = '{\"tags\": [\"Novel\"]}'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let known = || async {
+        let known = "SELECT verdict IS NOT NULL, answers <> '{}' FROM completions";
+        let known: (bool, bool) = sqlx::query_as(known).fetch_one(&app.pool).await.unwrap();
+        known
+    };
+    let other = json!({ "comments": "Mine" });
+    assert_eq!(app.patch(&writer, &path, other).await, StatusCode::OK);
+    assert_eq!(known().await, (true, true));
+    let series = json!({ "series": "Cycle" });
+    assert_eq!(app.patch(&writer, &path, series).await, StatusCode::OK);
+    // What the sources said is still about this book.
+    assert_eq!(known().await, (false, true));
+}
+
+#[sqlx::test]
+async fn a_completion_that_starts_again_does_not_wait_for_a_former_limit(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    shelves(&app, &[STRANGER]).await;
+    add(&app, &admin, library, &epub("etranger", &with_isbn())).await;
+    work(&app).await;
+    let limit = "UPDATE completions SET limited = true";
+    sqlx::query(limit).execute(&app.pool).await.unwrap();
+    let start = format!("/libraries/{library}/completion");
+    assert_eq!(app.post_json(&admin, &start, json!({})).await["books"], 1);
+    let limited: bool = sqlx::query_scalar("SELECT limited FROM completions")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(!limited);
 }
 
 #[sqlx::test]
@@ -1370,6 +1441,14 @@ async fn comics_wait_for_the_limit_of_their_database(pool: PgPool) {
         (&book["publisher"], &book["authors"]),
         (&Value::Null, &json!([]))
     );
+    // No number stays without its series.
+    let index = "SELECT b.series_index FROM books b JOIN completions c ON c.book_id = b.id \
+        WHERE c.state = 'undone' AND b.series_id IS NULL";
+    let index: Option<f64> = sqlx::query_scalar(index)
+        .fetch_optional(&app.pool)
+        .await
+        .unwrap();
+    assert!(index.is_none_or(|index| index == 1.0), "{index:?}");
 }
 
 #[sqlx::test]

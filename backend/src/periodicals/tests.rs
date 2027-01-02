@@ -157,6 +157,45 @@ async fn issues_of_a_weekly_come_under_one_publication(pool: PgPool) {
     assert!(book["title"].as_str().unwrap().contains("3801"), "{book}");
 }
 
+/// What an issue told of its publication goes with its completion, unless others rely on it.
+#[sqlx::test]
+async fn what_an_issue_told_of_its_publication_is_undone(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let library = app.library().await;
+    let admin = app.member(library, "admin", false).await;
+    let asked = catalogues(&app).await;
+    // The first catalogue does not answer, and the next one knows this ISSN.
+    let s = Settings::new(app.pool.clone(), MASTER_KEY);
+    let url = s.get_text("zdb_url").await.unwrap().unwrap();
+    let down = url.replace("/zdb", "/down");
+    s.set_text("zdb_url", Some(&down)).await.unwrap();
+    let mut paths = Vec::new();
+    for day in ["1 janvier", "8 janvier"] {
+        let name = format!("L'Express n° 380{} - {day} 2026.pdf", paths.len());
+        let lines = ["ISSN 0014-5270", day];
+        paths.push(add(&app, &admin, library, &name, &page(&lines)).await);
+    }
+    work(&app).await;
+    assert!(asked
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|query| query.starts_with("down")));
+    let told = || async {
+        let told = "SELECT count(issn), count(frequency) FROM series";
+        let told: (i64, i64) = sqlx::query_as(told).fetch_one(&app.pool).await.unwrap();
+        told
+    };
+    for (path, left) in paths.iter().zip([(1, 1), (0, 0)]) {
+        let book = app.get_json(&admin, path).await;
+        assert_eq!(book["completion"]["state"], "done", "{book}");
+        assert_eq!(book["issue"]["issn"], "0014-5270");
+        let undo = format!("{path}/completion/undo");
+        assert_eq!(app.post(&admin, &undo, json!({})).await, StatusCode::OK);
+        assert_eq!(told().await, left);
+    }
+}
+
 #[sqlx::test]
 async fn known_publications_need_no_request(pool: PgPool) {
     let app = TestApp::new(pool);

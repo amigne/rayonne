@@ -98,8 +98,8 @@ fn tokens(text: &str) -> Vec<Token> {
     all
 }
 
-/// From 1 to 12.
-fn month(word: &str) -> Option<i64> {
+/// The number of a month, from 1 to 12. The word has neither capitals nor accents.
+pub fn month(word: &str) -> Option<i64> {
     const MONTHS: [&[&str]; 12] = [
         &[
             "janvier", "janv", "january", "jan", "januar", "janner", "enero", "ene",
