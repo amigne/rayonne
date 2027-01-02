@@ -183,7 +183,7 @@
       </span>
       <span class="caption">
         <input type="radio" name={uid} checked={!chosen} onchange={() => choose('')} />
-        {$t('cover_current')}
+        <span>{$t('cover_current')}</span>
       </span>
     </label>
     {#each choices as { key, url, label } (key)}
@@ -207,7 +207,7 @@
             aria-describedby={`${uid}-${key}`}
             onchange={() => choose(key)}
           />
-          {label}
+          <span>{label}</span>
         </span>
         <span class="size" id={`${uid}-${key}`}>{describe(key)}</span>
       </label>
@@ -293,6 +293,7 @@
   .choice {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     gap: var(--space-1);
     padding: var(--space-2);
     border: 2px solid transparent;
@@ -304,24 +305,38 @@
   }
   .choice:has(:focus-visible) {
     outline: 2px solid var(--accent);
-    outline-offset: 2px;
+  }
+  /* The tile shows it. */
+  .choice input:focus-visible {
+    outline: none;
+    box-shadow: none;
   }
   .image {
     display: block;
+    align-self: center;
     width: 6rem;
-    height: 8rem;
+    height: 9rem;
   }
-  .image img {
+  /* The present cover too, which is cut elsewhere. */
+  .image :global(:is(img, .cover)) {
+    display: block;
+    box-sizing: border-box;
     width: 100%;
     height: 100%;
     object-fit: contain;
-    object-position: left;
+  }
+  .image :global(.cover--empty) {
+    display: flex;
   }
   .caption {
     display: flex;
-    align-items: baseline;
+    align-items: flex-start;
     gap: var(--space-1);
     color: var(--ink);
+  }
+  .caption span {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .ways {
     display: flex;
