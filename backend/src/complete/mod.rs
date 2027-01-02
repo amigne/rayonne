@@ -11,7 +11,7 @@ pub mod judge;
 pub(crate) mod tests;
 pub mod together;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::ai::Usage;
 use crate::error::AppError;
 use crate::import::{self, EMBEDDED};
-use crate::issues::{read_date, IssueEdit};
+use crate::issues::{self, read_date, IssueEdit};
 use crate::names;
 use crate::roles;
 use crate::routes::edit::{self, BookEdit, Taken};
@@ -228,12 +228,22 @@ pub async fn edit_by_person(
     let names_it = [Field::Isbn, Field::Title, Field::Authors];
     if changed.iter().any(|field| names_it.contains(field)) {
         ask_again(&mut *db, &[book]).await?;
+    } else if changed.contains(&Field::Series) {
+        // The sources still speak of this book, but the AI was told of the former series.
+        sqlx::query(
+            "UPDATE completions SET queued_at = clock_timestamp(), verdict = NULL \
+             WHERE book_id = $1 AND state = 'waiting'",
+        )
+        .bind(book)
+        .execute(&mut *db)
+        .await?;
     }
     if changed.contains(&Field::Isbn) {
         // The cover can now be found.
         sqlx::query(
             "UPDATE completions c SET state = 'waiting', queued_at = now(), ended_at = NULL, \
-             answers = '{}', tries = 0, resume_at = NULL, verdict = NULL FROM books b \
+             answers = '{}', tries = 0, resume_at = NULL, limited = false, verdict = NULL \
+             FROM books b \
              JOIN libraries l ON l.id = b.library_id WHERE b.id = c.book_id AND b.id = $1 \
              AND c.state IN ('done', 'failed') AND l.completes AND NOT b.has_cover",
         )
@@ -319,7 +329,7 @@ pub async fn chosen_types(
          WHERE b.id = ANY($1) AND l.completes \
          ON CONFLICT (book_id) DO UPDATE SET run_id = $2, state = 'waiting', \
          queued_at = now(), ended_at = NULL, answers = '{}', tries = 0, resume_at = NULL, \
-         verdict = NULL WHERE completions.state NOT IN ('waiting', 'undoing')",
+         limited = false, verdict = NULL WHERE completions.state NOT IN ('waiting', 'undoing')",
     )
     .bind(books)
     .bind(run)
@@ -481,6 +491,105 @@ struct Before {
     /// The title was made from the rest.
     #[serde(default)]
     title_built: bool,
+    /// What it told of the publication of an issue, which had nothing there.
+    #[serde(default)]
+    publication: Option<Told>,
+}
+
+/// Values that a completion gave to a publication, where there were none.
+#[derive(Serialize, Deserialize)]
+struct Told {
+    series: Uuid,
+    issn: Option<String>,
+    frequency: Option<String>,
+}
+
+/// What the publications of a library have, before a completion.
+type Publications = HashMap<Uuid, (Option<String>, Option<String>)>;
+
+async fn publications(db: &mut PgConnection, library: Uuid) -> sqlx::Result<Publications> {
+    let known: Vec<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT id, issn, frequency FROM series \
+         WHERE library_id = $1 AND (issn IS NOT NULL OR frequency IS NOT NULL)",
+    )
+    .bind(library)
+    .fetch_all(db)
+    .await?;
+    let known = known.into_iter();
+    Ok(known.map(|(id, issn, often)| (id, (issn, often))).collect())
+}
+
+/// Remembers what the completion of an issue told of its publication, to take it back with the
+/// rest.
+async fn write_publication(
+    db: &mut PgConnection,
+    book: Uuid,
+    known: &Publications,
+) -> sqlx::Result<()> {
+    let now: Option<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT s.id, s.issn, s.frequency FROM books b JOIN series s ON s.id = b.series_id \
+         WHERE b.id = $1",
+    )
+    .bind(book)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some((series, issn, frequency)) = now else {
+        return Ok(());
+    };
+    let had = known.get(&series).cloned().unwrap_or_default();
+    let told = Told {
+        series,
+        issn: issn.filter(|_| had.0.is_none()),
+        frequency: frequency.filter(|_| had.1.is_none()),
+    };
+    if told.issn.is_none() && told.frequency.is_none() {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE completions SET before = jsonb_set(before, '{publication}', $2) \
+         WHERE book_id = $1 AND before IS NOT NULL",
+    )
+    .bind(book)
+    .bind(Json(told))
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Takes back what a completion told of a publication, unless someone changed it since, or the
+/// completion of another issue relied on it.
+async fn undo_publication(db: &mut PgConnection, book: Uuid, told: &Told) -> sqlx::Result<()> {
+    let undone = sqlx::query(
+        "UPDATE series s SET issn = CASE WHEN s.issn = $3 THEN NULL ELSE s.issn END, \
+         other_issns = CASE WHEN s.issn = $3 THEN '{}' ELSE s.other_issns END, \
+         frequency = CASE WHEN s.frequency = $4 THEN NULL ELSE s.frequency END \
+         WHERE s.id = $2 AND NOT EXISTS (SELECT FROM books b JOIN completions c \
+           ON c.book_id = b.id WHERE b.series_id = s.id AND b.id <> $1 \
+           AND c.before->'values' ? 'series')",
+    )
+    .bind(book)
+    .bind(told.series)
+    .bind(&told.issn)
+    .bind(&told.frequency)
+    .execute(&mut *db)
+    .await?;
+    if undone.rows_affected() == 0 {
+        // It goes with the last of those that rely on it.
+        sqlx::query(
+            "UPDATE completions SET before = jsonb_set(before, '{publication}', $3) \
+             WHERE book_id = (SELECT b.id FROM books b JOIN completions c ON c.book_id = b.id \
+               WHERE b.series_id = $2 AND b.id <> $1 AND c.before->'values' ? 'series' \
+               ORDER BY b.added_at, b.id LIMIT 1)",
+        )
+        .bind(book)
+        .bind(told.series)
+        .bind(Json(told))
+        .execute(db)
+        .await?;
+    } else if told.frequency.is_some() {
+        issues::rebuild_titles(db, issues::Among::Series(told.series)).await?;
+    }
+    Ok(())
 }
 
 /// Writes a decision, and keeps what it replaces. The book is locked. Returns the
@@ -790,6 +899,13 @@ pub async fn undo(
     for field in &fields {
         let origin = before.origins.get(field).and_then(Option::as_ref);
         put_origin(&mut *tx, book, *field, origin).await?;
+    }
+    if let Some(told) = before
+        .publication
+        .as_ref()
+        .filter(|_| fields.contains(&Field::Series))
+    {
+        undo_publication(&mut *tx, book, told).await?;
     }
     if fields.contains(&Field::Type) {
         // It was not an issue.

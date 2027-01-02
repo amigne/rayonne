@@ -686,8 +686,17 @@ fn year(text: &str) -> Option<String> {
 
 /// The number in `[1]` or `Tome 2`.
 fn number(text: &str) -> Option<f64> {
-    let mut numbers = text.split(|c: char| !c.is_ascii_digit());
-    let number = numbers.find(|number| !number.is_empty())?;
+    let start = text.find(|c: char| c.is_ascii_digit())?;
+    let text = &text[start..];
+    let digits = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
+    let (whole, rest) = text.split_at(digits(text));
+    let part = rest
+        .strip_prefix(['.', ','])
+        .map(|part| &part[..digits(part)]);
+    let number = match part.filter(|part| !part.is_empty()) {
+        Some(part) => format!("{whole}.{part}"),
+        None => whole.to_string(),
+    };
     number.parse().ok().filter(|number| *number < 100_000.0)
 }
 
@@ -878,6 +887,10 @@ pub mod tests {
         assert_eq!(clean("\u{98}Das\u{9c} Parfum :"), "Das Parfum");
         assert_eq!(clean("e\u{301}te\u{301} /"), "été");
         assert_eq!(number("[1]"), Some(1.0));
+        assert_eq!(number("Tome 2.5"), Some(2.5));
+        assert_eq!(number("2,5"), Some(2.5));
+        assert_eq!(number("2. 1998"), Some(2.0));
+        assert_eq!(number("none"), None);
         assert_eq!(year("[199.?]"), None);
         assert!(is_same_person("J.K. Rowling", "Rowling, Joanne K."));
         assert!(is_same_person("Francisco Ibáñez", "F. Ibáñez"));

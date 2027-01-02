@@ -22,7 +22,8 @@ pub async fn find(url: &str, lookup: &Lookup<'_>) -> Result<Option<Found>, Failu
     if let Some(isbn) = record.isbn.as_deref().and_then(valid_isbn) {
         let answer = search(url, lookup, &[("isbn", &isbn)]).await?;
         if let Some(work) = answer["docs"].get(0) {
-            return found(url, lookup, work, true).await.map(Some);
+            let work = of_edition(work, &isbn);
+            return found(url, lookup, &work, true).await.map(Some);
         }
     }
 
@@ -41,6 +42,16 @@ pub async fn find(url: &str, lookup: &Lookup<'_>) -> Result<Option<Found>, Failu
         Some(work) => found(url, lookup, work, false).await.map(Some),
         None => Ok(None),
     }
+}
+
+/// The same work, without what its edition says when that is another one than that of this ISBN.
+fn of_edition(work: &Value, isbn: &str) -> Value {
+    let mut work = work.clone();
+    let isbns = || texts(&work["editions"]["docs"][0]["isbn"]).filter_map(isbn13);
+    if isbns().next().is_some() && !isbns().any(|own| Some(own) == isbn13(isbn)) {
+        work["editions"] = Value::Null;
+    }
+    work
 }
 
 fn own_code(code: &str) -> Option<&'static str> {
@@ -265,6 +276,24 @@ pub async fn cover(url: &str, id: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_edition_says_nothing_of_this_one() {
+        let work = |isbn: Value| {
+            json!({ "title": "L'étranger", "author_name": ["Albert Camus"],
+                "editions": { "docs": [{ "publisher": ["Gallimard"], "isbn": isbn }] } })
+        };
+        let publisher = |isbn: Value| {
+            let work = of_edition(&work(isbn), "9782070360024");
+            assert_eq!(work["title"], "L'étranger");
+            work["editions"]["docs"][0]["publisher"][0] == "Gallimard"
+        };
+        assert!(publisher(json!(["9782070360024"])));
+        // The same one, in its form of 10 digits, and nothing to compare.
+        assert!(publisher(json!(["2070360024"])));
+        assert!(publisher(json!([])));
+        assert!(!publisher(json!(["9782072376429"])));
+    }
 
     #[test]
     fn descriptions_end_before_their_sources() {

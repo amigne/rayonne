@@ -16,7 +16,7 @@ use crate::ai::{self, Model};
 use crate::allowance;
 use crate::audit;
 use crate::auth::{self, AuthUser};
-use crate::complete::{self, decide::Field};
+use crate::complete::{self, decide::Field, judge::Verdict};
 use crate::error::AppError;
 use crate::filters::Scope;
 use crate::sources::periodicals::Catalogue;
@@ -232,11 +232,14 @@ async fn start(
     let started = sqlx::query(
         "INSERT INTO completions (book_id, run_id) SELECT unnest($1::uuid[]), $2 \
          ON CONFLICT (book_id) DO UPDATE SET run_id = $2, state = 'waiting', queued_at = now(), \
-         ended_at = NULL, answers = '{}', tries = 0, resume_at = NULL, changed = false \
+         ended_at = NULL, answers = '{}', tries = 0, resume_at = NULL, limited = false, \
+         verdict = NULLIF(completions.verdict, $3), changed = false \
          WHERE completions.state NOT IN ('waiting', 'undoing')",
     )
     .bind(&books)
     .bind(run)
+    // Where the AI said nothing that can be used, it is asked again.
+    .bind(sqlx::types::Json(Verdict::default()))
     .execute(&mut *tx)
     .await?
     .rows_affected();

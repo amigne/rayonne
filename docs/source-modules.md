@@ -40,7 +40,8 @@ curl http://127.0.0.1:8090/v1/find -d '{"type": "book", "isbn": "9780000000019",
 - The question holds the type, ISBN, title, authors, series, number and language of the document, and
   nothing else: neither its text or its file, nor who asks, nor the name of the library.
 - Answer `"matched_by": "isbn"` only for the edition that has the ISBN asked for. With `"title"`,
-  Rayonne knows that it may be another edition, and is more careful with its publisher, date and ISBN.
+  Rayonne knows that it may be another edition, and is more careful with its publisher, date and ISBN. A
+  result with the same title and only other authors is another book, and is left out.
 - A book that is not known is an empty list, not an error.
 - Dates can be partial: `2020`, `2020-05` or `2020-05-17`. Languages are ISO 639-3 codes, such as `fra`.
 - Texts are plain text. The tags of HTML are taken out.

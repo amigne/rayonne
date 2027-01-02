@@ -583,8 +583,8 @@ fn same(field: Field, a: &Value, b: &Value) -> bool {
                 && (own.as_f64() == other.as_f64() || own.is_null() || other.is_null())
         }
         Field::Publisher => names::alike(names::Field::Publishers, text(a), text(b)),
-        // Sources often only have the year, and shops the day of the sale.
-        Field::Pubdate => text(a).get(..4) == text(b).get(..4),
+        // Sources often only have the year: one is then the start of the other.
+        Field::Pubdate => text(a).starts_with(text(b)) || text(b).starts_with(text(a)),
         Field::Languages => {
             let codes = |value| texts(value).filter_map(languages::code);
             let other: Vec<_> = codes(b).collect();
@@ -729,6 +729,29 @@ mod tests {
         let decision = case(own, [answers, vec![third]].concat()).decide();
         assert_eq!(doubted(&decision), []);
         assert_eq!(changed(&decision)["publisher"], "Gallimard");
+    }
+
+    #[test]
+    fn two_days_of_a_year_are_not_the_same_date() {
+        for (a, b, expected) in [
+            ("1972", "1972-03-04", true),
+            ("1972-03", "1972-03-04", true),
+            ("1972-03-04", "1972-03-04", true),
+            ("1972-03-04", "1972-05-01", false),
+            ("1972-03", "1972-05-01", false),
+            ("1972", "1971", false),
+        ] {
+            assert_eq!(
+                same(Field::Pubdate, &json!(a), &json!(b)),
+                expected,
+                "{a} {b}"
+            );
+            assert_eq!(
+                same(Field::Pubdate, &json!(b), &json!(a)),
+                expected,
+                "{b} {a}"
+            );
+        }
     }
 
     #[test]

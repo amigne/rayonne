@@ -171,6 +171,8 @@ pub async fn find(
             }
         }
         if answer.by_issn {
+            // Those that do not answer would only say the same.
+            answer.failed = false;
             break;
         }
     }

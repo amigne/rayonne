@@ -18,7 +18,8 @@ use super::covers::{self, Better, Poor, Proposed};
 use super::decide::{Case, Change, Decision, Doubt, Field, Origin, Said, Values};
 use super::judge::{Question, Verdict};
 use super::{
-    before, current, is_empty, origins, put_origin, set_pages, undo, write, write_cover, Provenance,
+    before, current, is_empty, origins, publications, put_origin, set_pages, undo, write,
+    write_cover, write_publication, Provenance,
 };
 use crate::ai::Model;
 use crate::audit;
@@ -443,7 +444,7 @@ impl Completer {
         };
         if isbn != asked.isbn.clone().filter(|isbn| !isbn.is_empty()) {
             // Someone corrected it: these answers are about another book.
-            sqlx::query("UPDATE completions SET answers = '{}' WHERE book_id = $1")
+            sqlx::query("UPDATE completions SET answers = '{}', verdict = NULL WHERE book_id = $1")
                 .bind(job.book_id)
                 .execute(&mut *tx)
                 .await?;
@@ -482,11 +483,13 @@ impl Completer {
                 origin,
             });
         }
+        let known = publications(&mut tx, job.library_id).await?;
         let mut fields = write(&mut tx, job.library_id, job.book_id, &decision).await?;
         if let Some((_, found)) = answers.issue.filter(|(_, found)| found.known.is_none()) {
             if let [publication] = &found.answer.found[..] {
                 periodicals::remember(&mut tx, job.book_id, publication).await?;
             }
+            write_publication(&mut tx, job.book_id, &known).await?;
         }
         for (field, origin) in taken_back {
             put_origin(&mut tx, job.book_id, field, origin.as_ref()).await?;
@@ -563,6 +566,8 @@ impl Completer {
         let who = (job.library_id, job.user_id);
         let (verdict, usage) = match question.ask(&self.pool, &model, who, case).await {
             Ok(answer) => answer,
+            // It would say the same: it is not asked, and paid, again.
+            Err(AppError::Rejected("ai_failed" | "ai_refused", _)) => Default::default(),
             Err(e @ AppError::Rejected(..)) => {
                 // Also when the limit is reached: the book does not wait for the next month.
                 tracing::info!(book = %job.book_id, error = ?e, "completing without the AI");

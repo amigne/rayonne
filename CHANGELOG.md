@@ -28,6 +28,15 @@ The database is updated when the server starts: make a backup first. Downloading
   a file that the storage cannot give for a moment.
 - The version for reading of a Kindle file, and the PDF with the text of a scan, stay when they cannot be
   made again. A file replaced while it is being read no longer gets the text of the former one.
+- The completion marks as doubtful two different days of the same year. What Open Library says of another
+  edition, and a book of a source module whose authors are others, are left out.
+- When a source fails for good, those of other countries are asked. An issue found by its ISSN no longer
+  waits for a catalogue that does not answer, nor does a completion that starts again for a former limit.
+- The AI is asked again when the series of a book changes, and only then when its answer cannot be used.
+- Undoing the completion of an issue also takes back the ISSN and the frequency that it gave to its
+  publication, unless other issues rely on them.
+- A volume 2.5 is no longer read as 2, nor "Marabout 2003" as March. The types of the identifiers of a
+  Calibre library are recognised in capitals too.
 - A missing S3 bucket is no longer taken for files that are already deleted.
 - The audit log no longer says that books went to the trash when they were already there.
 - With the supplied `docker-compose.yml`, large searches and the restoration of a large database no longer

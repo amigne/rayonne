@@ -38,6 +38,7 @@ use crate::issues::read_date;
 use crate::kind::Kind;
 use crate::languages;
 use crate::outside::{self, Unread};
+use crate::periodicals::reading::month;
 use crate::proposals::Extent;
 use crate::roles::{Role, Roles};
 use crate::settings::{self, Settings};
@@ -822,9 +823,6 @@ pub fn is_someone(author: &str) -> bool {
 
 /// A date as `YYYY`, `YYYY-MM` or `YYYY-MM-DD`: only what is known.
 pub fn date(text: &str) -> Option<String> {
-    const MONTHS: [&str; 12] = [
-        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
-    ];
     let text = text.trim().to_lowercase();
     if [4, 7, 10].contains(&text.len()) && read_date(&text).is_some() {
         return Some(text);
@@ -832,11 +830,11 @@ pub fn date(text: &str) -> Option<String> {
     let words = || text.split(|c: char| !c.is_alphanumeric());
     let mut numbers = text.split(|c: char| !c.is_ascii_digit());
     let year = numbers.find(|number| number.len() == 4)?;
-    let month = words().find_map(|w| MONTHS.iter().position(|m| w.starts_with(m)));
+    let month = words().find_map(|word| month(&plain(word)));
     let day = words().find_map(|w| w.parse::<u32>().ok().filter(|d| (1..=31).contains(d)));
     let date = match (month, day) {
-        (Some(month), Some(day)) => format!("{year}-{:02}-{day:02}", month + 1),
-        (Some(month), None) => format!("{year}-{:02}", month + 1),
+        (Some(month), Some(day)) => format!("{year}-{month:02}-{day:02}"),
+        (Some(month), None) => format!("{year}-{month:02}"),
         (None, _) => year.to_string(),
     };
     read_date(&date).is_some().then_some(date)
@@ -916,6 +914,9 @@ mod tests {
             ("Oct 01, 2020", "2020-10-01"),
             ("January 5, 1975", "1975-01-05"),
             ("12 March 1999", "1999-03-12"),
+            ("août 1999", "1999-08"),
+            ("Marabout 2003", "2003"),
+            ("Decca, 2003", "2003"),
             ("c1998.", "1998"),
             ("cop. 1998", "1998"),
             ("10/01/2020", "2020"),

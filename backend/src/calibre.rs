@@ -159,6 +159,8 @@ impl CalibreBook {
         for (kind, value) in &mut self.identifiers {
             without_nul(kind);
             without_nul(value);
+            // Calibre writes them so, and other programs as they like.
+            *kind = kind.to_lowercase();
         }
         for format in &mut self.formats {
             without_nul(&mut format.format);
@@ -1056,7 +1058,7 @@ mod tests {
             title: "A\0B".to_string(),
             authors: vec!["\0Ada".to_string()],
             comments: Some("\0".to_string()),
-            identifiers: vec![("isbn\0".to_string(), "1".to_string())],
+            identifiers: vec![("ISBN\0".to_string(), "1".to_string())],
             ..CalibreBook::default()
         };
         book.bound();

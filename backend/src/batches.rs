@@ -366,7 +366,7 @@ pub async fn ask_all(
         .partition(|s| s.is_first_for(lookup.record));
     let (mut usage, mut problem) = (Vec::new(), None);
     let mut new = find_all(first, lookup).await;
-    let failed = |answer: &Result<_, _>| matches!(answer, Err(AppError::Rejected(..)));
+    let failed = |answer: &Result<_, _>| matches!(answer, Err(AppError::Rejected(code, _)) if is_passing(code));
     let known = answers.values().any(|a| a["matched"].is_object())
         || new.iter().any(|(_, answer)| {
             let found = answer.as_ref().ok().and_then(Option::as_ref);
@@ -406,19 +406,24 @@ pub async fn ask_all(
                 usage.extend(used.filter(|_| source == "ai"));
                 json!(found)
             }
-            Err(AppError::Rejected(code, _)) => match code {
-                "source_busy" | "source_key" | "source_limit" | "ai_busy" | "ai_key"
-                | "ai_limit" => {
-                    problem = Some(code);
-                    continue;
-                }
-                _ => json!({ "error": code }),
-            },
+            Err(AppError::Rejected(code, _)) if is_passing(code) => {
+                problem = Some(code);
+                continue;
+            }
+            Err(AppError::Rejected(code, _)) => json!({ "error": code }),
             Err(e) => return Err(e),
         };
         answers.insert(source, answer);
     }
     Ok((usage, problem))
+}
+
+/// Whether the source can answer later. Otherwise, it has failed for good.
+fn is_passing(code: &str) -> bool {
+    matches!(
+        code,
+        "source_busy" | "source_key" | "source_limit" | "ai_busy" | "ai_key" | "ai_limit"
+    )
 }
 
 async fn find_all(
